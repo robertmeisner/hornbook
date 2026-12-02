@@ -2,8 +2,12 @@
 // computes nothing: every value, sample size, coverage and source is shown as the report gives it. Measures are grouped by
 // model cohort (provider, model, class and thinking effort) and never pooled across cohorts; the current window sits beside
 // the previous one. The three cross-cohort comparisons (`hb metrics --view ...`, DH-1176) are separate, labelled addresses.
-// A missing measure is named as missing with its coverage, never shown as zero. The report is read once per address and kept
-// until the page restarts, like the ledger the other views pin.
+// A missing measure is named as missing with its coverage, never shown as zero. DH-1258: the default report is read in the
+// background when the page starts, which fixes its period; another period is read on its first request. Each report is
+// kept until the page restarts, and a page whose read is pending answers at once with a notice that refreshes itself.
+// A measure table shows at most five rows, with a link to the address that shows the whole table. DH-1264: the page opens
+// with a dashboard of one model cohort (a Period selector, five headline tiles, a build-time line chart, a step-time bar
+// chart and a model comparison) read from the same default report and `headline`, with every measure table below it.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { MODEL_CLASSES } from './model-classes.mjs';
@@ -14,10 +18,10 @@ const READ_MS = 15 * 60 * 1000;
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 
 // The default reader: `hb metrics <args> --json` for the project's checkout, in a child process so the page keeps serving.
-export function readMetrics(project, args) {
+export function readMetrics(project, args, signal) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HB, 'metrics', ...args, '--project', project.dir, '--json'], {
-      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_MS,
+      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_MS, signal,
       env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
     });
     let out = '', err = '';
@@ -32,15 +36,29 @@ export function readMetrics(project, args) {
 }
 
 const reads = new WeakMap();
-// One read per project and address; a failed read is not kept, so the next request tries again.
-function cached(project, read, args) {
+// One read per project and address, started at most once and never rejecting: `done` is set when it settles.
+function cached(project, read, args, signal) {
   const mine = reads.get(project) ?? reads.set(project, new Map()).get(project);
   const key = JSON.stringify(args);
-  if (!mine.has(key)) mine.set(key, Promise.resolve().then(() => read(project, args)).catch((e) => { mine.delete(key); throw e; }));
+  if (!mine.has(key)) {
+    const entry = { done: false };
+    entry.settled = Promise.resolve().then(() => read(project, args, signal))
+      .then((value) => { entry.value = value; }, (error) => { entry.error = error ?? new Error('unreadable'); })
+      .finally(() => { entry.done = true; });
+    mine.set(key, Object.assign(entry, { forget: () => { if (mine.get(key) === entry) mine.delete(key); } }));
+  }
   return mine.get(key);
 }
-async function attempt(project, read, args) {
-  try { return { value: await cached(project, read, args) }; } catch (e) { return { problem: `hb metrics could not be read: ${lastLine(e?.message ?? e) || 'unreadable'}` }; }
+// A settled read's outcome; a failure is named once and then dropped, so the next request tries again.
+function outcome(entry) {
+  if (!entry.error) return { value: entry.value };
+  entry.forget();
+  return { problem: `hb metrics could not be read: ${lastLine(entry.error.message ?? entry.error) || 'unreadable'}` };
+}
+async function attempt(project, read, args, signal) {
+  const entry = cached(project, read, args, signal);
+  await entry.settled;
+  return outcome(entry);
 }
 
 // ---- the address ----------------------------------------------------------------------------------------------------
@@ -54,16 +72,28 @@ const VIEWS = {
   provider: { label: 'Provider within a class', what: (sel) => `The providers and models of one class side by side on ${sel.step}`, needs: 'class' },
 };
 
-// The period the address names (`since`, `until`: UTC dates or ISO timestamps), else the command's default window.
-function periodOf(query) {
+const DAY_MS = 86400000;
+const PERIODS = ['7', '14', '30'];
+const utcDate = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+// The period the address names: `days` (7 is the command's default window; 14 and 30 end at tomorrow's UTC date, so the
+// arguments hold for a whole UTC day), else `since` and `until` (UTC dates or ISO timestamps), else the default window.
+// A wrong `days` is a note and the selector reads custom; a wrong `since` or `until` is a problem that stops the page.
+function periodOf(query, now) {
+  const days = query.get('days');
+  if (PERIODS.includes(days)) {
+    const until = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+    return { args: days === '7' ? [] : ['--since', utcDate(until - days * DAY_MS), '--until', utcDate(until)], params: [['days', days]], problems: [], notes: [], days };
+  }
   const args = [], params = [], problems = [];
+  const notes = days === null ? [] : [`days must be 7, 14 or 30, not "${days}"`];
   for (const key of ['since', 'until']) {
     const value = query.get(key);
     if (!value) continue;
     if (!DATE.test(value)) problems.push(`${key} must be a UTC date such as 2026-11-01 or an ISO timestamp with a zone, not "${value}"`);
     else { args.push(`--${key}`, value); params.push([key, value]); }
   }
-  return { args, params, problems };
+  return { args, params, problems, notes, days: params.length || notes.length ? 'custom' : '7' };
 }
 const addr = (key, tail, params) => {
   const q = new URLSearchParams(params.filter(([, v]) => v)).toString();
@@ -116,21 +146,28 @@ function cohortLabel(key, entry) {
 
 const COLUMNS = '<colgroup><col style="width:26%"><col style="width:13%"><col style="width:22%"><col style="width:22%"><col style="width:17%"></colgroup>';
 
-function cohortSection(report, project, key) {
+const ROWS = 5;
+const whole = (k) => { const [, dims, size] = JSON.parse(k); return !dims.length && size === null; };
+
+// One cohort's measure tables, each cut to ROWS rows (whole-cohort rows first) with a link to `full(cohort, group)`, the
+// address of that whole table; `group` names the one table shown in full.
+function cohortSection(report, project, key, full, group) {
   const label = cohortLabel(key, project.cohorts?.find((c) => c.key === key));
   const mine = (w) => new Map((w?.rows ?? []).filter((r) => r.cohort === key && report.measures?.[r.measureId]).map((r) => [rowKey(r), r]));
   const [now, before] = [mine(project.current), mine(project.previous)];
-  const tables = GROUPS.map(([name, wanted]) => {
+  const tables = GROUPS.filter(([name]) => !group || name === group).map(([name, wanted]) => {
     const keys = [...new Set([...now.keys(), ...before.keys()])].filter((k) => wanted(JSON.parse(k)[0]));
     if (!keys.length) return '';
     const order = Object.keys(report.measures);
-    keys.sort((a, b) => order.indexOf(JSON.parse(a)[0]) - order.indexOf(JSON.parse(b)[0]) || (a < b ? -1 : 1));
-    const body = keys.map((k) => {
+    keys.sort((a, b) => whole(b) - whole(a) || order.indexOf(JSON.parse(a)[0]) - order.indexOf(JSON.parse(b)[0]) || (a < b ? -1 : 1));
+    const shown = group ? keys : keys.slice(0, ROWS);
+    const more = shown.length < keys.length ? `<p class="more">showing ${shown.length} of ${keys.length} · <a href="${esc(full(key, name))}">the whole table</a></p>` : '';
+    const body = shown.map((k) => {
       const row = now.get(k) ?? before.get(k);
       const m = report.measures[row.measureId];
       return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td>${esc(scopeOf(row))}</td><td>${cellOf(now.get(k), m.unit)}</td><td>${cellOf(before.get(k), m.unit)}</td><td class="source">${esc(m.source)}</td></tr>`;
     }).join('');
-    return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>`;
+    return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>${more}`;
   }).join('');
   return `<section class="cohort" data-cohort="${esc(key)}"><h2>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
 }
@@ -140,18 +177,25 @@ const sourcesLine = (coverage) => {
   return parts.length ? `<p class="stable">Sources: ${parts.join(', ')}.</p>` : '';
 };
 
-function defaultView(project, report) {
+// `params` is the address's period; with `only` ({ cohort, group }) the view shows that one table in full. `dashboard` is
+// the markup that opens the page above every measure table.
+function defaultView(project, report, params, only, dashboard = () => '') {
   const p = report.projects?.[0];
   if (!p || !report.measures) return problems(['the report names no project or no measures']);
   const keys = [...new Set([...(p.current?.rows ?? []), ...(p.previous?.rows ?? [])].map((r) => r.cohort).filter((k) => k !== undefined))];
+  const full = (cohort, group) => addr(project.key, '', [...params, ['cohort', cohort], ['group', group]]);
+  if (only) {
+    if (!keys.includes(only.cohort) || !GROUPS.some(([name]) => name === only.group)) return problems([`the report holds no ${only.group} table for cohort ${only.cohort}`]);
+    return `<div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>${cohortSection(report, p, only.cohort, full, only.group)}`;
+  }
   const special = ['unknown', 'mixed', 'none'];
   keys.sort((a, b) => special.includes(a) - special.includes(b) || special.indexOf(a) - special.indexOf(b) || (a < b ? -1 : 1));
   const change = p.cohortChange ?? {};
   const list = (items) => (items?.length ? items.map((k) => `<code>${esc(k)}</code>`).join(', ') : 'none');
-  return `<div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
+  return `${dashboard(p)}<h2 class="all-measures">All measures</h2><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
 <p class="stable">Cohorts only in the current period: ${list(change.onlyCurrent)}. Only in the previous period: ${list(change.onlyPrevious)}.</p>
 ${sourcesLine(p.coverage)}
-${keys.map((k) => cohortSection(report, p, k)).join('') || '<p class="empty">Neither period holds a measure.</p>'}
+${keys.map((k) => cohortSection(report, p, k, full)).join('') || '<p class="empty">Neither period holds a measure.</p>'}
 <p class="chat-note">Tool-call and component measures are left to <code>hb metrics</code>.</p>`;
 }
 
@@ -189,12 +233,12 @@ ${rows ? `<div class="table-wrap"><table class="metrics ladder"><thead><tr><th r
 <p class="source">Source: hb metrics --view, from runs.jsonl, each run-record.json and the pinned ledger history.</p>` : '<p class="empty">No run of this step in the period falls in the selection.</p>'}`;
 }
 
-async function ladderView(project, id, query, read) {
+async function ladderView(project, id, query, read, signal, now) {
   const view = VIEWS[id];
-  const when = periodOf(query);
-  const head = (body) => `<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${body}`;
+  const when = periodOf(query, now);
+  const head = (body) => `<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
-  const base = await attempt(project, read, when.args);
+  const base = await attempt(project, read, when.args, signal);
   if (base.problem) return head(problems([base.problem]));
   const options = choices(base.value.projects?.[0]);
   if (!options.size) return head('<p class="empty">The report records no model step in this period, so there is nothing to compare. Try an earlier period with <code>?since=</code> and <code>?until=</code>.</p>');
@@ -210,7 +254,7 @@ async function ladderView(project, id, query, read) {
     + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['class', c]]]), sel.class) : '');
   if (view.needs && !sel[view.needs]) return head(`<p class="cross-banner">${esc(view.label)}: ${esc(view.what(sel))}</p>${pickers}<p class="empty">This step has no ${view.needs} to compare.</p>`);
   const args = ['--view', id, '--step', sel.step, ...(sel.model ? ['--model', sel.model] : []), ...(sel.class ? ['--class', sel.class] : []), ...when.args];
-  const got = await attempt(project, read, args);
+  const got = await attempt(project, read, args, signal);
   const named = `${view.what(sel)}${sel.model ? ` for ${sel.model}` : ''}${sel.class ? ` in class ${sel.class}` : ''}`;
   const banner = `<p class="cross-banner"><strong>Cross-cohort comparison.</strong> ${esc(named)}. The columns are different model setups, set side by side on purpose. It is observational: cost or time alone says nothing about quality.</p>`;
   if (got.problem) return head(`${banner}${pickers}${problems([got.problem])}`);
@@ -218,15 +262,144 @@ async function ladderView(project, id, query, read) {
   return head(`${banner}${pickers}${p && Array.isArray(p.columns) ? ladderTable(p) : problems(['the report names no project or columns'])}`);
 }
 
-async function metricsPage(project, query, read) {
-  const when = periodOf(query);
+// ---- the dashboard (DH-1264) ----------------------------------------------------------------------------------------
+
+const duration = (ms) => {
+  if (ms < 60000) return `${Math.round(ms / 1000)} s`;
+  const min = ms / 60000;
+  return min < 60 ? `${min < 10 ? min.toFixed(1) : Math.round(min)} min` : `${(ms / 3600000).toFixed(1)} h`;
+};
+const FORMATS = {
+  duration,
+  rate: (v) => `${Math.round(v * 100)} %`,
+  rounds: (v) => String(Math.round(v * 10) / 10),
+  usd: (v) => `$${v.toFixed(2)}`,
+  tokens: (v) => v.toLocaleString('en-US'),
+};
+const known = (v) => typeof v === 'number' && Number.isFinite(v);
+const shown = (v, format) => (known(v) ? esc(FORMATS[format](v)) : '<span class="gap">missing</span>');
+const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === undefined;
+const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const panel = (cls, title, body) => `<section class="dash-panel ${cls}"><h3>${esc(title)}</h3>${body}</section>`;
+
+// The address's cohort, else the real cohort with the most runs in the current window, ties by key order.
+function dashCohort(p, asked) {
+  if (asked && p.cohorts?.some((c) => c.key === asked)) return asked;
+  const counts = (p.current?.rows ?? []).filter((r) => r.measureId === 'runs.count' && isWhole(r) && r.cohort !== undefined && !['unknown', 'mixed', 'none'].includes(r.cohort));
+  counts.sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (a.cohort < b.cohort ? -1 : 1));
+  return counts[0]?.cohort ?? null;
+}
+
+function tiles(p, key) {
+  const now = p.current ?? {};
+  const h = now.headline?.[key] ?? {};
+  const row = (id) => (now.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
+  // The project's own full-suite row (lane and integration runs), never a model cohort's build-side row.
+  const suite = (now.rows ?? []).find((r) => r.measureId === 'timing.suite.ms' && r.cohort === 'none' && r.dimensions?.tier === 'full' && r.dimensions?.check === 'test' && Object.keys(r.dimensions).length === 2);
+  const list = [
+    ['Median lead time', h.leadTime, 'duration'],
+    ['First-pass build rate', row('quality.first_pass_builds'), 'rate'],
+    ['Median review rounds', row('quality.review_rounds'), 'rounds'],
+    ['Cost per task', h.usdPerTask, 'usd'],
+    ['Suite time', suite, 'duration', suite ? "the project's full-suite time" : 'no full-suite run was recorded'],
+  ];
+  return `<div class="dash-tiles">${list.map(([name, stat, format, note]) => `<div class="tile"><span class="tile-label">${esc(name)}</span><span class="tile-value">${shown(stat?.value, format)}</span><span class="meta">${esc(note ?? `sample ${stat?.sampleSize ?? 0}`)}</span></div>`).join('')}</div>`;
+}
+
+// A series as path segments; a day without a value breaks the line.
+const series = (points) => points.map((pt, i) => (pt ? `${points[i - 1] ? 'L' : 'M'}${pt[0]},${pt[1]}` : '')).filter(Boolean).join(' ');
+
+function lineChart(p, key) {
+  const days = p.current?.headline?.[key]?.buildDays ?? [];
+  const before = p.previous?.headline?.[key]?.buildDays ?? [];
+  const n = Math.round((Date.parse(p.current?.until) - Date.parse(p.current?.since)) / DAY_MS);
+  const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days</span><span class="dashed">Previous ${esc(n)} days</span></p>`;
+  const values = [...days, ...before.slice(0, days.length)].map((d) => d.value).filter(known);
+  if (!values.length) return panel('line', 'Median build time per day', `<p class="empty">No build in this period</p>`);
+  const [W, H, L, R, T, B] = [560, 230, 64, 28, 14, 28];
+  const max = Math.max(...values);
+  const x = (i) => L + (days.length > 1 ? (i * (W - L - R)) / (days.length - 1) : (W - L - R) / 2);
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const pts = (list) => days.map((_, i) => (known(list[i]?.value) ? [x(i).toFixed(1), y(list[i].value).toFixed(1)] : null));
+  const dots = (list, cls) => pts(list).filter(Boolean).map(([cx, cy]) => `<circle class="${cls}" cx="${cx}" cy="${cy}" r="2.5"/>`).join('');
+  const every = Math.ceil(days.length / 8);
+  const xLabels = days.map((d, i) => (i % every ? '' : `<text class="axis" x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(dayLabel(d.day))}</text>`)).join('');
+  const yLabels = [0, max / 2, max].map((v) => `<text class="axis" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(duration(v))}</text><line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`).join('');
+  // Releases of the current window on the day they fall on: the five newest labelled, the older ones counted.
+  const [since, until] = [Date.parse(p.current.since), Date.parse(p.current.until)];
+  const releases = (p.releases ?? []).filter((r) => Date.parse(r.at) >= since && Date.parse(r.at) < until);
+  const first = days.length ? Date.parse(`${days[0].day}T00:00:00Z`) : since;
+  const marks = releases.slice(-5).map((r, k) => {
+    const at = x(Math.min(days.length - 1, Math.floor((Date.parse(r.at) - first) / DAY_MS))).toFixed(1);
+    const side = at > W / 2 ? 'dx="-3" text-anchor="end"' : 'dx="3"';
+    return `<line class="release" x1="${at}" x2="${at}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/><text class="release-label" x="${at}" y="${T + 10 + k * 12}" ${side}>Release ${esc(r.release.replace(/^hornbook-/, ''))}</text>`;
+  }).join('');
+  const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} earlier releases</p>` : '';
+  const svg = `<svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${yLabels}${xLabels}${marks}<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/><path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous')}${dots(days, 'current')}</svg>`;
+  return panel('line', 'Median build time per day', `${legend}${svg}${earlier}`);
+}
+
+function barChart(p, key) {
+  const rows = (p.current?.rows ?? []).filter((r) => r.measureId === 'timing.step.ms' && r.cohort === key && known(r.value) && r.dimensions?.workflow === 'hornbook-task'
+    && Object.keys(r.dimensions).length === 2 && Object.hasOwn(r.dimensions, 'node')).sort((a, b) => b.value - a.value).slice(0, 6);
+  if (!rows.length) return panel('bars', 'Median wall time per workflow step', '<p class="empty">No step time reported</p>');
+  const [W, L, V, gap] = [560, 120, 80, 30];
+  const max = rows[0].value || 1;
+  const bars = rows.map((r, i) => {
+    const w = Math.max(1, ((W - L - V) * r.value) / max).toFixed(1);
+    return `<text class="axis" x="${L - 8}" y="${i * gap + 19}" text-anchor="end">${esc(r.dimensions.node)}</text><rect class="bar" x="${L}" y="${i * gap + 6}" width="${w}" height="18" rx="3"/><text class="value" x="${(L + Number(w) + 6).toFixed(1)}" y="${i * gap + 19}">${esc(duration(r.value))}</text>`;
+  }).join('');
+  return panel('bars', 'Median wall time per workflow step', `<svg class="bar-chart" viewBox="0 0 ${W} ${rows.length * gap + 6}" role="img" aria-label="Median wall time per workflow step">${bars}</svg>`);
+}
+
+// The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
+const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
+const REFRESH = '<meta http-equiv="refresh" content="5">';
+function comparison(entry) {
+  const block = (body) => `<section class="dash-panel compare"><h3>Model comparison</h3>${body}</section>`;
+  if (!entry.done) return block(`${REFRESH}<p class="empty">The comparison is being computed; this page refreshes itself.</p>`);
+  const got = outcome(entry);
+  const columns = got.value?.projects?.[0]?.columns;
+  if (got.problem || !Array.isArray(columns) || !columns.length) return block(`<p class="empty"><span class="gap">missing</span> ${esc(got.problem ?? 'the provider view holds no columns for this period')}</p>`);
+  const efforts = [...new Set(columns.map((c) => c.effort ?? null))];
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  return block(efforts.map((effort) => {
+    const body = columns.filter((c) => (c.effort ?? null) === effort).slice(0, 5).map((c) => {
+      const t = c.tokens?.step ?? {};
+      const tokens = known(t.input?.value) && known(t.output?.value) ? t.input.value + t.output.value : null;
+      return `<tr><th scope="row">${esc(`${c.provider}/${c.model}`)}</th><td>${shown(c.firstPass?.value, 'rate')}</td><td>${shown(c.reviewRounds?.value, 'rounds')}</td><td>${shown(c.wallMs?.value, 'duration')}</td><td>${shown(tokens, 'tokens')}</td></tr>`;
+    }).join('');
+    return `<p class="subtitle">Frontier class · ${effort ? `${esc(cap(effort))} effort` : 'effort not set'}</p><div class="table-wrap">${table('metrics compare', ['Model', 'Pass rate', 'Review rounds', 'Time', 'Tokens'], body)}</div>`;
+  }).join(''));
+}
+
+function periodPicker(key, when) {
+  const links = PERIODS.map((d) => `<a href="${esc(addr(key, '', [['days', d]]))}"${when.days === d ? ' class="on" aria-current="true"' : ''}>Last ${d} days</a>`).join('');
+  return `<div class="picker"><span class="picker-name">Period</span>${links}${when.days === 'custom' ? '<span class="on custom">Custom</span>' : ''}<span class="meta">vs the previous period</span></div>`;
+}
+
+function dashboard(project, p, when, asked, compare) {
+  const key = dashCohort(p, asked);
+  if (!key) return `<p class="empty">No model cohort ran in this period</p>${compare}`;
+  // The cohort shown, named among the other real cohorts the address can pick.
+  const list = (p.cohorts ?? []).filter((c) => c.key === key || !['unknown', 'mixed', 'none'].includes(c.key));
+  const pick = list.map((c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`).join('');
+  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${pick}</div><p class="cohort-key"><code>${esc(key)}</code></p>${tiles(p, key)}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${compare}`;
+}
+
+async function metricsPage(project, query, read, signal, now) {
+  const when = periodOf(query, now);
   const head = (body) => `<h1>Metrics</h1>
-<p class="lead">What the project's work costs, how fast it moves and where it fails, by model cohort, with the previous period beside the current one. Read-only: this page shows what <code>hb metrics</code> reports and computes nothing.</p>
-<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. The report is read once and kept until the page restarts.</p>
-${tabs(project.key, when.params, '')}${body}`;
+<p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period. Read-only: it shows what <code>hb metrics</code> reports.</p>
+${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
-  const got = await attempt(project, read, when.args);
-  return head(got.problem ? problems([got.problem]) : defaultView(project, got.value));
+  const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
+  // The comparison's own read starts with the first request for the dashboard, never with the page.
+  const compare = only ? null : cached(project, read, [...COMPARE, ...when.args], signal);
+  const entry = cached(project, read, when.args, signal);
+  if (!entry.done) return head(`${REFRESH}<p class="empty">The report is being computed; this page refreshes itself.</p>`);
+  const got = outcome(entry);
+  return head(got.problem ? problems([got.problem]) : defaultView(project, got.value, when.params, only, (p) => dashboard(project, p, when, query.get('cohort'), comparison(compare))));
 }
 
 const STYLE = `
@@ -262,8 +435,37 @@ table.metrics .source{color:var(--muted);font-size:12px}
 .metrics .tok{display:block;white-space:nowrap}
 .metrics .tok .meta{display:inline;margin-left:6px}
 .gap{display:inline-block;white-space:nowrap;padding:0 8px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-size:12px;font-weight:650}
+.more{margin:6px 0 0;font-size:13px;color:var(--muted)}
 .cross-banner{margin:0 0 14px;padding:12px 16px;background:var(--accent-soft);color:var(--text);border-radius:12px}
 p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
+.picker .custom{padding:6px 14px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:650;font-size:14px}
+.picker .meta{margin-left:6px;font-size:13px;color:var(--muted)}
+.dash-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0 0 14px}
+.tile,.dash-panel{display:flex;flex-direction:column;gap:4px;padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0}
+.tile-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.tile-value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.tile .meta,.dash-panel .meta{font-size:12px;color:var(--muted)}
+.dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin:0 0 14px}
+.dash-panel{margin:0 0 14px}
+.dash-charts .dash-panel{margin:0}
+.dash-panel h3{margin:0 0 4px;font-size:15px}
+.dash-panel svg{width:100%;height:auto;font-size:11px}
+.dash-panel .subtitle{margin:4px 0 8px;font-size:13px;color:var(--muted)}
+.legend{display:flex;gap:16px;margin:0;font-size:12px;color:var(--muted)}
+.legend span::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px solid var(--accent)}
+.legend .dashed::before{border-top-style:dashed;border-color:var(--muted)}
+.line-chart .series{fill:none;stroke-width:2}
+.line-chart .series.current,.line-chart circle.current{stroke:var(--accent);fill:var(--accent)}
+.line-chart path.series.current{fill:none}
+.line-chart .series.previous,.line-chart circle.previous{stroke:var(--muted);fill:var(--muted)}
+.line-chart path.series.previous{fill:none}
+.line-chart .grid{stroke:var(--line)}
+.line-chart .release{stroke:var(--warn)}
+.line-chart .release-label{fill:var(--warn)}
+.dash-panel .axis,.dash-panel .value{fill:var(--muted)}
+.bar-chart .bar{fill:var(--accent)}
+.all-measures{margin:22px 0 12px;font-size:18px}
+table.metrics.compare{min-width:0;table-layout:auto}
 `;
 
 const ICON = '<svg class="icon metrics" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5v-4M6.2 13.5v-8M9.9 13.5V7.5M13.5 13.5v-10"/></svg>';
@@ -275,10 +477,16 @@ export const METRICS_VIEW = {
   help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one; comparisons across model setups are separate, labelled views. It is read-only and computes nothing.',
   style: STYLE,
   keepOnSwitch: true,
-  route({ project, parts, query, metrics = readMetrics }) {
+  // The default report is read in the background from the start, with the reader the page hands over; a project whose
+  // ledger did not load is not read.
+  load(project, { metrics, signal } = {}) {
+    if (metrics && !project.error) cached(project, metrics, [], signal);
+  },
+  route({ project, parts, query, ctx, metrics = readMetrics, signal }) {
     if (parts[2] !== 'metrics') return null;
-    if (parts.length === 3) return metricsPage(project, query, metrics);
-    if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return ladderView(project, parts[3], query, metrics);
+    const now = ctx?.now ?? Date.now();
+    if (parts.length === 3) return metricsPage(project, query, metrics, signal, now);
+    if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return ladderView(project, parts[3], query, metrics, signal, now);
     return null;
   },
 };

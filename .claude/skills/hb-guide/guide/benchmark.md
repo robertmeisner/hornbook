@@ -68,6 +68,15 @@ build and integration. Those decisions are automated benchmark approvals recorde
 fabricated and no gate is bypassed. A failed arm is recorded as unresolved with its reason and the run moves to the
 next instance.
 
+Claude Code loads the harness's workflow plugins only in a folder it trusts, and nobody is there to accept the trust
+prompt, so the harness arm adds one trust entry (`projects[<project folder>].hasTrustDialogAccepted: true`) for its own
+throwaway project folder to the Claude config file Claude reads under the arm's environment:
+`<folder>/.claude.json` when the run sets `CLAUDE_CONFIG_DIR` (a `HB_CLAUDE_CONFIG_DIR` other than `~/.claude`, or an
+ambient `CLAUDE_CONFIG_DIR`), else `~/.claude.json`. The folder follows the chosen provider (`claudeConfig` in
+`src/claude-config.mjs`). The entry is taken back when the arm ends, also after a failure: only that folder's entry is
+removed (or its earlier value put back), whatever Claude Code wrote to the file meanwhile stays, and a file the arm
+created is deleted when nothing else is left in it. No other trust entry is written or changed.
+
 The direct arm clones the same repository, removes its `origin`, checks out the base commit, and runs one headless
 Claude Code session there with the shared model, the chosen effort, `--max-budget-usd` set to the throwaway project's
 `limits.runUsd`, and `--permission-mode acceptEdits`, because a headless session cannot answer a permission prompt and
@@ -91,7 +100,10 @@ the arm resolves none.
 
 The paired line gives counts for both arms resolving, only one arm resolving, neither resolving and excluded pairs.
 It shows the harness-minus-direct difference in percentage points, the 95% bootstrap interval and the verdict. An
-arm that fails before grading counts as unresolved. The harness steps table totals input tokens, output tokens and
+arm that fails before grading counts as unresolved. A harness arm that `hb run` refused with "Workflow plugins are not
+ready" (the `workflow-plugins` refusal, before any model call) measures the machine, not a solve: its row says
+`infrastructure refusal: <reason>`, and the pair is left out of the both, harness-only, direct-only and neither counts
+and counted as excluded, as a grading failure is. The harness steps table totals input tokens, output tokens and
 cost for groom, build, review and other steps from the run records, counting aggregate nodes once. Direct-arm
 usage comes from the Claude Code session stream.
 

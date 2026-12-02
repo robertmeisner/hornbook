@@ -894,6 +894,18 @@ test('the pump tells the fast-lane confirmation once and grooms the task without
   assert.equal(p.lines.filter((line) => line.includes(command)).length, 1);
 });
 
+test('a task waiting for a declared dependency is not groomed and is told once while the next is groomed; once the wait ends it is groomed', async () => {
+  const stages = { 'DH-50': { dependencyWaits: ['dependency DH-49 is REFINING'] } };
+  const p = fake({ refining: ['DH-50', 'DH-51'], stages });
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  await p.cycle(0, 3);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+  assert.deepEqual(p.lines.filter((l) => l.includes('DH-50')), ['DH-50 waits (dependency DH-49 is REFINING); this pump grooms it once each dependency is DONE or overridden with hb task override DH-50 --dependency <id> --reason <why>']);
+  stages['DH-50'] = { dependencyWaits: [] };
+  await p.cycle(0, 3);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51', 'start hornbook-groom DH-50']);
+});
+
 test('the pump skips a groom when the fast lane was confirmed after the brief read', async () => {
   const p = fake({
     refining: ['DH-50', 'DH-51'],

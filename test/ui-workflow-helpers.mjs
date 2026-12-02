@@ -9,6 +9,7 @@ import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { noMetrics } from './ui-page-helpers.mjs';
 
 export const PLATFORM = `${process.platform}-${process.arch}`;
 export { EventEmitter, HARNESS_GITIGNORE };
@@ -50,7 +51,7 @@ const fakeEnd = (child) => { child.emit('exit', null); child.emit('close', 0); r
 export function optionsFor(b, out, { signals, port, version = '0.17.1', extra = {} } = {}) {
   return {
     port: 0, cwd: b.root, health: async (p) => (p === port && version ? { version } : null), consoleSpawn: fakeConsole().spawn, endImpl: fakeEnd, signals,
-    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, ...extra,
+    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, ...extra,
   };
 }
 
@@ -158,14 +159,23 @@ export function runObject({ id, workflow = 'hornbook-task', status = 'completed'
 
 // Writes runs.jsonl rows (launch rows and verdict rows) under the project's state folder, and a run record per verdict.
 // `tokens` ({ input, output, cacheRead }) is the record's `tokens.run`; `rowTokens` is the journal row's `tokens` number.
+// `files` maps a path inside the run's artifacts folder to JSON (an object), raw text (a string) or `{ link: target }` (a
+// symlink); `artifacts: false` leaves the folder off the verdict row.
 export function writeJournal(dir, b, rows) {
   const lines = [];
   for (const r of rows) {
     if (r.launch !== false) lines.push({ launch: `l-${r.run.slice(0, 6)}`, run: r.run, workflow: r.workflow ?? 'hornbook-task', host: 'h', ...(r.task ? { task: r.task } : {}) });
     if (!r.verdict) continue;
     const artifacts = path.join(b.root, 'artifacts', r.run);
+    for (const [rel, body] of Object.entries(r.files ?? {})) {
+      const file = path.join(artifacts, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (typeof body === 'string') fs.writeFileSync(file, body);
+      else if (body.link) fs.symlinkSync(body.link, file);
+      else fs.writeFileSync(file, JSON.stringify(body));
+    }
     if (r.record !== false) writeJson(path.join(artifacts, 'run-record.json'), { run: r.run, workflow: r.workflow ?? 'hornbook-task', verdict: r.verdict, startedAt: r.startedAt, completedAt: r.completedAt, costUsd: r.cost, gates: r.gates ?? {}, ...(r.tokens ? { tokens: { run: r.tokens } } : {}), ...(r.recordExtra ?? {}) });
-    lines.push({ run: r.run, workflow: r.workflow ?? 'hornbook-task', verdict: r.verdict, release: 'rel-1', artifacts, at: r.at, usd: r.usd ?? 0, tokens: r.rowTokens ?? 0, stopped: null, ...(r.attempt ? { attempt: r.attempt } : {}) });
+    lines.push({ run: r.run, workflow: r.workflow ?? 'hornbook-task', verdict: r.verdict, release: 'rel-1', ...(r.artifacts === false ? {} : { artifacts }), at: r.at, usd: r.usd ?? 0, tokens: r.rowTokens ?? 0, stopped: null, ...(r.attempt ? { attempt: r.attempt } : {}) });
   }
   fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
   fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);

@@ -888,6 +888,41 @@ test('an unreadable adjudication is reported while other runs remain visible', (
 });
 
 
+test('runs of DONE or CLOSED tasks are one count line in runs to record; open, unnamed and unreadable cases stay listed', () => {
+  const { project } = projectFixture();
+  const script = path.join(project, '.harness/bin/task.mjs');
+  // As the real script: a plain list leaves CLOSED tasks out, list --all names them.
+  const writeTask = (failAll) => fs.writeFileSync(script, `
+    const all = process.argv.includes('--all');
+    if (process.argv[2] === 'list' && all && ${failAll}) { console.error('list failed'); process.exit(1); }
+    if (process.argv[2] === 'list') console.log(JSON.stringify({ tasks: [{ id: 'DH-1', stage: 'DONE' }, ...(all ? [{ id: 'DH-2', stage: 'CLOSED' }] : []), { id: 'DH-3', stage: 'IMPLEMENTING' }] }));
+    else console.log(JSON.stringify({ text: 'backlog', runs: [], next: [], claims: [], delegations: [] }));
+  `);
+  const done = 'aaaaaaaa-done-run', closed = 'bbbbbbbb-closed-run';
+  const rows = [
+    runRow(done, { user_message: 'Backlog task DH-1' }),
+    { ...runRow(closed, { user_message: 'Backlog task DH-2' }), workflow_name: 'hornbook-groom', status: 'failed' },
+    runRow('run-open', { user_message: 'Backlog task DH-3' }),
+    runRow('run-unnamed'),
+  ];
+  const listed = (id, task, workflow = 'hornbook-task', status = 'completed') => ({ kind: 'run', run: id, workflow, task, status, action: `record: hb run --check ${id} --as <you>` });
+  writeTask(false);
+  const result = brief(project, { fetch: false, now: NOW, archon: archon(rows) });
+  const summary = result.runs.toRecord.find((e) => e.kind === 'finished-task-runs');
+  assert.deepEqual(result.runs.toRecord, [listed('run-open', 'DH-3'), listed('run-unnamed', null), summary]);
+  assert.equal(summary.count, 2);
+  assert.deepEqual(summary.runs, [done, closed]);
+  assert.equal(typeof summary.note, 'string');
+  assert.ok(!('run' in summary));
+  const text = briefText(result);
+  assert.match(text, /runs to record\n {2}run-open hornbook-task DH-3 record:.*\n {2}run-unna hornbook-task - record:.*\n {2}2 runs of DONE or CLOSED tasks are not listed \(hb runs recent shows them\): aaaaaaaa bbbbbbbb\n/);
+  assert.ok(!text.includes(`hb run --check ${done}`));
+  assert.ok(!text.includes(`hb run --check ${closed}`));
+  writeTask(true);
+  const unread = brief(project, { fetch: false, now: NOW, archon: archon(rows) });
+  assert.deepEqual(unread.runs.toRecord, [listed(done, 'DH-1'), listed(closed, 'DH-2', 'hornbook-groom', 'failed'), listed('run-open', 'DH-3'), listed('run-unnamed', null)]);
+});
+
 test('unreadable task branch facts are reported while other runs remain visible', () => {
   const { project } = projectFixture();
   const backlog = { runs: [{ task: 'DH-1', type: 'run', verdict: 'passed', run: 'run-head', head: 'a'.repeat(40) }],

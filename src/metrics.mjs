@@ -9,6 +9,7 @@ import { qualityCatalogue, qualityRows, readLaneEvidence } from './metrics-quali
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
 import { cohortSummary, cohortWindow, observedKind, readCohorts, sliceWindow } from './metrics-cohorts.mjs';
+import { headline, releasesIn } from './metrics-headline.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
 
@@ -266,11 +267,14 @@ export function bucketKey(time, by) {
   return (by === 'day' ? utcDay : utcDay - ((utcDay + 3n) % 7n + 7n) % 7n) * DAY;
 }
 
+// Whether the run journal or a run record has a gap, so run counts and samples may be short.
+export const runGaps = (coverage) => coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
+  || Object.values(coverage.runRecords).some(count => count > 0);
+
 export function countWindow(sources, [since, until], by) {
   const { runs, coverage } = sources;
   const entries = runs.filter(run => since <= run.startedAt && run.startedAt < until);
-  const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
-    || Object.values(coverage.runRecords).some(count => count > 0);
+  const gaps = runGaps(coverage);
   const groupKeyOf = (run) => {
     return by === 'release' ? run.release : bucketKey(run.startedAt, by);
   };
@@ -329,7 +333,11 @@ export function metricsReport(projects, windows, by) {
     [id, { name, definition, unit, source, observed: observedKind(id) }]));
   return { schemaVersion: 2, measures, projects: projects.map(({ project, sources }) => {
     const current = cohortWindow(sources, windows.current, by), previous = cohortWindow(sources, windows.previous, by);
-    return { project, coverage: sources.coverage, ...cohortSummary(sources, [previous, current]), current, previous };
+    // DH-1264: the dashboard's headline values, for every cohort either window holds, and the releases of both windows.
+    const keys = [...new Set([...current.cohorts, ...previous.cohorts])];
+    current.headline = headline(sources, windows.current, keys);
+    previous.headline = headline(sources, windows.previous, keys);
+    return { project, coverage: sources.coverage, ...cohortSummary(sources, [previous, current]), releases: releasesIn(sources.activations, [windows.previous[0], windows.current[1]]), current, previous };
   }) };
 }
 

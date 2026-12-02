@@ -15,7 +15,8 @@ import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { checkExecution, checksOf, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
-import { exists, git, readJson, run, sha256, writeJsonAtomic } from './util.mjs';
+import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
+import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { statePath } from './names.mjs';
 
@@ -32,6 +33,9 @@ const now = () => new Date().toISOString();
 const short = (sha) => String(sha ?? 'none').slice(0, 12);
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
 const singletonFailureAdvice = (task) => 'A one-task lane cannot be split; fix the cause and run hb lane check again, or remove the lane with hb lane drop and rebuild it with hb lane prep ' + task;
+// The refusal of laneLand when origin's branch moved after the lane started; hb pump --land recognizes it by this alone.
+export const MOVED_ORIGIN = /'s \S+ is at [0-9a-f]{12}, the lane starts at [0-9a-f]{12}; nothing is pushed or recorded/;
+const REFRESH_ADVICE = "When no commit it gained changes a file of the lane's tasks, rebuild the lane on it with hb lane refresh, then hb lane check; otherwise remove the lane with hb lane drop and build it again";
 const save = (project, lane) => writeJsonAtomic(stateFile(project), lane);
 // One lane command at a time in a project.
 const locked = (project, fn) => withLock(path.join(lockDir(project), 'lane.lock'), fn);
@@ -263,7 +267,8 @@ function addTask(project, lane, task, lines, earlier = []) {
 
 // Builds or extends the lane. Nothing is pushed and nothing is written to the ledger.
 export const lanePrep = (project, tasks) => locked(project, () => prepare(project, tasks));
-function prepare(project, tasks, earlier = []) {
+// `start`, from refresh, is the commit a new lane starts at in place of origin's tip read now.
+function prepare(project, tasks, earlier = [], start = null) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
   if (!lane) {
@@ -271,7 +276,7 @@ function prepare(project, tasks, earlier = []) {
     const integration = fresh(project, ['show', tasks[0], '--json']).meta.integration;
     if (!integration) throw new Error(`${tasks[0]} has no integration branch`);
     const route = routeOf(project);
-    const base = targetTip(project, integration, route);
+    const base = start ?? targetTip(project, integration, route);
     if (!base) throw new Error(`${route.alias} has no readable ${integration}`);
     const id = `lane-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const worktree = path.join(os.tmpdir(), `hb-${id}`);
@@ -290,6 +295,54 @@ function prepare(project, tasks, earlier = []) {
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   lines.push(`lane head ${short(head(lane))}: ${lane.steps.map((s) => s.task).join(' ') || 'no task'}${lane.steps.length ? '; next: hb lane check' : ''}`);
   return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, conflicts, lines };
+}
+
+// shortcut: at most this many recheck runs at once, like LANE in src/pump.mjs; make it a setting when a project needs another.
+const RECHECKS = 4;
+const HB = path.join(builderRoot, 'bin/hb.mjs');
+const hbReason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
+// One recheck, as a coordinator starts it by hand: hb run hornbook-recheck, then hb run --wait until the run pauses or ends.
+// The run proposes the recheck; its reviewer confirms it, as for every recheck.
+async function startRecheck(project, { task, merge, actor }) {
+  const hb = (...args) => runAsync(process.execPath, [HB, ...args, '--project', project], { cwd: project, ...startEnv(process.env) });
+  const r = await hb('run', 'hornbook-recheck', '--task', task, '--subject', 'code', '--head', merge, '--as', actor, '--json');
+  let started = null;
+  try { started = JSON.parse(r.stdout); } catch { /* the reason is in stderr */ }
+  if (!r.ok || !started?.run) throw new Error(started?.message ?? hbReason(r));
+  const w = await hb('run', '--wait', started.run, '--as', actor, '--json');
+  let waited = null;
+  try { waited = JSON.parse(w.stdout); } catch { /* the reason is in stderr */ }
+  const verdict = waited?.verdict;
+  if (!w.ok || (verdict && verdict !== 'passed')) throw new Error(`run ${started.run}: ${verdict && verdict !== 'passed' ? `ended ${verdict}` : hbReason(w)}`);
+  return { run: started.run, digest: waited?.proposal?.digest ?? null };
+}
+
+// Starts the independent recheck of every lane merge the ledger still asks one for, at most RECHECKS at once, waits for
+// them all and reports each. It takes no lane lock and writes no lane state: hb lane check holds that lock for the
+// whole suite, and the rechecks run beside it. The lane records no recheck: each run's reviewer does.
+export async function laneRecheck(project, { actor, start = (s) => startRecheck(project, s) } = {}) {
+  if (!ACTOR.test(actor ?? '') || actor === 'pool:agents') throw new Error('name who starts the rechecks with --as <host>:<name>');
+  const lane = load(project);
+  const lines = [], owed = [], skipped = [];
+  for (const s of lane.steps) {
+    const range = fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
+    if (!range.ok && range.problems.some((p) => p.includes('has no recheck'))) owed.push(s);
+    else { skipped.push(s.task); lines.push(`${s.task}: no recheck started; the ledger asks none for its merge ${short(s.merge)}`); }
+  }
+  const results = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < owed.length) {
+      const { task, merge } = owed[next++];
+      try { results.push({ task, merge, result: 'done', ...(await start({ task, merge, actor })) }); } catch (e) { results.push({ task, merge, result: 'failed', reason: e.message }); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(RECHECKS, owed.length) }, worker));
+  results.sort((a, b) => owed.findIndex((s) => s.task === a.task) - owed.findIndex((s) => s.task === b.task));
+  for (const r of results) lines.push(r.result === 'done' ? `${r.task}: the recheck of ${short(r.merge)} ran${r.run ? ` as ${r.run}; its reviewer confirms the proposal with hb run --check ${r.run} --as <reviewer>${r.digest ? ` --digest ${r.digest}` : ''}` : ''}` : `${r.task}: the recheck of ${short(r.merge)} failed: ${r.reason}`);
+  const failed = results.filter((r) => r.result === 'failed').map(({ task, reason }) => ({ task, reason }));
+  lines.push(owed.length ? `${results.length - failed.length} of ${owed.length} recheck(s) ran${failed.length ? `; failed: ${failed.map((f) => f.task).join(' ')}` : ''}` : 'no merge of the lane needs a recheck');
+  return { ok: !failed.length, lane: lane.id, started: owed.map((s) => s.task), skipped, results, failed, lines };
 }
 
 // The results list a check writes to HB_TEST_RESULTS, in the format the build gate reads: unique {id, status} entries; null when it is not one.
@@ -573,7 +626,7 @@ export function laneLand(project, { actor }) {
         }
       });
       if (tip) note(project, lane, tip, k, lines);
-      if (!pushed && tip !== lane.base) throw new Error(`${on(lane)} is at ${short(tip)}, the lane starts at ${short(lane.base)}; nothing is pushed or recorded. Remove the lane with hb lane drop and build it again`);
+      if (!pushed && tip !== lane.base) throw new Error(`${on(lane)} is at ${short(tip)}, the lane starts at ${short(lane.base)}; nothing is pushed or recorded. ${REFRESH_ADVICE}`);
       // A push is checked as a first landing is: the lane worktree is the lane, and the pass is valid now. Nothing of the
       // lane is on origin before it, so what an earlier landing left unrecorded or gave up no longer applies.
       if (!pushed) {
@@ -775,5 +828,40 @@ export function laneSplit(project, without) {
     const dropped = drop(project, lane);
     const prep = prepare(project, keep, lane.steps);
     return { ...prep, left: rest, lines: [...pre, ...dropped.lines, `the lane is built again with ${keep.join(' ')}; ${rest.join(' ')} wait${rest.length === 1 ? 's' : ''} for the next lane: hb lane prep ${rest.join(' ')} once this one has landed`, ...prep.lines] };
+  });
+}
+
+// Rebuilds a lane none of whose commits origin holds on origin's tip, when no commit origin gained since the lane started
+// changes a file of the lane's tasks (or of a task it left out on a conflict). The merges are made again as split makes
+// them, and the lane has no check result: refresh never carries a pass over. Any refusal leaves the lane as it was.
+export function laneRefresh(project) {
+  return locked(project, () => {
+    const lane = load(project);
+    if (lane.recorded) throw new Error('the lane is landed and recorded; nothing is refreshed');
+    if (!lane.steps.length) throw new Error('the lane holds no task; nothing is refreshed');
+    const pre = [];
+    const { tip, k } = onOrigin(project, lane, pre);
+    if (k) throw new Error([...pre, `${on(lane)} holds commits of the lane; nothing is refreshed`].join('\n'));
+    if (tip === lane.base) return { ok: true, lane: lane.id, head: head(lane), steps: lane.steps, lines: [`${on(lane)} is still at the lane start ${short(tip)}; nothing is refreshed`] };
+    if (!isAncestor(project, lane.base, tip)) throw new Error(`${on(lane)} at ${short(tip)} does not descend from the lane's start ${short(lane.base)}; nothing is changed. Remove the lane with hb lane drop and build it again`);
+    const g = (...a) => out(project, ...a);
+    const names = (text) => text.split('\n').filter(Boolean);
+    // Renames count by both names; a task's files are those it changed since it forked from the lane.
+    const files = new Set([
+      ...lane.steps.flatMap((s) => names(g('diff', '--no-renames', '--name-only', `${g('merge-base', s.base, s.reviewedHead)}..${s.reviewedHead}`))),
+      ...(lane.conflicts ?? []).flatMap((c) => c.files),
+    ]);
+    // Each commit origin gained, with what it changed; a merge lists only the files it changed against every parent (its
+    // own resolutions): what each side brought is listed under that side's commits.
+    const touching = g('log', '--no-renames', '--cc', '--name-only', '--format=%x00%H %s', `${lane.base}..${tip}`).split('\0').filter(Boolean).map((entry) => {
+      const [first, ...rest] = names(entry);
+      return { commit: first.slice(0, 40), subject: first.slice(41), files: rest.filter((f) => files.has(f)) };
+    }).filter((c) => c.files.length);
+    if (touching.length) throw new Error(`${on(lane)} moved from ${short(lane.base)} to ${short(tip)} by commits that change files of the lane's tasks: ${touching.map((c) => `${short(c.commit)} (${c.subject}) changes ${c.files.join(' ')}`).join('; ')}; nothing is changed. Remove the lane with hb lane drop and build it again`);
+    const ids = lane.steps.map((s) => s.task);
+    const dropped = drop(project, lane);
+    // The new lane starts at the tip checked above; a commit origin gains meanwhile makes land refuse again.
+    const prep = prepare(project, ids, lane.steps, tip);
+    return { ...prep, lines: [...pre, `${on(lane)} moved from ${short(lane.base)} to ${short(tip)} by commits that change no file of the lane's tasks; the lane is built again on it`, ...dropped.lines, ...prep.lines] };
   });
 }

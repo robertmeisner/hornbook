@@ -3537,7 +3537,8 @@ export function checkSpend(project, { runId, workflow, detail, limits, dayBefore
 // One record lock per run. The git ref refs/hb/record/<run> holds a blob with the holder's host, pid, token and time. It
 // is created only when absent and deleted only while it still holds the caller's blob, so every change is a compare-and-
 // swap on the exact blob read. A holder on this machine whose process is gone is reclaimed that way; a live, other-host
-// or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing.
+// or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing; a live
+// local holder the caller's patient(holder) accepts is waited for up to patientMs instead.
 const recordRef = (runId) => `refs/hb/record/${runId}`;
 const NO_REF = '0'.repeat(40);
 // The locks this call chain holds, so a check that must re-read status under a lock can call the one recording path without
@@ -3552,14 +3553,16 @@ function holderOf(project, sha) {
   const r = git(project, 'cat-file', '-p', sha);
   try { return r.ok ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
-export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {
+// The longer wait a caller may grant a holder it names as patient: hb run --wait grants it to the run's own supervisor.
+const PATIENT_MS = 30 * 60000;
+export async function withRecordLock(project, runId, fn, { waitMs = 60000, patient = null, patientMs = PATIENT_MS, pollMs = 250, say = (m) => console.error(m) } = {}) {
   const key = lockKey(project, runId);
   if (holdsRecordLock(key)) return fn();
   // A folder that is not a git repository has no backlog ledger to record into, so there is no record to lock.
   if (!git(project, 'rev-parse', '--git-dir').ok) return underRecordScope(key, fn);
   const ref = recordRef(runId);
   const mine = run('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: `${JSON.stringify({ host: os.hostname(), pid: process.pid, token: randomBytes(8).toString('hex'), at: new Date().toISOString() })}\n` }).stdout.trim();
-  const deadline = Date.now() + waitMs;
+  const start = Date.now();
   let said = false;
   for (;;) {
     if (git(project, 'update-ref', ref, mine, NO_REF).ok) break;
@@ -3567,7 +3570,9 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
     const holder = held ? holderOf(project, held) : null;
     if (holder?.host === os.hostname() && gone(holder.pid) && git(project, 'update-ref', '-d', ref, held).ok) continue;
     const who = holder ? `process ${holder.pid} on ${holder.host}` : 'another process';
-    if (Date.now() >= deadline) throw new Error(`run ${runId} is being recorded by ${who}; waited 60 seconds; nothing recorded`);
+    // Only a live holder on this machine that the caller names is waited for past waitMs.
+    const longer = holder?.host === os.hostname() && !gone(holder.pid) && Boolean(patient?.(holder));
+    if (Date.now() - start >= (longer ? patientMs : waitMs)) throw new Error(`run ${runId} is being recorded by ${who}; waited ${longer ? '30 minutes for the run\'s own supervisor' : '60 seconds'}; nothing recorded`);
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }
     await new Promise((r) => setTimeout(r, pollMs));
   }
@@ -4130,6 +4135,19 @@ export function supervisionOf(project, runId, { now = Date.now(), freshMs = SUPE
   return { state: 'supervised', spendEnforced: spend !== null && now - spend <= freshMs, reason: null };
 }
 
+// The pid of the supervisor that launched a run on its host, from its launch log, or null. archon.mjs cannot import
+// detach.mjs's reader without an import cycle, so the same pattern is read here.
+function supervisorOf(project, runId) {
+  const line = launchLine(project, (r) => r.run === runId);
+  if (!line) return null;
+  try { const pid = Number(fs.readFileSync(line.log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]); return pid ? { host: line.host, pid } : null; } catch { return null; }
+}
+// The record lock options of a wait: the run's own live supervisor may hold the lock while it records the ended run.
+const ownSupervisorLock = (project, runId, lock) => {
+  const own = supervisorOf(project, runId);
+  return { ...lock, patient: (h) => own !== null && h.host === own.host && h.pid === own.pid };
+};
+
 const progressLine = (runId, status, sup) => {
   const head = `hb: run ${runId} ${status ?? 'status not read'}`;
   if (sup.state === 'supervised') return `${head}; supervised, ${sup.spendEnforced ? 'spend limit enforced' : 'but its spend limit is NOT enforced (no recent spend check)'}`;
@@ -4143,6 +4161,8 @@ const progressLine = (runId, status, sup) => {
 // after a fast one stretches that one gap to LINE_MS plus the slow read, about 55 seconds with readMs at 30 seconds.
 export const LINE_MS = 25000;
 export const lineWait = (readTookMs, lineMs = LINE_MS) => Math.max(0, lineMs - readTookMs);
+// An unchanged progress line is printed again only after this long.
+export const PROGRESS_REPEAT_MS = 5 * 60000;
 // The report of a run Archon reports active whose owner process on this machine has gone, without the `hb: ` its
 // printers add; the advice says what workflow abandon removes. A stale run may live in another engine's home, so
 // without a bound route the owning one is found first: the checkpoint read sees the run and the command targets its home.
@@ -4163,7 +4183,8 @@ export async function waitRun(project, runId, actor, options = {}) {
   return found ? withArchonHome(found, () => waitRunBody(project, runId, actor, options)) : waitRunBody(project, runId, actor, options);
 }
 
-async function waitRunBody(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock, say = (m) => console.error(m) } = {}) {
+async function waitRunBody(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock,
+  clock = () => performance.now(), repeatMs = PROGRESS_REPEAT_MS, say = (m) => console.error(m) } = {}) {
   const launch = protectedLaunchOf(project, runId);
   if (launch) {
     while (!protectedControl(launch, runId).outcome) {
@@ -4171,7 +4192,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
       if (state.verdict !== 'running') return state;
       await new Promise((resolve) => setTimeout(resolve, Math.min(lineMs, 250)));
     }
-    return checkRun(project, runId, actor, { lock });
+    return checkRun(project, runId, actor, { lock: ownSupervisorLock(project, runId, lock) });
   }
   const bin = archonBin(project);
   const plain = archonEnv();
@@ -4185,6 +4206,8 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     return { run: runId, status, verdict: 'interrupted', signal: stop, exitCode: 128 + os.constants.signals[stop], problems: [], recorded: null,
       message: `hb: ${stop} received; run ${runId} is ${status ?? 'not reported'} and keeps going; nothing cancelled; wait again with: hb run --wait ${runId} --as ${actor}` };
   };
+  let last = null;
+  let lastAt = 0;
   for (;;) {
     const started = performance.now();
     const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain);
@@ -4198,7 +4221,8 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
       return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1,
         message: `hb: ${staleReport(project, runId, detail, { bin, env: plain, readMs })}` };
     }
-    say(progressLine(runId, status, supervisionOf(project, runId)));
+    const line = progressLine(runId, status, supervisionOf(project, runId));
+    if (line !== last || clock() - lastAt >= repeatMs) { say(line); last = line; lastAt = clock(); }
     const pause = lineWait(took, lineMs);
     onPause(pause);
     await new Promise((resolve) => { const t = setTimeout(resolve, pause); wake = () => { clearTimeout(t); resolve(); }; });
@@ -4206,7 +4230,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     if (stop) return interrupted(status);
   }
   off();
-  return checkRun(project, runId, actor, { lock });
+  return checkRun(project, runId, actor, { lock: ownSupervisorLock(project, runId, lock) });
 }
 
 // The one place hb's answer route starts Archon. Archon's answer command runs the rest of the workflow itself, so the

@@ -229,6 +229,25 @@ beforeEach(() => {
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
   });
 
+  // DH-1347: the running line prints once, then only when its text changes or the repeat interval has passed.
+  test('the running line prints only when its text changes or five minutes after the last print', async () => {
+    const log = progress();
+    const clock = { t: 0 };
+    const counts = [];
+    const onPause = () => {
+      counts.push(log.lines.length);
+      if (counts.length === 3) runs([run('queued')]);
+      if (counts.length === 4) clock.t += 300000;
+      if (counts.length === 5) runs([run('completed')]);
+    };
+    const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say, onPause, clock: () => clock.t, repeatMs: 300000 });
+    assert.equal(r.verdict, 'blocked');
+    assert.deepEqual(counts, [1, 1, 1, 2, 3], 'three unchanged polls print one line; a change prints a second; five minutes later the line repeats');
+    assert.match(log.lines[0], / running; /);
+    assert.match(log.lines[1], / queued; /);
+    assert.equal(log.lines[2], log.lines[1]);
+  });
+
   test('after a slow status read the wait sleeps only what is left of its line interval, and not at all after a read that took longer', async () => {
     assert.deepEqual([lineWait(20000), lineWait(30000), lineWait(0), lineWait(300, 200)], [5000, 0, 25000, 0]);
     // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms. The line interval is shortened for
@@ -761,6 +780,36 @@ describe('one record lock per run', () => {
     spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, junk, '0'.repeat(40)], { cwd: p, windowsHide: true });
     await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 150, pollMs: 20, say: () => {} } }), /nothing recorded/);
     assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`));
+  });
+
+  // DH-1347: a wait whose run has ended while its own supervisor still records it waits for that supervisor past the
+  // usual limit, then reports the recorded verdict.
+  test("a lock held by the run's own live supervisor is waited for past the usual limit, and the wait returns the recorded verdict", async () => {
+    const log = path.join(root, 'supervisor.log');
+    fs.writeFileSync(log, `supervisor-pid ${process.pid}\n`);
+    fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ launch: 'l-1', run: UUID, workflow: 'hornbook-selftest', host: os.hostname(), token: 't', log })}\n`);
+    const blob = holder(process.pid);
+    finished();
+    const said = progress();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet, lock: { waitMs: 200, patientMs: 60000, pollMs: 20, say: said.say } });
+    await said.next(/waiting for the record lock of run abcdef01-/);
+    // Freed only after the lock's normal wait limit has passed: the old wait would have refused by then.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(spawnSync('git', ['update-ref', '-d', `refs/hb/record/${UUID}`, blob], { cwd: p, windowsHide: true }).status, 0);
+    const r = await wait;
+    assert.equal(r.verdict, 'blocked');
+    assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 1);
+    assert.equal(RECORD_REFS(), '');
+  });
+
+  // DH-1347: the command line has no knob for the lock wait, so this guards the printed verdict and exit code only.
+  test('hb run --wait on an ended run that records as blocked prints the verdict and exits 1', () => {
+    finished();
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+    assert.equal(cli.status, 1, cli.stderr);
+    assert.match(cli.stdout, /blocked/);
+    assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 1);
+    assert.equal(RECORD_REFS(), '');
   });
 
   test('two callers on one run are serialised: the second waits for the first, and says so', async () => {

@@ -2,9 +2,9 @@
 // with its stable id link, title, stage chip and why it waits, beside one task's detail pane: the task a stable address
 // `/p/<project>/task/<id>` names, else the first task that needs a person. The list is one `list` read; the pane reads the
 // task with `show`, its code-subject findings and its receipt history, all at the page's pinned ledger revision.
-import { FOLD_AT, errorView, fold, needsText } from './ui-backlog.mjs';
+import { FOLD_AT, errorView, fold, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 import { taskRuns } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
@@ -43,12 +43,14 @@ function criterionLine(item) {
   return `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${esc(item.text)}</li>`;
 }
 
+// The pane's reads of one task: `show`, its code-subject findings and its receipt history.
+const paneArgs = (project, id) => [['show', id], ['findings', id, '--subject', 'code'], ['history', id]]
+  .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
+
 // One task's detail as cards: description, open questions, notes, criteria, open findings, review and code-review advice,
 // receipt history and workflow runs.
 function taskPane(project, id, read, ctx) {
-  const show = read(['show', id, '--ref', project.ledger, '--no-fetch']);
-  const code = read(['findings', id, '--subject', 'code', '--ref', project.ledger, '--no-fetch']);
-  const history = read(['history', id, '--ref', project.ledger, '--no-fetch']);
+  const [show, code, history] = paneArgs(project, id).map(read);
   const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
   const advice = show.derived?.advice ?? [];
   const findings = open.length ? open.map((f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`).join('')
@@ -74,11 +76,11 @@ ${taskRuns(project, show.id, ctx)}
 </div>`;
 }
 
-// project: { key, name, ledger, needsYou }; read: the page's pinned task read; selected: a task id or null (the first
-// task that needs a person); ctx: the page context the workflow-runs card reads.
+// project: { key, name, ledger, needsYou }; read: the list and pane reads, from memory; selected: a task id or null (the
+// first task that needs a person); ctx: the page context the workflow-runs card reads.
 export function tasksView(project, { read, selected, ctx }) {
   const needs = project.needsYou ?? [];
-  const tasks = read(['list', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
+  const tasks = read(listArgs(project)).tasks ?? [];
   const id = selected ?? needs[0]?.id ?? null;
   const groups = byStage(tasks);
   const row = (t) => {
@@ -104,14 +106,15 @@ export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
   help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and receipt history; a task's stable address opens it there.",
-  route: ({ project, parts, ctx }) => {
+  route: async ({ project, parts, ctx, read }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const id = parts[2] === 'tasks' && parts.length === 3 ? null
       : parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? parts[3] : undefined;
     if (id === undefined) return null;
     if (project.error) return errorView(project, project.error);
-    verifyScript(project);
-    // `id` null selects the first task that needs a person.
-    return tasksView(project, { read: (args) => taskJson(project, args), selected: id, ctx });
+    // No id selects the first task that needs a person.
+    const shown = id ?? project.needsYou?.[0]?.id ?? null;
+    const reads = [listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
+    return tasksView(project, { read: await fromMemory(project, read, reads), selected: shown, ctx });
   },
 };

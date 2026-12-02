@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.318 b1f1249c8baf3a637cadf2db6e0d178171c53cc63bf6e24e4d46d45639b87988
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.319 d65362a78b06441282b906e54d409f955b144381715863b3c98d62630e6d7035
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -86,7 +86,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.318 b1f1249c8baf3a637cadf2db6e0d178171c53cc63bf6e24e4d46d45639b87988
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.319 d65362a78b06441282b906e54d409f955b144381715863b3c98d62630e6d7035
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

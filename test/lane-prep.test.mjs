@@ -66,8 +66,9 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
 });
 
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no
-// proof of its own on the lane head it runs the release's full checks, once, and an afterFix or quick command of the release never runs.
-test('a lane head with no proof of its own runs the full tier, never the afterFix tier a build owes the suite after (DH-969)', () => {
+// proof of its own on the lane head it runs the release's full checks, once. DH-1357: the afterFix command runs once before them, as a
+// quick stop, and never stands in for them; the quick command never runs.
+test('a lane head with no proof of its own runs the full tier; the afterFix tier a build owes the suite after never replaces it (DH-969)', () => {
   const p = fixture();
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
@@ -80,10 +81,11 @@ test('a lane head with no proof of its own runs the full tier, never the afterFi
   assert.equal(checked.ok, true, checked.lines.join('\n'));
   assert.deepEqual(checked.checks.map((c) => [c.name, c.command, c.exitCode, c.candidate]), [['test', full.test, 0, prep.head]]);
   assert.equal(checksRun(p), 1);
-  assert.equal(fs.existsSync(marker), false, 'a smaller tier ran on the lane head');
+  const smallerRuns = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
+  assert.equal(smallerRuns(), 1, 'the afterFix command runs once on the lane head, and the quick command never');
   // Only the lane's own passing result for this head is proof: it is kept, and nothing else is run again.
   assert.equal(laneCheck(p.project).reused, true);
-  assert.deepEqual([checksRun(p), fs.existsSync(marker)], [1, false]);
+  assert.deepEqual([checksRun(p), smallerRuns()], [1, 1]);
   assert.equal(laneDrop(p.project).ok, true);
 });
 

@@ -1,8 +1,8 @@
 // DH-1234: the read-only Connections view of hb ui. Every task of the selected project is an inline-SVG node in a column
 // for its stage, and the links the ledger records between tasks are the edges: parent-child (`parent_task_id`),
 // dependency (`dependencies`) and related (`references`). One `list --all` read at the page's pinned ledger revision
-// gives the nodes and edges; the Workflows view's live run list gives each node's run state. `?show=open` hides DONE and
-// CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
+// gives the nodes and edges; the Workflows view's live run list gives each node's run state. Open work is the default,
+// `?show=all` adds DONE and CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
 import { errorView } from './ui-backlog.mjs';
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -211,7 +211,7 @@ const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.ma
 // show and focus: the query's filters.
 export function connectionsView(project, { read, runs, show = null, focus = null }) {
   const tasks = read(['list', '--all', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
-  // A focused view keeps every neighbour unless ?show=open asks otherwise.
+  // Open work by default; ?show=all adds DONE and CLOSED, and a focused view keeps every neighbour unless ?show=open asks otherwise.
   const open = show === 'open' || (show !== 'all' && focus === null);
   const graph = connections(tasks, { show: open ? 'open' : null, focus });
   const run = runs.unavailable.length ? null : runs.states;

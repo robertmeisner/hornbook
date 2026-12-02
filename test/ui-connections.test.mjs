@@ -255,9 +255,10 @@ function fire(target, type, props = {}) {
   return prevented;
 }
 
-// The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers.
+// The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
+// every task (?show=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them.
 function live(tasks = FOCUS_TASKS) {
-  const { body } = render(tasks);
+  const { body } = render(tasks, { show: 'all' });
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body.replace(scripts[0][0], ''));

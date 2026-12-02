@@ -152,8 +152,8 @@ const TEXT_READERS = [
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
   [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-schema-validation'],
-  ['README.md', 'model-sets platform-support readme-quickstart step-cap trial-fixture uninstall-records'],
-  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
+  ['README.md', 'dh-1293-doc-lines model-sets platform-support readme-quickstart step-cap trial-fixture uninstall-records'],
+  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
     'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-rounds ' +
     'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],
   ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-rounds integrate-runs model-sets models step-cap suggestions'],
@@ -164,7 +164,8 @@ const TEXT_READERS = [
   ['docs/findings.md', 'probe'],
   ['docs/goals.md', 'dh-1019-policy-vision'],
   ['docs/guide/models.md', 'dh-965-personal-instructions step-cap'],
-  ['docs/guide/runs.md', 'step-cap'],
+  ['docs/guide/parallel.md', 'dh-1293-doc-lines'],
+  ['docs/guide/runs.md', 'dh-1293-doc-lines step-cap'],
   ['SECURITY.md', 'dh-1029-security-md'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],
@@ -176,7 +177,7 @@ const TEXT_READERS = [
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning next-step start-changes'],
   ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse dh-51-brief next-step'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton check-reuse dh-51-brief dh-996-backlog-thinning next-step'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton check-reuse dh-1293-doc-lines dh-51-brief dh-996-backlog-thinning next-step'],
   ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner next-step'],
   [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],

@@ -158,3 +158,31 @@ test('gate.mjs test-changes passes when every entry is named in the review advic
   assert.match(nothing.stdout, /test changes: nothing to account for/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// DH-1343 (GitHub issue #109): the review schema gives each advice item an `id`, and a reviewer may put the entry's id there.
+test('gate.mjs test-changes counts an advice item whose id field names the entry, and still needs a criterion or test path', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'test-proof-gate-id-'));
+  const gate = (name, advice) => {
+    const out = path.join(dir, name);
+    fs.mkdirSync(path.join(out, 'reviews'), { recursive: true });
+    const finding = (id, line) => ({ id, kind: 'removed-test', path: 'test/a.test.mjs', line, text: 'x' });
+    fs.writeFileSync(path.join(out, 'test-changes.json'), JSON.stringify({ v: 1, findings: [finding('T1', 4), finding('T2', 9)] }));
+    fs.writeFileSync(path.join(out, 'reviews/01.json'), JSON.stringify({ n: 1, verdict: 'approve', findings: [], advice }));
+    return spawnSync(process.execPath, [path.join(ROOT, 'components/workflows/.shared/gate.mjs'), 'test-changes', out], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  };
+  const t2 = { id: 'a2', text: 'T2: criterion #1 requires it' };
+  const ok = gate('by-id', [{ id: 'T1', text: 'the removed test test/a.test.mjs:4 moved to the split file' }, t2]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^test changes: 2 named in the review advice$/m);
+  // An id alone, with neither criterion #<n> nor a test path in the text, is still refused.
+  const bare = gate('bare-id', [{ id: 'T1', text: 'the removed test is fine' }, t2]);
+  assert.equal(bare.status, 1);
+  assert.match(bare.stderr, /T1 removed-test test\/a\.test\.mjs:4/);
+  assert.doesNotMatch(bare.stderr, /T2 removed-test/);
+  // An entry no item names, by id or in its text, is still refused.
+  const unnamed = gate('unnamed', [{ id: 'T1', text: 'covered at test/b.test.mjs:7' }]);
+  assert.equal(unnamed.status, 1);
+  assert.doesNotMatch(unnamed.stderr, /T1 removed-test/);
+  assert.match(unnamed.stderr, /T2 removed-test test\/a\.test\.mjs:9/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

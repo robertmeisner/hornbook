@@ -13,7 +13,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { checkExecution, checksOf, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -761,6 +761,22 @@ export function laneStatus(project) {
   };
 }
 
+// Read only, and without a fetch: what waits for the coordinator here, the open lane's stage since when it was reached
+// and every refused landing whose task has no finished one. hb brief and hb report show both.
+export function laneWaiting(project) {
+  const all = journals(project);
+  const done = new Set(all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task));
+  const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
+    .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
+  const state = readJson(stateFile(project), null);
+  if (!state) return { lane: null, refused };
+  const { checks, next } = laneStatus(project), r = state.result;
+  // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
+  const [stage, since] = state.recorded ? ['landed', r?.at] : state.partial ? ['landed in part', state.partial.at] : state.pushed ? ['pushed', r?.at]
+    : !state.steps.length ? ['empty', state.at] : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', state.at];
+  return { lane: { id: state.id, stage, since: since ?? null, next }, refused };
+}
+
 // Removes a lane none of whose commits origin holds, a lane whose every task with a merge on origin holds its receipt or
 // was given up, or what a landed and recorded lane left. Nothing outside this machine changes.
 function drop(project, lane, { giveUp = null, actor = null } = {}) {
@@ -812,7 +828,7 @@ function giveUpTask(project, lane, task, actor, lines) {
   return { ok: true, lane: lane.id, lines: [...lines, `lane ${lane.id} ends landed in part; its record stays in ${folder(project, lane)}`] };
 }
 
-// Rebuilds a lane that was not pushed without the named tasks, or, with none named, with the first half of its tasks
+// Rebuilds a lane that was not pushed without the named tasks (naming every task drops it), or, with none named, with the first half of its tasks
 // (for a batch whose checks failed). The tasks left out wait for the next lane. The merges before the first task left out
 // are kept, so the rechecks recorded for them still count; the merges after it have a new first parent and are made again.
 export function laneSplit(project, without) {
@@ -825,6 +841,10 @@ export function laneSplit(project, without) {
     const unknown = without.filter((t) => !ids.includes(t));
     if (unknown.length) throw new Error(`${unknown.join(' ')} ${unknown.length === 1 ? 'is' : 'are'} not on the lane (${ids.join(' ') || 'no task'})`);
     const keep = without.length ? ids.filter((t) => !without.includes(t)) : ids.slice(0, Math.ceil(ids.length / 2));
+    if (!keep.length && ids.length) {
+      const dropped = drop(project, lane);
+      return { steps: [], left: ids, lines: [...pre, ...dropped.lines, `${ids.join(' ')} wait${ids.length === 1 ? 's' : ''} for the next lane: hb lane prep ${ids.join(' ')} once each is ready`] };
+    }
     if (!keep.length || keep.length === ids.length) throw new Error(`a split of ${ids.join(' ') || 'no task'} without ${without.join(' ') || 'a named task'} leaves ${keep.length ? 'every task' : 'no task'}; name other tasks, or remove the lane with hb lane drop`);
     const rest = ids.filter((t) => !keep.includes(t));
     const dropped = drop(project, lane);

@@ -5,7 +5,7 @@
 // CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
 import { errorView } from './ui-backlog.mjs';
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 import { taskRunStates } from './ui-workflows.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
@@ -268,12 +268,13 @@ export const CONNECTIONS_VIEW = {
   id: 'connections', label: 'Connections', keepOnSwitch: true, style: CONNECTIONS_STYLE,
   icon: '<svg class="icon connections" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="4" r="1.75"/><circle cx="12.5" cy="4" r="1.75"/><circle cx="8" cy="12.5" r="1.75"/><path d="M5.25 4h5.5M4.4 5.5l2.7 5.4M11.6 5.5l-2.7 5.4"/></svg>',
   help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its links.',
-  route: async ({ project, parts, query, ctx }) => {
+  route: async ({ project, parts, query, ctx, read }) => {
     if (parts[2] !== 'connections' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    verifyScript(project);
+    // The page's kept `list --all` read (the Improvements start read makes it); the script check runs before a read starts.
+    const pinned = await fromMemory(project, read, [['list', '--all', '--ref', project.ledger, '--no-fetch']]);
     let runs;
     try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
-    return connectionsView(project, { read: (args) => taskJson(project, args), runs, show: query.get('show'), focus: query.get('focus') || null });
+    return connectionsView(project, { read: pinned, runs, show: query.get('show'), focus: query.get('focus') || null });
   },
 };

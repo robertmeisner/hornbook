@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { advance, git, ledgerTip, makeReady, refine, snapshot, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { report, render, statusOf } from '../src/report.mjs';
+import { statePath } from '../src/names.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -255,6 +256,40 @@ test('needs you: each item names who it waits on, whether that is a person, and 
     { id: 'DH-5', outcome: 'Decision', waitsOn: 'human:robert, claude:coord', person: true, since: AT(6) },
     { id: 'DH-6', outcome: 'Decision', waitsOn: '', person: true, since: AT(6) },
   ]);
+});
+
+// The open lane at checks passed for 1h 05m, a refused landing of DH-6 for 30m, and one of DH-7 a later landing finished.
+function laneFixture(project) {
+  const write = (rel, data) => { fs.mkdirSync(path.dirname(statePath(project, rel)), { recursive: true }); fs.writeFileSync(statePath(project, rel), `${JSON.stringify(data)}\n`); };
+  const ago = (minutes) => new Date(BASE_MS - minutes * 60000).toISOString();
+  const merge = 'c'.repeat(40);
+  write('integration/lane/current.json', { v: 1, id: 'lane-7', integration: 'main', base: 'a'.repeat(40), worktree: path.join(project, 'wt'), conflicts: [], pushed: null, at: ago(120),
+    steps: [{ task: 'DH-5', base: 'a'.repeat(40), merge, how: 'merge', samePatch: true }],
+    result: { head: merge, checks: { test: 'npm test' }, records: [{ name: 'test', exitCode: 0 }], at: ago(65) } });
+  write('integration/run-6.json', { v: 1, task: 'DH-6', phase: 'refused', refusal: { code: 'check-failed', kind: 'retry', message: 'm', from: 'checks', at: ago(30) } });
+  write('integration/run-7a.json', { v: 1, task: 'DH-7', phase: 'refused', refusal: { code: 'run-active', kind: 'retry', message: 'm', from: 'checks', at: ago(40) } });
+  write('integration/run-7b.json', { v: 1, task: 'DH-7', phase: 'done' });
+}
+const LANE_ITEMS = [
+  { id: 'lane-7', outcome: 'Lane', result: 'checks passed, waiting 1h 05m; next: hb lane land --as <coordinator>' },
+  { id: 'DH-6', outcome: 'Landing refused', result: 'check-failed (retry), waiting 30m' },
+];
+
+test('needs you: the open lane and a refused landing with how long each has waited, counted by the status line', async () => {
+  const { project } = fixture();
+  laneFixture(project);
+  const data = await panel(project);
+  assert.deepEqual(data.needsYou.slice(3), LANE_ITEMS);
+  assert.match(data.status, /^\d+ running · 5 need you · 2 ready$/);
+  const text = render(data);
+  assert.match(text, /\| lane-7 \| Lane \| checks passed, waiting 1h 05m; next: hb lane land --as <coordinator> \|\n\| DH-6 \| Landing refused \| check-failed \(retry\), waiting 30m \|\n/);
+  // The ledger's items also carry waitsOn, person and since (DH-1317); the lane's items keep the three plain fields.
+  for (const item of data.needsYou.slice(3)) assert.deepEqual(Object.keys(item).sort(), ['id', 'outcome', 'result']);
+  // Read without the ledger: an unreadable ledger leaves both items and their count.
+  fs.rmSync(statePath(project, 'bin/task.mjs'), { force: true });
+  const bare = await panel(project);
+  assert.deepEqual(bare.needsYou, [{ id: 'unavailable', outcome: 'Ledger', result: 'no backlog in this project' }, ...LANE_ITEMS]);
+  assert.match(bare.status, / 2 need you · 0 ready$/);
 });
 
 test('done: the verify receipt the acceptance binds supplies the count and the release', async () => {

@@ -9,12 +9,13 @@
 //             page's reader, ended through `signal`, which the page aborts when it stops
 //   keepOnSwitch  optional: the project switcher stays on this view
 //   on        optional: the path ids that mark this view's nav link (default `[id]`)
-//   route     `({ project, parts, query, ctx, metrics, signal, setup, named, views, projects })` -> the view's HTML body (or a
-//             promise of it), or null when it does not own the path; `parts` is the decoded path (`['p', key, id, ...]`,
-//             or `['overview']` for All projects, where `project` is the first named one), `query` the URLSearchParams,
-//             `ctx` the page's console, clock and limits, `metrics` the page's `hb metrics --json` reader, `signal` the
-//             page's stop signal for the reads it starts, `setup` its Setup readers (a test injects its own), `named`
-//             the --project values, `views` every view in order and `projects` every named project
+//   route     `({ project, parts, query, ctx, read, metrics, signal, setup, named, views, projects })` -> the view's HTML
+//             body (or a promise of it), or null when it does not own the path; `parts` is the decoded path
+//             (`['p', key, id, ...]`, or `['overview']` for All projects, where `project` is the first named one),
+//             `query` the URLSearchParams, `ctx` the page's console, clock and limits, `read` the page's kept
+//             `(project, args)` task-script read (src/ui-reads.mjs), `metrics` the page's `hb metrics --json` reader,
+//             `signal` the page's stop signal for the reads it starts, `setup` its Setup readers (a test injects its
+//             own), `named` the --project values, `views` every view in order and `projects` every named project
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.
 import { BACKLOG_VIEW } from './ui-backlog.mjs';
 import { BOARD_VIEW } from './ui-board.mjs';

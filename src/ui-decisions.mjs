@@ -3,10 +3,10 @@
 // decision itself stays in the chat. Every value is escaped.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
-import { errorView } from './ui-backlog.mjs';
+import { errorView, listArgs } from './ui-backlog.mjs';
 import { badge, card, chip, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
 
+const PAGE_ROWS = 100;
 const KINDS = ['po-decision', 'owner-decision', 'interpretation'];
 const LABELS = { approve: 'PO approval', decline: 'PO decline', accept: 'Owner acceptance', reject: 'Owner rejection' };
 const text = (value) => (typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value));
@@ -57,22 +57,21 @@ function receiptRow({ path, body }) {
     taskVersion: r.taskVersion, question: r.question, answer: r.answer, done: r.done, criterion: r.criterion };
 }
 
-// The selected project's decisions and receipt rows, read once at the project's pinned revision (it never moves while the
-// page runs) through the page's verified read of the project's task script. A part that cannot be
-// read is named in `unavailable` and the rest still shows.
-function readDecisionData(project) {
-  if (project.decisionData) return project.decisionData;
+// The selected project's decisions and receipt rows at the project's pinned revision (it never moves while the page
+// runs), through the page's reads of the project's task script. A part that cannot be read is named in `unavailable` and
+// the rest still shows.
+async function collectDecisionData(project, read) {
   const pin = ['--ref', project.ledger, '--no-fetch'];
   const data = { decisions: [], rows: [], unreadable: [], unavailable: [], taskIds: new Set() };
   let tasks = [];
-  try { tasks = taskJson(project, ['list', ...pin]).tasks ?? []; } catch (e) { data.unavailable.push(`the task list cannot be read (${e.message})`); }
+  try { tasks = (await read(project, listArgs(project))).tasks ?? []; } catch (e) { data.unavailable.push(`the task list cannot be read (${e.message})`); }
   data.taskIds = new Set(tasks.map((t) => t.id));
   try {
-    for (const d of taskJson(project, ['decision', 'list', ...pin]).decisions ?? []) {
-      try {
-        const shown = taskJson(project, ['decision', 'show', d.id, ...pin]);
-        data.decisions.push({ id: shown.id ?? d.id, fields: shown.fields ?? {}, sections: shown.sections ?? {} });
-      } catch (e) { data.unavailable.push(`${d.id} cannot be read (${e.message})`); }
+    const listed = (await read(project, ['decision', 'list', ...pin])).decisions ?? [];
+    const shown = await Promise.all(listed.map((d) => read(project, ['decision', 'show', d.id, ...pin]).then((one) => ({ d, one }), (e) => ({ d, e }))));
+    for (const { d, one, e } of shown) {
+      if (e) data.unavailable.push(`${d.id} cannot be read (${e.message})`);
+      else data.decisions.push({ id: one.id ?? d.id, fields: one.fields ?? {}, sections: one.sections ?? {} });
     }
   } catch (e) { data.unavailable.push(`the decision list cannot be read (${e.message})`); }
   try {
@@ -83,8 +82,19 @@ function readDecisionData(project) {
     }
   } catch (e) { data.unavailable.push(`the receipts cannot be read (${e.message})`); }
   data.rows.sort((a, b) => String(b.at).localeCompare(String(a.at)) || a.file.localeCompare(b.file));
-  project.decisionData = data;
   return data;
+}
+
+// The data is kept on the project until the page stops; data with a part that could not be read is not kept, so the
+// next request reads that part again.
+function readDecisionData(project, read) {
+  if (!project.decisionData) {
+    const data = collectDecisionData(project, read);
+    const drop = () => { if (project.decisionData === data) project.decisionData = null; };
+    project.decisionData = data;
+    data.then((d) => { if (d.unavailable.length) drop(); }, drop);
+  }
+  return project.decisionData;
 }
 
 const pageBase = (project) => `/p/${encodeURIComponent(project.key)}`;
@@ -124,9 +134,13 @@ function rowItem(project, data, row) {
   return record('decision-row', label, `${task} ${by} ${at}`, `${decided}${version}`);
 }
 
-function decisionsView(project, data) {
+// `page` counts from 1; each page holds PAGE_ROWS receipt rows, newest first, and links the next one.
+function decisionsView(project, data, page) {
   const cards = data.decisions.length ? `<ul class="card-list">${data.decisions.map((d) => decisionCard(project, data, d)).join('')}</ul>` : '<p class="empty">No decisions are recorded.</p>';
-  const rows = data.rows.length ? `<ul class="records">${data.rows.map((r) => rowItem(project, data, r)).join('')}</ul>` : '<p class="empty">No approvals, acceptances, rejections or answers are recorded.</p>';
+  const shown = data.rows.slice((page - 1) * PAGE_ROWS, page * PAGE_ROWS);
+  const next = data.rows.length > page * PAGE_ROWS ? `<p class="pager"><a href="${pageBase(project)}/decisions?page=${page + 1}">Next ${PAGE_ROWS}</a></p>` : '';
+  const rows = shown.length ? `<ul class="records">${shown.map((r) => rowItem(project, data, r)).join('')}</ul>${next}`
+    : data.rows.length ? '<p class="empty">No rows on this page.</p>' : '<p class="empty">No approvals, acceptances, rejections or answers are recorded.</p>';
   const notes = [...data.unavailable.map((u) => `<li>${esc(u)}</li>`), ...data.unreadable.map((u) => `<li><code>${esc(u.unreadable)}</code>: ${esc(u.reason)}</li>`)];
   return `<h1>Decisions ${badge(project.name)}</h1>
 <p class="lead">Recorded at ledger ${esc(String(project.ledger).slice(0, 12))}, read when this page started. Decisions are made in chat, not on this page.</p>
@@ -182,14 +196,15 @@ export const DECISIONS_VIEW = {
   id: 'decisions', label: 'Decisions', on: ['decisions', 'decision'], keepOnSwitch: true, style: DECISIONS_STYLE,
   icon: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
   help: '<strong>Decisions</strong> reads recorded project decisions and recorded approvals, acceptances, rejections and answers.',
-  route: ({ project, parts }) => {
+  route: async ({ project, parts, query, read }) => {
     const list = parts[2] === 'decisions' && parts.length === 3;
     const one = parts[2] === 'decision' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]);
     if (!list && !one) return null;
     if (project.error) return errorView(project, project.error);
-    verifyScript(project);
-    if (list) return decisionsView(project, readDecisionData(project));
-    const found = decisionView(project, readDecisionData(project), parts[3]);
+    const data = await readDecisionData(project, read);
+    // Any page that is not a whole number from 1 opens the first.
+    if (list) return decisionsView(project, data, Math.max(1, Number.parseInt(query?.get('page') ?? '', 10) || 1));
+    const found = decisionView(project, data, parts[3]);
     if (!found) throw new Error(`no decision ${parts[3]}`);
     return found;
   },

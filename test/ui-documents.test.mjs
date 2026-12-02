@@ -271,8 +271,50 @@ test('raw HTML is escaped and no external address becomes a fetched resource or 
   for (const found of hrefs(res.body)) assert.ok(!/evil\.example|javascript:|^\/\//i.test(found), `no external address in an attribute: ${found}`);
   assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');
   assert.ok(doc.includes('<span class="doc-unlinked">(https://evil.example/page)</span>'), 'an external address is inert text');
-  assert.ok(doc.includes('[image: remote picture]') && doc.includes('[image: local picture]'), 'an image is never fetched');
+  assert.ok(doc.includes('<span class="doc-image">remote picture</span>') && doc.includes('<span class="doc-image">local picture</span>'), 'an image is never fetched');
   for (const found of hrefs(withoutBrand(res.body))) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
+});
+
+// DH-1378: the README's top (comments, centred presentational tags, badges) reads as text, and the safety rules stay.
+test('comments and presentational tags are left out and an image shows as its description', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': [
+      '<p align="center">', '  <img src="docs/assets/logo.png" alt="x">', '  <br>', '</p>',
+      '<p align="center"><em>Route text</em></p>', '',
+      '# Readme', '',
+      '<!-- One-line-comment -->', '',
+      'Before <!-- Inline-comment --> after.', '',
+      '<!-- Spanning-comment', '', 'still-hidden -->', '',
+      '<!-- note --> Visible text', '',
+      '`<!-- kept-in-span -->`', '',
+      '```', '<!-- kept-in-fence -->', '```', '',
+      '<script>alert("x")</script>', '',
+      '<a href="https://evil.example/r">raw anchor</a>', '',
+      '![ci](docs/pic.png) and ![](docs/pic.png)', '',
+      '[![build](https://evil.example/b.svg)](https://evil.example/run)', '',
+      '[![guide](https://evil.example/g.svg)](docs/other.md)', '',
+    ].join('\n'),
+    'docs/other.md': '# Other\n',
+  });
+  const page = await start(t, [dir], box());
+  const res = await page.get('/p/shop/docs/README.md');
+  assert.equal(res.status, 200);
+  const doc = article(res.body);
+  for (const hidden of ['One-line-comment', 'Inline-comment', 'Spanning-comment', 'still-hidden', 'note --&gt;']) {
+    assert.ok(!doc.includes(hidden), `a comment is left out: ${hidden}`);
+  }
+  assert.ok(doc.includes('<p>Visible text</p>') && doc.includes('<p>Before  after.</p>'), 'the text around a comment stays');
+  assert.ok(doc.includes('<code>&lt;!-- kept-in-span --&gt;</code>') && doc.includes('<pre><code>&lt;!-- kept-in-fence --&gt;</code></pre>'), 'a comment in code stays code');
+  assert.ok(doc.includes('<p>Route text</p>'), 'the presentational tags go and their text stays');
+  for (const tag of ['&lt;p', '&lt;img', '&lt;br', '&lt;em']) assert.ok(!doc.includes(tag), `no ${tag} text`);
+  assert.ok(doc.includes('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;'), 'a script tag stays escaped text');
+  assert.ok(doc.includes('&lt;a href=&quot;https://evil.example/r&quot;&gt;raw anchor&lt;/a&gt;'), 'an anchor tag stays escaped text');
+  assert.ok(doc.includes('<span class="doc-image">ci</span>'), 'an image shows as its description');
+  assert.ok(!doc.includes('[image:') && !doc.includes('<span class="doc-image"></span>') && !/<img\b/i.test(doc), 'no image prefix, empty chip or image element');
+  assert.ok(doc.includes('<span class="doc-image">build</span>') && !doc.includes('(https://evil.example'), 'an external badge is its chip alone');
+  assert.ok(doc.includes('<a href="/p/shop/docs/docs/other.md"><span class="doc-image">guide</span></a>'), 'an indexed badge target stays a link');
+  assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'no external href');
 });
 
 test('the index leaves out symlinks and submodules and refuses an address outside it without reading the worktree', async (t) => {

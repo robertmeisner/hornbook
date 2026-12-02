@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { settleLine } from '../components/backlog/lib/format.mjs';
-import { allRunsJson, taskScript } from './archon.mjs';
+import { allRunsJson } from './archon.mjs';
+import { taskReads } from './task-reads.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
@@ -17,10 +18,21 @@ import { laneWaiting } from './lane.mjs';
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
 const FLOW = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'];
-export function flowOf(project, { since, read = (args) => taskScript(project, args) } = {}) {
-  const rows = read(['list', '--all', '--json', '--no-fetch']).tasks ?? [];
-  const moved = new Set((read(['history', '--json', '--no-fetch']).history ?? []).filter((h) => h.at >= since).map((h) => h.task));
-  const brief = read(['brief', '--json', '--no-fetch']);
+const FLOW_READS = [['list', '--all', '--json', '--no-fetch'], ['history', '--json', '--no-fetch'], ['brief', '--json', '--no-fetch']];
+// The three reads come from one task-script process (DH-1369), each answering or failing as taskScript does.
+const flowReads = (project) => {
+  const answers = taskReads(project, FLOW_READS);
+  return (args) => {
+    const res = answers[FLOW_READS.indexOf(args)];
+    if (res.status !== 0) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
+    return JSON.parse(res.stdout);
+  };
+};
+export function flowOf(project, { since, read = flowReads(project) } = {}) {
+  const [list, history, briefRead] = FLOW_READS;
+  const rows = read(list).tasks ?? [];
+  const moved = new Set((read(history).history ?? []).filter((h) => h.at >= since).map((h) => h.task));
+  const brief = read(briefRead);
   const stages = FLOW.map((stage) => {
     const tasks = rows.filter((t) => t.stage === stage).map((t) => t.id);
     return { stage, count: tasks.length, tasks, moved: tasks.filter((id) => moved.has(id)) };

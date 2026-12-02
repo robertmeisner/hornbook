@@ -81,6 +81,12 @@ function resolveTarget(target, ctx) {
   return { file: resolved, fragment };
 }
 
+// A link or image: a label, then its address in parentheses with an optional title. A link's label may be one image
+// (a badge); the second group is the address.
+const LABEL = String.raw`(?:[^[\]\\]|\\.)*`;
+const IMAGE = String.raw`!\[${LABEL}\]\(\s*(?:<[^>]*>|[^\s)]*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`;
+const LINK = new RegExp(String.raw`!?\[(${LABEL}|${IMAGE})\]\(\s*(<[^>]*>|[^\s)]*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`, 'y');
+
 function inline(src, ctx) {
   if (src.length > LIMITS.paragraph) return escape(src);
   let out = '';
@@ -92,17 +98,18 @@ function inline(src, ctx) {
     if (c === '\\' && /[!-/:-@[-`{-~]/.test(src[i + 1] ?? '')) { out += escape(src[i + 1]); i += 2; continue; }
     if (c === '`' && (m = at(/(`+)([\s\S]*?[^`])\1(?!`)/y))) { out += `<code>${escape(m[2].trim())}</code>`; i += m[0].length; continue; }
     if ((c === '[' || (c === '!' && src[i + 1] === '['))
-      && (m = at(/!?\[((?:[^[\]\\]|\\.)*)\]\(\s*(<[^>]*>|[^\s)]*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/y))) {
+      && (m = at(LINK))) {
       const label = inline(m[1], ctx);
       const target = m[2].replace(/^<|>$/g, '');
       i += m[0].length;
-      if (m[0].startsWith('!')) { out += `<span class="doc-image">[image: ${label || 'no description'}]</span>`; continue; }
+      // An image is never fetched: it shows as its description, or nothing without one.
+      if (m[0].startsWith('!')) { out += label && `<span class="doc-image">${label}</span>`; continue; }
       if (target.startsWith('#')) { out += `<a href="#${escape(encodeURIComponent(target.slice(1)))}">${label}</a>`; continue; }
       const found = resolveTarget(target, ctx);
       // An address that is not an indexed document stays inert text: the reader still sees it, nothing can open it.
       out += found
         ? `<a href="${escape(addressOf(ctx.key, found.file))}${found.fragment ? `#${escape(encodeURIComponent(found.fragment))}` : ''}">${label}</a>`
-        : `${label} <span class="doc-unlinked">(${escape(target)})</span>`;
+        : m[1].startsWith('![') ? label : `${label} <span class="doc-unlinked">(${escape(target)})</span>`;
       continue;
     }
     if ((c === '*' || c === '_') && src[i + 1] === c && (m = at(c === '*' ? /\*\*(?=\S)([\s\S]*?\S)\*\*/y : /__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}])/yu))
@@ -123,6 +130,9 @@ const TABLE_RULE = /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
 const startsBlock = (line, next) => FENCE.test(line) || HEADING.test(line) || RULE.test(line) || /^ {0,3}>/.test(line) || ITEM.test(line)
   || (line.includes('|') && next !== undefined && next.includes('-') && TABLE_RULE.test(next) && next.includes('|'));
+
+const PRESENTATIONAL = /<\/?(?:p|div|span|center|br|img|em|strong|b|i|sub|sup)(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>/gi;
+const PRESENTATIONAL_LEAD = new RegExp(`^${PRESENTATIONAL.source}`, 'i');
 
 // Blocks: fenced code, headings, rules, tables, quotes, nested lists and paragraphs. Anything else, including raw HTML
 // and indented code, is a paragraph whose text is escaped (shortcut: no reference links or footnotes, add when a doc needs them).
@@ -203,13 +213,16 @@ function blocks(lines, ctx, depth = 0) {
     }
     const para = [];
     let level = 0;
-    while (i < lines.length && lines[i].trim()) {
-      if (para.length && /^ {0,3}=+\s*$/.test(lines[i])) { level = 1; i += 1; break; }
-      if (para.length && /^ {0,3}-+\s*$/.test(lines[i])) { level = 2; i += 1; break; }
-      if (para.length && startsBlock(lines[i], lines[i + 1])) break;
-      para.push(lines[i++].trim());
+    for (const start = i; i < lines.length && lines[i].trim(); i += 1) {
+      if (i > start && /^ {0,3}=+\s*$/.test(lines[i])) { level = 1; i += 1; break; }
+      if (i > start && /^ {0,3}-+\s*$/.test(lines[i])) { level = 2; i += 1; break; }
+      if (i > start && startsBlock(lines[i], lines[i + 1])) break;
+      // A line led by a presentational tag loses those tags and keeps its text; any other tag stays escaped text.
+      const kept = PRESENTATIONAL_LEAD.test(lines[i].trim()) ? lines[i].replace(PRESENTATIONAL, '').trim() : lines[i].trim();
+      if (kept) para.push(kept);
     }
     const text = para.join('\n');
+    if (!text) continue;
     if (level) {
       const id = slug(text);
       ctx.ids.set(id, (ctx.ids.get(id) ?? 0) + 1);
@@ -219,8 +232,33 @@ function blocks(lines, ctx, depth = 0) {
   return out;
 }
 
+// An HTML comment outside fenced code and code spans; a comment alone on its lines takes its line ending with it.
+// Escapes and code spans match first so they are kept; a code span never crosses a blank line, as in a paragraph.
+const COMMENT = /\\[\s\S]|(`+)(?:(?!\n[ \t]*\n)[\s\S])*?[^`]\1(?!`)|^[ \t]*<!--(?:(?!-->)[\s\S])*-->[ \t]*(?:\n|$)|<!--(?:(?!-->)[\s\S])*-->/gm;
+
+// The lines without their HTML comments. Fences are found on lines stripped of indentation and quote marks, so a
+// comment inside a fence in a list or quote stays code (shortcut: a fence inside a comment ends the comment's reach).
+function uncomment(lines) {
+  const out = [];
+  let prose = [];
+  const flush = () => { out.push(...prose.join('\n').replace(COMMENT, (m) => (/^[\\`]/.test(m) ? m : '')).split('\n')); prose = []; };
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = FENCE.exec(lines[i].replace(/^[\s>]*/, ''));
+    if (!m) { prose.push(lines[i]); continue; }
+    if (prose.length) flush();
+    out.push(lines[i]);
+    while (++i < lines.length) {
+      out.push(lines[i]);
+      const bare = lines[i].replace(/^[\s>]*/, '').trim();
+      if (bare.startsWith(m[1][0].repeat(m[1].length)) && /^[`~]+$/.test(bare)) break;
+    }
+  }
+  if (prose.length) flush();
+  return out;
+}
+
 export function renderMarkdown(text, ctx) {
-  return blocks(text.replace(/\r\n?/g, '\n').split('\n'), { ...ctx, ids: new Map() });
+  return blocks(uncomment(text.replace(/\r\n?/g, '\n').split('\n')), { ...ctx, ids: new Map() });
 }
 
 // The heading ids one indexed document renders with, or null when the pinned index lacks it, so another view links only
@@ -253,7 +291,7 @@ export const DOCS_STYLE = `
 .reader{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);gap:20px;align-items:start}
 .reader>.doc-nav{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding:10px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);font-size:13px}
 @media (max-width:900px){.reader{grid-template-columns:minmax(0,1fr)}.reader>.doc-nav{position:static;max-height:none}}
-.doc-nav h2{margin:10px 8px 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.doc-nav h2{margin:10px 8px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .doc-nav ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
 .doc-nav a{display:block;padding:5px 8px;border-radius:8px;color:var(--muted);text-decoration:none;word-break:break-word}
 .doc-nav a:hover{background:var(--panel-2);color:var(--text)}
@@ -273,7 +311,8 @@ export const DOCS_STYLE = `
 .doc th,.doc td{padding:8px 12px;border:1px solid var(--line);text-align:left;vertical-align:top}
 .doc th{background:var(--panel-2);font-weight:600}
 .doc hr{border:0;border-top:1px solid var(--line);margin:22px 0}
-.doc-unlinked,.doc-image{color:var(--muted)}
+.doc-unlinked{color:var(--muted)}
+.doc-image{display:inline-block;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel-2);color:var(--muted);font-size:12px;line-height:1.6}
 `;
 
 const GROUPS = [

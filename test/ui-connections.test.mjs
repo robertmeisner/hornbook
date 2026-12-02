@@ -149,6 +149,18 @@ test('a failing run source leaves every node and edge, names the run state unava
   assert.match(body, /<strong>Run states not shown:<\/strong> the run source is unavailable: Archon run list \(answered 500\)/);
 });
 
+test('DH-1387: with no console started, one quiet line links the console and no card carries run text', () => {
+  const tasks = [{ id: 'DH-1', title: 'A', stage: 'READY' }, { id: 'DH-2', title: 'B', stage: 'IDEA', dependencies: ['DH-1'] }];
+  const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };
+  const { body } = render(tasks, { runs });
+  assert.ok(!body.includes('Run states not shown'), 'no warning box');
+  const quiet = body.match(/<p class="muted idle">[\s\S]*?<\/p>/g) ?? [];
+  assert.equal(quiet.length, 1, 'one quiet line');
+  assert.match(quiet[0], /href="\/p\/shop\/open\/console"/);
+  assert.deepEqual(nodes(body).map((n) => [n.id, n.run ?? '']), [['DH-2', ''], ['DH-1', '']], 'no run text on any card');
+  assert.equal(edges(body).length, 1, 'the edge stays');
+});
+
 test('the run read gives each task its newest active run, waiting when paused, and names a console that fails', async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(TEST_TMP, 'ui-conn-runs-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -167,7 +179,7 @@ test('the run read gives each task its newest active run, waiting when paused, a
   assert.deepEqual(failed.unavailable, [{ source: 'Archon run list', reason: 'answered 500' }]);
   assert.equal(failed.states.size, 0);
   const down = await taskRunStates({ dir }, { consoleUrl: null, legacy: false });
-  assert.deepEqual(down.unavailable.map((u) => u.source), ['Archon console']);
+  assert.deepEqual(down.unavailable.map((u) => [u.source, u.idle]), [['Archon console', true]], 'no console started reads as idle');
 });
 
 // DH-1 the parent of DH-2; DH-3 unlinked.
@@ -296,7 +308,8 @@ test('a drag of more than 4 pixels pans the viewBox by the distance in diagram u
   const { scroll, svg, node, box, first } = live();
   const b0 = box();
   const r = svg.getBoundingClientRect(), s = Math.max(b0[2] / r.width, b0[3] / r.height);
-  assert.equal(s, 1, 'the first view is full size: one diagram unit per pixel');
+  // DH-1379: five columns are 1580 units wide; the 466-pixel inner box fits them at the half-size floor, k = 0.5.
+  assert.equal(s, 2, 'the first view draws one diagram unit per k = 0.5 pixels');
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 102, clientY: 103 });
   fire(scroll, 'pointerup', { clientX: 102, clientY: 103 });
@@ -335,8 +348,11 @@ test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25
   near(m(), 4, 'zoom in stops at 4');
   for (let i = 0; i < 40; i++) fire(scroll, 'wheel', { deltaY: 50, clientX: 200, clientY: 200 });
   near(m(), 0.25, 'zoom out stops at 0.25');
+  const fitted = [svg.getAttribute('width'), svg.getAttribute('height')];
+  assert.deepEqual(fitted, [String(base[2] / 2), String(base[3] / 2)], 'the first view of five columns is the fitted half size');
   fire(button('fit'), 'click');
   assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first viewBox exactly');
+  assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], fitted, 'and the fitted pixel size, never shrunk again');
 });
 
 test('a large project starts at full size and zooms to 4 times it: the SVG keeps its pixel size and the box clips it', () => {
@@ -351,6 +367,42 @@ test('a large project starts at full size and zooms to 4 times it: the SVG keeps
   assert.equal(pixelsPerUnit(), 1, 'the first view draws every node at full size');
   for (let i = 0; i < 20; i++) fire(button('in'), 'click');
   near(pixelsPerUnit(), 4, 'the largest zoom draws a node at 4 times full size');
+});
+
+// DH-1379: the first view fits the SVG's width to the box's inner width (the 500-pixel RECT less 34 of padding and
+// border), never below half size, and a note says the diagram continues when even half size is wider.
+const inColumns = (n) => NINE.slice(0, n).map((stage, i) => ({ id: `DH-${i + 1}`, title: `In ${stage}`, stage }));
+const size = (svg) => [Number(svg.getAttribute('width')), Number(svg.getAttribute('height'))];
+
+test('two columns shrink to the 466-pixel inner width of the box, and the continues note stays hidden', () => {
+  const { svg, first, doc } = live(inColumns(2));
+  const [, , w, h] = first.split(' ').map(Number);
+  assert.equal(w, 620, 'two columns are 620 units wide');
+  assert.deepEqual(size(svg), [466, Math.round(h * 466 / 620)], 'the SVG fits the inner width, its aspect kept');
+  assert.equal(svg.getAttribute('viewBox'), first, 'the viewBox is unchanged');
+  assert.equal(doc.querySelector('.conn-more')?.hidden, true);
+});
+
+test('seven columns stop at half size, and the note says the diagram continues to the right', () => {
+  const { svg, first, doc, body } = live(inColumns(7));
+  const [, , w, h] = first.split(' ').map(Number);
+  assert.equal(w, 2220, 'seven columns are 2220 units wide');
+  assert.deepEqual(size(svg), [1110, Math.round(h / 2)], 'half size is the floor');
+  const more = doc.querySelector('.conn-more') ?? {};
+  assert.equal(more.hidden, false, 'the note is shown');
+  assert.match(body, /<p class="conn-more" hidden>The diagram continues to the right: drag to pan\.<\/p>/, 'hidden without scripting');
+  assert.match(CONNECTIONS_VIEW.style, /\.conn-more\[hidden\]\{display:none\}/);
+});
+
+test('one column narrower than the box keeps its natural size, at the first view and after Fit', () => {
+  const { svg, first, doc, button } = live(inColumns(1));
+  const natural = first.split(' ').slice(2).map(Number);
+  assert.deepEqual(size(svg), natural, 'one column is narrower than the box: full size');
+  assert.equal(doc.querySelector('.conn-more')?.hidden, true);
+  fire(button('in'), 'click');
+  fire(button('fit'), 'click');
+  assert.deepEqual(size(svg), natural, 'Fit keeps it at full size');
+  assert.equal(doc.querySelector('.conn-more')?.hidden, true);
 });
 
 test('clicking a task highlights it, its own links and their other ends and fades the rest; again or the background clears it', () => {

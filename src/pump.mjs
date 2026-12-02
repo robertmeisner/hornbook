@@ -400,13 +400,15 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   // The pump's actor is the PO of a task, or a PO delegate the task's human PO recorded.
   const poOf = (id, roles) => roles?.po === actor || (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
   // Under --land and pumpConfirm the PO approves a groom whose READY gate misses only that approval (DH-1291). True when
-  // recorded; otherwise why not, or false when --land is off.
+  // recorded; null when the task is READY or later at this fresh read (approved since the brief, DH-1382); otherwise why
+  // not, or false when --land is off.
   const approved = (id) => {
     if (!land) return false;
     if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
     if (busy(id)) return 'a run of it is running';
     let s, roles, drafts;
     try { s = io.status(id); roles = io.roles(id); drafts = io.splitDrafts?.(id, roles.version); } catch (e) { return `it could not be read: ${String(e.message).slice(0, 200)}`; }
+    if (['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'].includes(s?.stage)) return null;
     const reasons = s?.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     if (s?.stage !== 'REFINING' || s.condition || reasons.length !== 1 || reasons[0] !== 'no PO approval for the current version') return `its READY gate needs more: ${reasons.join('; ') || s?.stage}`;
     if (s.open?.task?.length) return 'it has open task findings';
@@ -420,8 +422,9 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     return true;
   };
   for (const d of brief.decisions ?? []) {
-    if (d.kind !== 'acceptance') waits.add(d.task);
     const why = d.kind === 'po-approval' ? approved(d.task) : false;
+    if (why === null) continue;
+    if (d.kind !== 'acceptance') waits.add(d.task);
     if (why === true) continue;
     need(`${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>${why ? ` (not approved by the pump: ${why})` : ''}`
       : d.kind === 'acceptance' ? `${d.task} waits for acceptance: ${d.text}` : `${d.task} has an open question for the owner: ${d.text}`);

@@ -1,13 +1,12 @@
 // DH-1261: the read-only Board view of hb ui. Every task of the selected project is a compact card in a column for its
-// stage, after a first "Needs you" column, all in one horizontally scrolling row. It reads the task list through the
-// page's pinned, read-only task read, and every card's creation date in one bounded `git grep` of the same pinned ledger
-// revision, never one process per task. A date read that fails leaves the cards without ages and names why.
+// stage, after a first "Needs you" column and a "With agents" column (DH-1318), all in one horizontally scrolling row.
+// It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
+// `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
+// without ages and names why.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
-import { FOLD_AT, errorView, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
+import { FOLD_AT, age, errorView, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
-
-const DAY = 86400000;
 
 // The Board's own class names, so the Backlog's `.board`, `.stage` and `.card` rules stay as they are.
 export const BOARD_STYLE = `
@@ -24,6 +23,7 @@ export const BOARD_STYLE = `
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn)}
+.stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-col .fold>summary{padding:4px 2px;font-size:12px}
 `;
 
@@ -48,19 +48,11 @@ export function readCreated(project) {
   return new Map([...files.values()].filter((f) => f.id && f.created_date).map((f) => [f.id, f.created_date]));
 }
 
-// `YYYY-MM-DD` or the ledger's UTC `YYYY-MM-DD HH:MM` as an age: days, else hours, else minutes; null when unreadable.
-export function age(created, now) {
-  const m = /^(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d))?/.exec(String(created ?? ''));
-  const ms = m ? now - Date.parse(`${m[1]}T${m[2] ?? '00:00'}:00Z`) : NaN;
-  if (!(ms >= 0)) return null;
-  return ms >= DAY ? `${Math.floor(ms / DAY)}d` : ms >= 3600000 ? `${Math.floor(ms / 3600000)}h` : `${Math.floor(ms / 60000)}m`;
-}
-
 // The newest-created first (the highest ordinal), a task with no ordinal last.
 const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infinity);
 
-// project: { key, name, ledger, needsYou }; read: the pinned task read; now: ms; dates: () => Map of id -> created_date,
-// read once per page.
+// project: { key, name, ledger, needsYou, agentQueue }; read: the pinned task read; now: ms; dates: () => Map of id ->
+// created_date, read once per page.
 export function boardView(project, { read, now, dates }) {
   const link = (id) => taskLink(project.key, id);
   const tasks = read(listArgs(project)).tasks ?? [];
@@ -78,8 +70,12 @@ export function boardView(project, { read, now, dates }) {
     return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   const groups = byStage(tasks);
-  const needs = project.needsYou ?? [];
-  const columns = [column('needs-you', 'Needs you', needs.map((n) => `<li class="stage-card">${link(n.id)}<span class="card-title">${esc(needsText(n))}</span></li>`))];
+  // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
+  const waiting = (n) => {
+    const when = age(n.since, now);
+    return `<li class="stage-card"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span></li>`;
+  };
+  const columns = [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting)), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting))];
   for (const [stage, list] of groups) columns.push(column(stage, stage, (stage === 'DONE' ? [...list].sort(byOrdinalDesc) : list).map(card)));
   return `<h1>Board</h1>
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, newest Done first; decisions happen in chat.</p>
@@ -92,7 +88,7 @@ ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages no
 export const BOARD_VIEW = {
   id: 'board', label: 'Board', keepOnSwitch: true, style: BOARD_STYLE,
   icon: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
-  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after a <strong>Needs you</strong> column; each column shows 8 cards and folds the rest, Done newest-created first.',
+  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, Done newest-created first.',
   route: async ({ project, parts, ctx, read }) => {
     if (parts[2] !== 'board' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

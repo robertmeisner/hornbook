@@ -316,3 +316,57 @@ test('sub-millisecond windows preserve exact bounds and starts', () => {
   assert.equal(p.previous.rows[0].value, 1);
   assert.deepEqual(runRows(p.current).at(-1).dimensions, { since: p.current.since, until: p.current.until });
 });
+
+// DH-1331: plain reports and views read only the runs that finished since the previous window opened.
+const old = '2026-10-20T00:00:00.000Z';
+test('a run that finished before the previous window is not read, so its invalid record leaves no gap', () => {
+  const f = fixture('bounded-read');
+  f.run('in-window', start, { journalRow: { at: '2026-11-02T00:00Z' } });
+  const stale = f.run('stale', old, { journalRow: { at: '2026-10-20T01:00Z' } });
+  fs.writeFileSync(path.join(stale.artifacts, 'run-record.json'), 'not json');
+  const [p] = json(f.project, ...current).projects;
+  assert.equal(p.coverage.runRecords.invalid, 0);
+  assert.equal(p.current.rows[0].value, 1);
+});
+
+test('window rows and the class-ladder view are the same read with and without the bound', async () => {
+  const { metricsReport, metricWindows, readMetricSources } = await import('../src/metrics.mjs');
+  const { parseView, viewReport } = await import('../src/metrics-cohorts.mjs');
+  const f = fixture('bounded-equivalence');
+  f.run('early-build', old, { journalRow: { at: '2026-10-20T01:00Z', task: 'APP-1' } });
+  f.run('late-build', start, { journalRow: { at: '2026-11-02T00:00Z', task: 'APP-1' } });
+  f.run('other-old', old, { journalRow: { at: '2026-10-20T02:00Z', task: 'APP-2' } });
+  f.run('previous-window', preceding, { journalRow: { at: '2026-10-30T00:00Z', task: 'APP-3' } });
+  const windows = metricWindows({ since: current[1], until: current[3] });
+  const read = since => [{ project: f.project, sources: readMetricSources(f.project, undefined, { since }) }];
+  const [all, bounded] = [read(undefined), read(windows.previous[0])];
+  assert.ok(bounded[0].sources.runs.some(run => run.run === 'early-build'), 'a kept task keeps its earlier build');
+  const [a, b] = [metricsReport(all, windows).projects[0], metricsReport(bounded, windows).projects[0]];
+  assert.deepEqual(b.current.rows, a.current.rows);
+  assert.deepEqual(b.previous.rows, a.previous.rows);
+  const spec = parseView({ view: 'class-ladder', step: 'harness-task.implement' });
+  const view = sources => { const { coverage, ...rest } = viewReport(sources, windows, spec).projects[0]; return rest; };
+  assert.deepEqual(view(bounded), view(all));
+});
+
+let many;
+const manyRuns = () => {
+  if (many) return many;
+  many = fixture('progress');
+  for (let i = 0; i < 120; i++) many.run(`run-${i}`, start, { journalRow: { at: '2026-11-02T00:00Z' } });
+  return many;
+};
+test('a long read reports progress on stderr while stdout stays one JSON document', () => {
+  const result = invoke(manyRuns().project, [...current, '--json']);
+  const report = JSON.parse(success(result));
+  assert.equal(report.projects[0].current.rows[0].value, 120);
+  assert.match(result.stderr, /hb metrics: reading 120 runs finished since \S+/);
+  assert.match(result.stderr, /hb metrics: read 100 of 120 runs/);
+});
+
+test('progress never reaches stdout of the text report or the class-ladder view', () => {
+  const f = manyRuns();
+  for (const args of [[], ['--view', 'class-ladder', '--step', 'harness-task.implement']]) {
+    assert.doesNotMatch(success(invoke(f.project, [...current, ...args])), /hb metrics:/);
+  }
+});

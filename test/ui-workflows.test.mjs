@@ -10,7 +10,7 @@ import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openUi } from '../src/ui.mjs';
 import {
-  EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
+  EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
 } from './ui-workflow-helpers.mjs';
 
 
@@ -33,6 +33,8 @@ async function start(t, { pin = '0.17.1', version = '0.17.1', stub: spec = {}, e
   promise.catch(() => {});
   t.after(() => signals.emit('SIGTERM'));
   const url = await pageUrl(out);
+  // DH-1335: the page starts no console; a console that answers is opened as the sidebar link would. With no pin none can start.
+  if (up && pin !== null) await openConsole(url);
   return { b, dir, checkout, stub, cb, url, out, signals, promise, add: (run, events = [], defs) => { stub.runs.set(run.id, { run, events }); if (defs) stub.definitions.push(defs); } };
 }
 
@@ -231,7 +233,7 @@ test('groom: three rounds are grouped, grills sit side by side, skipped and gate
   assert.match(body.slice(body.indexOf('data-node="synthesis-r3"') - 80, body.indexOf('data-node="synthesis-r3"')), /step st-failed hot/, 'the failing step is highlighted');
   assert.match(card('synthesis-r3'), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
   const grill = card('grill-structure-r2');
-  assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200');
+  assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
   for (const want of ['<dt>duration</dt><dd>1m 00s</dd>', '<dt>cost</dt><dd>$0.1200</dd>', '<dd>codex</dd>', '<dd>gpt-6.2-sol-resolved</dd>', '<dd>xhigh</dd>', '<dd>in 50, out 7</dd>']) assert.ok(grill.includes(want), `a step shows ${want}`);
   assert.ok(grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2"`), 'a step links its transcript in Archon');
   assert.match(card('load', all), /<dt>tokens<\/dt><dd><span class="dash" title="the step reported no token counts">—<\/span><\/dd>/);
@@ -242,16 +244,22 @@ test('groom: three rounds are grouped, grills sit side by side, skipped and gate
   assert.match(wait, /waiting for an answer/);
 });
 
+// The build fixture run (ID(7)): it passed in round 2, round 3 was skipped; `extra` adds to its journal row.
+const buildEvents = () => eventsFor({
+  provenance: { state: 'completed' }, implement: { state: 'completed', ms: 5 * MIN, passes: 3, ...claude, kind: 'loop' }, verify: { state: 'completed' },
+  'review-r1': { state: 'completed', ...claude }, 'fix-r1': { state: 'completed', ...claude }, 'review-r2': { state: 'completed', ...claude },
+  'fix-r2': { state: 'skipped', kind: 'agent', expr: "$review-r2.output == 'fix'" }, 'review-r3': { state: 'skipped', kind: 'agent' }, 'fix-r3': { state: 'skipped', kind: 'agent' },
+  'final-gate': { state: 'completed' },
+});
+const buildRow = (extra = {}) => ({ run: ID(7), verdict: 'passed', at: iso(20 * MIN), startedAt: iso(0), completedAt: iso(20 * MIN), cost: 1, usd: 1, gates: { verify: 'completed', 'final-gate': 'completed' }, ...extra });
+// A workflow the page has never seen: a new step, an extra round, one parallel pair.
+const oddDef = definition('fixture-flow', [['alpha'], ['beta', ['alpha']], ['gamma', ['alpha']], ...[1, 2, 3, 4].map((r) => [`sweep-r${r}`, [r === 1 ? 'beta' : `sweep-r${r - 1}`]]), ['omega-stage', ['sweep-r4']]]);
+
 test('build: the implement loop shows its pass count and the review rounds; a new step and an extra round need no page change', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS });
-  s.add(run, eventsFor({
-    provenance: { state: 'completed' }, implement: { state: 'completed', ms: 5 * MIN, passes: 3, ...claude, kind: 'loop' }, verify: { state: 'completed' },
-    'review-r1': { state: 'completed', ...claude }, 'fix-r1': { state: 'completed', ...claude }, 'review-r2': { state: 'completed', ...claude },
-    'fix-r2': { state: 'skipped', kind: 'agent', expr: "$review-r2.output == 'fix'" }, 'review-r3': { state: 'skipped', kind: 'agent' }, 'fix-r3': { state: 'skipped', kind: 'agent' },
-    'final-gate': { state: 'completed' },
-  }), buildDef);
-  writeJournal(s.dir, s.b, [{ run: ID(7), verdict: 'passed', at: iso(20 * MIN), startedAt: iso(0), completedAt: iso(20 * MIN), cost: 1, usd: 1, gates: { verify: 'completed', 'final-gate': 'completed' } }]);
+  s.add(run, buildEvents(), buildDef);
+  writeJournal(s.dir, s.b, [buildRow()]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
   const loop = body.slice(body.indexOf('<div class="graph">')).split('data-node="implement"')[1].split('</li>')[0];
   assert.match(loop, /<p class="pass">pass 3 of 15<\/p>/);
@@ -269,14 +277,12 @@ test('build: the implement loop shows its pass count and the review rounds; a ne
     assert.match(card(node), /<dt>duration<\/dt><dd>[^<]+<\/dd>/, `${node} has its duration in its details`);
     assert.match(card(node), /<dt>cost<\/dt><dd>/, `${node} has its cost in its details`);
   }
-  assert.equal(hover(card('review-r1')), 'duration 0s · cost $0.4321');
-  assert.equal(hover(card('fix-r2')), 'duration 0s · cost not recorded · its condition was false: $review-r2.output == &#39;fix&#39;');
+  assert.equal(hover(card('review-r1')), 'duration 0s · cost $0.4321 · AI step, sonnet-resolved');
+  assert.equal(hover(card('fix-r2')), 'duration 0s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(card('fix-r2')).includes('output =='), 'the raw skip condition is not in the card line');
   assert.ok(!body.includes('data-node="provenance"'), 'a completed script step that is no gate is hidden');
-  // A workflow the page has never seen: a new step, an extra round, one parallel pair.
-  const odd = definition('fixture-flow', [['alpha'], ['beta', ['alpha']], ['gamma', ['alpha']], ...[1, 2, 3, 4].map((r) => [`sweep-r${r}`, [r === 1 ? 'beta' : `sweep-r${r - 1}`]]), ['omega-stage', ['sweep-r4']]]);
-  const oddRun = runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: odd.nodes.map((n) => n.id) });
-  s.add(oddRun, eventsFor(Object.fromEntries(odd.nodes.map((n) => [n.id, { state: 'completed', ms: 1000, kind: 'agent' }]))), odd);
+  const oddRun = runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: oddDef.nodes.map((n) => n.id) });
+  s.add(oddRun, eventsFor(Object.fromEntries(oddDef.nodes.map((n) => [n.id, { state: 'completed', ms: 1000, kind: 'agent' }]))), oddDef);
   writeJournal(s.dir, s.b, [{ run: ID(8), workflow: 'fixture-flow', verdict: 'passed', at: iso(30 * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 0.5, usd: 0.5 }]);
   const generic = await page(s.url, `/p/shop/workflows/run/${ID(8)}`);
   assert.equal((generic.match(/<details class="round[ "]/g) ?? []).length, 4, 'the extra round is a group of its own');
@@ -285,6 +291,52 @@ test('build: the implement loop shows its pass count and the review rounds; a ne
   assert.ok(pair.split('</ul>')[0].includes('data-node="gamma"'), 'parallel steps share one column');
   const source = fs.readFileSync(new URL('../src/ui-workflows.mjs', import.meta.url), 'utf8');
   for (const name of ['review', 'grill', 'implement', 'synthesis', 'final-gate', 'draft']) assert.ok(!source.includes(name), `the page code names no workflow step (${name})`);
+});
+
+// DH-1316: one plain line under the heading says what the run is for and where it stands.
+const summaryLine = (body) => {
+  const all = [...body.matchAll(/<p class="run-summary">([^<]*)<\/p>/g)];
+  assert.equal(all.length, 1, 'the page holds one summary line');
+  return { text: all[0][1], at: all[0].index };
+};
+
+test('run summary: a build run opens with its noun, task, verdict, round and steps done; its step cards say what kind of step they are', async (t) => {
+  const s = await start(t);
+  s.add(runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS }), buildEvents(), buildDef);
+  writeJournal(s.dir, s.b, [buildRow({ task: 'DH-1308' })]);
+  const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
+  const line = summaryLine(body);
+  assert.equal(line.text, 'Build of DH-1308: passed · round 2 · 7 of 10 steps done');
+  assert.ok(line.at < body.indexOf('<section class="graph-section">'), 'the summary line comes before the step graph');
+  const card = (node) => body.slice(body.indexOf(`data-node="${node}"`)).split('</li>')[0];
+  const about = (node) => card(node).match(/<details class="more"><summary>[^<]*<\/summary><p class="about">([^<]*)<\/p>/)?.[1] ?? null;
+  assert.match(about('verify'), /^script\b/, 'a script step says so');
+  assert.match(about('verify'), /gate: the run stops if it fails/, 'and a gate says what it does');
+  assert.match(about('review-r1'), /^AI step\b/);
+  assert.match(about('implement'), /^repeats, up to 15 passes/);
+  assert.match(about('fix-r2'), /^AI step\b.*its condition was false/, 'a skipped step gives its reason after its kind');
+  assert.ok(hover(card('verify')).includes(about('verify')), 'the card title holds the same sentence');
+});
+
+test('run summary: a failed, a waiting, an unknown workflow and a journal-only run', async (t) => {
+  const s = await start(t);
+  const ids = groomDef.nodes.map((n) => n.id);
+  s.add(runObject({ id: ID(5), workflow: 'hornbook-groom', status: 'failed', origin: s.checkout, codebase: s.cb, endedAt: 40 * MIN, nodeIds: ids }),
+    eventsFor(groomSteps({ state: 'failed', ms: 3000, ...claude, error: 'GATE FAILED: the proposal named no acceptance criteria' })), groomDef);
+  s.add(runObject({ id: ID(6), workflow: 'hornbook-groom', status: 'paused', origin: s.checkout, codebase: s.cb, nodeIds: ids }), eventsFor(groomSteps({ state: 'waiting', kind: 'wait', ms: 10 })));
+  s.add(runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: oddDef.nodes.map((n) => n.id) }),
+    eventsFor(Object.fromEntries(oddDef.nodes.map((n) => [n.id, { state: 'completed', ms: 1000, kind: 'agent' }]))), oddDef);
+  writeJournal(s.dir, s.b, [
+    { run: ID(5), workflow: 'hornbook-groom', verdict: 'blocked', at: iso(40 * MIN), startedAt: iso(0), completedAt: iso(40 * MIN), cost: 1, usd: 1 },
+    { run: ID(6), workflow: 'hornbook-groom' },
+    { run: ID(8), workflow: 'fixture-flow', verdict: 'passed', at: iso(30 * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 0.5, usd: 0.5 },
+    { run: ID(9), task: 'DH-1', verdict: 'passed', at: iso(35 * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 0.5, usd: 0.5 },
+  ]);
+  const text = async (id) => summaryLine(await page(s.url, `/p/shop/workflows/run/${id}`)).text;
+  assert.ok((await text(ID(5))).includes('failed at synthesis-r3: GATE FAILED: the proposal named no acceptance criteria'), 'a failed run names its failed step and reason');
+  assert.ok((await text(ID(6))).includes('waiting for an answer at synthesis-r3'), 'a waiting run names the step that waits');
+  assert.ok((await text(ID(8))).startsWith(`fixture-flow of ${ID(8).slice(0, 8)}`), 'an unknown workflow keeps its name, a run with no task its short id');
+  assert.equal(await text(ID(9)), 'Build of DH-1: passed', 'a run Archon does not list shows its noun, task and verdict only');
 });
 
 test('bookkeeping: completed and skipped script steps that are no gate are hidden behind "Show all steps"; a gate, an agent and a failed script step stay', async (t) => {
@@ -471,7 +523,7 @@ test('console down: the recorded history stays and the failing source is named',
   const s = await start(t, { up: false });
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
-  assert.match(body, /Archon console is unavailable: it did not answer when the page started/);
+  assert.match(body, /Archon console is unavailable: no console is running; the sidebar&#39;s Archon console link starts it/);
   assert.ok(body.includes(`data-run="${ID(1)}"`));
   assert.equal(s.stub.requests.length, 0, 'an unreachable console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
@@ -498,7 +550,7 @@ for (const [name, opts, reads] of [
     const body = await page(s.url, '/p/shop/workflows');
     assert.match(body, /Live runs and step graphs are unavailable: the console is a 0\.14\.0 console/);
     if (pin !== null) assert.ok(body.includes(`href="${s.stub.url}">Open Archon</a>`), 'the page links to Archon');
-    else assert.match(body, /Archon console unavailable/, 'with no pin there is no console to link');
+    else assert.ok(!body.includes('Open Archon'), 'with no pin no console runs, so none is linked');
     assert.ok(body.includes(`data-run="${ID(1)}"`), 'the recorded recent list stays');
     assert.ok(!body.includes(ID(30)), 'no live run is read');
     assert.deepEqual(s.stub.requests.filter((r) => r.path !== '/api/health'), [], 'no live list, codebase or detail is read');

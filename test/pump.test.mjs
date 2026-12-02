@@ -1597,3 +1597,12 @@ test('the default re-exec runs hb pump on the same script with the explicit argu
   ]);
   assert.throws(() => reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, () => ({ error: new Error('spawn ENOENT') })), /spawn ENOENT/);
 });
+
+// DH-1346: hb run adds a "next:" line after a delivery-lock deferral. The pump reads the last "hb: " line, so that extra
+// line keeps the deferral and its reason only because it does not start with "hb: ".
+test('pump start result: the deferral line followed by the delivery-lock "next:" line is still a deferral with the original reason', () => {
+  const why = 'delivery lock held by process 10 on host for task DH-10; inspect it with hb task status DH-10 --json';
+  const next = 'next: the project delivery lock is held only while a launch is admitted or named (up to five minutes) or a landing is named, never while a build or groom runs; retry this launch shortly';
+  assert.deepEqual(pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${why}\n${next}\n` }), { error: why, deferred: true });
+  assert.notEqual(pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${why}\nhb: ${next}\n` }).deferred, true, 'an "hb: " hint would hide the deferral');
+});

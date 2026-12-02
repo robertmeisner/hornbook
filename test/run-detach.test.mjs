@@ -13,6 +13,7 @@ import { armStallDump } from './stall-dump.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '../src/archon.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
+import { takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
@@ -841,6 +842,31 @@ test('a linked worktree cannot race an attempt after its detached launcher exits
   const retry = await positionalGroom(linked, 'DH-74').done;
   assert.equal(retry.code, 0, retry.stderr);
   assert.equal(calls('run').length, 2);
+});
+
+// DH-1346: a launch deferred by a live delivery lock adds a "next:" line saying how long the lock is held; a legacy lock,
+// which needs manual inspection, gets none.
+test('a task launch deferred by the project delivery lock says how long the lock is held and to retry', async (t) => {
+  const release = takeTaskLaunchLock(p, 'DH-9', 'claude:test');
+  t.after(release);
+  const { code, stderr } = await launchCli(p, 'run', 'hornbook-groom', '--task', 'DH-74', '--as', 'claude:test', '--no-worktree').done;
+  assert.equal(code, 1, stderr);
+  const lines = stderr.trimEnd().split(/\r?\n/);
+  const at = lines.findIndex((line) => line.startsWith('hb: launch deferred: delivery lock held by process'));
+  assert.ok(at >= 0, stderr);
+  assert.equal(lines.filter((line) => line.startsWith('next: ')).length, 1, stderr);
+  assert.match(lines[at + 1], /^next: .*five minutes.*retry/);
+});
+
+test('a task launch deferred by a legacy delivery lock prints no "next:" line', async (t) => {
+  const lock = path.join(p, '.git/hb/delivery.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, `pid ${process.pid}\n`);
+  t.after(() => fs.rmSync(lock, { force: true }));
+  const { code, stderr } = await launchCli(p, 'run', 'hornbook-groom', '--task', 'DH-74', '--as', 'claude:test', '--no-worktree').done;
+  assert.equal(code, 1, stderr);
+  assert.match(stderr, /^hb: launch deferred: .*older format/m);
+  assert.doesNotMatch(stderr, /^next: /m);
 });
 
 // The record a stand-in process wrote about itself in STATE: a bounded wait, so a missing record fails the case.

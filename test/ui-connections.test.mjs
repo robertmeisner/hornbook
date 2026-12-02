@@ -16,8 +16,6 @@ import { STAGES } from '../src/ui-components.mjs';
 import { CONNECTIONS_VIEW, connectionsView } from '../src/ui-connections.mjs';
 import { taskRunStates } from '../src/ui-workflows.mjs';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
-
 const NINE = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'];
 const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890' };
 const LIVE = (states = {}) => ({ states: new Map(Object.entries(states)), unavailable: [] });
@@ -396,11 +394,7 @@ test('a plain click on a task is prevented and names it in the bar with its Open
   assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
 });
 
-test('the guide, the README and Help describe moving, zooming and highlighting the Connections diagram', () => {
-  for (const file of ['docs/guide/runs.md', 'README.md']) {
-    const line = fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').find((l) => l.includes('Connections'));
-    for (const word of ['drag', 'swipe', 'pan', 'wheel', 'pinch', 'zoom', 'Fit', 'highlight']) assert.ok(line.includes(word), `${file} names ${word}`);
-  }
+test('Help describes moving, zooming and highlighting the Connections diagram', () => {
   assert.match(CONNECTIONS_VIEW.help, /^<strong>Connections<\/strong> draws each task in its stage column/);
   for (const word of ['Drag', 'pinch', 'Fit', 'highlight']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
 });

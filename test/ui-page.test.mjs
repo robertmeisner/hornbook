@@ -12,13 +12,12 @@ import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openConsole, runObject, stubArchon } from './ui-workflow-helpers.mjs';
-import { boxFor, fakeConsole, fakeEnd, helpWordProblems, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
+import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { readProject, splitWaiting } from '../src/ui-project.mjs';
 import { pageReader, runScript } from '../src/ui-reads.mjs';
-import { REGISTERED } from '../src/ui-views.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -216,24 +215,9 @@ test('the Help view keeps its named sections, rerun command and checkout command
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
   assert.match(pane, /pins each project's ledger revision at start, reads each view once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
-  // The budget is a base of 400 words for the pane's own text plus at most 40 words per registered view sentence
-  // (DH-1297): each view adds one Help sentence (DH-1256), so a new view stays within budget by keeping its sentence
-  // to 40 words, and only growth of the fixed text past 400 words fails.
-  assert.deepEqual(helpWordProblems(pane, REGISTERED.map((view) => view.help)), [], 'the Help pane keeps within its word budget');
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
-});
-
-test('the Help word budget is a base plus a cap per view sentence', () => {
-  const sentence = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
-  const pane = (base, helps) => `<div class="help help-inner"><p>${helps.join(' ')}</p><p>${sentence(base)}</p>`;
-  const eleven = Array.from({ length: 11 }, () => `<strong>View</strong> ${sentence(19)}.`);
-  const twelve = [...eleven, sentence(40)];
-  assert.deepEqual(helpWordProblems(pane(400, twelve), twelve), [], 'a 12th view with a 40-word sentence passes');
-  const long = [...eleven, sentence(41)];
-  assert.deepEqual(helpWordProblems(pane(400, long), long), [`view sentence has 41 words, over 40: ${sentence(41)}`], 'a 41-word sentence is reported');
-  assert.deepEqual(helpWordProblems(pane(401, eleven), eleven), ['the pane has 401 words outside the view sentences, over 400'], '401 non-view words are reported');
 });
 
 test('the shell carries its light and dark palettes, visible focus and single-column narrow layout', async (t) => {

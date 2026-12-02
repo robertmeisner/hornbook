@@ -143,6 +143,24 @@ test('a conflict in a code file is never merged word by word: the task is left o
   untouched(p, before);
 });
 
+// DH-1353: a word merge whose result still held a marker was committed as "conflict merged word by word".
+test('a prose conflict that leaves a conflict marker after the word merge is left out with its hand-off, and no merge commit holds the marker', () => {
+  const p = fixture({ file: 'guide.md', mark: true });
+  const before = originMain(p);
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, false, prep.lines.join('\n'));
+  assert.deepEqual([prep.added, prep.missing, prep.conflicts.map((c) => [c.task, c.files])], [['DH-1'], ['DH-2'], [['DH-2', ['guide.md']]]]);
+  const { record } = prep.conflicts[0];
+  assert.match(prep.lines.join('\n'), /DH-2: guide\.md: a conflict marker is left after the word merge, so the file stays as git left it\nDH-2: left out: guide\.md conflicts with the lane/);
+  assert.ok(fs.existsSync(record), record);
+  const status = laneStatus(p.project);
+  assert.deepEqual([status.steps.map((s) => s.task), git(status.worktree, 'status', '--porcelain')], [['DH-1'], '']);
+  // No commit on the lane holds a marker.
+  assert.equal(git(p.project, 'log', '--format=%H', '-G<<<<<<< ', `${before}..${prep.head}`, '--', 'guide.md'), '');
+  assert.equal(laneDrop(p.project).ok, true);
+  untouched(p, before);
+});
+
 test('failed checks name the failing test and the task whose file it names; hb lane split builds the lane again without it, or with its first half', () => {
   const p = fixture();
   const before = originMain(p);

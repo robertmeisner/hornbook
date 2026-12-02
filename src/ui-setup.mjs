@@ -301,13 +301,12 @@ table.setup-table tbody tr:last-child>*{border-bottom:0}
 .setup code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .state{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
-.setup .state.ok{background:#e7f6ec;color:#17673a}
+.setup .state.ok{background:var(--state-ok-bg);color:var(--state-ok)}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}
 .setup .none,.setup .from,.setup .note,.setup .source{color:var(--muted)}
 .setup .from{font-size:12px}
 .setup .note{margin:12px 0 0;font-size:13px}
 .setup .source{margin:14px 0 0;font-size:12px}
-@media (prefers-color-scheme: dark){.setup .state.ok{background:#12301e;color:#86efac}}
 `;
 
 // DH-1231's Setup view: it reads the ledger through the page's verified task script. The route context's `setup` holds

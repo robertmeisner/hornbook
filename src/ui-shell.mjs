@@ -32,10 +32,29 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -->`;
 
+// DH-1381: the two palettes. Every view colour that differs between them is a token here, so the theme switch's
+// `data-theme` (or, with none, the system setting) controls every view. The ok, bad and state tokens are the status
+// colours the Workflows, Setup and Improvements views use.
+const LIGHT = '--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--brand:#1b2a41;--warn:#b45309;--warn-bg:#fef3c7;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b;--ok:#15803d;--ok-bg:#dcfce7;--bad:#b91c1c;--bad-bg:#fee2e2;--ok-step:#f0fdf4;--ok-step-line:#bbf7d0;--bad-step:#fef2f2;--state-ok:#17673a;--state-ok-bg:#e7f6ec';
+const DARK = '--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--brand:#b08d57;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7;--ok:#86efac;--ok-bg:#12301e;--bad:#fca5a5;--bad-bg:#3a1616;--ok-step:#11251a;--ok-step-line:#1f5133;--bad-step:#2a1414;--state-ok:#86efac;--state-ok-bg:#12301e';
+
+// DH-1381: the theme switch. It runs in the head before the style, so the first paint already has the stored theme;
+// storage that is missing or throws leaves System. Clicks are delegated, as the buttons are parsed after it runs.
+const THEME_SCRIPT = `<script id="theme-switch">(function(){var K='hb-theme',d=document,r=d.documentElement,v=null;
+try{v=localStorage.getItem(K)}catch(e){}
+if(v!=='light'&&v!=='dark')v='system';
+function apply(){if(v==='system')r.removeAttribute('data-theme');else r.setAttribute('data-theme',v);var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===v))}
+apply();d.addEventListener('DOMContentLoaded',apply);
+d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');apply();try{localStorage.setItem(K,v)}catch(e){}});})();</script>`;
+const THEMES = [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']];
+const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="${v === 'system'}">${label}</button>`).join('')}</div>`;
+
 // The page style: the base rules, then each view's own `style`.
 const BASE_STYLE = `
-:root{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--brand:#1b2a41;--warn:#b45309;--warn-bg:#fef3c7;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b}
-@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--brand:#b08d57;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
+:root{color-scheme:light dark;--radius:10px;${LIGHT}}
+:root[data-theme=light]{color-scheme:light;${LIGHT}}
+:root[data-theme=dark]{color-scheme:dark;${DARK}}
+@media (prefers-color-scheme: dark){:root:not([data-theme]){${DARK}}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
@@ -67,6 +86,12 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .breadcrumb a{color:var(--muted);text-decoration:none}
 .breadcrumb [aria-current]{color:var(--text);font-weight:600}
 .counters{display:flex;flex-wrap:wrap;gap:8px}
+.topbar-end{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.theme-switch{display:inline-flex;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2)}
+.theme-switch button{padding:2px 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.theme-switch button:hover{color:var(--text)}
+.theme-switch button[aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:var(--shadow)}
+.theme-switch button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:999px}
 .counter{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
 .counter::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .counter.running{color:var(--accent)}
@@ -187,6 +212,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <title>Hornbook — ${all ? 'All projects' : escape(current.name)}</title>
 <link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
+${THEME_SCRIPT}
 <style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}</style></head>
 <body>
 <div class="app">
@@ -205,7 +231,7 @@ ${boardLink}
 </footer>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
+<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="topbar-end"><div class="counters">${counters}</div>${THEME_SWITCH}</div></header>
 <main class="main">${content}</main>
 </div>
 </div>

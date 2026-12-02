@@ -254,3 +254,19 @@ test('links case: each part links to a guide heading under /p/<project>/ that ex
     assert.match(text(models), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/);
   });
 });
+
+// DH-1375: the shell's `.main{overflow-wrap:anywhere}` let a table column shrink below one letter, so Setup headers and
+// values broke inside a word. The Setup tables keep each column at least as wide as its longest word.
+test('table wrap case: Setup table cells and headers wrap at word boundaries, never anywhere', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = (await get(at('/p/shop/setup'))).body;
+    const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map(([, sel, decl]) => ({ sel: sel.split(',').map((s) => s.trim()), decl }))
+      .filter((r) => r.sel.some((s) => s.includes('setup-table')));
+    assert.ok(rules.some((r) => r.sel.includes('table.setup-table th') && r.sel.includes('table.setup-table td') && /(^|;)overflow-wrap:break-word(;|$)/.test(r.decl)),
+      'one table.setup-table rule gives th and td overflow-wrap:break-word');
+    assert.ok(!rules.some((r) => /overflow-wrap:anywhere/.test(r.decl)), 'no setup-table rule lets a word break anywhere');
+  });
+});

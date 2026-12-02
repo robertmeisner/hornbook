@@ -1,0 +1,78 @@
+// DH-1324: the hb ui page's task-script reads go to one long-lived worker per project. A counting fork shows how many
+// workers start; the fixture project is a real ledger with the backlog component installed at <state>/bin.
+import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import test from 'node:test';
+import { git, setup, snapshot } from './backlog-helpers.mjs';
+import { install } from './ui-page-helpers.mjs';
+import { readProject } from '../src/ui-project.mjs';
+import { pageReader, runScript } from '../src/ui-reads.mjs';
+
+const fixture = () => snapshot('ui-reads', () => setup(2));
+
+// A project pinned at its ledger tip, and a fork that counts the workers it starts and ends them after the test.
+function open(t) {
+  const dir = install(fixture(), { name: 'reads' });
+  const project = { dir, ledger: readProject(dir).ledger };
+  const children = [];
+  const counting = (...args) => { const child = fork(...args); children.push(child); return child; };
+  t.after(() => { for (const child of children) child.kill(); });
+  const pin = (ref = project.ledger) => ['--ref', ref, '--no-fetch'];
+  return { project, children, fork: counting, pin, read: (args) => runScript(project, args, { fork: counting }) };
+}
+
+const ids = (answer) => answer.tasks.map((row) => row.id);
+
+test('DH-1324: list, list --all, two show and status at one revision start one worker, and repeating them starts none', async (t) => {
+  const { children, pin, read } = open(t);
+  const reads = [['list', ...pin()], ['list', '--all', ...pin()], ['show', 'DH-1', ...pin()], ['show', 'DH-2', ...pin()], ['status', 'DH-1', ...pin()]];
+  const answers = [];
+  for (const args of reads) answers.push(await read(args));
+  assert.equal(children.length, 1, 'one worker answered every read');
+  assert.deepEqual(ids(answers[0]), ['DH-1', 'DH-2']);
+  assert.deepEqual(ids(answers[1]), ['DH-1', 'DH-2']);
+  assert.equal(answers[2].id, 'DH-1');
+  assert.equal(answers[3].id, 'DH-2');
+  assert.equal(answers[4].id, 'DH-1');
+  for (const args of reads) await read(args);
+  assert.equal(children.length, 1, 'repeating the reads started no worker');
+});
+
+test('DH-1324: the worker reads an older ledger commit afresh, never from the model of another commit', async (t) => {
+  const { project, children, pin, read } = open(t);
+  // The newest ledger commit whose tree holds one task file: the one before DH-2 was created.
+  const older = git(project.dir, 'rev-list', project.ledger).split('\n')
+    .find((c) => git(project.dir, 'ls-tree', '--name-only', `${c}:tasks`).split('\n').filter((f) => f.endsWith('.md')).length === 1);
+  assert.ok(older, 'the fixture ledger has a commit before DH-2');
+  assert.deepEqual(ids(await read(['list', ...pin()])), ['DH-1', 'DH-2']);
+  assert.deepEqual(ids(await read(['list', ...pin(older)])), ['DH-1'], 'the older commit lists its own tasks');
+  assert.deepEqual(ids(await read(['list', ...pin()])), ['DH-1', 'DH-2']);
+  assert.equal(children.length, 1);
+});
+
+test('DH-1324: two reads issued at the same moment both answer, and neither is refused as a call in progress', async (t) => {
+  const { children, pin, read } = open(t);
+  const [list, show] = await Promise.all([read(['list', ...pin()]), read(['show', 'DH-2', ...pin()])]);
+  assert.deepEqual(ids(list), ['DH-1', 'DH-2']);
+  assert.equal(show.id, 'DH-2');
+  assert.equal(children.length, 1, 'both reads went to one worker');
+});
+
+test('DH-1324: an ended worker is replaced on the next read, and a failed read is read again on the next request', async (t) => {
+  const { project, children, fork: counting, pin } = open(t);
+  const asked = [];
+  const read = pageReader((p, args, opts) => { asked.push(args.join(' ')); return runScript(p, args, { ...opts, fork: counting }); });
+  assert.deepEqual(ids(await read(project, ['list', ...pin()])), ['DH-1', 'DH-2']);
+  assert.equal(children.length, 1);
+  const exited = once(children[0], 'exit');
+  children[0].kill();
+  await exited;
+  assert.equal((await read(project, ['show', 'DH-1', ...pin()])).id, 'DH-1', 'the next read answers');
+  assert.equal(children.length, 2, 'the next read started one new worker');
+  const missing = ['show', 'DH-9', ...pin()];
+  await assert.rejects(read(project, missing), /no task DH-9/);
+  await assert.rejects(read(project, missing), /no task DH-9/);
+  assert.equal(asked.filter((a) => a === missing.join(' ')).length, 2, 'the failed read was read again');
+  assert.equal(children.length, 2, 'a failed read ends no worker');
+});

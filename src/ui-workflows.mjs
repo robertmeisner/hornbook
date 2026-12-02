@@ -285,13 +285,19 @@ const ICON = { completed: '✓', running: '◌', waiting: '⏸', failed: '✕', 
 const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
 const stateIcon = (state) => `<span class="s-icon i-${state}" title="${state}">${ICON[state] ?? '○'}</span>`;
 
+// What kind of step a node is, in plain words, then why it was skipped, failed, stopped or waits (DH-1316).
+const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? 'script'
+  : n.kind === 'loop' ? `repeats${n.max ? `, up to ${n.max} passes` : ''}` : ['wait', 'approval'].includes(n.kind) ? "waits for a person's answer" : null);
+const stepAbout = (n) => [KIND(n), n.gate ? 'gate: the run stops if it fails' : null, ['skipped', 'failed', 'stopped', 'waiting'].includes(n.state) ? n.reason : null].filter(Boolean).join(' · ');
+
 // One node card, one line: status icon, name and gate shield, and the reason of a failed, stopped or waiting step.
-// Duration, cost and a quiet reason (a skip cause) are on hover and, with the rest of the step's facts, under `details`.
+// Duration, cost and the step's sentence (with a skip cause) are on hover and, with the rest of its facts, under `details`.
 function stepCard(n, { consoleUrl, runId }) {
   const time = n.durationMs === null ? null : duration(n.durationMs);
   const usd = money(n.cost);
-  const quiet = n.hot ? null : n.reason;
-  const hover = [`duration ${time ?? 'not recorded'}`, `cost ${usd ?? 'not recorded'}`, quiet].filter(Boolean).join(' · ');
+  const about = stepAbout(n);
+  const quiet = n.hot || n.state === 'skipped' ? null : n.reason;
+  const hover = [`duration ${time ?? 'not recorded'}`, `cost ${usd ?? 'not recorded'}`, about, quiet].filter(Boolean).join(' · ');
   const tok = n.tokens ? esc(`in ${number(n.tokens.input ?? 0)}, out ${number(n.tokens.output ?? 0)}${n.tokens.cacheRead ? `, cache read ${number(n.tokens.cacheRead)}` : ''}`) : dash('the step reported no token counts');
   const facts = [['duration', time ? esc(time) : dash('the step reported no duration')], ['cost', usd ? esc(usd) : dash('the step reported no cost')], ['provider', esc(n.provider ?? 'none')], ['model', esc(n.model ?? 'none')], ['effort', esc(n.effort ?? 'none')], ['tokens', tok]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
@@ -303,7 +309,7 @@ function stepCard(n, { consoleUrl, runId }) {
   }).join('')}</div>` : n.kind === 'loop' ? '<p class="pass">loop</p>' : '';
   return `<li class="step st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' bookkeeping' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" title="${esc(hover)}"><div class="step-head">${stateIcon(n.state)}<span class="step-name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</div>
 ${passes}${n.hot ? `<p class="reason">${esc(n.reason)}</p>` : ''}
-<details class="more"><summary>${esc(n.state)}</summary><dl class="facts">${facts}</dl>${quiet ? `<p class="why">${esc(quiet)}</p>` : ''}${flow ? `<p class="flow">${esc(flow)}</p>` : ''}${transcript}</details></li>`;
+<details class="more"><summary>${esc(n.state)}</summary>${about ? `<p class="about">${esc(about)}</p>` : ''}<dl class="facts">${facts}</dl>${quiet ? `<p class="why">${esc(quiet)}</p>` : ''}${flow ? `<p class="flow">${esc(flow)}</p>` : ''}${transcript}</details></li>`;
 }
 
 // Steps of one dependency level are one column; columns read left to right with an arrow between them.
@@ -359,7 +365,7 @@ function summarize(drawn, ctx, record = null) {
   const unread = drawn.errors.some((e) => e.source.startsWith('Archon run detail'));
   const step = unread ? 'not read' : current.length ? current.map((n) => n.id).join(', ') : 'none running';
   return {
-    graph, step, roundStep: round && !unread ? `Round ${round} · ${step}` : step,
+    graph, step, unread, roundStep: round && !unread ? `Round ${round} · ${step}` : step,
     tokens: sum(graph.nodes.map((n) => (n.tokens ? (n.tokens.input ?? 0) + (n.tokens.output ?? 0) : null))), usd: sum(graph.nodes.map((n) => n.cost)),
   };
 }
@@ -497,6 +503,23 @@ ${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'A
 const roundChips = (project, row, summary) => (row?.artifacts && summary
   ? roundResults(path.resolve(project.dir, row.artifacts), summary.graph.nodes.map((n) => n.round).filter((n) => n !== null)) : new Map());
 
+// The shipped workflows as a person names them; any other workflow keeps its own name.
+const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'hornbook-recheck': 'Recheck', 'hornbook-adjudicate': 'Adjudication', 'hornbook-integrate': 'Landing', 'hornbook-selftest': 'Self-test' };
+
+// One line on what the run is for and where it stands (DH-1316): the verdict, then from a read step graph its round, the
+// steps done and the step that failed, waits or runs. With no graph read, the noun, task and verdict alone.
+function runSummary({ workflow, task, verdict, summary }) {
+  const head = `${NOUN[workflow] ?? workflow} of ${task}: ${verdict ?? 'no verdict recorded'}`;
+  const nodes = summary && !summary.unread ? summary.graph.nodes : [];
+  if (!nodes.length) return head;
+  const round = Math.max(0, ...nodes.filter((n) => n.round !== null && !['skipped', 'pending'].includes(n.state)).map((n) => n.round));
+  const failed = nodes.find((n) => n.state === 'failed');
+  const waiting = nodes.find((n) => n.state === 'waiting');
+  const running = nodes.filter((n) => n.state === 'running').map((n) => n.id);
+  const where = failed ? ` · failed at ${failed.id}: ${failed.reason}` : waiting ? ` · waiting for an answer at ${waiting.id}` : running.length ? ` · running ${running.join(', ')}` : '';
+  return `${head}${round ? ` · round ${round}` : ''} · ${nodes.filter((n) => n.state === 'completed').length} of ${nodes.length} steps done${where}`;
+}
+
 async function runView(project, ctx, id, q, all) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
@@ -520,6 +543,7 @@ async function runView(project, ctx, id, q, all) {
   const status = first?.verdict ?? found?.status;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 <h1>${esc(workflow)}${status ? ` ${badge(word(status))}` : ''}</h1>
+<p class="run-summary">${esc(runSummary({ workflow, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
 <p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
 ${notes(live)}${runSplit(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}
@@ -607,6 +631,7 @@ details.round.all-skipped{opacity:.55;border-style:dashed}details.round.all-skip
 .more{margin:4px 0 0 20px}.more summary{cursor:pointer;color:var(--muted)}
 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;margin:6px 0 0}.facts div{min-width:0}
 .facts dt{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
+.run-summary{margin:0 0 8px;font-size:16px;font-weight:600}.about{margin:6px 0 0;font-weight:600;overflow-wrap:anywhere}
 .reason{margin:5px 0 0;font-weight:600;overflow-wrap:anywhere}.flow,.why{margin:6px 0 0;color:var(--muted);font-size:11px}
 @media (prefers-color-scheme: dark){.v-passed,.v-completed{background:#12301e;color:#86efac}.v-blocked,.v-failed{background:#3a1616;color:#fca5a5}.st-completed.step{background:#11251a;border-color:#1f5133}.step.hot{background:#2a1414}}
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}

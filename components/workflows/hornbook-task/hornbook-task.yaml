@@ -60,6 +60,8 @@ nodes:
 
         Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead.
 
+        Load rule: show that code is sensitive to a busy machine with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than your checks need; real load on a shared machine fails other projects' work.
+
         The policy rules that bind this step follow; they are part of this prompt on every try, so no file read is needed.
 
         {{policy-core}}

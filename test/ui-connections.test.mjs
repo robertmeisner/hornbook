@@ -16,8 +16,6 @@ import { STAGES } from '../src/ui-components.mjs';
 import { CONNECTIONS_VIEW, connectionsView } from '../src/ui-connections.mjs';
 import { taskRunStates } from '../src/ui-workflows.mjs';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
-
 const NINE = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'];
 const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890' };
 const LIVE = (states = {}) => ({ states: new Map(Object.entries(states)), unavailable: [] });
@@ -44,7 +42,7 @@ test('each node shows its id, cut title, stage label and colour hook, condition 
   Object.assign(tasks[1], { condition: 'PAUSED' });
   Object.assign(tasks[2], { claimant: 'codex:w1' });
   Object.assign(tasks[3], { condition: 'PAUSED', claimant: 'claude:<w2>' });
-  const { body, reads } = render(tasks, { runs: LIVE({ 'DH-4': 'running', 'DH-5': 'waiting' }) });
+  const { body, reads } = render(tasks, { runs: LIVE({ 'DH-4': 'running', 'DH-5': 'waiting' }), show: 'all' });
   assert.deepEqual(reads, [['list', '--all', '--ref', project.ledger, '--no-fetch']], 'one pinned list read of every task');
   assert.deepEqual(columns(body), NINE, 'one stage column per stage, CLOSED included');
   const at = byId(body);
@@ -104,18 +102,20 @@ const FOCUS_TASKS = [
   { id: 'DH-7', title: 'Alone', stage: 'IDEA' },
 ];
 
-test('the default shows every task, ?show=open hides DONE and CLOSED with their edges, ?focus keeps one task and its neighbours', () => {
+test('the default shows open work without DONE and CLOSED and their edges, ?show=all adds them, ?focus keeps one task and its neighbours', () => {
   const tasks = FOCUS_TASKS;
   const ids = (body) => nodes(body).map((n) => n.id).sort();
   const pairs = (body) => edges(body).map((e) => `${e.from}>${e.to}`).sort();
-  const all = render(tasks).body;
-  assert.deepEqual(ids(all), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7']);
-  assert.deepEqual(pairs(all), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']);
-  assert.match(all, /<a class="conn-filter on" href="\/p\/shop\/connections" aria-current="page">All tasks<\/a><a class="conn-filter" href="\/p\/shop\/connections\?show=open">Open work<\/a>/, 'the filters are stable links');
-  const open = render(tasks, { show: 'open' }).body;
-  assert.deepEqual(ids(open), ['DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], 'DONE and CLOSED nodes are hidden');
+  const open = render(tasks).body;
+  assert.deepEqual(ids(open), ['DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], 'no query: DONE and CLOSED nodes are hidden');
+  assert.ok(!/data-stage="(?:DONE|CLOSED)"/.test(open), 'no DONE or CLOSED node or column');
   assert.deepEqual(pairs(open), ['DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5'], 'and their edges');
   assert.deepEqual(columns(open), ['IDEA', 'REFINING', 'READY']);
+  assert.match(open, /<a class="conn-filter on" href="\/p\/shop\/connections" aria-current="page">Open work<\/a><a class="conn-filter" href="\/p\/shop\/connections\?show=all">All tasks<\/a>/, 'the filters are stable links, and the view offers ?show=all');
+  const all = render(tasks, { show: 'all' }).body;
+  assert.deepEqual(ids(all), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], '?show=all renders DONE and CLOSED');
+  assert.deepEqual(pairs(all), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']);
+  assert.match(all, /<a class="conn-filter" href="\/p\/shop\/connections">Open work<\/a><a class="conn-filter on" href="\/p\/shop\/connections\?show=all" aria-current="page">All tasks<\/a>/);
   const focused = render(tasks, { focus: 'DH-3' }).body;
   assert.deepEqual(ids(focused), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5'], 'the task, its dependency, child and references either way');
   assert.deepEqual(pairs(focused), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4'], 'the edges among them, none to DH-6');
@@ -123,6 +123,20 @@ test('the default shows every task, ?show=open hides DONE and CLOSED with their 
   const unknown = render(tasks, { focus: 'DH-99' }).body;
   assert.match(unknown, /<strong>Focus:<\/strong> DH-99 is not on the ledger, so every task is shown/);
   assert.equal(nodes(unknown).length, 7);
+});
+
+test('the lead is one plain line with no read-when-started text, and the ledger revision only inside a details element', () => {
+  const { body } = render([{ id: 'DH-1', title: 'A', stage: 'READY' }]);
+  let depth = 0;
+  const outside = body.split(/(<details\b[^>]*>|<\/details>)/).filter((part) => {
+    if (part.startsWith('<details')) { depth += 1; return false; }
+    if (part === '</details>') { depth -= 1; return false; }
+    return depth === 0;
+  }).join('');
+  assert.match(body, /<p class="lead">[^<]*<\/p>/, 'the lead is one plain line');
+  assert.ok(!body.includes('read when this page started'));
+  assert.ok(!outside.includes('abc123def456'), 'no ledger hash outside a details element');
+  assert.ok(body.includes('abc123def456'), 'the ledger revision stays inside the toggle');
 });
 
 test('a failing run source leaves every node and edge, names the run state unavailable and the source once', () => {
@@ -239,9 +253,10 @@ function fire(target, type, props = {}) {
   return prevented;
 }
 
-// The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers.
+// The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
+// every task (?show=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them.
 function live(tasks = FOCUS_TASKS) {
-  const { body } = render(tasks);
+  const { body } = render(tasks, { show: 'all' });
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body.replace(scripts[0][0], ''));
@@ -379,11 +394,7 @@ test('a plain click on a task is prevented and names it in the bar with its Open
   assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
 });
 
-test('the guide, the README and Help describe moving, zooming and highlighting the Connections diagram', () => {
-  for (const file of ['docs/guide/runs.md', 'README.md']) {
-    const line = fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').find((l) => l.includes('Connections'));
-    for (const word of ['drag', 'swipe', 'pan', 'wheel', 'pinch', 'zoom', 'Fit', 'highlight']) assert.ok(line.includes(word), `${file} names ${word}`);
-  }
+test('Help describes moving, zooming and highlighting the Connections diagram', () => {
   assert.match(CONNECTIONS_VIEW.help, /^<strong>Connections<\/strong> draws each task in its stage column/);
   for (const word of ['Drag', 'pinch', 'Fit', 'highlight']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
 });

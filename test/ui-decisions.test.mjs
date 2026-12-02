@@ -12,6 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { noMetrics } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
+import { DECISIONS_VIEW } from '../src/ui-decisions.mjs';
 import { openUi } from '../src/ui.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
@@ -281,4 +282,44 @@ test('each receipt row is one summary line that opens to the words, source and t
     }
     for (const [text, n] of Object.entries(hidden)) assert.ok(seen[text] >= n, `${text} shows in ${n} opened row(s), got ${seen[text]}`);
   });
+});
+
+// The HTML outside every details element, nested ones included: what shows before anything is opened.
+function outsideDetails(html) {
+  let depth = 0;
+  return html.split(/(<details\b[^>]*>|<\/details>)/).filter((part) => {
+    if (part.startsWith('<details')) { depth += 1; return false; }
+    if (part === '</details>') { depth -= 1; return false; }
+    return depth === 0;
+  }).join('');
+}
+
+// In-process: 30 decisions and 30 receipt rows, as readDecisionData gives them, at a known ledger revision.
+const many = () => ({
+  decisions: Array.from({ length: 30 }, (_, i) => ({ id: `decision-${i + 1}`, fields: { title: `Choice ${i + 1}`, status: 'accepted' }, sections: {} })),
+  rows: Array.from({ length: 30 }, (_, i) => ({ file: `receipts/DH-1/r${i}.json`, kind: 'po-decision', task: 'DH-1', at: `2026-11-27T10:${String(i).padStart(2, '0')}:00.000Z`, actor: CO, outcome: 'approve', channel: 'chat' })),
+  unreadable: [], unavailable: [], taskIds: new Set(['DH-1']),
+});
+// The list route over preloaded data: a folder with no state reads no task script and verifies no drift.
+const decisionsView = (data) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', 'decisions'] });
+
+test('fold: of 30 decisions and 30 receipt rows 8 of each show, the rest in a closed Show 22 more toggle', async () => {
+  const html = await decisionsView(many());
+  for (const [title, row] of [['Project decisions', '<li class="card decision-card"'], ['Approvals, acceptances, rejections and answers', '<li class="record ']]) {
+    const part = section(html, title);
+    assert.equal(outsideDetails(part).split(row).length - 1, 8, `${title}: at most 8 rows outside a details element`);
+    const fold = /<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>$/.exec(part);
+    assert.ok(fold, `${title}: one Show 22 more toggle`);
+    assert.equal(fold[1].split(row).length - 1, 22, `${title}: the toggle holds the other 22`);
+  }
+  assert.ok(!html.includes('<details class="fold" open'), 'the toggles are closed');
+});
+
+test('lead: one plain line with no read-when-started text, and the ledger revision only inside a details element', async () => {
+  const html = await decisionsView(many());
+  const lead = /<p class="lead">([^<]*)<\/p>/.exec(html);
+  assert.ok(lead, 'the lead is one plain line');
+  assert.ok(!html.includes('read when this page started'), 'no read-when-started text');
+  assert.ok(!outsideDetails(html).includes('abc123def456'), 'no ledger hash outside a details element');
+  assert.ok(html.includes('abc123def456'), 'the ledger revision stays inside the toggle');
 });

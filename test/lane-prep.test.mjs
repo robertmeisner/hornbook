@@ -66,8 +66,9 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
 });
 
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no
-// proof of its own on the lane head it runs the release's full checks, once, and an afterFix or quick command of the release never runs.
-test('a lane head with no proof of its own runs the full tier, never the afterFix tier a build owes the suite after (DH-969)', () => {
+// proof of its own on the lane head it runs the release's full checks, once. DH-1357: the afterFix command runs once before them, as a
+// quick stop, and never stands in for them; the quick command never runs.
+test('a lane head with no proof of its own runs the full tier; the afterFix tier a build owes the suite after never replaces it (DH-969)', () => {
   const p = fixture();
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
@@ -80,10 +81,11 @@ test('a lane head with no proof of its own runs the full tier, never the afterFi
   assert.equal(checked.ok, true, checked.lines.join('\n'));
   assert.deepEqual(checked.checks.map((c) => [c.name, c.command, c.exitCode, c.candidate]), [['test', full.test, 0, prep.head]]);
   assert.equal(checksRun(p), 1);
-  assert.equal(fs.existsSync(marker), false, 'a smaller tier ran on the lane head');
+  const smallerRuns = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
+  assert.equal(smallerRuns(), 1, 'the afterFix command runs once on the lane head, and the quick command never');
   // Only the lane's own passing result for this head is proof: it is kept, and nothing else is run again.
   assert.equal(laneCheck(p.project).reused, true);
-  assert.deepEqual([checksRun(p), fs.existsSync(marker)], [1, false]);
+  assert.deepEqual([checksRun(p), smallerRuns()], [1, 1]);
   assert.equal(laneDrop(p.project).ok, true);
 });
 
@@ -131,7 +133,11 @@ test('a conflict in a code file is never merged word by word: the task is left o
   assert.match(text, /^[0-9a-f]+ Integrate DH-1 \(/m);
   assert.match(text, /^\+.*one very long line/m);
   assert.match(text, /^\+.*do not touch/m);
-  assert.ok(text.includes('merge --no-edit origin/main') && text.includes('push origin HEAD:hb/task/DH-2') && text.includes('hb run hornbook-recheck --task DH-2 --subject code'), text);
+  // DH-1361: the route is the hornbook-conflict run, not a merge by hand; the recheck of the repaired head stays.
+  assert.ok(text.includes('hb run hornbook-conflict --task DH-2') && text.includes('hb run hornbook-recheck --task DH-2 --subject code'), text);
+  assert.doesNotMatch(text, /git worktree add/);
+  // The time the conflict was recorded is the pump's retry key.
+  assert.ok(Date.parse(prep.conflicts[0].at) > 0, prep.conflicts[0].at);
   // The lane holds DH-1 alone and nothing is left half merged.
   const status = laneStatus(p.project);
   assert.deepEqual([status.steps.map((s) => s.task), git(status.worktree, 'status', '--porcelain')], [['DH-1'], '']);
@@ -140,6 +146,24 @@ test('a conflict in a code file is never merged word by word: the task is left o
   assert.ok(status.worktree.startsWith(TEST_TMP + path.sep), status.worktree);
   assert.equal(laneDrop(p.project).ok, true);
   assert.deepEqual(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('hb-lane')), []);
+  untouched(p, before);
+});
+
+// DH-1353: a word merge whose result still held a marker was committed as "conflict merged word by word".
+test('a prose conflict that leaves a conflict marker after the word merge is left out with its hand-off, and no merge commit holds the marker', () => {
+  const p = fixture({ file: 'guide.md', mark: true });
+  const before = originMain(p);
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, false, prep.lines.join('\n'));
+  assert.deepEqual([prep.added, prep.missing, prep.conflicts.map((c) => [c.task, c.files])], [['DH-1'], ['DH-2'], [['DH-2', ['guide.md']]]]);
+  const { record } = prep.conflicts[0];
+  assert.match(prep.lines.join('\n'), /DH-2: guide\.md: a conflict marker is left after the word merge, so the file stays as git left it\nDH-2: left out: guide\.md conflicts with the lane/);
+  assert.ok(fs.existsSync(record), record);
+  const status = laneStatus(p.project);
+  assert.deepEqual([status.steps.map((s) => s.task), git(status.worktree, 'status', '--porcelain')], [['DH-1'], '']);
+  // No commit on the lane holds a marker.
+  assert.equal(git(p.project, 'log', '--format=%H', '-G<<<<<<< ', `${before}..${prep.head}`, '--', 'guide.md'), '');
+  assert.equal(laneDrop(p.project).ok, true);
   untouched(p, before);
 });
 

@@ -11,10 +11,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
-import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
+import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -132,8 +132,8 @@ function wrap(model, commit, opts) {
   model.now = now;
   model.route = call.route;
   model.refs = refs(call.project, call.route);
-  // A read-only load keeps no cache file: its answers live in memory for this call only.
-  model.ask = asker(call.project, opts.readOnly ? undefined : cache());
+  // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
+  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
   // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).
   model.point = pointReader(call.project);
@@ -151,7 +151,7 @@ function modelAt(files, order, opts) {
 // The size of a ledger task's run message against the ledger's budget.
 const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 
-// The last fetched ledger, read without a fetch, a ref update or any cache file: the repository does not change.
+// The last fetched ledger, read without a fetch, a ref update or a cache write: the repository does not change.
 function loadLocal(opts) {
   const commit = tip(call.project, call.route);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
@@ -1768,11 +1768,12 @@ const commands = {
   // product owner, pool:agents as implementer) while no role default exists, and, as that coordinator, the owner a
   // person names, with the person's words, while no owner is recorded. A person's name needs that person's words. An
   // agent becomes the owner on a person's own command or on a person's words (--channel), as often as a person says so.
-  // The coordinator default records the project's human owner's chat words (--person, --words, --source; DH-1249) to
-  // move the po, coordinator or implementer default to an agent.
+  // The coordinator default, or the coordinator the latest accepted `*` handover names (DH-1363), records the project's
+  // human owner's chat words (--person, --words, --source; DH-1249) to move the po, owner, coordinator or implementer
+  // default to an agent (owner: DH-1327).
   'role-default'(opts) {
     const actor = makeActor(opts, call.env);
-    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|coordinator|implementer>=<host>:<name> --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
+    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|owner|coordinator|implementer>=<host>:<name> [...] --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
     if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel', 'person', 'words', 'source'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
     const pairs = opts.clear ? (opts._.length === 1 ? [[opts._[0], null]] : null)
       : opts._.every((a) => a.includes('=')) ? opts._.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)])
@@ -1781,13 +1782,13 @@ const commands = {
     const channel = String(opts.channel ?? '').trim();
     const human = actor.kind === 'human' && /^human:\S+$/.test(actor.id);
     const said = chatWords(opts);
-    if (said && (opts.clear || pairs.some(([role, value]) => role === 'owner' || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
-      throw refuse('a person\'s chat words move only the po, coordinator or implementer default to an agent (<host>:<name>); the owner default, --clear and a person\'s name take that person\'s own command; nothing was written');
+    if (said && (opts.clear || pairs.some(([role, value]) => (role === 'owner' && !agentOwner(value)) || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
+      throw refuse('a person\'s chat words move only the po, owner, coordinator or implementer default to an agent (<host>:<name>; the owner not a pool); --clear and a person\'s name take that person\'s own command; nothing was written');
     }
     for (const [role, value] of pairs) {
       if (role === 'owner' && value !== null && !/^human:\S+$/.test(value)) {
         if (!agentOwner(value)) throw new Error(`the owner is one person or one agent, not ${value}`);
-        if (!human && !channel) throw new Error(`the owner is a person by default: role-default owner=human:<name>, not ${value}; ${agentOwnerHow()}`);
+        if (!human && !channel && !said) throw new Error(`the owner is a person by default: role-default owner=human:<name>, not ${value}; ${agentOwnerHow()}`);
       }
       // A person's name goes into a role only on that person's words; the commit message keeps them. A person recording
       // themself writes under their own name, so needs no quote.
@@ -1797,16 +1798,18 @@ const commands = {
       const defaults = roleDefaults(files);
       for (const [role, value] of pairs) {
         if (role !== 'owner' || !defaults.owner || defaults.owner === actor.id) continue;
-        // An agent becomes the owner on a person's words; a person takes the role over from an agent owner.
-        if ((agentOwner(value) && channel) || (human && !/^human:/.test(defaults.owner))) continue;
+        // An agent becomes the owner on a person's words (--channel, or chat words checked by limits (a) and (b) below);
+        // a person takes the role over from an agent owner.
+        if ((agentOwner(value) && (channel || said)) || (human && !/^human:/.test(defaults.owner))) continue;
         throw refuse(`the owner role changes hands only by the owner's own command: ${defaults.owner} runs hb task role-default owner=human:<name> --channel "<their words>" --as ${defaults.owner}; ${agentOwnerHow(defaults.owner)}`);
       }
       // A role default is a setting: the owner (an agent, or a ledger-wide owner delegate) changes po, coordinator and
       // implementer with --channel; the owner role itself keeps the rules below.
       // A person's chat words are the authority, checked before anything is written: (a) the recording agent is the
-      // coordinator default; (b) the person is the project's human owner (as hb task resume reads it).
+      // coordinator default or the coordinator the latest accepted `*` handover names (DH-1363); (b) the person is the project's human owner (as hb task resume reads it).
       if (said) {
-        if (actor.kind !== 'agent' || defaults.coordinator !== actor.id) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) may; nothing was written`);
+        const handedOver = starHandoverCoordinator(model);
+        if (actor.kind !== 'agent' || (defaults.coordinator !== actor.id && handedOver !== actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) or the coordinator the latest \`*\` handover names (${handedOver || 'none'}) may; nothing was written`);
         const owner = projectOwner(model);
         if (said.person !== owner) throw refuse(`limit (b): ${said.person} may not move a role default; only the project's human owner (${owner || 'none named'}) may; nothing was written`);
       }
@@ -1829,7 +1832,7 @@ const commands = {
           throw refuse(`${actor.id} may not set the owner: an owner was recorded on this ledger before, so only a person names or changes it, as themselves: hb task role-default owner=human:<name> --channel "<their words>" --as human:<name>; ${agentOwnerHow(defaults.owner)}`);
         }
         if (!firstSetup && !namesOwner && !toAgent) {
-          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded`);
+          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded, and records the project's human owner's chat words to move any of po, owner, coordinator and implementer to an agent: hb task role-default <role>=<host>:<name>... --person human:<name> --words "<their exact words>" --source "<where and when>" --as <the coordinator default>`);
         }
       }
       for (const [role, value] of pairs) if (value === null) delete defaults[role]; else defaults[role] = value;
@@ -4438,6 +4441,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
+  role-default <role>=<host>:<name>... --person human:<name> --words "<their words>" --source "<where and when>"
+                                       the coordinator default records the project's human owner's chat words to move po,
+                                       owner, coordinator and implementer to agents, in one call (limits a and b)
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved

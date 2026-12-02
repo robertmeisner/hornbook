@@ -3,8 +3,9 @@
 // (src/ui-project.mjs); every read is made once, in the background right after the page listens or on its first
 // request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
 // inside the page frame (src/ui-shell.mjs). This file holds the server, the request handler and routing, the running
-// counter and the page and console start-up. The page records its own start in each named project's state folder
-// (ui-page.json) and removes it when it stops; Archon's console is a link, not a frame. Every URL stays on 127.0.0.1
+// counter and the page start-up. The page records its own start in each named project's state folder (ui-page.json) and
+// removes it when it stops; Archon's console and the Backlog.md board are links, not frames, and start only when their
+// link is opened (DH-1335, DH-1336). Every URL stays on 127.0.0.1
 // (DH-1012, DH-1037).
 import fs from 'node:fs';
 import http from 'node:http';
@@ -17,7 +18,9 @@ import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-
 import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, loadProject, resolveProjects } from './ui-project.mjs';
-import { endReaders, pageReader, runScript } from './ui-reads.mjs';
+import { answerOpen, openTarget } from './ui-open.mjs';
+import { boardTarget } from './ui-open-board.mjs';
+import { pageReader, runScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { buildViews } from './ui-views.mjs';
@@ -68,18 +71,6 @@ const closed = (child) => new Promise((resolve) => {
   child.once('close', () => { clearTimeout(timer); resolve(); });
 });
 
-// A bounded startup probe: the page serves whether or not the console answers, so a failure here only marks the
-// console link unavailable.
-async function answersSoon(probe, { timeoutMs, pollMs, stopping }) {
-  const start = Date.now();
-  for (;;) {
-    if (stopping()) return false;
-    if (await probe()) return true;
-    if (Date.now() - start >= timeoutMs) return false;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-  }
-}
-
 // The headers every response carries: a framing restriction, no caching and no content sniffing.
 const HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -99,7 +90,7 @@ const send = (res, status, body, method) => {
 const PAGE_IDS = ['task', 'decision'];
 
 // DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
-// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter reads `running unknown`, when
+// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter is a muted dash saying why, when
 // the console cannot be read, and that null is never reused (DH-1271); a project with no registered codebase counts none.
 const COUNT_REUSE_MS = 15000;
 function runningCount(state) {
@@ -152,9 +143,13 @@ function handler(state) {
       const project = all ? projects[0] : byKey.get(parts[1]);
       if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/overview`);
+      if (parts[2] === 'open') {
+        const answer = await answerOpen(state.open, { parts, method, headers: req.headers });
+        return answer.location ? redirect(answer.location) : send(res, answer.status, answer.body, method);
+      }
       const running = runningCount(state);
       const found = await answer(state, project, parts, url.searchParams);
-      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running, all }), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
       const status = /task: no task|no task |no decision |^No such run\.$/.test(String(e.message)) ? 404 : 500;
@@ -168,10 +163,10 @@ function handler(state) {
 export async function openUi(named = [], options = {}) {
   const {
     port = 3090, cwd = process.cwd(), health = readUiHealth,
-    consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
+    consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
-    consoleWaitMs = 5000, pollMs = 50, countMs = 3000,
+    countMs = 3000,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -199,7 +194,7 @@ export async function openUi(named = [], options = {}) {
     read.then(() => inflight.delete(read), () => inflight.delete(read));
     return read;
   };
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read: pageReader(tracked, reads.signal) };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read: pageReader(tracked, reads.signal) };
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -216,7 +211,6 @@ export async function openUi(named = [], options = {}) {
     off();
     reads.abort();
     await Promise.allSettled([...inflight]);
-    await endReaders(projects);
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }
@@ -244,34 +238,36 @@ export async function openUi(named = [], options = {}) {
       writeJson(file, { pid: process.pid, port: state.pagePort, project: project.dir, host: os.hostname(), startedAt: new Date().toISOString() });
       pageRecords.push(file);
     }
-    // The console follows the first named project's selected engine and home (DH-1152). It is a link, and the page serves
-    // whether or not it answers at startup.
+    // The console follows the first named project's selected engine and home (DH-1152). One already running is found
+    // by a read-only probe and linked; none is started here: the sidebar link's open route starts it (DH-1335).
     const base = archonBase({ ...process.env, ARCHON_HOME: archonHome });
     const pin = activeFacts(projects[0].dir).pin;
     const consoleHome = legacyConsole ? base : engineHome(pin, { ...process.env, ARCHON_HOME: archonHome });
-    const reused = await liveConsole(projects[0].dir, { health, archonHome: consoleHome, legacyHome: base });
+    const probe = () => liveConsole(projects[0].dir, { health, archonHome: consoleHome, legacyHome: base });
+    const at = (port) => `http://127.0.0.1:${port}/`;
+    const reused = await probe();
     if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
-    const consolePortUsed = reused ? reused.port : await consolePort();
-    const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
     // A 0.14.0 console, however it was selected, is never read for live data; its health version is checked again per read.
     state.consoleLegacy = legacyConsole || isLegacyEngine(pin);
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
-    let startedConsole = false;
-    if (!reused) {
-      try {
-        const child = consoleChild(projects[0].dir, consolePortUsed, {
+    if (reused) state.consoleUrl = at(reused.port);
+    state.open.console = openTarget({
+      name: 'Archon console', started, note,
+      current: () => state.consoleUrl,
+      ready: (address) => { state.consoleUrl = address; },
+      found: async () => { const live = await probe(); return live && at(live.port); },
+      spawn: async () => {
+        const port = await consolePort();
+        const child = consoleChild(projects[0].dir, port, {
           spawnImpl: consoleSpawn, env: { ...consoleEnv, ARCHON_HOME: consoleHome }, detached: DETACHED,
           engine: legacyConsole ? LEGACY_ENGINE : pin,
         });
-        child.once('error', () => { /* the unavailable link reports it */ });
-        started.push(child);
-        startedConsole = true;
-      } catch (e) {
-        note(`hb: the Archon console cannot start (${e.message})`);
-      }
-    }
-    const available = reused ? true : startedConsole && await answersSoon(() => health(consolePortUsed), { timeoutMs: consoleWaitMs, pollMs, stopping: () => stopping });
-    if (available) state.consoleUrl = consoleUrl;
+        return { address: at(port), child };
+      },
+      answers: async (address) => Boolean(await health(Number(new URL(address).port))),
+    });
+    // DH-1336: each project's Backlog.md board, on a scratch copy of its pinned ledger, starts from its sidebar link.
+    state.open.board = boardTarget({ byKey, started, note, endImpl, spawnImpl: boardSpawn, probe: boardProbe, archive: boardArchive, tmp: boardTmp, waitMs: boardWaitMs });
     if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);
     warmed.then(() => { if (!stopping && !ended) say('hb: ui start reads done; each view now answers from memory'); });

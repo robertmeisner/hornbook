@@ -258,6 +258,20 @@ test('the Metrics address renders for the selected project, escapes the report, 
   });
 });
 
+// DH-1319: the Metrics lead is a one-line purpose; the stable link and the notes on the period sit in a details toggle.
+test('the Metrics lead keeps the stable link and the period notes inside a details toggle', async (t) => {
+  const reader = fakeReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
+  await withPage(t, reader, async ({ at }) => {
+    const main = (await ready(at('/p/shop/metrics'))).body.match(/<main class="main">([\s\S]*)<\/main>/)[1];
+    const shown = main.replace(/<details[\s\S]*?<\/details>/g, '');
+    assert.ok(!shown.includes('Stable link:') && !shown.includes('read when this page started'), `the lead shows neither: ${shown.slice(0, 600)}`);
+    assert.match(shown, /<p class="lead">[^<]*<\/p>/, 'a one-line purpose leads');
+    const toggle = main.match(/<details[\s\S]*?<\/details>/)?.[0] ?? '';
+    assert.ok(toggle.includes('Stable link: <a class="stable-link" href="/p/shop/metrics">'), `the stable link is in the toggle: ${toggle}`);
+    assert.ok(toggle.includes('?since='), 'the period notes are in the toggle');
+  });
+});
+
 // 1,999 Cost rows split by node and one whole-cohort row, given last, in one cohort; one row in another cohort.
 const bigReport = () => reportOf({
   current: [
@@ -508,5 +522,51 @@ test('dashboard: a period with no real cohort says so', async (t) => {
     const { body } = await settled(at('/p/shop/metrics'));
     assert.match(body, /<p class="empty">No model cohort ran in this period<\/p>/);
     assert.ok(!body.includes('class="line-chart"'));
+  });
+});
+
+// DH-1339: the dashboard names only the shown cohort; the other real cohorts and the cohort key wait behind a closed toggle.
+const GPT = 'hornbook-task.review=codex/gpt-6.2-sol high';
+const withCohorts = (keys) => () => {
+  const report = dashReport();
+  const extra = [{ key: GPT, workflow: 'hornbook-task', steps: [{ ...step('gpt-6.2-sol', 'high', 'frontier'), provider: 'codex' }] }, { key: 'none', workflow: 'hornbook-integrate', steps: [] }];
+  report.projects[0].cohorts = [...report.projects[0].cohorts, ...extra].filter((c) => keys.includes(c.key));
+  return report;
+};
+// The cohort toggles only: the page's About this page toggle (DH-1319) is not the picker's.
+const toggles = (html) => [...html.matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)].filter(([, attrs]) => attrs.includes('cohort-more')).map(([, attrs, inner]) => ({ attrs, inner }));
+const picked = (key) => `${new URLSearchParams([['cohort', key]])}"`;
+
+test('cohort picker: the shown cohort is named, the two other real cohorts and the key sit in one closed Other cohorts (2) toggle', async (t) => {
+  const reader = fakeReader((args) => (args.includes('--view') ? providerReport() : withCohorts([OPUS, SONNET, GPT, 'none'])()));
+  await withPage(t, reader, async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const outside = top.replace(/<details[^>]*>[\s\S]*?<\/details>/g, '');
+    assert.match(outside, /class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the shown cohort is named outside any toggle');
+    for (const key of [SONNET, GPT]) assert.ok(!outside.includes(picked(key)), `${key} is not linked outside the toggle`);
+    assert.ok(!outside.includes('class="cohort-key"'), 'the key line is not shown outside the toggle');
+    const [more, ...rest] = toggles(top);
+    assert.ok(more, 'the dashboard has a toggle');
+    assert.equal(rest.length, 0, 'one toggle');
+    assert.ok(!/\bopen\b/.test(more.attrs), 'the toggle is closed');
+    assert.match(more.inner, /^<summary>Other cohorts \(2\)<\/summary>/);
+    for (const key of [SONNET, GPT]) assert.ok(more.inner.includes(picked(key)), `${key} is linked inside the toggle`);
+    assert.ok(!more.inner.includes(picked('none')), 'no link to a cohort that is not real');
+    assert.ok(more.inner.includes(`<p class="cohort-key"><code>${OPUS}</code></p>`), 'the key line is inside the toggle');
+  });
+});
+
+test('cohort picker: with one real cohort there is no Other cohorts toggle, and the key line sits in a closed toggle', async (t) => {
+  const reader = fakeReader((args) => (args.includes('--view') ? providerReport() : withCohorts([OPUS])()));
+  await withPage(t, reader, async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    assert.ok(!top.includes('Other cohorts'), 'no Other cohorts toggle');
+    assert.match(top.replace(/<details[^>]*>[\s\S]*?<\/details>/g, ''), /class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/);
+    const [key, ...rest] = toggles(top);
+    assert.ok(key, 'the key line has a toggle');
+    assert.equal(rest.length, 0, 'one toggle');
+    assert.ok(!/\bopen\b/.test(key.attrs), 'the toggle is closed');
+    assert.ok(key.inner.includes(`<p class="cohort-key"><code>${OPUS}</code></p>`), 'the key line is inside the toggle');
+    assert.ok(!top.replace(/<details[^>]*>[\s\S]*?<\/details>/g, '').includes('class="cohort-key"'), 'and nowhere outside it');
   });
 });

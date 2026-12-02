@@ -62,7 +62,7 @@ function taskJson(project, args, env) {
 }
 
 // The backlog part, exactly as the task script prints it.
-function backlogOf(project, { fetch, now }) {
+export function backlogOf(project, { fetch, now }) {
   const data = taskJson(project, ['brief', '--json', '--now', now, ...(fetch ? [] : ['--no-fetch'])]);
   if (!data || typeof data !== 'object') throw new Error('the backlog script printed no brief');
   return data;
@@ -148,7 +148,7 @@ function implementGuidance(project) {
 
 // --- Archon runs ---
 
-function runList(client) {
+export function runList(client) {
   const raw = client.runs();
   // Archon answers for another scope when the folder is not one of its projects; the brief names the fix once.
   if (raw && raw.scopeFallback === true) throw Object.assign(new Error("Archon's run list fell back to another scope"), { unregistered: true });
@@ -164,7 +164,7 @@ function taskOf(run) {
   return message ? message.split(/\s+/)[0] : null;
 }
 
-function elapsed(start, now) {
+export function elapsed(start, now) {
   const [a, b] = [Date.parse(start), Date.parse(now)];
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
   const m = Math.floor((Math.max(0, b - a) + 30000) / 60000);
@@ -184,7 +184,7 @@ function decisionOf(r, client) {
   return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>`, since: wait.waitingSince ?? null };
 }
 
-const activeRow = (r, now, client) => ({
+export const activeRow = (r, now, client) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
   ...decisionOf(r, client),
@@ -220,13 +220,15 @@ function hasProposal(project, row, client) {
 }
 
 const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';
+// Not a command for a claimed or READY task, hence "for a task still being refined" (DH-1326).
+export const registerHint = (id) => `Archon does not list this project yet; any first run registers it, for a task still being refined: hb run hornbook-groom --task ${id}`;
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
 // A run of a DONE or CLOSED task (`finished`, null when unread) owes no receipt, so it is counted, not listed as work.
-function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute, finished = null }) {
+export function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute, finished = null }) {
   const out = [];
   const done = [];
   const unavailable = [];
@@ -487,7 +489,7 @@ const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavai
 
 // --- the default Archon client ---
 
-function defaultArchon(project, limit = 100) {
+export function defaultArchon(project, limit = 100) {
   const cache = { runRows: null, details: new Map() };
   // A project without an active release still gets a brief: the run list reports itself unavailable below.
   let release = null;

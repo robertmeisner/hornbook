@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { git } from './util.mjs';
+import { git, run } from './util.mjs';
 
 // One token per line, whitespace runs kept as tokens, so joining the merged tokens gives the exact text back.
 const tokens = (text) => (text.match(/\s+|\S+/g) ?? []).map((t) => `${JSON.stringify(t)}\n`).join('');
@@ -24,14 +24,27 @@ export function mergeWords(ours, base, theirs) {
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 }
 
+// A conflict marker anywhere: a marker line, or a start or end marker inside a line (a merge driver may write one there).
+const MARKER = /^(\|{7} |={7}$)|<{7} |>{7} /m;
+
 // Rewrites one conflicted file of a merge in progress in `cwd`: every block the words allow is merged, every other
-// block keeps its markers (with the base part). Returns how many blocks were merged and how many are left.
+// block keeps its markers (with the base part). Returns how many blocks were merged and how many are left. A result that
+// still holds a marker outside the blocks left is never written: the file stays as git left it, and it counts as left.
 export function wordMergeFile(cwd, file) {
-  const marked = git(cwd, 'checkout', '--conflict=diff3', '--', file);
-  if (!marked.ok) return { merged: 0, left: 1, note: `git cannot show the conflict with its base: ${marked.stderr.trim()}` };
+  // The conflict again from the index stages with git's built-in merge, never the file's configured merge driver, so
+  // every block has its markers on lines of their own. An add/add conflict has no base stage: its base is empty.
+  // shortcut: the stages are written without the file's checkout filters or line-end conversion; add them if a prose file needs them.
+  const stage = (n) => git(cwd, 'rev-parse', '-q', '--verify', `:${n}:${file}`).stdout.trim();
+  const [base, ours, theirs] = [1, 2, 3].map(stage);
+  const empty = base ? null : run('git', ['hash-object', '-w', '-t', 'blob', '--stdin'], { cwd, input: '', allowFail: true }).stdout.trim();
+  const marked = ours && theirs && (base || empty)
+    ? git(cwd, 'merge-file', '--object-id', '-p', '--diff3', '-L', 'ours', '-L', 'base', '-L', 'theirs', ours, base || empty, theirs)
+    : { status: -1, stderr: `${file} lacks one side in the index` };
+  if (!(marked.status >= 0 && marked.status < 128)) return { merged: 0, left: 1, note: `git cannot show the conflict with its base: ${marked.stderr.trim()}` };
   const full = path.join(cwd, file);
-  const lines = fs.readFileSync(full, 'utf8').split('\n');
-  const out = [];
+  fs.writeFileSync(full, marked.stdout);
+  const lines = marked.stdout.split('\n');
+  const out = [], kept = [];
   let merged = 0, left = 0;
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i].startsWith('<<<<<<< ')) { out.push(lines[i]); continue; }
@@ -41,10 +54,14 @@ export function wordMergeFile(cwd, file) {
     if (!(b > i && m > b && e > m)) return { merged: 0, left: 1, note: `malformed conflict block at line ${i + 1}` };
     const part = (from, to) => lines.slice(from, to).map((l) => `${l}\n`).join('');
     const text = mergeWords(part(i + 1, b), part(b + 1, m), part(m + 1, e));
-    if (text === null) { out.push(...lines.slice(i, e + 1)); left++; } else { out.push(...(text ? text.slice(0, -1).split('\n') : [])); merged++; }
+    if (text === null) { out.push(...lines.slice(i, e + 1)); left++; kept.push(lines.slice(i, e + 1).join('\n')); } else { out.push(...(text ? text.slice(0, -1).split('\n') : [])); merged++; }
     i = e;
   }
-  fs.writeFileSync(full, out.join('\n'));
+  const result = out.join('\n');
+  if (MARKER.test(kept.reduce((t, block) => t.replace(block, ''), result))) {
+    return { merged: 0, left: left + 1, note: 'a conflict marker is left after the word merge, so the file stays as git left it' };
+  }
+  fs.writeFileSync(full, result);
   return { merged, left };
 }
 

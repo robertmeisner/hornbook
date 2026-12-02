@@ -320,14 +320,18 @@ test('a small change moves through delivery to explicit owner acceptance', () =>
   const archon = useArchon(p);
   process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
   importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
+  let said = '';
   const deliver = () => {
     const result = hb(p, ['deliver', 'DH-1', '--as', COORD, '--admission', 'isolated test capacity']);
+    said = result.stderr;
     if (result.status !== 0) { const logs = fs.readdirSync(path.join(p.project, '.harness')).filter(f => f.startsWith('last-run-')); for (const f of logs) console.error(fs.readFileSync(path.join(p.project, '.harness', f), 'utf8')); }
     assert.equal(result.status, 0, result.stderr + result.stdout);
     return JSON.parse(result.stdout);
   };
   const first = deliver();
   assert.equal(first.outcome, 'attestation-required', JSON.stringify(first));
+  // The build ran under the detached supervisor, which hb deliver's own launcher names (DH-1354).
+  assert.match(said, /hb: run \S+ keeps going if this command ends; wait for it again with hb deliver DH-1 --as /);
   const history = task(p.project, ['history', '--task', 'DH-1', '--json']);
   const receipts = history.history.map((r) => JSON.parse(git(p.project, 'show', `${history.ledger}:${r.receipt}`)));
   const run = receipts.find((r) => r.type === 'run');

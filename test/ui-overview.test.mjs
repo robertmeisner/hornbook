@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, makeReady, setup, sharedSnapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { EventEmitter, MIN, T0, box, definition, eventsFor, install, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, definition, eventsFor, install, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -49,9 +49,11 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
   const signals = new EventEmitter();
   const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now) } }));
   promise.catch(() => {});
-  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
-  return { url: await pageUrl(out), dirs, stub };
+  t.after(() => signals.emit('SIGTERM'));
+  const url = await pageUrl(out);
+  // DH-1335: the page reads a console only after its sidebar link has opened one.
+  if (up) await openConsole(url, projects[0].name);
+  return { url, dirs, stub };
 }
 
 const read = async (url, rel) => { const res = await fetch(new URL(rel, url)); assert.equal(res.status, 200, rel); return res.text(); };

@@ -20,6 +20,11 @@ const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NODE_FILE = /^[\w-]+\.json$/;
 
+// shortcut: local stand-ins for DH-1312 child 1's shared dash and fold helpers; switch to those once they land.
+const dash = (reason) => `<span class="none" title="${esc(reason)}">—</span>`;
+const fold = (items, wrap) => (items.length <= MAX_ITEMS ? wrap(items.join(''))
+  : `${wrap(items.slice(0, MAX_ITEMS).join(''))}<details class="fold"><summary>Show ${items.length - MAX_ITEMS} more</summary>${wrap(items.slice(MAX_ITEMS).join(''))}</details>`);
+
 const oneLine = (e) => String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable';
 
 // One source read: { value } or { problem }, never a throw and never an empty stand-in for a failure.
@@ -106,9 +111,10 @@ const allArgs = (project) => ['list', '--all', ...pinned(project)];
 function context(project, { read }) {
   const key = encodeURIComponent(project.key);
   const text = (v) => (v === undefined || v === null ? '' : esc(typeof v === 'string' ? v : JSON.stringify(v)));
+  const cell = (v, reason) => (v === undefined || v === null || v === '' ? dash(reason) : text(v));
   const taskHref = (id) => `/p/${key}/task/${encodeURIComponent(id)}`;
   const link = (id) => (TASK_ID.test(String(id)) ? taskLink(project.key, id) : text(id));
-  return { read, key, text, taskHref, link, ref: pinned(project) };
+  return { read, key, text, cell, taskHref, link, ref: pinned(project) };
 }
 
 function linkIds(ctx, text, known) {
@@ -121,13 +127,13 @@ function evidenceLine(ctx, e, known) {
 
 // Before → after as recorded text: for each pair, the newest evidence line that states it; nothing is computed.
 const PAIRS = [
-  ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%'],
-  ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min'],
+  ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%', 'pass rate a% -> b%'],
+  ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min', 'median wall time a min -> b min'],
 ];
 function beforeAfter(evidence) {
-  const found = PAIRS.map(([name, re, unit]) => [name, evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1), unit]);
+  const found = PAIRS.map(([name, re, unit, form]) => [name, evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1), unit, form]);
   if (!found.some(([, m]) => m)) return '<span class="none">No before/after numbers recorded yet</span>';
-  return `<ul class="ba">${found.map(([name, m, unit]) => `<li>${name} ${m ? esc(`${m[1]}${unit} → ${m[2]}${unit}`) : '<span class="none">not recorded</span>'}</li>`).join('')}</ul>`;
+  return `<ul class="ba">${found.map(([name, m, unit, form]) => `<li>${name} ${m ? esc(`${m[1]}${unit} → ${m[2]}${unit}`) : dash(`No evidence line states ${form}`)}</li>`).join('')}</ul>`;
 }
 
 const DECISIONS = { works: 'keep', fails: 'drop', unclear: 'still measuring' };
@@ -146,8 +152,8 @@ function nextCheck(ctx, e, halfLifeDays) {
   const due = usable ? dueDay(e.lastConfirmed, halfLifeDays) : null;
   const when = !usable ? NO_DATE : !due ? 'No date: the entry records no last confirmed day.' : null;
   const after = `${2 * halfLifeDays} days after it was last confirmed on ${ctx.text(e.lastConfirmed)}.`;
-  if (!e.flagged) return when ?? `${due}, ${after}`;
-  return `${chip('re-test or archive', 'stage-tag flag')} Overdue${when ? `. ${when}` : `: it was due on ${due}, ${after}`}`;
+  if (!e.flagged) return when ? dash(when) : `${due}, ${after}`;
+  return `${chip('re-test or archive', 'stage-tag flag')} Overdue${when ? ` ${dash(when)}` : `: it was due on ${due}, ${after}`}`;
 }
 
 function logSection(ctx, log, known) {
@@ -156,10 +162,10 @@ function logSection(ctx, log, known) {
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
     return `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.text(e.option)}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
-<dl class="opt-facts"><dt>What we changed</dt><dd>${ctx.text(e.option)}</dd><dt>Why</dt><dd>${ctx.text(e.effect)}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`)}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, log.value.halfLifeDays)}</dd></dl>
-<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details></article>`;
-  }).join('');
-  return `<section class="entries"><h2>Optimisation log</h2>${cards ? `<div class="opt-cards">${cards}</div>` : '<p class="empty">No active entries.</p>'}</section>`;
+<dl class="opt-facts"><dt>What we changed</dt><dd>${ctx.cell(e.option, 'No option recorded')}</dd><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`)}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, log.value.halfLifeDays)}</dd></dl>
+${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
+  });
+  return `<section class="entries"><h2>Optimisation log</h2>${cards.length ? fold(cards, (html) => `<div class="opt-cards">${html}</div>`) : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
@@ -230,7 +236,8 @@ const IMPROVEMENTS_STYLE = `
 .legend{color:var(--muted);font-size:13px;max-width:900px}
 .opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:#dcfce7;color:#15803d}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:#fee2e2;color:#b91c1c}
-.ba{list-style:none;margin:0;padding:0}.opt-facts .none{color:var(--muted)}
+.ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
+.opt-evidence{margin:0;color:var(--muted);font-size:13px}.fold>summary{margin:12px 0;cursor:pointer;color:var(--muted);font-size:13px}
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .imp-items{list-style:none;margin:0;padding:0}

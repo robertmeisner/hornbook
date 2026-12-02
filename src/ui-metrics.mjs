@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { MODEL_CLASSES } from './model-classes.mjs';
-import { chip, escapeHtml as esc, problems, table } from './ui-components.mjs';
+import { chip, details, escapeHtml as esc, problems, table } from './ui-components.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
@@ -381,16 +381,22 @@ function periodPicker(key, when) {
 function dashboard(project, p, when, asked, compare) {
   const key = dashCohort(p, asked);
   if (!key) return `<p class="empty">No model cohort ran in this period</p>${compare}`;
-  // The cohort shown, named among the other real cohorts the address can pick.
-  const list = (p.cohorts ?? []).filter((c) => c.key === key || !['unknown', 'mixed', 'none'].includes(c.key));
-  const pick = list.map((c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`).join('');
-  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${pick}</div><p class="cohort-key"><code>${esc(key)}</code></p>${tiles(p, key)}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${compare}`;
+  // The cohort shown is named; the other real cohorts the address can pick, and the raw key, wait behind a closed toggle.
+  const link = (c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`;
+  const others = (p.cohorts ?? []).filter((c) => c.key !== key && !['unknown', 'mixed', 'none'].includes(c.key));
+  const keyLine = `<p class="cohort-key"><code>${esc(key)}</code></p>`;
+  const more = others.length
+    ? `<details class="cohort-more"><summary>Other cohorts (${others.length})</summary><div class="cohort-links">${others.map(link).join('')}</div>${keyLine}</details>`
+    : `<details class="cohort-more"><summary>Cohort key</summary>${keyLine}</details>`;
+  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div>${tiles(p, key)}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${compare}`;
 }
 
 async function metricsPage(project, query, read, signal, now) {
   const when = periodOf(query, now);
   const head = (body) => `<h1>Metrics</h1>
-<p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period. Read-only: it shows what <code>hb metrics</code> reports.</p>
+<p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period.</p>
+${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes nothing.</p>
+<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. A report is read once and kept until the page restarts.</p>`)}
 ${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
@@ -409,6 +415,9 @@ const STYLE = `
 .metric-tabs a.on,.picker a.on{background:var(--accent-soft);color:var(--accent);border-color:transparent;font-weight:650}
 .picker{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
 .picker-name{min-width:56px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.cohort-more summary{cursor:pointer;font-size:13px;color:var(--muted)}
+.cohort-more[open]{flex-basis:100%}
+.cohort-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .periods{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:0 0 14px}
 .period{display:flex;flex-direction:column;gap:2px;padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .period-name{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}

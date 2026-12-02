@@ -7,6 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { git } from './backlog-helpers.mjs';
 import { closeIntegrate } from '../src/integrate.mjs';
+import { statePath } from '../src/names.mjs';
 import { check, COORD, fixture, hb, integrate, journal, journalDir, journalFiles, originMain, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
 import { killed, worktreeOf } from './integrate-recovery-helpers.mjs';
 
@@ -238,4 +239,33 @@ test('an integration past its update intent cannot be closed; a run still going 
   assert.match(closed.stderr, /run-active/);
   assert.equal(journal(q, open).phase, 'refused');
   assert.equal(journal(q, open).refusal.code, 'check-failed');
+});
+
+// DH-1344: a journal an earlier coordinator launched is closed before its intent by the task's coordinator or PO as the
+// ledger names them, which the upgrade advice prints; anyone else, or anyone when the ledger cannot be read, is refused.
+test('a pre-intent journal of another launch actor is closed by the ledger\'s coordinator; a stranger and an unreadable ledger are refused', async () => {
+  const p = fixture();
+  useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  try { assert.equal(await refusal(integrate(p)), 'check-failed'); }
+  finally { delete process.env.FAKE_CHECK_FAIL; }
+  const run = journalFiles(p)[0].replace('.json', '');
+  const file = path.join(journalDir(p), `${run}.json`);
+  fs.writeFileSync(file, `${JSON.stringify({ ...journal(p, run), actor: 'claude:old-coord' }, null, 2)}\n`);
+  const saved = fs.readFileSync(file, 'utf8');
+  const before = originMain(p);
+  const close = (actor) => refusal(Promise.resolve().then(() => closeIntegrate(p.project, run, actor)));
+  assert.equal(await close('claude:other'), 'wrong-actor');
+  // The task script stands in for a ledger that cannot be read; the real one goes back afterwards.
+  const script = statePath(p.project, 'bin/task.mjs');
+  fs.renameSync(script, `${script}.real`);
+  fs.writeFileSync(script, "console.error('origin cannot be reached'); process.exit(1);\n");
+  try { assert.equal(await close(COORD), 'ledger-unreadable'); }
+  finally { fs.rmSync(script); fs.renameSync(`${script}.real`, script); }
+  assert.equal(fs.readFileSync(file, 'utf8'), saved, 'a refused close leaves the journal as it was');
+  assert.equal(closeIntegrate(p.project, run, COORD).closedAt, 'checked');
+  assert.deepEqual([journal(p, run).refusal.code, journal(p, run).refusal.kind, journal(p, run).actor], ['closed', 'final', 'claude:old-coord']);
+  assert.match(journal(p, run).refusal.message, /^closed by claude:coord at checked;/);
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
 });

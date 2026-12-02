@@ -171,8 +171,9 @@ test('next-check: without a usable half-life the card gives no date and says so'
     const read = (args) => (args[0] === 'optimise' ? { halfLifeDays, entries: [entry, { ...entry, id: 'O8', flagged: true }] } : { tasks: [] });
     const body = improvementsView({ key: 'shop', dir: path.join(TEST_TMP, 'no-such-project'), ledger: 'abc' }, { read });
     const cards = logCards(body);
-    assert.equal(fact(cards.O9, 'Next check'), 'No date: the optimisation log gives no half-life.', `half-life ${halfLifeDays}`);
-    assert.equal(fact(cards.O8, 'Next check'), '<span class="stage-tag flag">re-test or archive</span> Overdue. No date: the optimisation log gives no half-life.');
+    const none = '<span class="none" title="No date: the optimisation log gives no half-life.">—</span>';
+    assert.equal(fact(cards.O9, 'Next check'), none, `half-life ${halfLifeDays}`);
+    assert.equal(fact(cards.O8, 'Next check'), `<span class="stage-tag flag">re-test or archive</span> Overdue ${none}`);
   }
 });
 
@@ -230,26 +231,28 @@ function viewOf(entries, t) {
 }
 
 test('empty: no value reads not recorded; an empty value is a dash whose title gives the reason', (t) => {
-  const body = viewOf([{ id: 'O1', option: 'Bare entry', status: 'unclear', weight: 0.5, evidence: [] }], t);
-  assert.ok(!body.includes('not recorded'), 'no cell reads not recorded');
-  const row = logRows(body).O1;
+  const bare = { id: 'O1', status: 'unclear', weight: 0.5, evidence: [] };
+  const one = { ...bare, id: 'O2', option: 'One pair', evidence: [{ date: '2026-12-01', actor: 'a', text: 'pass rate 50% -> 60%' }] };
+  const body = viewOf([bare, one], t);
+  assert.ok(!body.includes('not recorded'), 'no value reads not recorded');
+  const { O1: o1, O2: o2 } = logCards(body);
   const dash = (reason) => `<span class="none" title="${reason}">—</span>`;
-  assert.ok(row.includes(`<td class="ev">${dash('No evidence recorded')}</td>`), 'the empty Evidence cell is a dash');
-  for (const [label, reason] of [['Effect', 'No effect recorded'], ['First seen', 'No first-seen date recorded'], ['Last confirmed', 'No confirmation recorded']]) {
-    assert.ok(row.includes(`<dt>${label}</dt><dd>${dash(reason)}</dd>`), `the empty ${label} is a dash`);
-  }
-  assert.ok(row.includes(dash('No evidence line states pass rate a% -&gt; b%')) && row.includes(dash('No evidence line states median wall time a min -&gt; b min')), 'Before → After is a dash per pair');
+  assert.equal(fact(o1, 'What we changed'), dash('No option recorded'));
+  assert.equal(fact(o1, 'Why'), dash('No effect recorded'));
+  assert.equal(fact(o1, 'Next check'), dash('No date: the optimisation log gives no half-life.'));
+  assert.ok(o1.includes(dash('No evidence recorded')), 'no evidence is a dash');
+  assert.equal(fact(o2, 'Measured'), `<ul class="ba"><li>Pass rate 50% → 60%</li><li>Median wall time ${dash('No evidence line states median wall time a min -&gt; b min')}</li></ul>`, 'a pair no line states is a dash');
 });
 
-test('fold: of 30 log entries 8 rows show and the other 22 sit in one closed Show 22 more toggle', (t) => {
+test('fold: of 30 log entries 8 cards show and the other 22 sit in one closed Show 22 more toggle', (t) => {
   const entries = Array.from({ length: 30 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', weight: 1, evidence: [{ date: '2026-12-01', actor: 'a', text: 'e' }] }));
   const log = section(viewOf(entries, t), 'Optimisation log');
   const shown = outsideDetails(log);
-  assert.equal(shown.split('<tr class="opt-entry" ').length - 1, 8, 'at most 8 rows outside a details element');
+  assert.equal(shown.split('<article class="opt-entry" ').length - 1, 8, 'at most 8 cards outside a details element');
   assert.match(shown, /id="entry-O1"[\s\S]*id="entry-O8"/, 'the first 8 entries in log order');
   const fold = log.match(/<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>/);
   assert.ok(fold, 'one Show 22 more toggle');
-  assert.equal(fold[1].split('<tr class="opt-entry" ').length - 1, 22, 'the toggle holds the other 22');
+  assert.equal(fold[1].split('<article class="opt-entry" ').length - 1, 22, 'the toggle holds the other 22');
   assert.ok(!/<details class="fold" open/.test(log), 'the toggle is closed');
 });
 

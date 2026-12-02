@@ -1740,3 +1740,32 @@ test('record: a hornbook-conflict run that ended recently is checked once like t
   await p.cycle(0, 0);
   assert.deepEqual(p.calls.filter((c) => c.startsWith('check ')), ['check repair-2']);
 });
+
+// DH-1382: under --land and pumpConfirm the pump reads each po-approval task's status after the brief. A task the PO
+// approved between the two reads is READY there and needs nothing; one still at REFINING keeps its NEEDS line.
+async function approvalCycle(stages) {
+  const decisions = Object.keys(stages).map((task) => ({ task, kind: 'po-approval', text: 'no PO approval for the current version' }));
+  const p = fake({ brief: { decisions, settings: { pumpConfirm: { value: true, source: 'stored' } } }, stages });
+  Object.assign(p.io, {
+    ready: (id) => { p.calls.push(`ready ${id}`); },
+    verifying: () => [],
+    lane: async (sub) => { if (sub === 'status') return { lane: null }; throw new Error(`unexpected lane ${sub}`); },
+  });
+  const memo = { said: new Set(), tried: new Set() };
+  const result = await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, land: true, io: p.io, memo, now: NOW, say: (line) => p.lines.push(line) });
+  await result.landing;
+  return p;
+}
+
+test('approval: a task the PO approved after the brief read is READY at the status read, so the pump records nothing and says nothing of it', async () => {
+  const p = await approvalCycle({ 'DH-60': { stage: 'READY', gates: [{ into: 'READY', ok: true, reasons: [] }] } });
+  assert.deepEqual(p.needs().filter((l) => l.includes('DH-60')), [], p.lines.join('\n'));
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('ready')), []);
+});
+
+test('approval: a REFINING task whose READY gate lists two reasons keeps its NEEDS line with both reasons', async () => {
+  const reasons = ['field environment is empty', 'no PO approval for the current version'];
+  const p = await approvalCycle({ 'DH-61': { gates: [{ into: 'READY', ok: false, reasons }] } });
+  assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: approve READY for DH-61: hb task ready DH-61 --channel "<approval>" --as <po> (not approved by the pump: its READY gate needs more: ${reasons.join('; ')})`]);
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('ready')), []);
+});

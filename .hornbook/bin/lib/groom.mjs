@@ -179,8 +179,12 @@ function entry(raw) {
   return { s, key, star: star >= 0, file };
 }
 
-// Graded overlap of two path lists. The root, a folder, a folder prefix, or the same file on the exclusive list blocks;
-// the same file elsewhere is shared, because integration lands the tasks one at a time and merges it.
+// A documentation file, by extension: two tasks that both edit one merge cleanly often enough to run side by side (DH-1356).
+const isDocumentation = (key) => /\.(md|mdx|txt)$/i.test(key);
+
+// Graded overlap of two path lists. The root, a folder, a folder prefix, the same file on the exclusive list, or the same
+// source file blocks, so tasks that change it run one after another instead of colliding at integration (DH-1356);
+// the same documentation file (.md, .mdx, .txt) elsewhere is shared, because integration lands them one at a time and merges it.
 // An overlap that lies wholly inside an additive entry of hb.json parallel.additive (a file many tasks add lines to, or
 // a folder of such files) is shared too, whatever shape the two entries have; the exclusive list wins over it.
 // Returns { blocking: [[x, y]...], shared: [x...] } with the entries as `a` writes them.
@@ -193,7 +197,7 @@ export function pathOverlap(a = [], b = [], exclusive = PARALLEL_DEFAULTS.exclus
     if (p.key && q.key && p.key !== q.key && !p.key.startsWith(`${q.key}/`) && !q.key.startsWith(`${p.key}/`)) continue;
     // Two overlapping entries overlap in the narrower one: the longer key.
     const common = p.key.length >= q.key.length ? p.key : q.key;
-    if (p.key && p.key === q.key && p.file && q.file && !only.has(p.key)) shared.push(x);
+    if (p.key && p.key === q.key && p.file && q.file && !only.has(p.key) && isDocumentation(p.key)) shared.push(x);
     else if (!only.has(common) && additive.some((k) => common === k || common.startsWith(`${k}/`))) shared.push(x);
     else blocking.push([x, y]);
   }

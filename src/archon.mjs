@@ -706,6 +706,21 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
   } catch { return false; }
 }
 
+// A hornbook-conflict run merges the integration commit (`theirs` in the conflict.json its prepare gate wrote) into the task
+// branch, which brings in a newer release's surfaces: a surface file whose worktree content equals theirs's, or that is absent
+// in both, came in with the merge and is not the run's change (DH-1385). With no readable theirs nothing counts as merged.
+function mergedSurface(wt, artifacts) {
+  let theirs;
+  try { theirs = readJson(path.join(artifacts, 'conflict.json'), null)?.theirs; } catch { /* unreadable: nothing merged */ }
+  if (typeof theirs !== 'string' || !/^[0-9a-f]{40,64}$/.test(theirs) || !git(wt, 'cat-file', '-e', `${theirs}^{commit}`).ok) return () => false;
+  return (rel) => {
+    const at = git(wt, 'rev-parse', '--verify', '--quiet', `${theirs}:${rel}`);
+    if (!exists(path.join(wt, rel))) return !at.ok;
+    const blob = git(wt, 'hash-object', '--', rel);
+    return at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim();
+  };
+}
+
 export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false, deferVerdict } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
@@ -781,7 +796,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      for (const { rel } of surfaceDrift(wt, ledger)) problems.push(`surface changed in run: ${rel}`);
+      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts) : () => false;
+      for (const { rel } of surfaceDrift(wt, ledger)) if (!merged(rel)) problems.push(`surface changed in run: ${rel}`);
     } else if (!passedBefore(artifacts, wt) && !(kind === 'hornbook-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
     const recorded = claudeConfigOf(project, runId);

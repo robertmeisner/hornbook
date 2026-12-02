@@ -48,7 +48,7 @@ function makeRelease(id, { gates, rule, checks, model, groomCommand = GROOM_SURF
   const skill = { surfaces: ['agents'], reuse: true };
   writeJson(path.join(dir, 'release.json'), {
     id, builder: builderIdentity(), content: treeHash(dir), agents: ['claude'], tools: { archon: tool }, skills: { shared: skill, copied: skill },
-    gates: { gated: gates, [groom]: ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
+    gates: { gated: gates, 'hornbook-conflict': gates, [groom]: ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
   });
   return dir;
 }
@@ -158,6 +158,35 @@ test('edits to A surfaces, preexisting files and copied skills are still caught'
   for (const file of files) writeFile(path.join(w.wt, file), 'tampered\n');
   const r = w.verify();
   assert.deepEqual(r.problems.toSorted(), files.map((file) => `surface changed in run: ${file}`).toSorted());
+  assert.equal(r.verdict, 'blocked');
+});
+
+// A hornbook-conflict run merges `theirs` (conflict.json) into the task branch; a newer release there changes surfaces (DH-1385).
+// theirs edits an owned file, deletes another and adds an unowned one; the worktree holds theirs's surfaces, or the baseline's.
+function conflictWorld({ merged = true } = {}) {
+  const w = world();
+  writeFile(path.join(w.wt, '.harness/rules/r/rule.md'), 'rule of a newer release\n');
+  writeFile(path.join(w.wt, '.harness/rules/r/new.md'), 'new rule\n');
+  fs.rmSync(path.join(w.wt, '.agents/skills/copied/SKILL.md'));
+  sh(w.wt, 'add', '-A');
+  sh(w.wt, 'commit', '-qm', 'theirs');
+  const theirs = sh(w.wt, 'rev-parse', 'HEAD');
+  sh(w.wt, 'reset', '-q', merged ? '--soft' : '--hard', w.baseline);
+  writeJson(path.join(w.artifacts, 'conflict.json'), { task: 'DH-1', head: w.baseline, integration: 'main', ref: 'origin/main', theirs, state: 'clean', conflicted: [] });
+  return w;
+}
+
+test('a hornbook-conflict run whose surfaces equal the merged integration commit is not blocked', () => {
+  const r = conflictWorld().verify({}, 'hornbook-conflict');
+  assert.ok(!r.problems.some((x) => x.startsWith('surface changed in run')), r.problems.join('\n'));
+  assert.notEqual(r.verdict, 'blocked');
+});
+
+test('a hornbook-conflict run that changes a surface file beyond the merge is still blocked', () => {
+  const w = conflictWorld({ merged: false });
+  writeFile(path.join(w.wt, '.harness/rules/r/rule.md'), 'changed by the run\n');
+  const r = w.verify({}, 'hornbook-conflict');
+  assert.deepEqual(r.problems.filter((x) => x.startsWith('surface changed in run')), ['surface changed in run: .harness/rules/r/rule.md']);
   assert.equal(r.verdict, 'blocked');
 });
 

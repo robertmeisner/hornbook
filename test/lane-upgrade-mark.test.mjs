@@ -21,7 +21,7 @@ test('prep refuses with the activation wait while a live upgrade holds the mark 
 
 test('a mark whose process has ended does not stop prep', () => {
   const p = fixture();
-  const ended = spawnSync(process.execPath, ['-e', '']);
+  const ended = spawnSync(process.execPath, ['-e', ''], { windowsHide: true });
   assert.equal(ended.status, 0);
   mark(p, ended.pid);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);

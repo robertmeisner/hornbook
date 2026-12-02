@@ -32,7 +32,7 @@ import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
-import { formatMetrics, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
+import { formatMetrics, iso, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
 import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
@@ -160,7 +160,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     check and land, waiting for the suite; it never accepts a task
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
-    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate and hornbook-recheck
+    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
+    and hornbook-conflict
     hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)
     --profile picks an allowed provider profile on a release that supports runtime selection (default: the first)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
@@ -199,6 +200,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --handoff <run-id> --as host:name [--release-custody] [--json]
     continue a quota-stopped run held in hb custody on the next allowed profile of the same class
     (only with failover: true); --release-custody gives the held run back to its own recovery
+  run hornbook-conflict --task ID --as host:name
+    merge the integration branch into a claimed task branch that conflicts with it; an agent
+    resolves only the conflicted files, the finish gate refuses markers, other files or failing
+    checks with a coordinator hand-off, and a passed run is delivered to hb/task/ID as a build is
   run hornbook-integrate --task ID --as host:name
     merge a VERIFY task in a worktree; the host checks it, updates
     the integration branch and records the verify receipt. Only the
@@ -934,7 +939,13 @@ const commands = {
       else console.log(formatChange(result));
       return;
     }
-    const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation) }));
+    // DH-1331: only runs finished since the previous window opened are read; progress goes to stderr, never stdout.
+    const since = windows.previous[0];
+    const progress = (read, total) => {
+      if (!read) console.error(`hb metrics: reading ${total} runs finished since ${iso(since)}`);
+      else if (read % 100 === 0) console.error(`hb metrics: read ${read} of ${total} runs`);
+    };
+    const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress }) }));
     if (spec) {
       const result = viewReport(sources, windows, spec);
       if (opts.json) show(result);
@@ -1363,7 +1374,12 @@ const commands = {
     if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
-      if (d.error) { console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`); process.exitCode = 1; return; }
+      if (d.error) {
+        console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`);
+        // Not "hb: ": the pump reads the last "hb: " line as the deferral reason. Manual-inspection stops (; preserve ) get no hint (DH-1346).
+        if (d.deferred && d.error.startsWith('delivery lock held by process ') && !d.error.includes('; preserve ')) console.error('next: the project delivery lock is held only while a launch is admitted or named (up to five minutes) or a landing is named, never while a build or groom runs; retry this launch shortly');
+        process.exitCode = 1; return;
+      }
       if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
       return show(started);

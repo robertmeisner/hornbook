@@ -6,12 +6,12 @@ import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
-import { recoverRun } from './detach.mjs';
+import { launchDetached, recoverRun } from './detach.mjs';
 import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
-import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
+import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { acquireDeliveryLock, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { acquireDeliveryLock, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
 
@@ -19,6 +19,25 @@ import { showState, stateRel, currentWorkflow } from './names.mjs';
 // about nine times the 34 s window seen in a real log. Not a setting; resumed runs and integration launches pass none.
 const NAMING_MS = 300000;
 const ENDED = ['completed', 'failed', 'cancelled'];
+// A wait a signal ended leaves its run going (waitRun); a run checkRun settled as stopped from outside has interrupted: true.
+const goingOn = (r) => r?.verdict === 'running' || (r?.verdict === 'interrupted' && r.interrupted !== true);
+
+// The launcher of hb deliver (DH-1354): a groom, weighing or build starts under the detached supervisor hb run uses, so
+// ending hb deliver ends only this wait and a later hb deliver or hb run --wait waits on the same run. The supervisor
+// checks and records the task's launch attempt itself; the call already holds the project lock (reserved). The model-free
+// integration stays in process, recovered by its own journal.
+export async function supervisedLaunch(project, workflow, message, opts = {}, { detach = launchDetached, wait = waitRun, say = (line) => console.error(line) } = {}) {
+  if (workflow === 'hornbook-integrate') return runWorkflow(project, workflow, message, opts);
+  const { onNamed, guardedTaskLaunch, ...rest } = opts;
+  const d = await detach(project, workflow, message, { ...rest, reserved: true });
+  if (d.error) throw d.deferred ? deferredLaunch(d.error) : new Error(d.error);
+  if (d.noWork) return d.noWork;
+  const { run } = d.started;
+  onNamed?.(run);
+  say(`hb: run ${run} keeps going if this command ends; wait for it again with hb deliver ${opts.task} --as ${opts.actor} or hb run --wait ${run} --as ${opts.actor}`);
+  return wait(project, run, opts.actor);
+}
+
 const spendStopped = (entry) => typeof entry?.stopped === 'string' && entry.stopped;
 
 function conflictingSpendStops(receipts, rows, record) {
@@ -106,7 +125,7 @@ const PROFILED_WORKFLOWS = ['hornbook-groom', 'hornbook-adjudicate', 'hornbook-t
 // repeats an unrecorded attempt, guesses an identity, approves READY or decides acceptance.
 export async function deliver(project, id, actor, {
   profile, checkProfile = (requested) => checkProfileSelection(project, PROFILED_WORKFLOWS, requested),
-  task = taskScript, runs = runsReader, launch = runWorkflow, readJournals = journals,
+  task = taskScript, runs = runsReader, launch = supervisedLaunch, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun, handoff = handoffRun, quotaHeld = quotaCustodyRefusal,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
@@ -187,7 +206,7 @@ export async function deliver(project, id, actor, {
       return null;
     };
     // Injected delivery adapters supply their own launch evidence. The CLI uses the real launcher.
-    const guarded = launch === runWorkflow;
+    const guarded = launch === supervisedLaunch;
     const freshInventory = () => taskLaunchInventory(project, id, runs);
     const listing = () => {
       if (guarded) return taskLaunchInventory(project, id, runs, { scopedOnly: true }).filter((row) => !row.attributionUnknown);
@@ -518,7 +537,7 @@ export async function deliver(project, id, actor, {
       if (!p) {
         if (res?.verdict === 'no-work') return stop(res.message, state);
         const run = res?.run ?? '(not named)';
-        return stop(`weighing run ${run} ${res?.verdict === 'passed' ? 'left no readable proposal' : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it, fix the cause, then run hb deliver ${id} --as ${actor} again`,
+        return stop(`weighing run ${run} ${res?.verdict === 'passed' ? 'left no readable proposal' : goingOn(res) ? `is still ${res.status ?? 'running'}; wait for it with hb run --wait ${run} --as ${actor}` : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it, fix the cause, then run hb deliver ${id} --as ${actor} again`,
           state, res?.run ? { run: res.run, nextAction: `hb run --check ${res.run} --as ${actor}` } : {});
       }
       let fresh;
@@ -581,7 +600,7 @@ export async function deliver(project, id, actor, {
       const run = res?.run;
       const check = run ? `hb run --check ${run} --as ${actor}` : `hb task status ${id} --json`;
       const blocked = (why) => stop(`groom run ${run ?? '(not named)'} ${why}`, state, { ...(run && { run }), nextAction: check });
-      if (res?.verdict !== 'passed') return blocked(`${res?.verdict === 'running' ? 'is still running' : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}`);
+      if (res?.verdict !== 'passed') return blocked(`${goingOn(res) ? `is still ${res.status ?? 'running'}; wait for it with hb run --wait ${run} --as ${actor}` : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}`);
       if (res.outcome === 'limit-reached') return blocked(`left ${id} unsettled: it reached its round limit${res.limit ? ` of ${res.limit} rounds` : ''}; read it with ${check}`);
       // A stored passed verdict (readOnly) is a run the pump already recorded, possibly after retiring its worktree: the
       // ledger state below, not the re-read, says whether its proposal was applied (DH-1020).
@@ -773,8 +792,8 @@ export async function deliver(project, id, actor, {
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
           if (!auto(state)) return { outcome: 'admission-required', task: id, source, status: state.status,
             nextAction: `Assess current capacity, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"` };
-        } else return stop(`continued source run ${continued.run} ${source.verdict === 'running' ? `is still ${source.status}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
-          { source, nextAction: `hb run --${source.verdict === 'running' ? 'wait' : 'check'} ${continued.run} --as ${actor}` });
+        } else return stop(`continued source run ${continued.run} ${goingOn(source) ? `is still ${source.status ?? 'running'}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
+          { source, nextAction: `hb run --${goingOn(source) ? 'wait' : 'check'} ${continued.run} --as ${actor}` });
       }
     }
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
@@ -803,9 +822,9 @@ export async function deliver(project, id, actor, {
         if (source.operatorStop) return operatorRefusal(source);
         const findings = resumedFindings(source);
         if (findings) return findings;
-        if (source.verdict !== 'running' && state.status.stage === before.stage && state.show.version === before.version)
+        if (!goingOn(source) && state.status.stage === before.stage && state.show.version === before.version)
           return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}`);
-        if (source.verdict === 'running') return stop(`source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
+        if (goingOn(source)) return stop(`source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) {
           if (!(auto(state) && state.status.stage === 'VERIFY')) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
         } else return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
@@ -839,12 +858,12 @@ export async function deliver(project, id, actor, {
       if (source.operatorStop) return operatorRefusal(source);
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
-        const why = source.verdict === 'running'
-          ? `source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}`
+        const why = goingOn(source)
+          ? `source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}`
           : attempt
             ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`
             : 'source run did not produce a reviewed task ready for integration';
-        const recovery = state.status.fastLane?.selected && source.verdict !== 'running' && source.verdict !== 'passed'
+        const recovery = state.status.fastLane?.selected && !goingOn(source) && source.verdict !== 'passed'
           ? `; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for repair, independent re-review and fresh checks` : '';
         return stop(why + recovery, state, { source });
       }
@@ -896,8 +915,8 @@ export async function deliver(project, id, actor, {
       integration = await resumeRun(j.run, 'integration');
       state = read();
       if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') {
-        const why = integration.verdict === 'running'
-          ? `integration ${j.run} is still ${integration.status}; finish it with hb run --wait ${j.run} --as ${actor}`
+        const why = goingOn(integration)
+          ? `integration ${j.run} is still ${integration.status ?? 'running'}; finish it with hb run --wait ${j.run} --as ${actor}`
           : `integration ${j.run} did not reach acceptance${integration.message ? `: ${integration.message}` : ''}; read its journal and evidence under ${stateRel(project, 'integration')}/ and use the recovery it names`;
         return stop(why, state, { source, integration });
       }
@@ -913,6 +932,19 @@ export async function deliver(project, id, actor, {
 
     }
 
+    // DH-1348: the test files the criteria name and one command each; the build ran the quick and changed tiers and the lane
+    // the whole suite, so acceptance runs only these files.
+    const acceptanceChecks = (criteria, release) => {
+      const text = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '').join('\n') : String(criteria ?? '');
+      const tokens = text.split(/[\s`'"()[\]{},;]+/).map((t) => t.replace(/[.:]+$/, ''));
+      const files = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
+      const argv = release ? singleTestOf(project, release) : null;
+      return {
+        files,
+        commands: argv ? files.map((file) => argv.map((x) => (x === '{test}' ? file : x)).map(shellArg).join(' ')) : [],
+        note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
+      };
+    };
     // The concrete packet the acting owner or delegate assesses. It names the evidence a bound decision must match.
     const packet = () => {
       const h = history();
@@ -935,15 +967,18 @@ export async function deliver(project, id, actor, {
       const authorityReceipt = show.roles?.owner?.via?.[actor] ?? delegation?.receipt ?? null;
       const version = show.version;
       const command = `hb task accept ${id} --expect-version ${version} --expect-verify ${verify.receipt} --expect-integrated ${verify.integrated} --channel "<your decision>" --as ${actor}`;
+      const release = (() => { try { return readActive(project).release ?? null; } catch { return null; } })();
+      const checks = acceptanceChecks(show.sections?.acceptance, release);
       return {
         task: { id, title: show.meta.title ?? null, version, stage: state.status.stage, owner },
-        release: (() => { try { return readActive(project).release ?? null; } catch { return null; } })(),
+        release,
         reviewedHead: verify.reviewedHead ?? null,
         integration: { branch: verify.integration ?? null, integrated: verify.integrated ?? null, range: verify.range ?? null },
         verify: { receipt: verify.receipt, run: verify.run ?? null, checks: (verify.checks ?? []).map((c) => ({ name: c.name ?? null, exitCode: c.exitCode ?? null })) },
         reviews,
         findings: { task: state.status.open?.task ?? [], code: state.status.open?.code ?? [] },
         criteria: show.sections?.acceptance ?? '',
+        acceptanceChecks: checks,
         interpretations: (() => {
           const review = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).filter((r) => (r.type === 'review' || r.subject === 'code') && r.head === verify.reviewedHead).at(-1);
           const source = rows.filter((r) => r.type === 'run' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).find((r) => r.run === review?.run);
@@ -956,7 +991,7 @@ export async function deliver(project, id, actor, {
         ],
         command: canDecide ? command : null,
         nextAction: canDecide
-          ? `Read the packet, assess the integrated result yourself, then record your own bound decision with: ${command}`
+          ? `Read the packet, assess the integrated result yourself (run only the test files in packet.acceptanceChecks, never the whole suite), then record your own bound decision with: ${command}`
           : `${actor} cannot decide ${id}; the owner (${owner ?? 'unset'}) or a delegate it recorded must assess the packet and record the decision.`,
       };
     };

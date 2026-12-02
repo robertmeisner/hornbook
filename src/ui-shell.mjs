@@ -8,6 +8,7 @@ import { HELP_VIEW } from './ui-help.mjs';
 // own icon is in its descriptor.
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
+  board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>Hornbook</span>';
 
@@ -56,7 +57,7 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .menu-link:hover{background:var(--panel-2)}
 .side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px;font-size:13px}
 .address{padding:4px 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
-.foot-link,.console-link,.console-unavailable{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
+.foot-link,.console-link{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
 .foot-link:hover,.console-link:hover{background:var(--panel-2);color:var(--text)}
 .foot-link.on{background:var(--accent-soft);color:var(--accent)}
 .content{display:flex;flex-direction:column;min-width:0}
@@ -168,12 +169,13 @@ function nav(views, view, key, all) {
 const UNREAD = 'Active runs are not counted: the Archon console gave no readable answer. The next page load asks again';
 
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
-export function shell(projects, current, view, content, { consoleUrl, views, pagePort, running, all = false }) {
+export function shell(projects, current, view, content, { views, pagePort, running, all = false }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
-  const consoleLink = consoleUrl
-    ? `<a class="console-link" href="${escape(consoleUrl)}">${ICONS.console} Archon console</a>`
-    : `<span class="console-unavailable">${ICONS.console} Archon console unavailable</span>`;
+  // DH-1335: the open route starts the console on the first click or redirects to the one that runs.
+  const consoleLink = `<a class="console-link" href="/p/${key}/open/console">${ICONS.console} Archon console</a>`;
+  // DH-1336: the board's open route starts the project's Backlog.md board on a scratch copy of its pinned ledger.
+  const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
   const counters = `${running === null ? `<span class="counter running unread">${dash(UNREAD)} running</span>` : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;
@@ -197,6 +199,7 @@ ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : 
 <span class="address">127.0.0.1:${pagePort}</span>
 <a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
 ${consoleLink}
+${boardLink}
 </footer>
 </aside>
 <div class="content">

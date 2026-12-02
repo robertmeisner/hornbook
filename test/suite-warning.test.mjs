@@ -1,0 +1,67 @@
+// DH-1349: the hb-core PreToolUse hook warns a Claude session that starts the whole test suite by hand, and never blocks.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const HOOK = path.join(ROOT, 'components/core/hooks/suite-warning.mjs');
+// A folder with no hornbook.json above it, so only the built-in whole-suite forms count.
+const bare = fs.mkdtempSync(path.join(TEST_TMP, 'bare-'));
+
+const run = (input) => spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', windowsHide: true });
+const call = (command, cwd = bare) => run(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command } }));
+
+function assertWarns(res) {
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout).hookSpecificOutput;
+  assert.equal(out.hookEventName, 'PreToolUse');
+  assert.match(out.additionalContext, /landing lane/);
+  assert.match(out.additionalContext, /singleTest/);
+}
+function assertSilent(res) {
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, '');
+}
+
+test('a whole-suite command warns once and exits 0', () => {
+  assertWarns(run('{"tool_input":{"command":"npm test"}}'));
+  for (const command of ['  npm test  ', 'npm run test', 'pnpm test', 'yarn test', 'npx jest', 'npx vitest', 'npm test -- --silent']) assertWarns(call(command));
+});
+
+test('a named-file command, any other command and bad input print nothing and exit 0', () => {
+  for (const command of ['npm test -- test/a.test.mjs', 'npx jest test/a.test.js', 'git status', 'npm install']) assertSilent(call(command));
+  for (const input of ['', 'not json', 'null', '{"tool_input":{"command":7}}', '{}']) assertSilent(run(input));
+});
+
+test('a configured full-tier command warns only when it is the whole command', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'project-'));
+  fs.writeFileSync(path.join(project, 'hornbook.json'), JSON.stringify({ checkTiers: { full: { test: 'make check' }, singleTest: ['make', 'one', '{test}'] } }));
+  const sub = path.join(project, 'src');
+  fs.mkdirSync(sub);
+  assertWarns(call('make check', project));
+  assertWarns(call(' make check\n', sub));
+  assert.match(JSON.parse(call('make check', project).stdout).hookSpecificOutput.additionalContext, /make one <file>/);
+  assertSilent(call('make check ARGS=x', project));
+  assertSilent(call('make check', bare));
+});
+
+test('a configured checks command warns too', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'checks-'));
+  fs.writeFileSync(path.join(project, 'hornbook.json'), JSON.stringify({ checks: { test: 'cargo test' } }));
+  assertWarns(call('cargo test', project));
+  assertSilent(call('cargo test one', project));
+});
+
+test('hooks.json runs the hook for Bash before each call and keeps the SessionStart entries', () => {
+  const { hooks } = JSON.parse(fs.readFileSync(path.join(ROOT, 'components/core/hooks/hooks.json'), 'utf8'));
+  assert.deepEqual(hooks.PreToolUse, [
+    { matcher: 'Bash', hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/suite-warning.mjs'] }] },
+  ]);
+  assert.deepEqual(hooks.SessionStart, [
+    { hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs'] }] },
+    { matcher: 'compact|clear', hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs', '--forget'] }] },
+  ]);
+});

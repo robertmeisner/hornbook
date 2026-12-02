@@ -10,8 +10,9 @@ const PARAGRAPH = 'This paragraph is kept on one long line, the way the guide ke
 const BOTH = PARAGRAPH.replace('one long line', 'one very long line').replace('never touch', 'do not touch');
 
 // DH-1 and DH-2 at VERIFY for main. Each adds a file of its own; with `file`, each instead changes other words of the
-// one long line of that file. `third` adds DH-3; `third: 'edits'` has it change other words of that line too.
-function build({ file = null, second = COORD, third = false } = {}) {
+// one long line of that file. `third` adds DH-3; `third: 'edits'` has it change other words of that line too. `mark` has
+// DH-2's change bring a conflict marker into the line.
+function build({ file = null, second = COORD, third = false, mark = false } = {}) {
   const p = setup(third ? 3 : 2);
   const { project } = p;
   if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
@@ -34,7 +35,7 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
   git(project, 'add', 'harness.json', 'guide.md', 'app.mjs');
   git(project, 'commit', '-qm', 'fixture');
   git(project, 'push', '-q', 'origin', 'main');
-  const edits = { 'DH-1': ['one long line', 'one very long line'], 'DH-2': ['never touch', 'do not touch'], ...(third === 'edits' ? { 'DH-3': ['the way the guide', 'as the guide'] } : {}) };
+  const edits = { 'DH-1': ['one long line', 'one very long line'], 'DH-2': ['never touch', mark ? 'do not touch <<<<<<< ours' : 'do not touch'], ...(third === 'edits' ? { 'DH-3': ['the way the guide', 'as the guide'] } : {}) };
   for (const [id, actor, coordinator] of [['DH-1', 'codex:w1', COORD], ['DH-2', 'codex:w2', second], ...(third ? [['DH-3', 'codex:w3', COORD]] : [])]) {
     if (coordinator === COORD) makeReady(project, id);
     else {

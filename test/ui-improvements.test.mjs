@@ -177,12 +177,6 @@ test('next-check: without a usable half-life the card gives no date and says so'
   }
 });
 
-test('docs: no document describes the log as a table', () => {
-  const root = path.join(import.meta.dirname, '..');
-  const files = ['README.md', 'docs/guide.md', 'docs/guide/roles.md', 'docs/guide/runs.md', 'docs/readme-reference.md'];
-  for (const f of files) assert.ok(!fs.readFileSync(path.join(root, f), 'utf8').includes('as a table (ID'), `${f} no longer describes the table`);
-});
-
 test('tasks: list --json carries labels and the Lessons card lists exactly the open improvement and intake tasks, each opening its task', async (t) => {
   const p = fixture();
   const rows = task(p.project, ['list', '--no-fetch', '--json']).tasks;

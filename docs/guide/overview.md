@@ -68,6 +68,7 @@ flowchart TD
       adjudicate["hornbook-adjudicate"]
       recheck["hornbook-recheck"]
       task["hornbook-task"]
+      conflict["hornbook-conflict"]
       integrate["hornbook-integrate"]
       selftest["hornbook-selftest"]
     end
@@ -108,7 +109,7 @@ flowchart TD
 - **your project:** is where the active release sits beside your own files, so the harness never has to be copied by hand.
 - **components/:** are the ingredients the builder assembles, kept as plain directories so each can be changed and checked alone.
 - **core:** exists so every Claude Code session starts with the harness's policy already loaded. Claude Code passes on at most 10,000 characters of what a session-start hook prints and saves a longer message to a file, showing the session only a 2,000-character preview, so the hook delivers the policy's core: the rules above the policy's `## Further rules` line (about 4,000 characters), your `policy.append` lines and a closing line that names the rest, which stays in `.claude/skills/hb-core/policy.md`. The backlog summary the hook adds is trimmed, whole lines from the end, to what is left of the 10,000; the rules never are. The hook keeps each backlog summary it reads as the saved summary for the project, in the user store (`~/.hornbook/brief/`); when the live read takes longer than its 8 seconds on a busy machine, the hook shows that saved summary with a closing line giving its age in minutes and naming `hb brief`, and starts one background refresh, at most one every 5 minutes, so the next session finds a fresh one. A core and set of `policy.append` lines over 8,500 bytes never stop the build: the hook delivers the rules above the policy's `## Further rules` line and the closing line whole, then as many whole appended lines as fit in policy order, and one line names `.claude/skills/hb-core/policy.md` with the number of appended lines left out, which stay in that file; `hb doctor` warns with the same count and two remedies: shorten `policy.append`, or move rules into the project's `AGENTS.md`, which `CLAUDE.md` loads. A policy without that line only warns, because its whole text is the core; the warning asks for a base pin whose policy has the line.
-- **hb-read-guard:** The `read-guard` component installs this Claude plugin to stop unbounded reads of large files. The plugin offers a lower-cost reading subagent and ships [hb-delegate](customising.md#delegating-named-files) for interactive Claude Code on Linux and macOS. Delegation requires explicit DeepSeek configuration and a person-recorded allowance. Where the hook runs in a workflow, it offers bounded reads and search.
+- **hb-read-guard:** The `read-guard` component installs this Claude plugin to stop unbounded reads of large files. It judges images by size, not lines: an image over 3.5 MB or 2000 px is shown as a smaller JPEG copy made with ffmpeg, and a video is answered with [hb-frames](customising.md#guards-in-workflow-steps), a command that turns it into a few still frames. The plugin offers a lower-cost reading subagent and ships [hb-delegate](customising.md#delegating-named-files) for interactive Claude Code on Linux and macOS. Delegation requires explicit DeepSeek configuration and a person-recorded allowance. Where the hook runs in a workflow, it offers bounded reads and search.
 - **hb-shell-guard:** the optional `shell-guard` component installs this Claude plugin to stop the clearest unsafe shell commands and name the safer call.
 - **policy:** exists so every agent works under the same written rules.
 - **backlog:** exists so tasks and their receipts are read and written by one script, `hb task`, that enforces the gates.
@@ -119,6 +120,7 @@ flowchart TD
 - **hornbook-adjudicate:** exists to weigh review findings so only real defects stop a task.
 - **hornbook-recheck:** exists to confirm that a repaired task or code head fixes what was found.
 - **hornbook-task:** exists to build a claimed task and review it in a loop on its own branch.
+- **hornbook-conflict:** exists to merge the integration branch into a task branch that conflicts with it, with an agent resolving only the conflicted files.
 - **hornbook-integrate:** exists to merge checked work into the integration branch and record that it was verified.
 - **hornbook-selftest:** exists to check that the installed release and its workflows still run.
 - **Claude Code** and **Codex:** are the hosts where people and agents work, and both get the same policy and skills.

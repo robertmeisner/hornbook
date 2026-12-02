@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, makeReady, setup, sharedSnapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { EventEmitter, MIN, T0, box, definition, eventsFor, install, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, definition, eventsFor, install, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { outsideDetails } from './ui-page-helpers.mjs';
@@ -52,7 +52,10 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
   const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now) } }));
   promise.catch(() => {});
   t.after(() => signals.emit('SIGTERM'));
-  return { url: await pageUrl(out), dirs, stub };
+  const url = await pageUrl(out);
+  // DH-1335: the page reads a console only after its sidebar link has opened one.
+  if (up) await openConsole(url, projects[0].name);
+  return { url, dirs, stub };
 }
 
 const read = async (url, rel) => { const res = await fetch(new URL(rel, url)); assert.equal(res.status, 200, rel); return res.text(); };

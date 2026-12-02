@@ -251,6 +251,8 @@ function harnessStep(workflow, node) {
     if (step === 'review') return 'review';
   }
   if (workflow === 'hornbook-recheck' || workflow === 'hornbook-adjudicate') return 'review';
+  // A conflict resolution is build work on the task branch (DH-1360).
+  if (workflow === 'hornbook-conflict') return 'build';
   return 'other';
 }
 

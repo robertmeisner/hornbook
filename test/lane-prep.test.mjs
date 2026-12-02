@@ -80,6 +80,7 @@ test('prep refuses while the checkout holds an activation HEAD does not and writ
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   assert.deepEqual(prep.added, ['DH-1', 'DH-2']);
+  assert.equal(laneDrop(p.project).ok, true);
 });
 
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no

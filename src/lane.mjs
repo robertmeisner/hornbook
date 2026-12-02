@@ -14,6 +14,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -266,8 +267,15 @@ function addTask(project, lane, task, lines, earlier = []) {
   addStep(project, lane, { task, base, reviewedHead: rh, how, files }, lines);
 }
 
-// Builds or extends the lane. Nothing is pushed and nothing is written to the ledger.
-export const lanePrep = (project, tasks) => locked(project, () => prepare(project, tasks));
+// The phrase hb pump --land reads as a wait for the coordinator's commit rather than a refusal to report (DH-1367).
+export const ACTIVATION_NOT_COMMITTED = 'the activation is written but not committed';
+// Builds or extends the lane. Nothing is pushed and nothing is written to the ledger. A lane prepared while the checkout
+// holds an activation HEAD does not would fail its check (hostRelease), so prep waits for that commit.
+export function lanePrep(project, tasks) {
+  const drift = activeDrift(project);
+  if (drift) throw new Error(`the checkout's active release (${drift.checkout}) differs from the one at HEAD (${drift.head}): ${ACTIVATION_NOT_COMMITTED}; commit and push it, then run hb lane prep again; nothing was prepared`);
+  return locked(project, () => prepare(project, tasks));
+}
 // `start`, from refresh, is the commit a new lane starts at in place of origin's tip read now.
 function prepare(project, tasks, earlier = [], start = null) {
   const lines = [];

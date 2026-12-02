@@ -94,14 +94,16 @@ export function taskJson(project, args) {
 }
 
 // Refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views read that
-// revision through the same verified script. The first project's engine and home still choose the console.
-export function loadProject(project) {
+// revision through the same verified script. `now` (the page clock, ISO) sets the report's 24-hour window, whose
+// accepted tasks are the Overview's Landed today. The first project's engine and home still choose the console.
+export function loadProject(project, now) {
   verifyScript(project);
   fetchLedger(project.dir, runRoute(project.dir));
-  const report = taskJson(project, ['report']);
+  const report = taskJson(project, ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   project.ledger = report.ledger;
   project.needsYou = report.needsYou ?? [];
+  project.done = report.done ?? [];
 }
 
 // The native selected-project read: the same verified script, refresh and pinned revision the page uses.

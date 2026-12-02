@@ -7,6 +7,7 @@ import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
 import { openUi } from '../src/ui.mjs';
+import { spawnScript } from '../src/ui-reads.mjs';
 import { EventEmitter, T0, box, install, iso, optionsFor, output, pageUrl, stubArchon, until } from './ui-workflow-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -123,7 +124,9 @@ export async function detailFixture() {
   const out = output();
   const signals = new EventEmitter();
   // The page ends its start reads when it stops (DH-1285), so close waits for that end before the stub goes.
-  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000) } })).catch(() => {});
+  // The page stays open across the file and the leak guard's after hook runs before this file's, so each task read is
+  // its own child that ends with the read, not the page's long-lived reader (DH-1324).
+  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript } })).catch(() => {});
   f.url = await pageUrl(out);
   // The leak guard's after hook runs before this file's, so the start reads must end before the tests do (DH-1285).
   await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);

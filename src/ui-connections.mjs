@@ -13,8 +13,9 @@ const ENDED = new Set(['DONE', 'CLOSED']);
 const W = 230, H = 96, GAP_X = 90, GAP_Y = 14, HEAD = 34, LINE = 34;
 const RUN = { running: 'run in progress', waiting: 'waits on a decision' };
 const KINDS = [['parent', 'Parent and child'], ['dependency', 'Depends on / blocks'], ['related', 'Related (references)']];
-// Each kind leaves and meets a node at its own height, so two links between the same tasks stay apart.
-const LANE = { parent: H / 2 - 16, dependency: H / 2, related: H / 2 + 16 };
+// DH-1380: the link ends on one side of a card step down from its top in drawing order, so their labels never share a
+// height there. shortcut: a seventh end shares the first's height, so its label may crowd; spread wider if that matters.
+const END = (i) => 22 + (i % 6) * 13;
 
 const cut = (text, max = LINE) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
@@ -64,13 +65,14 @@ function node(key, t, run, x, y) {
     + '</a>';
 }
 
-// One edge between two placed nodes: a curve from side to side, its end labels for a dependency, and a title.
-function edge(e, at) {
+// One edge between two placed nodes: a curve from side to side, its end labels for a dependency, and a title. `slot`
+// gives the next free height on one side of a card.
+function edge(e, at, slot) {
   const a = at.get(e.from), b = at.get(e.to);
   const same = a.x === b.x;
   const right = same || b.x > a.x;
-  const [x1, y1] = [right ? a.x + W : a.x, a.y + LANE[e.kind]];
-  const [x2, y2] = [same || !right ? b.x + W : b.x, b.y + LANE[e.kind]];
+  const x1 = right ? a.x + W : a.x, y1 = a.y + slot(e.from, right);
+  const x2 = same || !right ? b.x + W : b.x, y2 = b.y + slot(e.to, same || !right);
   const bend = same ? 60 : (x2 - x1) / 2;
   const d = `M${x1} ${y1} C${x1 + (right ? Math.abs(bend) : -Math.abs(bend))} ${y1} ${x2 + (same ? 60 : -bend)} ${y2} ${x2} ${y2}`;
   const title = e.kind === 'parent' ? `${e.to} is the parent of ${e.from}` : e.kind === 'dependency' ? `${e.from} depends on ${e.to}; ${e.to} blocks ${e.from}` : `${e.from} references ${e.to}`;
@@ -91,9 +93,11 @@ function diagram(key, name, nodes, edges, run) {
   });
   const width = columns.length * (W + GAP_X) - GAP_X + 70;
   const height = HEAD + Math.max(...columns.map(([, list]) => list.length)) * (H + GAP_Y);
+  const used = new Map();
+  const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return END(i); };
   const markers = KINDS.map(([kind]) => `<marker id="arrow-${kind}" class="arrow-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>`).join('');
   return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
-    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at)).join('')}</g>${cols.join('')}</svg></div>`;
+    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}</g>${cols.join('')}</svg></div>`;
 }
 
 // DH-1310: the controls the script shows; hidden, so a page without scripting is today's page.
@@ -104,11 +108,33 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
 // by rewriting the SVG viewBox, whose aspect stays the first one; the SVG keeps its own pixel size, clipped by the scroll
 // box, so the first view (m = 1) is full size however large the project. A click on a task without a drag selects it and
-// fades what is not tied to it. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
+// fades what is not on its path (DH-1380), then fits the view to the lit tasks. The pure parts are top-level functions; a
+// box is [x, y, width, height] in diagram units.
 const SCRIPT = `
-function tied(edges, id) {
-  const own = edges.filter((e) => e.from === id || e.to === id);
-  return { ids: new Set([id, ...own.flatMap((e) => [e.from, e.to])]), edges: own };
+function lit(edges, id) {
+  const ids = new Set([id]), on = new Set();
+  // Parent and dependency links followed from the task that records them (up) or back (down), to their end.
+  for (const [near, far] of [['from', 'to'], ['to', 'from']]) {
+    const todo = [id], seen = new Set(todo);
+    while (todo.length) {
+      const at = todo.pop();
+      for (const e of edges) {
+        if (e.related || e[near] !== at) continue;
+        on.add(e); ids.add(e[far]);
+        if (!seen.has(e[far])) { seen.add(e[far]); todo.push(e[far]); }
+      }
+    }
+  }
+  for (const e of edges) if (e.from === id || e.to === id) { on.add(e); ids.add(e.from); ids.add(e.to); }
+  return { ids, edges: on };
+}
+// The viewBox that centres box \`lit\` in the client rect \`view\` at the largest scale up to full size, not below a quarter;
+// r is the SVG's client rect and base the first viewBox, whose aspect stays.
+function fitTo(lit, view, r, base) {
+  const s0 = Math.max(base[2] / r.width, base[3] / r.height);
+  const s = Math.min(s0 * 4, Math.max(s0, lit[2] / view.width, lit[3] / view.height)), w = base[2] * s / s0, h = base[3] * s / s0;
+  return [lit[0] + lit[2] / 2 - (view.left + view.width / 2 - r.left - r.width / 2) * s - w / 2,
+    lit[1] + lit[3] / 2 - (view.top + view.height / 2 - r.top - r.height / 2) * s - h / 2, w, h];
 }
 function zoomAbout(box, factor, px, py, base) {
   const w = Math.min(base[2] * 4, Math.max(base[2] / 4, box[2] / factor)), k = w / box[2];
@@ -123,7 +149,7 @@ function pan(box, dx, dy, scale) {
   if (!scroll || !svg || !bar) return;
   const first = svg.getAttribute('viewBox'), base = first.split(' ').map(Number);
   const nodes = Array.from(svg.querySelectorAll('.node'));
-  const links = Array.from(svg.querySelectorAll('.edge'), (el) => ({ el, from: el.getAttribute('data-from'), to: el.getAttribute('data-to') }));
+  const links = Array.from(svg.querySelectorAll('.edge'), (el) => ({ el, from: el.getAttribute('data-from'), to: el.getAttribute('data-to'), related: el.classList.contains('edge-related') }));
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
   const set = (b) => svg.setAttribute('viewBox', b.join(' '));
   // Diagram units per pixel, and the diagram point under a client point, as the default xMidYMid meet maps them.
@@ -178,15 +204,18 @@ function pan(box, dx, dy, scale) {
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
-  // Selecting the chosen task again, or nothing, clears the highlight.
+  // Selecting the chosen task again, or nothing, clears the highlight and leaves the view.
   const pick = (node) => {
     chosen = node && node !== chosen ? node : null;
-    const t = chosen && tied(links, chosen.getAttribute('data-id'));
+    const t = chosen && lit(links, chosen.getAttribute('data-id'));
     svg.classList.toggle('has-selection', !!t);
     for (const n of nodes) { n.classList.toggle('faded', !!t && !t.ids.has(n.getAttribute('data-id'))); n.classList.toggle('selected', n === chosen); }
-    for (const l of links) l.el.classList.toggle('faded', !!t && !t.edges.includes(l));
+    for (const l of links) l.el.classList.toggle('faded', !!t && !t.edges.has(l));
     selection.hidden = !t;
     if (!t) return;
+    const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map((n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number));
+    const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
+    set(fitTo([x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y], scroll.getBoundingClientRect(), svg.getBoundingClientRect(), base));
     label.textContent = chosen.getAttribute('aria-label');
     open.setAttribute('href', chosen.getAttribute('href'));
     open.textContent = 'Open ' + chosen.getAttribute('data-id');
@@ -264,14 +293,15 @@ const CONNECTIONS_STYLE = `
 .edge-dependency path,line.edge-dependency{stroke:var(--warn);stroke-dasharray:7 4}
 .edge-related path,line.edge-related{stroke:var(--accent);stroke-dasharray:2 4}
 .arrow-parent{fill:var(--muted)}.arrow-dependency{fill:var(--warn)}.arrow-related{fill:var(--accent)}
-.conn-graph .edge-end{fill:var(--warn);font-size:10px}
+.conn-graph .edge-end{fill:var(--warn);font-size:10px;display:none}
+.conn-graph.has-selection .edge:not(.faded) .edge-end{display:inline}
 `;
 
 // DH-1234: Connections draws the recorded links between tasks; it reads the ledger and the Workflows run list only.
 export const CONNECTIONS_VIEW = {
   id: 'connections', label: 'Connections', keepOnSwitch: true, style: CONNECTIONS_STYLE,
   icon: '<svg class="icon connections" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="4" r="1.75"/><circle cx="12.5" cy="4" r="1.75"/><circle cx="8" cy="12.5" r="1.75"/><path d="M5.25 4h5.5M4.4 5.5l2.7 5.4M11.6 5.5l-2.7 5.4"/></svg>',
-  help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its links.',
+  help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links.',
   route: async ({ project, parts, query, ctx, read }) => {
     if (parts[2] !== 'connections' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

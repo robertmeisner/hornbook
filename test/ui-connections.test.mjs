@@ -458,7 +458,7 @@ test('the depends on and blocks labels are hidden without a selection and shown 
   assert.deepEqual(shown(), ['DH-3>DH-1', 'DH-5>DH-4'], 'the lit dependency links show theirs');
   fire(node('DH-2'), 'click');
   assert.deepEqual(shown(), [], 'DH-2 lights only its related link, so both dependency links fade with their labels');
-  assert.match(render(FOCUS_TASKS).body, /<title>DH-3 depends on DH-1; DH-1 blocks DH-3<\/title>/, 'the title keeps the direction in words');
+  assert.match(render(FOCUS_TASKS, { show: 'all' }).body, /<title>DH-3 depends on DH-1; DH-1 blocks DH-3<\/title>/, 'the title keeps the direction in words');
 });
 
 test('the link ends on one side of a card take distinct heights at least 11 units apart, stepping down in drawing order', () => {

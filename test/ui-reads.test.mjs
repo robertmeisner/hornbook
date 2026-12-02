@@ -2,10 +2,10 @@
 // workers start; the fixture project is a real ledger with the backlog component installed at <state>/bin.
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
 import { git, setup, snapshot } from './backlog-helpers.mjs';
-import { install } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi, until } from './ui-page-helpers.mjs';
 import { readProject } from '../src/ui-project.mjs';
 import { pageReader, runScript } from '../src/ui-reads.mjs';
 
@@ -80,4 +80,20 @@ test('DH-1324: an ended worker is replaced on the next read, and a failed read i
   await assert.rejects(read(project, missing), /no task DH-9/);
   assert.equal(asked.filter((a) => a === missing.join(' ')).length, 2, 'the failed read was read again');
   assert.equal(children.length, 2, 'a failed read ends no worker');
+});
+
+test('DH-1324: the page sends the Backlog list read to its reader while the start report still runs, at the revision it pins', async (t) => {
+  const dir = install(fixture(), { name: 'reads' });
+  const out = output();
+  const signals = new EventEmitter();
+  // Each read with whether the project had its pinned revision yet: the start report read sets it.
+  const asked = [];
+  const taskRead = (project, args, opts) => { asked.push([args.join(' '), project.ledger !== undefined]); return runScript(project, args, opts); };
+  startUi(t, [dir], optionsFor(boxFor('reads-warm'), out, { signals, extra: { taskRead } }));
+  const url = await pageUrl(out);
+  const list = `list --ref ${readProject(dir).ledger} --no-fetch`;
+  assert.deepEqual(asked[0], [list, false], 'the first read is the Backlog list, sent before the report pinned the revision');
+  assert.match(await readAt(new URL('/p/reads/backlog', url).toString()), /DH-2/);
+  await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 30000);
+  assert.equal(asked.filter(([args]) => args === list).length, 1, 'the Backlog answered from that one read');
 });

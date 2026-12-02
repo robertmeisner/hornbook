@@ -15,7 +15,7 @@ import { releasePath } from './project.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc } from './ui-components.mjs';
 import { addressOf, headingIds, slug } from './ui-documents.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { spawnScript, verifyScript } from './ui-reads.mjs';
 import { readJson } from './util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -61,7 +61,7 @@ const SETUP_READERS = {
   manifest: (project) => readJson(manifestPath(project.dir)),
   settings: readLedgerSettings,
   env: process.env,
-  task: (project, args) => { verifyScript(project); return taskJson(project, args); },
+  task: (project, args) => { verifyScript(project); return spawnScript(project, args); },
 };
 
 async function attempt(label, read) {

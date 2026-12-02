@@ -104,15 +104,39 @@ export function latestStable(refs, constraint) {
   return best ? tags[best] : null;
 }
 
+// The waits between attempts of a tag lookup and of a checksum download.
+const RETRY_DELAYS_MS = [200, 400];
+
+// The git call and the wait of a tag lookup, as a seam a test replaces to answer offline and without waiting. The wait
+// blocks, because pinRemote is called from synchronous code (src/manifest.mjs).
+export const remote = {
+  run: (args) => run('git', args, { allowFail: true }),
+  pause: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+};
+
+// A short DNS or network failure retries like the checksum download; a lookup that keeps failing stops the command,
+// never falling back to the lock, since a moved exact-pin tag could not be detected (DH-1368).
+function lsRemote(id, url, args) {
+  for (let attempt = 0; ; attempt++) {
+    const res = remote.run(['ls-remote', ...args]);
+    if (res.ok) return res.stdout;
+    if (attempt === RETRY_DELAYS_MS.length) {
+      const why = (res.stderr || res.error?.message || `exit ${res.status}`).trim().slice(-800);
+      throw new Error(`${id}: ${url}: git ls-remote failed after ${attempt + 1} attempts: ${why}`);
+    }
+    remote.pause(RETRY_DELAYS_MS[attempt]);
+  }
+}
+
 // A commit pin is taken as it is: no lookup, so a moving upstream branch changes nothing.
 export function pinRemote(id, source) {
   if (source.commit !== undefined) return { tag: null, version: source.commit.slice(0, 12), commit: source.commit };
   const url = repoUrl(source);
-  const refs = run('git', ['ls-remote', '--tags', url]).stdout;
+  const refs = lsRemote(id, url, ['--tags', url]);
   const stable = latestStable(refs, source.constraint);
   if (stable) return stable;
   if (source.constraint) throw new Error(`${id}: ${url}: no stable release matches ${source.constraint}`);
-  const commit = run('git', ['ls-remote', url, 'HEAD']).stdout.split(/\s/)[0];
+  const commit = lsRemote(id, url, [url, 'HEAD']).split(/\s/)[0];
   return { tag: null, version: commit.slice(0, 12), commit };
 }
 
@@ -193,7 +217,6 @@ function resolveLocal(id, c) {
 // A checksum service can answer with a transient failure; these statuses are worth another attempt.
 const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const ATTEMPT_TIMEOUT_MS = 5000;
-const RETRY_DELAYS_MS = [200, 400];
 
 class HttpStatusError extends Error {
   constructor(status) {
@@ -248,7 +271,7 @@ const moved = (id, locked, now) => `${id} ${locked.version}: tag ${locked.tag} m
 async function resolveTool(id, c, pinned, locked) {
   if (pinned) return pinned;
   const url = repoUrl(c.source);
-  const stable = latestStable(run('git', ['ls-remote', '--tags', url]).stdout, c.source.constraint);
+  const stable = latestStable(lsRemote(id, url, ['--tags', url]), c.source.constraint);
   if (!stable) throw new Error(`${id}: ${url}: no stable release`);
   if (locked && stable.commit !== locked.commit) throw new Error(moved(id, locked, stable));
   const sums = await fetchText(id, `${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);

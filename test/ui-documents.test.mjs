@@ -84,7 +84,8 @@ async function start(t, dirs, box) {
     say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics,
   });
   promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const end = Date.now() + 10000;
   while (!said.some((l) => l.startsWith('hb: ui: '))) {
     if (Date.now() > end) throw new Error('timed out waiting for the page URL');
@@ -305,6 +306,25 @@ test('the Documents view keeps serving the commit pinned when the page started',
   assert.ok(readme.body.includes('Pinned-Start-Text') && !readme.body.includes('Later-Commit-Text'), 'the start commit is served after a later commit');
   assert.deepEqual(docLinks((await page.get('/p/shop/docs')).body), ['README.md'], 'a later document is not listed');
   assert.equal((await page.get('/p/shop/docs/docs/late.md')).status, 404);
+});
+
+// DH-1319: the Documents index and a document lead with a one-line purpose; the commit, the start-time note and the
+// stable link sit in a closed details toggle under it.
+const outsideDetails = (html) => html.replace(/<details[\s\S]*?<\/details>/g, '');
+const inDetails = (html) => [...html.matchAll(/<details[\s\S]*?<\/details>/g)].map((m) => m[0]).join('');
+test('the Documents index and a document keep the commit, the start-time note and the stable link inside a details toggle', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n' });
+  const hash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true }).trim().slice(0, 12);
+  const page = await start(t, [dir], box());
+  for (const route of ['/p/shop/docs', '/p/shop/docs/README.md']) {
+    const main = (await page.get(route)).body.match(/<main class="main">([\s\S]*)<\/main>/)[1];
+    const shown = outsideDetails(main);
+    assert.ok(!shown.includes('Stable link:') && !shown.includes('read when this page started'), `${route} leads with neither: ${shown.slice(0, 400)}`);
+    assert.ok(!shown.includes(hash), `${route} shows no commit hash outside the toggle`);
+    assert.ok(inDetails(main).includes(hash), `${route} holds the commit hash inside a details element`);
+  }
+  assert.ok(inDetails((await page.get('/p/shop/docs')).body).includes('read when this page started'), 'the start-time note moves into the toggle');
 });
 
 // DH-1266: the index is a list of document rows under the group headings, and a document opens in a reader beside a

@@ -70,7 +70,8 @@ async function start(t, views) {
   const signals = new EventEmitter();
   const run = openUi([dir], options(root, said, signals, views));
   run.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { signals.emit('SIGTERM'); return run.catch(() => {}); });
   const end = Date.now() + 5000;
   while (!said.some((l) => l.startsWith('hb: ui: '))) {
     if (Date.now() > end) throw new Error('timed out waiting for the page URL');

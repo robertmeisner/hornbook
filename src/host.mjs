@@ -190,6 +190,21 @@ export function releaseFacts(release, dir, parser = {}) {
   return { gates, sessions, models, tools: releaseTools(release, dir), ...(providerProfiles && { providerProfiles }) };
 }
 
+// The checkout's active record against `recorded` (by default the one committed at HEAD): null when they agree or HEAD
+// holds no readable record, else the two releases. hb upgrade writes the checkout's record before it is committed.
+export function activeDrift(project, recorded = committedActive(project)) {
+  if (!recorded || typeof recorded !== 'object') return null;
+  const current = readActive(project);
+  if (['release', 'content', 'lockFingerprint', 'builder'].every((k) => JSON.stringify(current[k]) === JSON.stringify(recorded[k]))) return null;
+  return { checkout: current.release ?? null, head: recorded.release ?? null };
+}
+
+function committedActive(project) {
+  const result = showState((spec) => git(project, 'show', spec), 'HEAD', 'active.json');
+  if (!result.ok) return null;
+  try { return JSON.parse(result.stdout); } catch { return null; }
+}
+
 // Bind the host to the activation at the run's own Git baseline, not the unhashed release.json builder.
 export function hostRelease(project, { baseline = 'HEAD', provenance, query = false } = {}) {
   const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
@@ -203,8 +218,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   const ledger = at('ledger');
   if (!active?.release || ledger?.release !== active.release) refuse('baseline release and ledger do not agree');
   if (!provenance && !query) {
-    const current = readActive(project);
-    if (['release', 'content', 'lockFingerprint', 'builder'].some((k) => JSON.stringify(current[k]) !== JSON.stringify(active[k]))) refuse('active release differs from the project baseline');
+    if (activeDrift(project, active)) refuse('active release differs from the project baseline');
   } else if (provenance) {
     if (provenance.release !== active.release || provenance.lockFingerprint !== active.lockFingerprint || JSON.stringify(provenance.builder) !== JSON.stringify(active.builder)) refuse('run provenance differs from its baseline activation');
   }

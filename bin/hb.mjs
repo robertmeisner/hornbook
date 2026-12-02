@@ -16,6 +16,8 @@ import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
+import { watch } from '../src/waiting.mjs';
+import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
@@ -30,7 +32,7 @@ import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
-import { formatMetrics, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
+import { formatMetrics, iso, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
 import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
@@ -158,7 +160,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     check and land, waiting for the suite; it never accepts a task
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
-    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate and hornbook-recheck
+    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
+    and hornbook-conflict
     hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)
     --profile picks an allowed provider profile on a release that supports runtime selection (default: the first)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
@@ -197,6 +200,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --handoff <run-id> --as host:name [--release-custody] [--json]
     continue a quota-stopped run held in hb custody on the next allowed profile of the same class
     (only with failover: true); --release-custody gives the held run back to its own recovery
+  run hornbook-conflict --task ID --as host:name
+    merge the integration branch into a claimed task branch that conflicts with it; an agent
+    resolves only the conflicted files, the finish gate refuses markers, other files or failing
+    checks with a coordinator hand-off, and a passed run is delivered to hb/task/ID as a build is
   run hornbook-integrate --task ID --as host:name
     merge a VERIFY task in a worktree; the host checks it, updates
     the integration branch and records the verify receipt. Only the
@@ -242,6 +249,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
+  watch --as host:name [--max <minutes>] [--every <seconds>]
+    waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
+    prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
@@ -445,6 +455,7 @@ const HELP = {
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
+  watch: 'hb watch --as host:name [--max <minutes>] [--every <seconds>]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
@@ -493,6 +504,7 @@ const EXAMPLE = {
   guide: 'hb guide',
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
+  watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits)',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
@@ -529,6 +541,7 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -926,7 +939,13 @@ const commands = {
       else console.log(formatChange(result));
       return;
     }
-    const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation) }));
+    // DH-1331: only runs finished since the previous window opened are read; progress goes to stderr, never stdout.
+    const since = windows.previous[0];
+    const progress = (read, total) => {
+      if (!read) console.error(`hb metrics: reading ${total} runs finished since ${iso(since)}`);
+      else if (read % 100 === 0) console.error(`hb metrics: read ${read} of ${total} runs`);
+    };
+    const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress }) }));
     if (spec) {
       const result = viewReport(sources, windows, spec);
       if (opts.json) show(result);
@@ -1355,7 +1374,12 @@ const commands = {
     if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
-      if (d.error) { console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`); process.exitCode = 1; return; }
+      if (d.error) {
+        console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`);
+        // Not "hb: ": the pump reads the last "hb: " line as the deferral reason. Manual-inspection stops (; preserve ) get no hint (DH-1346).
+        if (d.deferred && d.error.startsWith('delivery lock held by process ') && !d.error.includes('; preserve ')) console.error('next: the project delivery lock is held only while a launch is admitted or named (up to five minutes) or a landing is named, never while a build or groom runs; retry this launch shortly');
+        process.exitCode = 1; return;
+      }
       if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
       return show(started);
@@ -1510,11 +1534,23 @@ const commands = {
   async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
-    const now = isoTime('--now', opts.now);
+    const now = isoTime('--now', opts.now) ?? new Date().toISOString();
     const ui = noHarnessProject(project) ? undefined : await uiState(project);
-    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }), as: opts.as ?? (process.env.HB_ACTOR || null), ui });
+    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui });
     if (opts.json) show(result);
-    else console.log(briefText(result));
+    else console.log(briefText(result, now));
+  },
+  // Read only: waits for the next thing that needs the coordinator and exits, so a host waking on a finished command wakes it.
+  async watch() {
+    if (args.length) throw new Error(`usage: ${HELP.watch}`);
+    const actor = makeActor({ as: opts.as }).id;
+    const positive = (flag, fallback) => {
+      if (opts[flag] === undefined) return fallback;
+      const n = Number(opts[flag]);
+      if (!/^\d*\.?\d+$/.test(opts[flag]) || !(n > 0)) throw new Error(`--${flag} needs a positive number, not "${opts[flag]}"`);
+      return n;
+    };
+    process.exitCode = await watch(project, { actor, maxMinutes: positive('max', 30), everySeconds: positive('every', 60) });
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

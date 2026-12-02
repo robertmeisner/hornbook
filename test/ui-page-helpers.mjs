@@ -73,7 +73,8 @@ export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole()
 export function startUi(t, named, options) {
   const promise = openUi(named, options);
   promise.catch(() => {});
-  t.after(() => options.signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { options.signals.emit('SIGTERM'); return promise.catch(() => {}); });
   return promise;
 }
 
@@ -102,21 +103,21 @@ export async function readAt(url) {
   return readPage(new URL(url).toString());
 }
 
+// DH-1342: a synthetic ledger of 1,300 tasks, 1,000 of them DONE, with titles as long as this repository's.
+export const bigLedger = () => Array.from({ length: 1300 }, (_, i) => ({
+  id: `DH-${i + 1}`, ordinal: i + 1, stage: i < 1000 ? 'DONE' : ['IDEA', 'READY', 'IMPLEMENTING'][i % 3],
+  title: `hb ui task ${i + 1}: keep each read-only page of the selected project small and fast to open for a person`,
+  ...(i >= 1000 && i % 3 === 2 ? { claimant: 'codex:dh-worker-1' } : {}),
+}));
 
-// Words of Help markup, counted as the reader sees them: tags dropped, the three escaped characters decoded.
-const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
-
-// DH-1297: the Help pane's budget is a fixed base for its own text plus a cap per view sentence, so a new view with
-// a normal sentence passes; returns one problem per sentence over the cap and one when the rest exceeds the base.
-export function helpWordProblems(pane, helps, { base = 400, cap = 40 } = {}) {
-  const problems = [];
-  let viewWords = 0;
-  for (const help of helps) {
-    const n = words(help);
-    viewWords += n;
-    if (n > cap) problems.push(`view sentence has ${n} words, over ${cap}: ${help}`);
+// The markup outside every details element, nested ones included: what a person sees before opening a toggle.
+export function outsideDetails(html) {
+  let depth = 0, out = '';
+  for (const piece of html.split(/(<details\b[^>]*>|<\/details>)/)) {
+    if (piece.startsWith('<details')) depth += 1;
+    else if (piece === '</details>') depth -= 1;
+    else if (!depth) out += piece;
   }
-  const rest = words(pane) - viewWords;
-  if (rest > base) problems.push(`the pane has ${rest} words outside the view sentences, over ${base}`);
-  return problems;
+  return out;
 }
+

@@ -496,6 +496,15 @@ export function inlinePolicyCore(text, file, core) {
   }).join('\n');
 }
 
+// DH-1351: one appended policy line names the project's design reference folders, so every step that takes the policy or its
+// node core finds the mockups. The video command is named only when the release ships it (read-guard built for Claude).
+const FRAMES_BUILT = 'claude/hb-read-guard/skills/hb-frames/frames.mjs';
+function designReferencesLine(folders, frames) {
+  if (!folders?.length) return [];
+  const video = frames ? ', and a video with `node .claude/skills/hb-read-guard/skills/hb-frames/frames.mjs <video>` and then Read on the frames it prints' : '';
+  return [`- Design references: the project's read-only design reference folders are ${folders.map((f) => `\`${f}\``).join(', ')}. Work that has a look or a layout matches them. Read an image there with Read${video}.`];
+}
+
 // Archon reads $name in a prompt as a variable and {{ }} as a token, and the policy reaches prompts as text, so neither may be in it.
 function checkPolicyText(text, source) {
   for (const line of text.split('\n')) {
@@ -891,7 +900,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   }
   const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
   const componentPolicy = policy;
-  const appended = manifest.policy?.append ?? [];
+  const appended = [...(manifest.policy?.append ?? []), ...designReferencesLine(manifest.designReferences, exists(path.join(tmp, FRAMES_BUILT)))];
   for (const line of appended) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');
   // A recovery rebuild reproduces a release as it was built, so it never refuses a policy an older builder accepted.

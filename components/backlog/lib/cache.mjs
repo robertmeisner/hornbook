@@ -58,9 +58,28 @@ const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolea
   o: (v) => typeof v === 'string', v: (v) => v === null || isId(v) };
 const validAnswer = (k, v) => ANSWER[k.split(':')[0]]?.(v) ?? false;
 
+const cacheRoot = (common, route) => common && path.join(common, route ? `hb/workflow/${route}/cache` : 'hb/cache');
+// The answers stored in dir, none in a shallow repository or when the file cannot be read.
+const storedAnswers = (common, dir) => {
+  const disk = dir && !fs.existsSync(path.join(common, 'shallow')) ? readJson(path.join(dir, 'answers.json')) : null;
+  return new Map(disk && typeof disk === 'object' && !Array.isArray(disk) ? Object.entries(disk) : []);
+};
+
+// The answers openCache stores, for a read-only load: read from disk on first use, new ones kept in memory only. It
+// creates, touches and writes no file (DH-1340).
+export function readAnswers(common, scriptHash, route) {
+  const root = cacheRoot(common, route);
+  let answers = null;
+  const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash)));
+  return {
+    answer(key) { const v = load().get(key); return v !== undefined && validAnswer(key, v) ? v : undefined; },
+    remember(key, value) { load().set(key, value); },
+  };
+}
+
 // Without a common dir the cache keeps everything in memory for this command only.
 export function openCache(common, scriptHash, route) {
-  const root = common && path.join(common, route ? `hb/workflow/${route}/cache` : 'hb/cache');
+  const root = cacheRoot(common, route);
   const dir = root && path.join(root, scriptHash);
   if (dir && !fs.existsSync(dir)) {
     attempt(() => fs.mkdirSync(dir, { recursive: true }));
@@ -77,12 +96,7 @@ export function openCache(common, scriptHash, route) {
   const snapFiles = () => (dir ? attempt(() => fs.readdirSync(dir), []).filter((f) => /^snapshot-[0-9a-f]+\.json$/.test(f)) : []);
   let answers = null;
   const added = new Map();
-  const loadAnswers = () => {
-    if (answers) return answers;
-    const disk = dir && !fs.existsSync(path.join(common, 'shallow')) ? readJson(path.join(dir, 'answers.json')) : null;
-    answers = new Map(disk && typeof disk === 'object' && !Array.isArray(disk) ? Object.entries(disk) : []);
-    return answers;
-  };
+  const loadAnswers = () => (answers ??= storedAnswers(common, dir));
 
   const shallow = () => fs.existsSync(path.join(common, 'shallow'));
   const resultFile = (key) => path.join(dir, `result-${key}.json`);

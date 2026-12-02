@@ -10,7 +10,7 @@ import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import writes from './test-writes.cjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
-import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -99,17 +99,23 @@ function coreDigest() {
   return sha256(entries.map(([name, file]) => `${name}\0${hashFile(file)}\n`).join(''));
 }
 
-function verify(release, digest) {
+// The worktree's ledger names `release` and no harness file drifts from it: a refusal reason, or null.
+function releaseProblem(release) {
   const ledgerFile = statePath('.', 'ledger.json');
-  if (!fs.existsSync(ledgerFile)) die(`no ${ledgerFile}; activation is not committed and pushed`);
+  if (!fs.existsSync(ledgerFile)) return `no ${ledgerFile}; activation is not committed and pushed`;
   const ledger = readJson(ledgerFile);
-  if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
+  if (ledger.release !== release) return `worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`;
   const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
   const rulesDir = stateRel('.', 'rules');
   const roots = ['.archon/workflows/hornbook', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
   roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
   for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
-  if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
+  return drift.length ? `harness surfaces drifted: ${drift.join(', ')}` : null;
+}
+
+function verify(release, digest) {
+  const problem = releaseProblem(release);
+  if (problem) die(problem);
   if (coreDigest() !== digest) die('core digest differs from the digest built into this workflow');
   console.log(`harness ${release} verified`);
 }
@@ -705,7 +711,7 @@ function pruneShared(folder) {
     if (Date.now() - at >= window) removeDir(dir);
   }
 }
-// Waits for a sibling's passing result or takes the lock. Each poll looks at the result, then at the lock; a groom that
+// Waits for a sibling's complete result or takes the lock. Each poll looks at the result, then at the lock; a groom that
 // takes the lock looks at the result once more, because the holder may have published and released in between. Returns
 // { sibling } to reuse, { lock } to run the checks and publish, or {} to run them alone (the wait ran out, or the folder
 // cannot be used).
@@ -753,7 +759,8 @@ async function groomBaseline(outDir) {
   const root = path.resolve(outDir), runs = path.dirname(root);
   const provenance = readJson(path.join(root, 'provenance.json'));
   const task = readJson(path.join(root, 'task.json'));
-  const ref = task.meta?.baseline;
+  // A task naming the retired branch is groomed on the project's integration branch (DH-1301).
+  const ref = task.liveBaseline ?? task.meta?.baseline;
   if (typeof ref !== 'string' || !ref.trim()) die('groom baseline is missing');
   let baseline;
   for (const revision of [routeRef(ref), ref, `refs/heads/${ref}`]) {
@@ -780,7 +787,8 @@ async function groomBaseline(outDir) {
   fs.mkdirSync(dir, { recursive: true });
   const hash = (f) => sha256(fs.readFileSync(f));
   const manifestFile = path.join(dir, 'results.json');
-  // A complete passing list in the configured order, whose logs (and setup log) in dir still match their hashes.
+  // A complete list in the configured order, each check run to an exit code (red included, DH-1332) without a timeout, whose
+  // logs (and setup log) in dir still match their hashes; the setup proofs must have passed.
   const validSetup = (result, dir) => checkSetup
     ? result.checkSetup?.exitCode === 0 && !result.checkSetup.timedOut
       && JSON.stringify(result.checkSetup.command) === JSON.stringify(checkSetup)
@@ -788,9 +796,9 @@ async function groomBaseline(outDir) {
       && result.checkSetup.log === 'check-setup.log' && hash(path.join(dir, 'check-setup.log')) === result.checkSetup.sha256
     : !result.checkSetup;
   const validChecks = (result, dir) => validSetup(result, dir) && Array.isArray(result.checks) && result.checks.length === Object.keys(config).length
-    && result.checks.every((x, i) => x.name === Object.keys(config)[i] && typeof x.log === 'string' && /^[a-f0-9]{16}\.log$/.test(x.log) && hash(path.join(dir, x.log)) === x.sha256 && x.exitCode === 0 && !x.timedOut)
+    && result.checks.every((x, i) => x.name === Object.keys(config)[i] && typeof x.log === 'string' && /^[a-f0-9]{16}\.log$/.test(x.log) && hash(path.join(dir, x.log)) === x.sha256 && Number.isInteger(x.exitCode) && !x.timedOut)
     && (result.setup ? result.setup.exitCode === 0 && hash(path.join(dir, 'setup.log')) === result.setup.sha256 : true) && !!tiers?.baselineSetup === !!result.setup;
-  // A baseline-check node that completed and passed is evidence whatever the run's final status or verdict (DH-678);
+  // A baseline-check node that completed (green or red) is evidence whatever the run's final status or verdict (DH-678);
   // its record identity, contract, manifest digest, node output and log hashes still have to match.
   const readEvidence = (candidate) => {
     try {
@@ -885,7 +893,8 @@ async function groomBaseline(outDir) {
       checkout.remove(() => { result.error = 'cannot remove baseline worktree'; });
       releaseStop();
       if (handoff.lock) {
-        // Only a complete passing result is shared; the lock goes in every case.
+        // Only a complete result is shared, red included; a timeout, a check that cannot start or an error shares nothing.
+        // The lock goes in every case.
         try {
           if (!result.error && validChecks(result, dir)) handoff.lock.publish((tmp) => {
             for (const entry of result.checks) fs.copyFileSync(path.join(dir, entry.log), path.join(tmp, entry.log));
@@ -1595,6 +1604,17 @@ function commits(outDir) {
     if (!own) die(`no commits on this branch since the run started at ${short}, and none of its own since the batch baseline ${sha(batch)}`);
     return console.log(`no commit since the run started at ${short}; the implementer reported the work complete and the branch holds ${own} commit(s) of its own since the batch baseline ${sha(batch)}`);
   }
+  // hornbook-conflict's one commit is the merge of the integration branch it was started for (DH-1360): HEAD's parents are
+  // the start commit and a commit of that branch. Every other workflow refuses any merge below.
+  let workflow = null;
+  try { workflow = readJson(path.join(outDir, 'provenance.json')).workflow; } catch {}
+  if (workflow === 'hornbook-conflict') {
+    const parents = (list('--parents', '-n', '1', 'HEAD')[0] ?? '').split(' ').slice(1);
+    const other = parents[1];
+    const onRef = other && spawnHidden('git', ['merge-base', '--is-ancestor', other, ref], { encoding: 'utf8' }).status === 0;
+    if (parents.length !== 2 || parents[0] !== start || !onRef) die(`hornbook-conflict commits exactly one merge of ${ref} on the run's start commit ${short}; HEAD has parents ${parents.map(sha).join(' ') || 'none'}`);
+    return console.log(`merge of ${ref} (${sha(other)}) on the run's start commit ${short}`);
+  }
   const merges = list('--merges', `${start}..HEAD`);
   if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${short}: another branch's commit came into this branch. ${DURING}`);
   const theirs = new Set(list(ref, '--not', start));
@@ -2301,7 +2321,8 @@ function approved(outDir) {
 
 // DH-1247: every entry of test-changes.json is named in the advice of the latest review with `criterion #<n>` or a test
 // path (the path of a test file as `isTestPath` knows it, with or without :line); an unnamed entry is refused.
-// shortcut: an advice item names an entry when it holds the id as a word, not when it says the right thing; the reviewer judges that.
+// An advice item names an entry by its `id` field (DH-1343) or by holding the id as a word in its text.
+// shortcut: an advice item names an entry when it holds the id, not when it says the right thing; the reviewer judges that.
 function testChanges(outDir) {
   const file = path.join(outDir, 'test-changes.json');
   const findings = fs.existsSync(file) ? readJson(file).findings ?? [] : [];
@@ -2310,7 +2331,7 @@ function testChanges(outDir) {
   const last = fs.existsSync(dir) ? fs.readdirSync(dir).sort().pop() : null;
   const advice = last ? readJson(path.join(dir, last)).advice ?? [] : [];
   const covered = (text) => /criterion #\d+/i.test(text) || (text.match(/[\w@./-]+\.[\w]+|[\w@./-]+\//g) ?? []).some(isTestPath);
-  const missing = findings.filter((x) => !advice.some((a) => typeof a.text === 'string' && new RegExp(`(?<![\\w-])${x.id}(?![\\w-])`).test(a.text) && covered(a.text)));
+  const missing = findings.filter((x) => !advice.some((a) => typeof a.text === 'string' && (a.id === x.id || new RegExp(`(?<![\\w-])${x.id}(?![\\w-])`).test(a.text)) && covered(a.text)));
   if (missing.length) die(`test changes: ${missing.length} not named in the last review's advice with criterion #<n> or a test path: ${missing.map((x) => `${x.id} ${x.kind} ${x.path}:${x.line}`).join('; ')}`);
   console.log(`test changes: ${findings.length} named in the review advice`);
 }
@@ -2525,7 +2546,7 @@ async function proposal(outDir, raw) {
   try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file: ${e.message}`); }
   // Fields the drafter left empty and the project can answer are filled before anyone reads the proposal (DH-729); a
   // value the drafter wrote stays. Paths and the four roles are never defaulted.
-  const fill = { baseline: task.meta?.baseline, integration: task.meta?.integration, environment: DEFAULT_ENVIRONMENT, permissions: DEFAULT_PERMISSIONS };
+  const fill = { baseline: task.liveBaseline ?? task.meta?.baseline, integration: task.liveIntegration ?? task.meta?.integration, environment: DEFAULT_ENVIRONMENT, permissions: DEFAULT_PERMISSIONS };
   const empty = Object.keys(fill).filter((k) => fill[k] && !String(parsed.meta[k] ?? '').trim());
   if (empty.length) {
     for (const k of empty) text = setField(text, k, fill[k]);
@@ -3092,6 +3113,140 @@ function integrateCandidate(message) {
   console.log(`candidate ${head} tree ${tree}`);
 }
 
+// hornbook-conflict (DH-1360): merges origin/<integration> into the task branch, in the run's worktree only. Nothing here
+// pushes, writes the backlog or judges authority; hb run publishes the passed run's head as it does a build's.
+const CONFLICT_FILE = 'conflict.json';
+const CONFLICT_HANDOFF = 'conflict-handoff.json';
+const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
+
+// The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
+// conflicted in conflict.json. stdout is exactly `clean` or `conflict`, which the resolve step's `when:` compares.
+async function conflictPrepare(outDir, message) {
+  if (!outDir) die('usage: conflict-prepare <run artifacts folder> <message>');
+  const task = fullMessage(message).trim().split(/\s+/)[0];
+  if (!/^[A-Za-z][\w.-]*$/.test(task ?? '')) die('the run message does not start with a task id; start the run with hb run hornbook-conflict --task <ID> --as <actor>');
+  const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
+  if (!integration) die('HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-conflict --task <ID> --as <actor>');
+  if (notClean()) die('the worktree is not clean');
+  await fetchRefs(`cannot fetch ${integration}`, `+refs/heads/${integration}:refs/remotes/origin/${integration}`, task);
+  const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
+  const head = gitOut('rev-parse', 'HEAD');
+  const theirs = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  if (!head || !theirs) die(`cannot resolve ${head ? ref : 'HEAD'}`);
+  if (git('merge-base', '--is-ancestor', theirs, head).status === 0) die(`the task branch already holds ${ref}; nothing to merge`);
+  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-commit', '--no-verify', theirs],
+    { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });
+  const conflicted = (gitOut('diff', '--name-only', '--diff-filter=U') ?? '').split('\n').filter(Boolean).sort();
+  if (res.status !== 0 && !conflicted.length) {
+    git('merge', '--abort');
+    die(`merging ${ref} failed with no conflicted file: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
+  }
+  const state = conflicted.length ? 'conflict' : 'clean';
+  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted });
+  console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}` : 'no conflict'}`);
+  console.log(state);
+}
+
+// A line git writes as a conflict marker. A resolved file may hold no more of them than either side already did.
+const MARKER_LINE = /^(?:<{7}|>{7}|\|{7})(?: |$)|^={7}$/;
+const markerCount = (text) => (text ?? '').split(/\r?\n/).filter((l) => MARKER_LINE.test(l)).length;
+const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); return r.status === 0 ? r.stdout : null; };
+
+// The finish gate: refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted,
+// leaves a merged tree whose release files do not match the release origin/<integration> holds (DH-1364) or fails the
+// project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and committing
+// nothing; otherwise the merge is committed with parents [task head, integration head].
+async function conflictFinish(outDir) {
+  if (!outDir) die('usage: conflict-finish <run artifacts folder>');
+  let c;
+  try { c = readJson(path.join(outDir, CONFLICT_FILE)); } catch { die(`${CONFLICT_FILE} is missing: the prepare step did not run`); }
+  let resolvedTree = null;
+  const refuse = (reason) => {
+    if (gitOut('rev-parse', 'HEAD') !== c.head) git('reset', '-q', '--soft', c.head);
+    // The refused resolution stays readable in the hand-off's diff; the worktree goes back to the task head.
+    const diff = resolvedTree ? git('diff', '--binary', c.head, resolvedTree) : null;
+    if (diff?.status === 0) fs.writeFileSync(path.join(outDir, 'conflict-resolution.diff'), diff.stdout);
+    git('reset', '-q', '--hard', c.head);
+    writeJson(path.join(outDir, CONFLICT_HANDOFF), {
+      reason, task: c.task, head: c.head, theirs: c.theirs, integration: c.integration, ref: c.ref, conflicted: c.conflicted, resolvedTree,
+      ...(diff?.status === 0 && { resolution: 'conflict-resolution.diff' }),
+      next: `coordinator: merge ${c.ref} into hb/task/${c.task} by hand or change the task; nothing was committed`,
+    });
+    die(`coordinator: ${reason}`);
+  };
+  if (gitOut('rev-parse', 'HEAD') !== c.head) die(`HEAD is not the task head ${c.head} the prepare step merged into`);
+  if (gitOut('rev-parse', '--verify', '--quiet', 'MERGE_HEAD') !== c.theirs) die(`no merge of ${c.theirs} is in progress`);
+  if (git('add', '-A').status !== 0) refuse('cannot stage the resolution');
+  resolvedTree = gitOut('write-tree');
+  if (!resolvedTree) refuse('the resolution cannot be written as a tree: a conflict is still unmerged');
+  // git's own merge result (markers included) is the reference: only the conflicted files may differ from it.
+  const merged = git('merge-tree', '--write-tree', c.head, c.theirs).stdout.split('\n')[0].trim();
+  const changed = (gitOut('diff', '--name-only', '--no-renames', merged, resolvedTree) ?? '').split('\n').filter(Boolean);
+  const outside = changed.filter((f) => !c.conflicted.includes(f));
+  if (outside.length) refuse(`the resolution changes files git did not report as conflicted: ${outside.join(', ')}`);
+  const marked = c.conflicted.filter((f) => markerCount(blobText(resolvedTree, f)) > Math.max(markerCount(blobText(c.head, f)), markerCount(blobText(c.theirs, f))));
+  if (marked.length) refuse(`conflict markers remain in ${marked.join(', ')}`);
+  const subject = `Merge ${c.ref} into hb/task/${c.task} (hornbook-conflict)`;
+  const commit = spawnSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', subject],
+    { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });
+  if (commit.status !== 0) refuse(`cannot commit the merge: ${(commit.stdout + commit.stderr).trim().split('\n').slice(-3).join(' ')}`);
+  const parents = (gitOut('rev-list', '--parents', '-n', '1', 'HEAD') ?? '').split(' ').slice(1);
+  if (parents.join(' ') !== `${c.head} ${c.theirs}`) refuse(`the merge commit has parents ${parents.join(' ')}, not ${c.head} ${c.theirs}`);
+  // DH-1364: the merged tree must hold the release the integration branch holds, which may be newer than the run's own.
+  let release = null;
+  try { release = JSON.parse(showState((spec) => git('show', spec), c.theirs, 'ledger.json').stdout).release; } catch { /* refused below */ }
+  if (typeof release !== 'string' || !release) refuse(`${c.ref} holds no readable ${stateRel('.', 'ledger.json')} with a release`);
+  let problem;
+  try { problem = releaseProblem(release); } catch (e) { problem = `cannot read the merged ledger: ${e.message}`; }
+  if (problem) refuse(`the merged tree fails the release check: ${problem}`);
+  console.log(`merged tree holds harness ${release}`);
+  const failed = await conflictChecks(outDir, c);
+  if (failed) refuse(failed);
+  console.log(`merged ${c.ref} into hb/task/${c.task}: ${gitOut('rev-parse', 'HEAD')}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+}
+
+// The project's checks on the committed merge: the afterFix tier when the contract has one, else the quick tier (or the
+// single checks list). The changed tier runs what changed since the integration head. Returns a refusal reason or null.
+async function conflictChecks(outDir, c) {
+  if (notApplicable(outDir, 'conflict-finish')) return null;
+  const tiers = tierConfig();
+  const config = tiers ? (tiers.afterFix ?? tiers.quick) : readJson(`${SHARED}/checks.json`);
+  const list = Object.entries(config ?? {});
+  if (!list.length) return `no check command is set in ${manifestName(process.cwd())}`;
+  let budget = {};
+  try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
+  const seconds = checkLimit(budget);
+  const env = { ...process.env, HB_CHANGED_BASE: c.theirs };
+  delete env.HB_FULL_PASS_HEAD;
+  delete env.HB_QUICK_PASS_TREE;
+  const stopHandlers = stoppable();
+  try {
+    const checkSetup = fs.existsSync(`${SHARED}/check-setup.json`) ? readJson(`${SHARED}/check-setup.json`) : null;
+    if (checkSetup) {
+      const res = await runCheck('check-setup', checkSetup, process.env, seconds);
+      fs.writeFileSync(path.join(outDir, 'conflict-check-setup.log'), `${res.stdout ?? ''}${res.stderr ?? ''}`);
+      if (res.status !== 0) return `check setup failed (${checkSetup.join(' ')}); see conflict-check-setup.log`;
+    }
+    const results = [];
+    let failed = null;
+    for (const [name, command] of list) {
+      const slot = await admitHeavyCheck(outDir);
+      const recorded = await runRecorded(name, command, env, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
+      if (!recorded) return `check ${name} was stopped`;
+      const { res, durationMs, log, text } = recorded;
+      results.push({ name, command, exitCode: res.status, timedOut: !!res.timedOut, durationMs, log, head: gitOut('rev-parse', 'HEAD') });
+      console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
+      if (res.status !== 0) {
+        console.log(text.slice(-2000));
+        failed = `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`;
+        break;
+      }
+    }
+    writeJson(path.join(outDir, 'conflict-checks.json'), results);
+    return failed;
+  } finally { stopHandlers(); }
+}
+
 // The Jev step, with the stop handlers in place while its launcher runs (DH-154).
 async function jevAdjudicate(outDir) {
   const release = stoppable();
@@ -3340,6 +3495,8 @@ else if (cmd === 'run-message') runMessage(...args);
 else if (cmd === 'untouched') untouched(...args);
 else if (cmd === 'integrate-merge') integrateMerge(args.join(' '));
 else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));
+else if (cmd === 'conflict-prepare') await conflictPrepare(args[0], args.slice(1).join(' '));
+else if (cmd === 'conflict-finish') await conflictFinish(...args);
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'fixed') fixed(...args);

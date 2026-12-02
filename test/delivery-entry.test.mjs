@@ -16,6 +16,8 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, storeDir, treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
+import { releasePath } from '../src/project.mjs';
+import { sharedWorkflowFile, statePath } from '../src/names.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
@@ -377,6 +379,44 @@ test('waits for host integration and returns the packet the acting delegate asse
   assert.equal(result.packet.authority.delegate, DELEGATION);
   assert.equal(result.packet.command, `hb task accept DH-1 --expect-version v --expect-verify ${VERIFY} --expect-integrated ${INTEGRATED} --channel "<your decision>" --as codex:worker`);
   assert.match(result.nextAction, /hb task accept DH-1/);
+});
+
+// DH-1348: the packet names the criteria's test files and one command each, so acceptance runs only those files.
+function criteriaFixture(acceptance, singleTest) {
+  const f = fixture();
+  const task = f.deps.task;
+  f.deps.task = (...args) => {
+    const result = task(...args);
+    return args[1][0] === 'show' ? { ...result, sections: { acceptance } } : result;
+  };
+  if (singleTest !== undefined) {
+    writeJson(statePath(f.project, 'active.json'), { release: 'r1' });
+    writeJson(sharedWorkflowFile(releasePath(f.project, 'r1'), 'check-tiers.json'), { quick: { q: 'npm run test:quick' }, full: { f: 'npm test' }, ...(singleTest && { singleTest }) });
+  }
+  return f;
+}
+const NAMED = [{ checked: false, text: 'Run `node --test test/a.test.mjs`: red before.' }, { checked: false, text: 'test/b.test.mjs covers it; test/a.test.mjs still passes.' }];
+
+test('the acceptance packet lists each test file the criteria name, once and in order', async () => {
+  const result = await completeDelivery(criteriaFixture(NAMED));
+  assert.deepEqual(result.packet.acceptanceChecks.files, ['test/a.test.mjs', 'test/b.test.mjs']);
+});
+
+test('the acceptance packet builds one command per file from the release singleTest, and none without it', async () => {
+  const withSingle = await completeDelivery(criteriaFixture(NAMED, ['npm', 'test', '--', '{test}']));
+  assert.deepEqual(withSingle.packet.acceptanceChecks.commands, ['npm test -- test/a.test.mjs', 'npm test -- test/b.test.mjs']);
+  const without = await completeDelivery(criteriaFixture(NAMED, null));
+  assert.deepEqual(without.packet.acceptanceChecks.commands, []);
+  assert.deepEqual(without.packet.acceptanceChecks.files, ['test/a.test.mjs', 'test/b.test.mjs']);
+});
+
+test('criteria naming no test file give no files and a note that the lane ran the whole suite', async () => {
+  const result = await completeDelivery(criteriaFixture('The guide names the new option.', ['npm', 'test', '--', '{test}']));
+  assert.deepEqual(result.packet.acceptanceChecks.files, []);
+  assert.deepEqual(result.packet.acceptanceChecks.commands, []);
+  assert.match(result.packet.acceptanceChecks.note, /lane ran the whole suite/);
+  assert.match(result.packet.acceptanceChecks.note, /quick and changed tiers/);
+  assert.match(result.nextAction, /acceptanceChecks/);
 });
 
 test('the packet names the verify the ledger counts, not a receipt it ignored', async () => {
@@ -1336,6 +1376,17 @@ test('an incomplete or fallback inventory never authorizes launch', async () => 
     await assert.rejects(deliver(f.project, 'DH-1', 'codex:worker', f.deps), /inventory/);
     assert.deepEqual(f.calls, []);
   }
+});
+
+test('a fallback inventory names the run that registers the project', async () => {
+  const f = fixture();
+  f.deps.runs = () => ({ runs: [], total: 0, scopeFallback: true });
+  await assert.rejects(deliver(f.project, 'DH-1', 'codex:worker', f.deps), (e) => {
+    assert.match(e.message, /inventory/);
+    assert.match(e.message, /hb run hornbook-groom --task DH-1/);
+    return true;
+  });
+  assert.deepEqual(f.calls, []);
 });
 
 test('a refused receipt remains unresolved even with a bound proof', async () => {

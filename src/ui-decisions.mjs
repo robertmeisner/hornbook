@@ -140,10 +140,10 @@ function rowItem(project, data, row) {
 
 // `page` counts from 1; each page holds PAGE_ROWS receipt rows, newest first, and links the next one.
 function decisionsView(project, data, page) {
-  const cards = data.decisions.length ? `<ul class="card-list">${data.decisions.map((d) => decisionCard(project, data, d)).join('')}</ul>` : '<p class="empty">No decisions are recorded.</p>';
+  const cards = data.decisions.length ? fold(data.decisions.map((d) => decisionCard(project, data, d)), (html) => `<ul class="card-list">${html}</ul>`) : '<p class="empty">No decisions are recorded.</p>';
   const shown = data.rows.slice((page - 1) * PAGE_ROWS, page * PAGE_ROWS);
   const next = data.rows.length > page * PAGE_ROWS ? `<p class="pager"><a href="${pageBase(project)}/decisions?page=${page + 1}">Next ${PAGE_ROWS}</a></p>` : '';
-  const rows = shown.length ? `<ul class="records">${shown.map((r) => rowItem(project, data, r)).join('')}</ul>${next}`
+  const rows = shown.length ? `${fold(shown.map((r) => rowItem(project, data, r)), (html) => `<ul class="records">${html}</ul>`)}${next}`
     : data.rows.length ? '<p class="empty">No rows on this page.</p>' : '<p class="empty">No approvals, acceptances, rejections or answers are recorded.</p>';
   const notes = [...data.unavailable.map((u) => `<li>${esc(u)}</li>`), ...data.unreadable.map((u) => `<li><code>${esc(u.unreadable)}</code>: ${esc(u.reason)}</li>`)];
   return `<h1>Decisions ${badge(project.name)}</h1>

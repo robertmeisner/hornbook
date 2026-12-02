@@ -303,8 +303,8 @@ const many = () => ({
 // The list route over preloaded data: a folder with no state reads no task script and verifies no drift.
 const decisionsView = (data) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', 'decisions'] });
 
-test('fold: of 30 decisions and 30 receipt rows 8 of each show, the rest in a closed Show 22 more toggle', () => {
-  const html = decisionsView(many());
+test('fold: of 30 decisions and 30 receipt rows 8 of each show, the rest in a closed Show 22 more toggle', async () => {
+  const html = await decisionsView(many());
   for (const [title, row] of [['Project decisions', '<li class="card decision-card"'], ['Approvals, acceptances, rejections and answers', '<li class="record ']]) {
     const part = section(html, title);
     assert.equal(outsideDetails(part).split(row).length - 1, 8, `${title}: at most 8 rows outside a details element`);
@@ -315,8 +315,8 @@ test('fold: of 30 decisions and 30 receipt rows 8 of each show, the rest in a cl
   assert.ok(!html.includes('<details class="fold" open'), 'the toggles are closed');
 });
 
-test('lead: one plain line with no read-when-started text, and the ledger revision only inside a details element', () => {
-  const html = decisionsView(many());
+test('lead: one plain line with no read-when-started text, and the ledger revision only inside a details element', async () => {
+  const html = await decisionsView(many());
   const lead = /<p class="lead">([^<]*)<\/p>/.exec(html);
   assert.ok(lead, 'the lead is one plain line');
   assert.ok(!html.includes('read when this page started'), 'no read-when-started text');

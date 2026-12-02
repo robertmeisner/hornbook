@@ -3,7 +3,7 @@
 // worktree. Markdown is data: raw HTML is escaped, and an external address is never a link or a fetched resource.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { badge, escapeHtml as escape } from './ui-components.mjs';
+import { badge, details, escapeHtml as escape } from './ui-components.mjs';
 
 // The bounds: the page never indexes or reads more than this, and says so when it leaves documents out.
 export const LIMITS = { documents: 1000, blobBytes: 256 * 1024, totalBytes: 32 * 1024 * 1024, results: 50, query: 200, paragraph: 20000, depth: 16 };
@@ -287,7 +287,8 @@ const groupOf = (file) => GROUPS.findIndex(([, take]) => take(file));
 const inGroup = (docs, n) => [...docs.files.keys()].filter((f) => groupOf(f) === n).sort();
 
 function notice(docs) {
-  return `<p class="lead">Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.${docs.omitted ? ` ${docs.omitted} larger or surplus documents are left out.` : ''}</p>`;
+  return `<p class="lead">The project's committed Markdown, read-only.${docs.omitted ? ` ${docs.omitted} larger or surplus documents are left out.` : ''}</p>
+${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.</p>`)}`;
 }
 
 const unavailable = (project, docs) => `<h1>Documents</h1>
@@ -353,7 +354,7 @@ export function documentView(project, file) {
   const group = groupOf(file);
   const nav = `<nav class="doc-nav" aria-label="Documents"><a class="doc-nav-all" href="/p/${key}/docs">All documents</a><h2>${GROUPS[group][0]}</h2><ul>${inGroup(docs, group).map((f) => `<li><a href="${escape(addressOf(project.key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(f)}</a></li>`).join('')}</ul></nav>`;
   return `${crumb}
-<p class="stable">Stable link: <a class="stable-link" href="${escape(addressOf(project.key, file))}">${escape(addressOf(project.key, file))}</a> &middot; committed at ${escape(docs.commit.slice(0, 12))}</p>
+${details('Link and commit', `<p class="stable">Stable link: <a class="stable-link" href="${escape(addressOf(project.key, file))}">${escape(addressOf(project.key, file))}</a> &middot; committed at ${escape(docs.commit.slice(0, 12))}</p>`)}
 <div class="reader">${nav}
 <article class="doc">${renderMarkdown(text, { docs, key: project.key, file })}</article></div>`;
 }

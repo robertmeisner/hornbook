@@ -2,9 +2,9 @@
 // (`/overview`): what needs a person, what runs now and what landed today. Needs you and Landed today come from the
 // `hb task report` read the page makes at start; Running now from the bounded console read and the run journal the
 // Workflows view uses. It shows no question text and offers no action: decisions are made in chat.
-import { errorView } from './ui-backlog.mjs';
+import { errorView, listArgs } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, problems, table, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal } from './ui-workflows.mjs';
 
 // The report's Needs you kinds as one short action line.
@@ -22,20 +22,21 @@ async function running(p, ctx) {
   return { rows, notes };
 }
 
-// The report's accepted tasks, titled from the pinned ledger's task list; the list is read only when one landed.
-function landed(p) {
+// The report's accepted tasks, titled from the page's kept task list (the Backlog's start read); the list is read
+// only when one landed.
+async function landed(p, read) {
   if (!p.done?.length) return [];
-  verifyScript(p);
-  const titles = new Map((taskJson(p, ['list', '--ref', p.ledger, '--no-fetch']).tasks ?? []).map((t) => [t.id, t.title]));
+  const list = await fromMemory(p, read, [listArgs(p)]);
+  const titles = new Map((list(listArgs(p)).tasks ?? []).map((t) => [t.id, t.title]));
   return p.done.map((d) => `<tr><td>${taskLink(p.key, d.id)}</td><td>${esc(titles.get(d.id) ?? '')}</td></tr>`);
 }
 
-async function overviewView(projects, ctx, all) {
+async function overviewView(projects, ctx, all, read) {
   const readable = projects.filter((p) => !p.error);
   const unread = projects.filter((p) => p.error).map((p) => `${p.name} cannot be read (${p.error})`);
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
   const runRows = runs.flatMap((r) => r.rows);
-  const done = readable.flatMap(landed);
+  const done = (await Promise.all(readable.map((p) => landed(p, read)))).flat();
   const half = Math.ceil(done.length / 2);
   const needs = readable.flatMap((p) => (p.needsYou ?? []).map((item) => needsCard(p, item)));
   return `<h1>Overview</h1>
@@ -64,9 +65,9 @@ export const OVERVIEW_VIEW = {
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
   help: '<strong>Overview</strong> shows waiting decisions, active runs and tasks landed today.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
-  route: ({ project, parts, ctx, projects }) => {
-    if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true);
+  route: ({ project, parts, ctx, projects, read }) => {
+    if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read);
     if (parts[2] !== 'overview' || parts.length !== 3) return null;
-    return project.error ? errorView(project, project.error) : overviewView([project], ctx, false);
+    return project.error ? errorView(project, project.error) : overviewView([project], ctx, false, read);
   },
 };

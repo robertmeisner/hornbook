@@ -1510,11 +1510,11 @@ const commands = {
   async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
-    const now = isoTime('--now', opts.now);
+    const now = isoTime('--now', opts.now) ?? new Date().toISOString();
     const ui = noHarnessProject(project) ? undefined : await uiState(project);
-    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }), as: opts.as ?? (process.env.HB_ACTOR || null), ui });
+    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui });
     if (opts.json) show(result);
-    else console.log(briefText(result));
+    else console.log(briefText(result, now));
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

@@ -1,7 +1,7 @@
 // The hb ui page frame (DH-1278): the base style, brand, project switcher, nav and `shell`. It follows the owner's
 // mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page address, Help and
 // the console link, and a top bar with the breadcrumb and live counters.
-import { escapeHtml as escape } from './ui-components.mjs';
+import { dash, escapeHtml as escape } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 
 // DH-1017: the page's glyphs are drawn inline in code, so it fetches no asset and names no URL of its own. Each view's
@@ -68,7 +68,11 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .counter{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
 .counter::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .counter.running{color:var(--accent)}
-.counter.unknown{color:var(--muted)}
+.counter.unread{color:var(--muted)}
+.dash{color:var(--muted);cursor:help}
+details.more{margin:0 0 14px}
+details.more>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content}
+details.more[open]>summary{margin-bottom:6px}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
 h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px}
@@ -161,6 +165,8 @@ function nav(views, view, key, all) {
   return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}</a>`).join('\n');
 }
 
+const UNREAD = 'Active runs are not counted: the Archon console gave no readable answer. The next page load asks again';
+
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 export function shell(projects, current, view, content, { consoleUrl, views, pagePort, running, all = false }) {
   const key = encodeURIComponent(current.key);
@@ -170,7 +176,7 @@ export function shell(projects, current, view, content, { consoleUrl, views, pag
     : `<span class="console-unavailable">${ICONS.console} Archon console unavailable</span>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
-  const counters = `${running === null ? '<span class="counter running unknown">running unknown</span>' : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;
+  const counters = `${running === null ? `<span class="counter running unread">${dash(UNREAD)} running</span>` : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

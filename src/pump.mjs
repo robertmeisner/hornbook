@@ -24,7 +24,7 @@ import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, task
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
-import { MOVED_ORIGIN } from './lane.mjs';
+import { closedLaneConflicts, MOVED_ORIGIN } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 
@@ -32,7 +32,7 @@ const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 // Checking one of these records receipts and decides nothing. An integration run is finished by its check, which
 // updates the integration branch, so that check stays with the coordinator.
-const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck'];
+const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-conflict'];
 // shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
 // not record its whole history; make it an option when a project needs another window.
 const RECENT_MS = 24 * 60 * 60 * 1000;
@@ -135,7 +135,8 @@ export function launchOutcomes(project) {
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
 //   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub) -> a promise
-//   of the JSON of hb lane <sub> run beside the check (recheck)
+//   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
+//   (closedLaneConflicts), optional and none without it
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, and memo.landing is the landing in flight, if any.
 export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
@@ -691,6 +692,18 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   // started since then is that conflict's repair. A failed one is named once and never started again for it; a passed
   // one leaves the recheck of the repaired head to the coordinator, and a later lane's conflict starts a new run.
   async function repairConflicts() {
+    // A pump started again (after each activation) reads once what the closed lanes recorded, for the tasks still at
+    // VERIFY; a conflict this pump already holds at a later time stays. A read that fails is tried again next cycle.
+    if (!memo.conflictsRead) {
+      try {
+        const verify = new Set(io.verifying().map((t) => t.id));
+        for (const c of io.conflicts?.() ?? []) {
+          const t = Date.parse(c.at) || now;
+          if (verify.has(c.task) && !(memo.conflicts?.get(c.task) >= t)) (memo.conflicts ??= new Map()).set(c.task, t);
+        }
+        memo.conflictsRead = true;
+      } catch (e) { tell(`conflicts:read:${e.message}`, `the conflicts of the closed lanes could not be read (${String(e.message).slice(0, 300)}); this pump starts no repair for them until a later cycle reads them`); }
+    }
     for (const [task, at] of memo.conflicts ?? []) {
       const r = last(CONFLICT_RUN, task), key = `repair:${task}:${at}`;
       if (r && r.started >= at) {
@@ -1007,6 +1020,7 @@ export function projectIo(project, actor) {
       return lastGroomSplit(drafts, id, version, statePath(project, 'runs.jsonl'));
     },
     verifying: () => taskScript(project, ['list', '--status', 'VERIFY', '--no-fetch', '--json']).tasks,
+    conflicts: () => closedLaneConflicts(project),
     // hb lane itself, so each command takes the host, gates and lock a coordinator's would; run as a process of its own so
     // the pump's cycles go on beside it, and a refusal rejects with its reason.
     async lane(sub, tasks = []) {

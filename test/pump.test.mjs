@@ -1608,13 +1608,14 @@ test('pump start result: the deferral line followed by the delivery-lock "next:"
 });
 
 // DH-1361: under --land, a task a landed lane left out with a conflict gets one hornbook-conflict run from the pump. The
-// lane commands are fakes: prep answers `preps` in turn (DH-1 joins, DH-5 conflicts at the given time), check and land pass.
-function conflictLanes(preps) {
-  const runs = [];
+// lane commands are fakes: prep answers `preps` in turn (DH-1 joins, DH-5 conflicts at the given time; once they are used
+// up DH-5 joins too), check and land pass. DH-1365: `conflicts` is the pump's read of the closed lanes, `verify` the tasks
+// at VERIFY and `runs` the runs it starts with.
+function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [] } = {}) {
   const p = fake({ runs });
   const heads = { 'DH-1': 'h1', 'DH-5': 'h5' };
-  const verify = ['DH-1', 'DH-5'];
   Object.assign(p.io, {
+    ...(conflicts && { conflicts: () => { p.calls.push('conflicts'); return conflicts(); } }),
     status: (id) => ({ stage: 'VERIFY', condition: null, reviewedHead: heads[id] }),
     verifying: () => verify.map((id) => ({ id, condition: null })),
     lane(sub, tasks = []) {
@@ -1623,6 +1624,7 @@ function conflictLanes(preps) {
       if (sub === 'prep') {
         const steps = [{ task: 'DH-1', reviewedHead: heads['DH-1'] }];
         if (!tasks.includes('DH-5')) return { ok: true, steps, missing: [], conflicts: [], lines: [] };
+        if (!preps.length) return { ok: true, steps: [...steps, { task: 'DH-5', reviewedHead: heads['DH-5'] }], missing: [], conflicts: [], lines: [] };
         return { ok: false, steps, missing: ['DH-5'], conflicts: [{ task: 'DH-5', files: ['app.mjs'], record: '/lanes/conflict-DH-5.md', at: preps.shift() }], lines: ['DH-5: left out: app.mjs conflicts with the lane'] };
       }
       if (sub === 'check') return { ok: true, lines: [] };
@@ -1667,4 +1669,53 @@ test('failure: a failed repair run is named once and not started again; a later 
   heads['DH-5'] = 'h5b';
   await cycle();
   assert.equal(repairs().length, 2, p.lines.join('\n'));
+});
+
+// DH-1365: a pump started again (a fresh memo) reads the conflicts of the closed lanes once, for the tasks still at VERIFY.
+test('restart: a conflict read from the closed lanes starts one hornbook-conflict run, and none for a task not at VERIFY', async () => {
+  const { p, cycle, repairs } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(20) }] });
+  await cycle();
+  await cycle();
+  assert.equal(repairs().length, 1, p.lines.join('\n'));
+  assert.equal(p.calls.filter((c) => c === 'conflicts').length, 1, 'the closed lanes are read once per pump');
+
+  const other = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(20) }], verify: ['DH-1'] });
+  await other.cycle();
+  assert.equal(other.repairs().length, 0, other.p.lines.join('\n'));
+});
+
+test('restart: a read of the closed lanes that throws is said once, starts nothing, and is tried again next cycle', async () => {
+  let reads = 0;
+  // No task at VERIFY, so no lane forms and the cycle calls the read once.
+  const verify = [];
+  const { p, cycle, repairs } = conflictLanes([], { verify, conflicts: () => { if (++reads === 1) throw new Error('disk gone'); return [{ task: 'DH-5', at: at(20) }]; } });
+  await cycle();
+  assert.equal(p.lines.length, 1, p.lines.join('\n'));
+  assert.match(p.lines[0], /disk gone/);
+  assert.equal(repairs().length, 0);
+  verify.push('DH-5');
+  await cycle();
+  assert.equal(reads, 2, 'the next cycle reads the closed lanes again');
+  assert.equal(repairs().length, 1, p.lines.join('\n'));
+  assert.equal(p.lines.filter((l) => /disk gone/.test(l)).length, 1);
+});
+
+test('restart: a failed hornbook-conflict run started after the read conflict is named once and not started again', async () => {
+  const failed = run('repair-1', 'conflict', 'DH-5', 'failed', 10);
+  const { p, cycle, repairs } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(20) }], runs: [failed] });
+  await cycle();
+  const named = p.needs();
+  assert.equal(named.length, 1, p.lines.join('\n'));
+  assert.match(named[0], /repair-1/);
+  assert.match(named[0], /DH-5/);
+  await cycle();
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.equal(repairs().length, 0, p.lines.join('\n'));
+});
+
+test('record: a hornbook-conflict run that ended recently is checked once like the other recorded workflows', async () => {
+  const p = fake({ runs: [run('repair-2', 'conflict', 'DH-5', 'completed', 30)] });
+  await p.cycle(0, 0);
+  await p.cycle(0, 0);
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('check ')), ['check repair-2']);
 });

@@ -652,3 +652,16 @@ test('glance: a list of 30 runs shows 8 rows and folds the rest under "Show N mo
   assert.equal((outsideDetails(late).match(/<tr data-run=/g) ?? []).length, 8, 'the run page folds its list too');
   assert.match(late, /<details class="fold" open><summary>Show 17 more<\/summary>/, 'the fold holding the selected run is open');
 });
+
+// DH-1372: on a narrow screen the wide runs table scrolls sideways in its own box, so the page itself never does.
+test('narrow screens: every runs table, the fold included, sits directly in a sideways-scrolling box', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, Array.from({ length: 10 }, (_, i) => ({ run: ID(200 + i), task: 'DH-1', verdict: 'passed', at: iso((20 - i) * MIN), cost: 1, usd: 1 })));
+  const body = await page(s.url, '/p/shop/workflows');
+  assert.match(body, /<details class="fold">/, 'nine or more rows show the fold');
+  const tables = body.split('<table class="runs">').length - 1;
+  assert.equal(tables, 2, 'the first rows and the fold each draw a runs table');
+  assert.equal(body.split('<div class="runs-scroll"><table class="runs">').length - 1, tables, 'each runs table is the direct child of the scroll box');
+  const style = [...body.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('');
+  assert.match(style, /\.runs-scroll\{[^}]*overflow-x:auto/, 'the scroll box scrolls sideways');
+});

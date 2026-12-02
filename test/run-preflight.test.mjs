@@ -66,7 +66,7 @@ function commit(dir, msg) {
 // hold older release source. `.harness/.gitignore` names releases/ as hb writes it, so only `git add -f` entries count.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a', stage = null, owed = [], settingsOnly = false } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a', stage = null, owed = [], settingsOnly = false, conflictYaml = null } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -103,6 +103,14 @@ function build({ ownCommit = false, claim = ACTOR, integration = '', roles = tru
   if (ownCommit) {
     fs.writeFileSync(path.join(other, 'work.txt'), 'work\n');
     commit(other, 'own work');
+    git(other, 'push', '-q', 'origin', BRANCH);
+  }
+  // The task branch's own hornbook-conflict workflow, as its release rendered it.
+  if (conflictYaml !== null) {
+    const file = path.join(other, '.archon/workflows/hornbook/hornbook-conflict/hornbook-conflict.yaml');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, conflictYaml);
+    commit(other, 'release A workflow');
     git(other, 'push', '-q', 'origin', BRANCH);
   }
   // A stub task script answers status and show from .harness/stub.json. Its refresh reply merges origin/main into the task
@@ -407,6 +415,30 @@ test('when origin/<integration> does not hold the active release, neither route 
     assert.match(msg, new RegExp(`origin/main ${holds}`));
     assert.match(msg, /commit and push the activation of rel-B to main, or bring this checkout to the release origin\/main holds/i);
     assert.deepEqual(commands(msg), []);
+  }
+});
+
+// DH-1364: a conflict run merges origin/<integration> into the task branch and checks the release on the merged tree, so
+// a branch one release behind is taken when its own workflow carries that check (the marker line); others stay refused.
+const conflictRun = (project) => preflightRun(project, 'hornbook-conflict', '', { task: ID, actor: ACTOR });
+const CONFLICT_MARKER = 'name: hornbook-conflict\nnodes:\n  # hb:conflict-merged-release-check\n';
+
+test('hornbook-conflict takes a task branch one release behind whose own workflow carries the merged-release check', () => {
+  const { project } = setup({ conflictYaml: CONFLICT_MARKER });
+  const { base, message } = conflictRun(project);
+  assert.equal(base, BRANCH);
+  assert.equal(message, ID);
+});
+
+test('hornbook-conflict keeps the stale refusal for a behind branch whose workflow lacks the marker, or has none', () => {
+  for (const conflictYaml of ['name: hornbook-conflict\nnodes:\n', null]) {
+    const { project } = setup({ conflictYaml, ownCommit: conflictYaml === null });
+    const msg = refusal(() => conflictRun(project));
+    assert.match(msg, new RegExp(`origin's ${BRANCH} holds harness rel-A, but this project's active harness is rel-B`));
+    let direct;
+    try { checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR }); } catch (e) { direct = e; }
+    assert.equal(direct.refusal, 'stale-task-branch');
+    assert.equal(msg, `${direct.message}\n${POINTER}`, "today's stale refusal, word for word");
   }
 });
 

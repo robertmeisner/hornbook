@@ -162,7 +162,11 @@ test('failed checks name the failing test and the task whose file it names; hb l
     assert.match(advice, /first half.*rounded up/);
   }
   assert.match(message(() => laneSplit(p.project, ['DH-3'])), /DH-3 is not on the lane/);
-  assert.match(message(() => laneSplit(p.project, ['DH-1', 'DH-2'])), /leaves no task/);
+  // DH-1308: naming every task drops the lane; each named task waits for the next lane.
+  const all = laneSplit(p.project, ['DH-1', 'DH-2']);
+  assert.deepEqual([all.steps, all.left, laneStatus(p.project).lane], [[], ['DH-1', 'DH-2'], null]);
+  assert.match(all.lines.join('\n'), /DH-1 DH-2 wait for the next lane: hb lane prep DH-1 DH-2 once each is ready/);
+  lanePrep(p.project, ['DH-1', 'DH-2']);
   const split = laneSplit(p.project, ['DH-2']);
   assert.deepEqual([split.steps.map((s) => s.task), split.left, laneStatus(p.project).checks], [['DH-1'], ['DH-2'], 'not run on this head']);
   assert.match(split.lines.join('\n'), /hb lane prep DH-2 once this one has landed/);
@@ -204,8 +208,9 @@ test('failed single-task lane advice offers valid recovery without suggesting ei
     assert.doesNotMatch(advice, /hb lane split/);
   }
   assert.match(message(() => laneSplit(p.project, [])), /leaves every task/);
-  assert.match(message(() => laneSplit(p.project, ['DH-1'])), /leaves no task/);
-  assert.equal(laneDrop(p.project).ok, true);
+  // DH-1308: naming the one task names every task, so the split drops the lane as hb lane drop does.
+  const all = laneSplit(p.project, ['DH-1']);
+  assert.deepEqual([all.steps, all.left, laneStatus(p.project).lane], [[], ['DH-1'], null]);
   assert.deepEqual(lanePrep(p.project, ['DH-1']).steps.map((s) => s.task), ['DH-1']);
   // The shared fixture normally requires both task files; its existing first-task mode checks this singleton.
   process.env.FAKE_CHECK_PASS = 'first';

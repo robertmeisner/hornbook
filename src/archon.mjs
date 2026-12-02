@@ -1966,8 +1966,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const route = runRoute(project);
   // A hornbook-task run checks the task branch it is cut from and a --task groom its integration branch (DH-1127); any
   // other worktree run is cut from this checkout's commit.
-  const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom');
+  const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
+  if (kind === CONFLICT && !task) throw new Error(`${CONFLICT} needs --task`);
   let integration, sourceFacts, recovery, effortCard;
   const warnings = [];
   const originalMessage = message ?? '';
@@ -2066,6 +2067,22 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     let claimant;
     try { claimant = named ? taskScript(project, ['show', named, '--json']).derived?.claim?.actor?.id : undefined; } catch { /* an unknown task fails at load */ }
     if (claimant) throw refused(`${named} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${named} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --task ${named} --as <them> --claimed`, 'task-claimed');
+  }
+  else if (task && kind === CONFLICT) {
+    // The merge is cut from the claimed task branch, as a build is, and its passed head is delivered to that branch.
+    const show = taskScript(project, ['show', task, '--json']);
+    const status = show.derived;
+    if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to merge`, 'task-closed');
+    if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to merge`, 'task-paused');
+    if (!status?.claim) throw refused(`${task} has no active claim, so its task branch takes no merge; claim it first`, 'claim-missing');
+    if (noWorktree) throw new Error(`${CONFLICT} runs in its own worktree cut from hb/task/${task}; drop --no-worktree`);
+    integration = show.liveIntegration || show.meta.integration || 'main';
+    if (show.liveIntegration || show.liveBaseline) warnings.push(retiredNote(show));
+    refuseOrigin(project, integration, task, route);
+    const { ref } = checkTaskBranch(project, task, { integration, actor, route });
+    refuseUnsaved(project, ref);
+    base = `hb/task/${task}`;
+    message = task;
   }
   else if (task && kind !== ADJUDICATE && kind !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
@@ -2509,7 +2526,7 @@ const leadingTaskId = (message) => String(message ?? '').trim().match(/^([A-Za-z
 
 export function positionalTaskHint(workflow, message) {
   const kind = currentWorkflow(workflow);
-  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK].includes(kind)) return null;
+  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK, CONFLICT].includes(kind)) return null;
   const id = leadingTaskId(message);
   return id ? `Found a positional task ID for ${workflow}. Pass --task ${id}.` : null;
 }
@@ -3792,7 +3809,8 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
-    const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
+    const trustedId = currentWorkflow(detail.workflow_name) === CONFLICT ? leadingTaskId(detail.user_message)
+      : String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
     return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail }) };
   }, lock);
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
@@ -4417,6 +4435,8 @@ export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMI
 
 const ADJUDICATE = 'hornbook-adjudicate';
 const RECHECK = 'hornbook-recheck';
+// Merges the integration branch into a conflicting task branch (DH-1360); a passed run is delivered as a build is.
+const CONFLICT = 'hornbook-conflict';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 // The exact bytes the coordinator reads; their digest is what a confirmation must name.
@@ -5098,6 +5118,23 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
 }
 
+// A passed hornbook-conflict run hands its merge to hb/task/<id> as a build's delivery does: fast-forward only, on the run's
+// route, while the task is claimed. It records no receipt; a failed run delivers nothing and its conflict-handoff.json
+// says why (DH-1360).
+const CONFLICT_BRANCH = /^hb\/hornbook-conflict-\d+$/;
+function conflictDelivery(project, record, trustedId) {
+  if (!trustedId) return { skipped: `${CONFLICT} run names no task; nothing delivered` };
+  if (record.verdict !== 'passed') return { task: trustedId, skipped: `${CONFLICT} did not pass; nothing delivered${record.artifacts ? ` (see ${path.join(record.artifacts, 'conflict-handoff.json')})` : ''}` };
+  const provenanceId = leadingTaskId(record.provenance?.task);
+  const runBranch = record.provenance?.branch;
+  let cause = !record.provenance ? 'run has no provenance' : !runBranch ? 'provenance names no run branch' : !CONFLICT_BRANCH.test(runBranch) ? `run branch ${runBranch} is not a ${CONFLICT} run branch` : null;
+  const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);
+  if (!cause && !resolved.ok) cause = 'run branch is missing';
+  const head = cause ? null : resolved.stdout.trim();
+  const status = taskScript(project, ['status', trustedId, '--json']);
+  return { task: trustedId, delivery: deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, runRoute(project)) };
+}
+
 // trustedId is the task named by hb's own run message; only delivery depends on it.
 function recordRun(project, record, actor, trustedId, message, recovery) {
   if (!actor) throw new Error('name the recording actor with --as');
@@ -5106,6 +5143,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) return { task: trustedId, delivery: deliver(project, trustedId, trustedId, {}, null, null, record.run, 'run has no artifacts or provenance') };
     return { skipped: 'run has no artifacts' };
   }
+  if (currentWorkflow(record.workflow) === CONFLICT) return conflictDelivery(project, record, trustedId);
   const namedId = batchTask(record.workflow, message);
   if (!namedId) {
     if (currentWorkflow(record.workflow) === 'hornbook-task' && record.verdict === 'passed') return { delivery: deliver(project, null, null, {}, null, record.provenance.branch, record.run) };

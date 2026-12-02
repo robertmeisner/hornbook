@@ -1752,10 +1752,10 @@ const commands = {
   // person names, with the person's words, while no owner is recorded. A person's name needs that person's words. An
   // agent becomes the owner on a person's own command or on a person's words (--channel), as often as a person says so.
   // The coordinator default records the project's human owner's chat words (--person, --words, --source; DH-1249) to
-  // move the po, coordinator or implementer default to an agent.
+  // move the po, owner, coordinator or implementer default to an agent (owner: DH-1327).
   'role-default'(opts) {
     const actor = makeActor(opts, call.env);
-    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|coordinator|implementer>=<host>:<name> --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
+    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|owner|coordinator|implementer>=<host>:<name> [...] --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
     if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel', 'person', 'words', 'source'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
     const pairs = opts.clear ? (opts._.length === 1 ? [[opts._[0], null]] : null)
       : opts._.every((a) => a.includes('=')) ? opts._.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)])
@@ -1764,13 +1764,13 @@ const commands = {
     const channel = String(opts.channel ?? '').trim();
     const human = actor.kind === 'human' && /^human:\S+$/.test(actor.id);
     const said = chatWords(opts);
-    if (said && (opts.clear || pairs.some(([role, value]) => role === 'owner' || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
-      throw refuse('a person\'s chat words move only the po, coordinator or implementer default to an agent (<host>:<name>); the owner default, --clear and a person\'s name take that person\'s own command; nothing was written');
+    if (said && (opts.clear || pairs.some(([role, value]) => (role === 'owner' && !agentOwner(value)) || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
+      throw refuse('a person\'s chat words move only the po, owner, coordinator or implementer default to an agent (<host>:<name>; the owner not a pool); --clear and a person\'s name take that person\'s own command; nothing was written');
     }
     for (const [role, value] of pairs) {
       if (role === 'owner' && value !== null && !/^human:\S+$/.test(value)) {
         if (!agentOwner(value)) throw new Error(`the owner is one person or one agent, not ${value}`);
-        if (!human && !channel) throw new Error(`the owner is a person by default: role-default owner=human:<name>, not ${value}; ${agentOwnerHow()}`);
+        if (!human && !channel && !said) throw new Error(`the owner is a person by default: role-default owner=human:<name>, not ${value}; ${agentOwnerHow()}`);
       }
       // A person's name goes into a role only on that person's words; the commit message keeps them. A person recording
       // themself writes under their own name, so needs no quote.
@@ -1780,8 +1780,9 @@ const commands = {
       const defaults = roleDefaults(files);
       for (const [role, value] of pairs) {
         if (role !== 'owner' || !defaults.owner || defaults.owner === actor.id) continue;
-        // An agent becomes the owner on a person's words; a person takes the role over from an agent owner.
-        if ((agentOwner(value) && channel) || (human && !/^human:/.test(defaults.owner))) continue;
+        // An agent becomes the owner on a person's words (--channel, or chat words checked by limits (a) and (b) below);
+        // a person takes the role over from an agent owner.
+        if ((agentOwner(value) && (channel || said)) || (human && !/^human:/.test(defaults.owner))) continue;
         throw refuse(`the owner role changes hands only by the owner's own command: ${defaults.owner} runs hb task role-default owner=human:<name> --channel "<their words>" --as ${defaults.owner}; ${agentOwnerHow(defaults.owner)}`);
       }
       // A role default is a setting: the owner (an agent, or a ledger-wide owner delegate) changes po, coordinator and
@@ -1812,7 +1813,7 @@ const commands = {
           throw refuse(`${actor.id} may not set the owner: an owner was recorded on this ledger before, so only a person names or changes it, as themselves: hb task role-default owner=human:<name> --channel "<their words>" --as human:<name>; ${agentOwnerHow(defaults.owner)}`);
         }
         if (!firstSetup && !namesOwner && !toAgent) {
-          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded`);
+          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded, and records the project's human owner's chat words to move any of po, owner, coordinator and implementer to an agent: hb task role-default <role>=<host>:<name>... --person human:<name> --words "<their exact words>" --source "<where and when>" --as <the coordinator default>`);
         }
       }
       for (const [role, value] of pairs) if (value === null) delete defaults[role]; else defaults[role] = value;
@@ -4421,6 +4422,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
+  role-default <role>=<host>:<name>... --person human:<name> --words "<their words>" --source "<where and when>"
+                                       the coordinator default records the project's human owner's chat words to move po,
+                                       owner, coordinator and implementer to agents, in one call (limits a and b)
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved

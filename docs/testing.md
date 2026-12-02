@@ -12,6 +12,10 @@ To run some test files only, name them: `npm test -- test/snapshot.test.mjs test
 
 The whole suite runs its quick scans of the source text first: `test/hornbook-task-no-push.test.mjs`, `test/implement-fix-prompts.test.mjs`, `test/windows-hidden.test.mjs` and `test/workflows-doc.test.mjs` (`SCANS` in `test/run-suite.mjs`). When one fails, the run prints that report, then `npm test stopped: a quick scan of the source failed`, and ends without running the other tests, so a mistake a scan finds in about two seconds does not fail a run of many minutes at its end. When the scans pass they print nothing; they run again as part of the suite, so its report stays whole. Node sorts the files it is given, so the order cannot be set within one run. A run that names its files does not run the scans first.
 
+## Wording is checked once, behaviour stays tested
+
+This repository applies the hb-testing rule on what a test pins: a test reads the route, function or file it is about, and a check that a sentence was written in a document, skill or prompt is done by the task's acceptance inspection and not kept as a test, so a later rewording or layout change does not fail an unrelated task. The structural checks stay permanent: guide links resolve (`test/guide-links.test.mjs`) and no file holds a conflict marker (`test/no-conflict-markers.test.mjs`).
+
 ## Python and Go fixture checks
 
 Run `npm test -- test/fixtures-build.test.mjs` from the repository root. Each runnable fixture builds and installs a local harness release in scratch space and runs its native test through the installed required check gate. The Python fixture also verifies that a failing assertion makes the gate fail.

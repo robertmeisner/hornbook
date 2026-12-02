@@ -1,9 +1,10 @@
 // hb pump: keeps a project's build and groom places full between a coordinator's decisions. Each cycle it records the
 // runs that ended, starts the adjudication of a groom that passed, starts builds of READY tasks and grooms of tasks in
 // refining, and prints one line per action. What only a coordinator may decide (confirming an adjudication, approving
-// READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The one
-// exception is on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
-// rejects every finding and records READY.
+// READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The
+// exceptions are on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
+// rejects every finding and records READY, and under --land the task's coordinator confirms a lane recheck that has no
+// selected and no new finding.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -681,15 +682,33 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     const quote = (e) => String(e.message).slice(0, 400);
     // A merge whose patch differs from the reviewed one needs its independent recheck before land: after a prep (or a
     // refresh) that made one, hb lane recheck runs as a process of its own while the blocking check runs, and land
-    // waits for both. Its lines say each task's recheck run; a recheck that failed leaves land to name what is missing.
+    // waits for both. Its lines say each task's recheck run; the rechecks' answer (null when none ran) goes back with the check.
     const checkWithRecheck = async (result) => {
       const recheck = (result.steps ?? []).some((s) => s.samePatch === false)
         ? io.laneAsync('recheck').catch((e) => ({ ok: false, lines: [`hb lane recheck was refused: ${quote(e)}`] })) : null;
       let check, error = null;
       try { check = io.lane('check'); } catch (e) { error = e; }
-      for (const l of (await recheck)?.lines ?? []) say(l);
+      const rechecked = await recheck;
+      for (const l of rechecked?.lines ?? []) say(l);
       if (error) throw error;
-      return check;
+      return { check, rechecked };
+    };
+    // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none needs no judgement: when
+    // this pump's actor is the task's coordinator or a coordinator delegate (the role confirm-recheck takes), it confirms
+    // the proposal by the digest of the read just made. True when confirmed; otherwise why not.
+    const confirmRecheck = async ({ task, run }) => {
+      if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
+      let roles;
+      try { roles = io.roles(task); } catch (e) { return `its roles could not be read: ${quote(e)}`; }
+      if (roles?.coordinator !== actor && !(roles?.coordinators ?? []).includes(actor)) return `${actor} is neither the coordinator of ${task} (${roles?.coordinator || 'none'}) nor a coordinator delegate`;
+      let out, proposal;
+      try { out = await io.check(run); } catch (e) { return `it could not be read: ${quote(e)}`; }
+      try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
+      if (out.verdict !== 'passed' || proposal?.subject !== 'code' || !Array.isArray(proposal.selected) || !Array.isArray(proposal.newFindings)) return 'it has no passed proposal on code';
+      if (proposal.selected.length || proposal.newFindings.length) return `it has ${proposal.selected.length} selected and ${proposal.newFindings.length} new finding(s), which needs judgement`;
+      try { await io.confirm(run, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${quote(e)}`; }
+      say(`confirmed recheck ${run} of ${task} under pumpConfirm: it has no selected and no new finding`);
+      return true;
     };
     let lane, verifying;
     try { lane = io.lane('status'); verifying = io.verifying(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
@@ -725,12 +744,29 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       return true;
     };
     if (!ids.length) { drop('no task joined the lane'); return; }
-    // True when the checks passed; otherwise the line is said and a failed lane dropped. `result` is the prep or refresh
-    // whose merges decide whether rechecks run beside the check (DH-1304).
+    // Each recheck of a round is judged alone; true when every one is confirmed, otherwise one line per recheck left.
+    const confirmRechecks = async (rechecked) => {
+      if (!rechecked) return true;
+      if (!Array.isArray(rechecked.results)) {
+        need(`land:recheck:${ids.join(' ')}:${rechecked.lines?.[0]}`, `the rechecks of the lane ${ids.join(' ')} have no result: ${rechecked.lines?.[0] ?? 'hb lane recheck printed nothing'}; the lane stays for you`);
+        return false;
+      }
+      let all = true;
+      for (const r of rechecked.results) {
+        const why = r.result === 'done' && r.run ? await confirmRecheck(r) : `it failed: ${r.reason ?? 'no reason given'}`;
+        if (why === true) continue;
+        all = false;
+        need(`land:recheck:${r.task}:${r.run ?? r.reason}`, `the recheck${r.run ? ` ${r.run}` : ''} of ${r.task} is not confirmed by this pump: ${why}; the lane of ${ids.join(' ')} stays unlanded for you`);
+      }
+      return all;
+    };
+    // True when the checks passed and every recheck beside them is confirmed; otherwise the line is said, a failed lane
+    // dropped and a lane with an unconfirmed recheck left as it is. `result` is the prep or refresh whose merges decide
+    // whether rechecks run beside the check (DH-1304).
     const checked = async (result) => {
-      let check;
-      try { check = await checkWithRecheck(result); } catch (e) { need(`land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return false; }
-      if (check.ok) return true;
+      let check, rechecked;
+      try { ({ check, rechecked } = await checkWithRecheck(result)); } catch (e) { need(`land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return false; }
+      if (check.ok) return confirmRechecks(rechecked);
       for (const l of check.lines ?? []) say(l);
       const suspects = (check.suspects ?? []).filter((id) => heads.has(id));
       const held = suspects.length ? suspects : ids;

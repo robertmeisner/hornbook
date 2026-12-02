@@ -413,7 +413,7 @@ function sweep(env) {
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
 // orients the session, is always allowed.
 const READS = new Set(['brief', 'watch', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'metrics', 'profile', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
-const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify']);
+const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify', 'reads']);
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {
     const [sub, ...rest] = args;

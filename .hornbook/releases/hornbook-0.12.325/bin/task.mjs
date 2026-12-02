@@ -102,31 +102,33 @@ function load(opts) {
       throw new Error(`the requested ledger snapshot is outside the history of ${routeName()}/${BRANCH}`);
     }
   }
-  const { files, model } = keptModel(commit) ?? built(commit);
+  const { files, model, memo } = keptModel(commit) ?? built(commit);
   if (['list', 'status', 'next', 'claim'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
-  return Object.assign(wrap(model, commit, opts), { files });
+  return Object.assign(wrap(model, commit, opts, memo), { files });
 }
 
 function built(commit) {
   const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
   const base = { commit, project: call.project, route: call.route.key ?? null, files, model: buildModel(files, order) };
   if (!keepsModel()) return base;
-  kept = base;
-  return { files, model: { ...base.model } };
+  kept = { ...base, memo: new Map() };
+  return { files, model: { ...base.model }, memo: batchMemo() };
 }
 
 // DH-1324: the hb ui reader worker passes keepModel, so its reads of one ledger commit build the model once. A write, any
 // other command or another commit, project or route builds afresh; each read wraps its own copy of the kept model.
-const PAGE_READS = new Set(['list', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show']);
+// DH-1369: the reads of a batch (`reads`) keep it too, and share its derived tasks, which the ledger commit and the
+// repository decide (not the time): the batch is one moment of the repository, while the ui worker's kept model outlives it.
+const KEPT_READS = new Set(['list', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
 let kept = null;
-const keepsModel = () => !!call.keepModel && (PAGE_READS.has(call.cmd) || PAGE_READS.has(`${call.cmd} ${call.sub}`));
+const keepsModel = () => !!call.keepModel && (KEPT_READS.has(call.cmd) || KEPT_READS.has(`${call.cmd} ${call.sub}`));
 function keptModel(commit) {
   if (!keepsModel() || kept?.commit !== commit || kept.project !== call.project || kept.route !== (call.route.key ?? null)) return null;
-  return { files: kept.files, model: { ...kept.model } };
+  return { files: kept.files, model: { ...kept.model }, memo: batchMemo() };
 }
+const batchMemo = () => (call.keepModel === 'reads' ? kept.memo : undefined);
 
-function wrap(model, commit, opts) {
-  const memo = new Map();
+function wrap(model, commit, opts, memo = new Map()) {
   const now = opts.now ?? new Date().toISOString();
   model.commit = commit;
   model.now = now;
@@ -4370,6 +4372,10 @@ const HELP = `usage: task.mjs <command> [args]
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
+  reads [--json] [--no-fetch] -- <read> [-- <read>]...
+                                       read only: several reads (list, who, verify, brief, start, goals show, history, show,
+                                       status, report) in one process on one ledger model; prints {"results": [{args,
+                                       status, stdout, stderr}]}, each what that read alone prints; --no-fetch adds it to each
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
@@ -4585,9 +4591,38 @@ function end() {
 
 const BUSY = { stdout: '', stderr: 'task: another call is in progress\n', status: 1 };
 
+// reads: the read commands after each `--`, run one after another in this process. Each is its own call, so it prints what
+// it prints alone; the batch keeps one ledger model for their commit (DH-1369). A read that fails does not stop the others.
+const BATCH_READS = new Set(['list', 'who', 'verify', 'brief', 'start', 'goals show', 'history', 'show', 'status', 'report']);
+function reads(args, options = {}) {
+  const groups = [[]];
+  for (const a of args) if (a === '--') groups.push([]); else groups.at(-1).push(a);
+  const [own, ...batch] = groups;
+  let res;
+  try {
+    const opts = parseTaskArgs(own);
+    if (opts.help) res = { stdout: `${helpOf('reads')}\n`, stderr: '', status: 0 };
+    else {
+      if (opts._.length || !batch.length) throw new Error('usage: reads [--json] [--no-fetch] -- <read> [-- <read>]...');
+      for (const r of batch) {
+        const [cmd, sub] = parseTaskArgs(r)._;
+        if (!BATCH_READS.has(cmd) && !BATCH_READS.has(`${cmd} ${sub}`)) throw new Error(`reads runs only ${[...BATCH_READS].join(', ')}; refused: ${r.join(' ') || '(empty)'}`);
+      }
+      const { project, env, cwd, live } = options;
+      kept = null; // a batch starts from the ledger and repository as they are now
+      const results = batch.map((r) => ({ args: r, ...runSync(opts.noFetch && !r.includes('--no-fetch') ? [...r, '--no-fetch'] : r, { project, env, cwd, live, keepModel: 'reads' }) }));
+      res = { stdout: `${JSON.stringify({ results }, null, 2)}\n`, stderr: '', status: 0 };
+    }
+  } catch (e) { res = { stdout: '', stderr: `task: ${e.message}\n`, status: 1 }; }
+  if (res.stdout) options.stdout?.(res.stdout);
+  if (res.stderr) options.stderr?.(res.stderr);
+  return res;
+}
+
 // Runs one command in this process and returns { stdout, stderr, status }; every command except groom.
 export function runSync(args, options) {
   if (call) return { ...BUSY };
+  if (args[0] === 'reads') return reads(args.slice(1), options);
   begin(options);
   let res;
   // end() runs even when a writer throws, so the call's state never outlives it.
@@ -4598,6 +4633,7 @@ export function runSync(args, options) {
 // The same for every command, groom included. Calls do not overlap: one made while another runs is refused.
 export async function run(args, options) {
   if (call) return { ...BUSY };
+  if (args[0] === 'reads') return reads(args.slice(1), options);
   begin(options);
   let res;
   try { try { await prepare(args, false)?.(); } catch (e) { fail(e); } } finally { res = end(); }

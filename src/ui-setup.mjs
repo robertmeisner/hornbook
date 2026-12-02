@@ -315,7 +315,7 @@ const SETUP_STYLE = `
 .setup-table-wrap.tall{max-height:420px;overflow-y:auto}
 table.setup-table{width:100%;border-collapse:collapse;font-size:13px}
 table.setup-table th,table.setup-table td{padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:break-word;word-break:normal}
-table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 table.setup-table tbody tr:last-child>*{border-bottom:0}
 .setup code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 table.setup-table code{overflow-wrap:normal;white-space:nowrap}

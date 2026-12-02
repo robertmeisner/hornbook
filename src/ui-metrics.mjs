@@ -459,7 +459,7 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .dash-panel{margin:0 0 14px}
 .dash-charts .dash-panel{margin:0}
 .dash-panel h3{margin:0 0 4px;font-size:15px}
-.dash-panel svg{width:100%;height:auto;font-size:11px}
+.dash-panel svg{width:100%;height:auto;font-size:12px}
 .dash-panel .subtitle{margin:4px 0 8px;font-size:13px;color:var(--muted)}
 .legend{display:flex;gap:16px;margin:0;font-size:12px;color:var(--muted)}
 .legend span::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px solid var(--accent)}

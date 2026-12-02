@@ -253,7 +253,7 @@ export const DOCS_STYLE = `
 .reader{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);gap:20px;align-items:start}
 .reader>.doc-nav{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding:10px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);font-size:13px}
 @media (max-width:900px){.reader{grid-template-columns:minmax(0,1fr)}.reader>.doc-nav{position:static;max-height:none}}
-.doc-nav h2{margin:10px 8px 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.doc-nav h2{margin:10px 8px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .doc-nav ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
 .doc-nav a{display:block;padding:5px 8px;border-radius:8px;color:var(--muted);text-decoration:none;word-break:break-word}
 .doc-nav a:hover{background:var(--panel-2);color:var(--text)}

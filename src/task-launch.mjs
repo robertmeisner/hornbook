@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { registerHint } from './brief.mjs';
 import { currentWorkflow } from './names.mjs';
 import { processStart } from './retrospect.mjs';
 import { sha256, writeJsonAtomic } from './util.mjs';
@@ -193,18 +194,22 @@ export function takeActivationLock(project, actor = 'activation') {
 
 // The scoped read supplies attribution when the run's original checkout has gone. The all-projects read covers
 // registrations made from linked worktrees with a different Archon project ID.
+// An unregistered project gets a fallback run list; with a task id the refusal names the run that registers it (DH-1326).
+export const inventoryRefusal = (res, id) => `cannot establish complete Archon run inventory; nothing launched${res?.scopeFallback === true && id ? `; ${registerHint(id)}` : ''}`;
+
 export function taskLaunchInventory(project, id, read, { scopedOnly = false } = {}) {
   const own = repositoryOf(path.resolve(project));
   if (!own) throw new Error('cannot verify repository identity for Archon run inventory; nothing launched');
   const list = (all) => {
+    let res;
     for (let limit = 1000; limit <= 100000; limit *= 10) {
-      let res;
+      res = undefined;
       try { res = read(project, ['workflow', 'runs', ...(all ? ['--all'] : []), '--limit', String(limit)]); } catch { /* refuse below */ }
       if (!Array.isArray(res?.runs) || !Number.isSafeInteger(res.total) || res.total < res.runs.length) break;
       if (res.runs.length === res.total && new Set(res.runs.map((row) => row?.id)).size === res.total) return res;
       if (res.runs.length < limit) break;
     }
-    throw new Error('cannot establish complete Archon run inventory; nothing launched');
+    throw new Error(inventoryRefusal(res, id));
   };
   const scoped = list(false);
   const rows = new Map(scoped.runs.map((row) => [row?.id, row]));

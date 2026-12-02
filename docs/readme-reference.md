@@ -208,7 +208,10 @@ Start a session with `hb brief`. In a project with a harness it is a read-only s
 ```bash
 hb brief
 hb brief --json
+hb watch --as <you>
 ```
+
+`hb watch --as <you> [--max <minutes>] [--every <seconds>]` waits for you: it reads what waits for the coordinator once as a baseline (ended runs not yet recorded, runs paused at a decision wait, the open lane's stage and refused landings), then reads again every `--every` seconds (60). At the first new item, or a lane whose stage changed, it prints one `NEEDS COORDINATOR: <kind> <id> <stage>, waiting <age>: <action>` line for each new item and exits 0; after `--max` minutes (30, decimals allowed) with nothing new it prints `hb watch: nothing new in <n> minutes` and exits 0. The baseline read and one read every 5 minutes fetch the backlog ledger as `hb brief` does; the others read local state. A part it cannot read is named once as `unavailable: <reason>` and the polling goes on. It writes no file of its own and never saves the brief's snapshot. Run it in the background on a host that wakes you when a command ends; when it ends, act on its line and start it again.
 
 `hb start --as <host>:<name>` is the one screen that starts work: the project's goal, your roles from the ledger, your exact next command, what never to do and the skills to load; without `--as` it lists the names the ledger gives each role. Every `hb task` command that changes a task ends its text with `next:` lines for the actor that ran it (`--json` is unchanged), and `hb help <command>` prints any command's usage with an example. The skills `hb-batch` (several tasks at once) and `hb-review` (an independent review: defects only, with a checklist per kind of change) ship beside `hb-delivery`, and the generated `hb-guide` routes to each by situation. When the committed `AGENTS.md` does not name hb, `hb doctor` and `hb brief` print the lines to paste into it, safe for every agent that reads it; hb never writes that file. `hb brief --as <host>:<name>` opens with your role from the ledger, your next step and the skill to load.
 

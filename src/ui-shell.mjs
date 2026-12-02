@@ -146,6 +146,19 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .finding .severity,.advice-item .severity{display:inline-block;padding:0 8px;margin-right:8px;border-radius:999px;background:var(--warn-bg);font-size:12px;font-weight:650;color:var(--warn)}
 .history .type{font-weight:650;margin-right:8px}
 .history .who,.history .outcome{color:var(--muted);font-size:13px}
+.timeline{list-style:none;margin:0;padding:0}
+.tl-stage{position:relative;padding:0 0 12px 22px;border-left:2px solid var(--line);margin-left:6px}
+.tl-stage:last-child{padding-bottom:0}
+.tl-stage::before{content:"";position:absolute;left:-7px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--dot)}
+.tl-heading{margin:0 0 6px;font-size:12px;font-weight:650;letter-spacing:.04em;color:var(--dot)}
+.tl-entries{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.tl-entry{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:6px 10px;background:var(--panel-2);border-radius:8px;overflow-wrap:anywhere}
+.tl-entry .type{font-weight:650}
+.tl-entry .who,.tl-entry .outcome{color:var(--muted);font-size:13px}
+.tl-entry .who:last-child{margin-left:auto}
+.tl-entry.mark{background:var(--accent-soft);border-left:3px solid var(--accent)}
+.all-receipts{margin-top:12px}
+.all-receipts summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:8px}
 .detail.wide{max-width:1100px}
 .stage-tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
 .entries .card-list{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}

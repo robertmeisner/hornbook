@@ -981,9 +981,8 @@ export function readyIntegrations(project) {
 // it, under the target lock with the journal read again. Any failed read, or a run no known home holds, leaves it.
 // Returns { closed, reason, coordinator }: the coordinator the ledger names, for the advice on a journal left open.
 function abandoned(project, file, j) {
-  let show, status;
-  try { show = taskScript(project, ['show', j.task, '--json']); } catch { return {}; }
-  const coordinator = rolesOf(show)[0] ?? null;
+  let show, coordinator, status;
+  try { show = taskScript(project, ['show', j.task, '--json']); coordinator = rolesOf(show)[0] ?? null; } catch { return {}; }
   if (show.derived?.stage !== 'DONE') return { coordinator };
   try {
     const home = runHomeFor(project, j.run);

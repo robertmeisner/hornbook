@@ -13,6 +13,7 @@ import { manifestName, manifestPath, statePath } from '../src/names.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
+import { buildRelease } from '../src/build.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const HB = path.join(root, 'bin/hb.mjs');
@@ -306,4 +307,17 @@ test('DH-1344 AC 2: a task not DONE, a live run in another home, a run no home h
 test('DH-1344 AC 4: the line for a run journal left before intent names the ledger coordinator\'s --close command', async () => {
   swept ??= await sweepOnce();
   assert.match(swept.text, /integration journal l1 is at running; left in place: finish it with hb run --check l1 --as claude:old-coord\. .*hb run --check l1 --close --as claude:coord\./);
+});
+
+test('DH-1383 AC 3: an activating upgrade holds the mark with its pid while it builds and removes it however it ends', async () => {
+  const seen = [];
+  const build = (dir, opts) => { seen.push(readJson(statePath(dir, 'upgrade-building.json'), null)); return buildRelease(dir, opts); };
+  const done = fixture({ origin: null });
+  assert.equal((await upgrade(done, { ...pass, build })).activated, true);
+  assert.deepEqual(seen, [{ pid: process.pid }]);
+  assert.equal(fs.existsSync(statePath(done, 'upgrade-building.json')), false);
+  const failed = fixture({ origin: null });
+  await assert.rejects(upgrade(failed, { ...pass, build: (dir) => { seen.push(readJson(statePath(dir, 'upgrade-building.json'), null)); throw new Error('build broke'); } }), /build broke/);
+  assert.deepEqual(seen, [{ pid: process.pid }, { pid: process.pid }]);
+  assert.equal(fs.existsSync(statePath(failed, 'upgrade-building.json')), false);
 });

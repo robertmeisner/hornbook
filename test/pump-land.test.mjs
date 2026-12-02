@@ -359,9 +359,9 @@ test('a pump that sees hb drift waits for the landing in flight before it re-exe
   const drift = () => ({ release: reads++ === 0 ? 'r1' : 'r2', fingerprint: null });
   // The check settles a little after the second cycle begins, as a real suite ends while the pump waits.
   const sleep = async () => { setImmediate(() => { events.push('check settled'); p.release(); }); };
-  const reexec = () => { events.push('reexec'); return 0; };
+  const reexec = async () => { events.push('reexec'); };
   const ran = pump('unused', PO, { io: p.io, builds: 0, grooms: 0, cycles: 3, land: true, env: {}, lock: async () => async () => {}, say: (l) => p.lines.push(l), sleep, drift, reexec });
-  assert.equal(await ran, 0);
+  assert.equal(await ran, undefined);
   assert.deepEqual(events, ['check settled', 'reexec']);
   assert.equal(p.lines.filter((l) => l.startsWith('landed ')).length, 1, p.lines.join('\n'));
 });

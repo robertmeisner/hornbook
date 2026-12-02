@@ -1532,7 +1532,7 @@ test('pump profile forwarding: the nested hb run of each fresh start names the c
 });
 
 // A pump on fakes whose drift reader returns states[i] at its i-th read (0 at the start, then before each later cycle).
-function drifting(states, { reexec = async () => 0 } = {}) {
+function drifting(states, { reexec = async () => {} } = {}) {
   const p = fake({ ready: ['DH-1', 'DH-2', 'DH-3', 'DH-4'] });
   const log = { cycles: 0, reads: 0, reexecs: [], released: 0 };
   const io = { ...p.io, runs: () => { log.cycles++; return p.io.runs(); } };
@@ -1549,7 +1549,7 @@ const RE_EXEC = /re-execut/;
 test('a pump whose active release changed between cycles says so once and re-executes with the cycles left', async () => {
   const before = { release: 'r1', fingerprint: 'f1' };
   const { p, log, options } = drifting([before, before, { release: 'r2', fingerprint: 'f1' }]);
-  assert.equal(await pump('unused', ACTOR, { ...options, profile: 'fast' }), 0);
+  assert.equal(await pump('unused', ACTOR, { ...options, profile: 'fast' }), undefined);
   assert.equal(log.cycles, 2);
   assert.deepEqual(p.lines.filter((l) => RE_EXEC.test(l)), ['the active release moved from r1 to r2; the pump re-executes on the current hb for the 3 cycles left']);
   assert.deepEqual(log.reexecs, [{ actor: ACTOR, builds: 2, grooms: 1, profile: 'fast', cycles: 3, released: 1 }]);
@@ -1558,7 +1558,7 @@ test('a pump whose active release changed between cycles says so once and re-exe
 
 test('a pump whose hb code fingerprint changed re-executes', async () => {
   const { p, log, options } = drifting([{ release: 'r1', fingerprint: 'f1' }, { release: 'r1', fingerprint: 'f2' }]);
-  assert.equal(await pump('unused', ACTOR, options), 0);
+  assert.equal(await pump('unused', ACTOR, options), undefined);
   assert.equal(log.cycles, 1);
   assert.deepEqual(p.lines.filter((l) => RE_EXEC.test(l)), ['the hb code changed; the pump re-executes on the current hb for the 4 cycles left']);
   assert.equal(log.reexecs.length, 1);

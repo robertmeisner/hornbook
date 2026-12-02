@@ -5,8 +5,9 @@
 // exceptions are on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
 // rejects every finding and records READY, and under --land the task's coordinator confirms a lane recheck that has no
 // selected and no new finding.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -1086,16 +1087,18 @@ export function hbDrift(seen, now) {
   return null;
 }
 
-// Starts `hb pump` again on the hb now on disk, with stdio inherited; returns its exit code, or its signal when killed.
-export function reexecPump(project, { actor, builds, grooms, profile, cycles, land }, spawn = (cmd, argv, options) => spawnSync(cmd, argv, { ...options, windowsHide: true })) {
-  const r = spawn(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
+// Hands over to `hb pump` on the hb now on disk: starts it with stdio inherited, in this process group (not detached),
+// and returns once it has started, so this process can exit and leave one pump. A failure to start is thrown.
+export async function reexecPump(project, { actor, builds, grooms, profile, cycles, land }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
+  const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
     ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), '--project', project], { stdio: 'inherit' });
-  if (r.error) throw r.error;
-  return r.status ?? r.signal;
+  await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
+  child.unref();
 }
 
 // Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it. Before each
-// cycle after the first it re-executes itself, with the cycles left, when the active release or the hb code changed.
+// cycle after the first it hands over to a new pump, with the cycles left, when the active release or the hb code changed,
+// and returns without waiting for it.
 export async function pump(project, actor, {
   builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, land = false, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -1130,9 +1133,9 @@ export async function pump(project, actor, {
         say(`${why}; the pump re-executes on the current hb for the ${left} cycle${left === 1 ? '' : 's'} left`);
         held = false;
         await release();
-        const code = await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }) });
-        if (code !== 0) throw new Error(`the re-executed hb pump ended with exit code ${code}`);
-        return code;
+        // The new pump prints its own lines and refusals on the inherited terminal; this one ends here.
+        await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }) });
+        return;
       }
       try { places = await pumpCycle({ actor, builds, grooms, land, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);

@@ -5,6 +5,8 @@
 // task script's `start --json` and `brief --json`. Every field it shows is picked by name from those sources, so a
 // credential value never reaches the page: a key is named present or missing, never shown. A source that cannot be read
 // is named with its reason. Each part links to the guide section that explains it, at the commit the page pinned.
+// DH-1370: the view does not wait for `hb doctor`: each doctor place says it is being computed and the page refreshes
+// itself until the doctor read settles.
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
@@ -68,22 +70,30 @@ async function attempt(label, read) {
   try { return { label, value: await read() }; } catch (e) { return { label, problem: oneLine(e) }; }
 }
 
-// Every source, read the first time the view is requested and kept for this page start.
+const DOCTOR = 'hb doctor --json';
+// Every source, read the first time the view is requested and kept for this page start. The doctor read starts in the
+// same call and is not awaited: `done` is set when it settles, and it never rejects.
 function loadSetup(project, readers) {
+  if (!project.setupDoctor) {
+    const entry = { done: false };
+    entry.settled = attempt(DOCTOR, () => readers.doctor(project)).then((result) => { entry.result = result; entry.done = true; });
+    project.setupDoctor = entry;
+  }
   project.setup ??= (async () => {
     const pinned = ['--ref', project.ledger, '--no-fetch'];
-    const [doctor, release, manifest, settings, start, brief] = await Promise.all([
-      attempt('hb doctor --json', () => readers.doctor(project)),
+    const [release, manifest, settings, start, brief] = await Promise.all([
       attempt(`the release record of ${project.release}`, () => readers.release(project)),
       attempt(path.basename(manifestPath(project.dir)), () => readers.manifest(project)),
       attempt(`the ledger's hb.json at ${String(project.ledger).slice(0, 12)}`, () => readers.settings(project)),
       attempt('the task script start --json', () => readers.task(project, ['start', ...pinned])),
       attempt('the task script brief --json', () => readers.task(project, ['brief', ...pinned])),
     ]);
-    return { doctor, release, manifest, settings, start, brief };
+    return { release, manifest, settings, start, brief };
   })();
   return project.setup;
 }
+// The doctor source as the parts read it: the settled `{ value }` or `{ problem }`, or `pending` while it runs.
+const doctorSource = (project) => (project.setupDoctor.done ? project.setupDoctor.result : { label: DOCTOR, pending: true });
 
 // ---- Guide links -------------------------------------------------------------------------------------------------
 
@@ -120,12 +130,15 @@ const problems = (sources) => {
   const bad = sources.filter((s) => s.problem);
   return bad.length ? `<ul class="source-problems">${bad.map((s) => `<li class="source-problem">${esc(s.label)} cannot be read: ${esc(s.problem)}</li>`).join('')}</ul>` : '';
 };
-const sourcesLine = (sources) => `<p class="source">Read from ${sources.map((s) => esc(s.label)).join(', ')}.</p>`;
+const sourcesLine = (sources) => `<p class="source">Read from ${sources.map((s) => `${esc(s.label)}${s.pending ? ' (being computed)' : ''}`).join(', ')}.</p>`;
 const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', 'signed out': 'bad', missing: 'bad', unavailable: 'bad' };
 const state = (text) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`);
 const dash = '<span class="none">&mdash;</span>';
+const COMPUTING = 'being computed';
+const computing = `<span class="none">${COMPUTING}</span>`;
+const REFRESH = '<meta http-equiv="refresh" content="5">';
 const shown = (v) => (plain(v) && plain(v) !== 'n/a' ? esc(plain(v)) : dash);
 
 function part(project, { id, title, sources, body, wide = false }) {
@@ -145,13 +158,14 @@ function releasePart(project, { release, doctor }) {
     if (plain(obj(r.builder).revision)) rows.push(['Builder revision', esc(plain(r.builder.revision))]);
   }
   if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', shown(v.hb)]);
+  else if (doctor.pending) rows.push(['Previous release', computing], ['hb reading it now', computing]);
   return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: `${facts(rows)}<p class="note">The pinned versions are shown; the update guide says how to look for newer ones.</p>` });
 }
 
 function componentsPart(project, { release, doctor }) {
   const r = obj(release.value);
   const rows = new Map(list(doctor.value?.components).filter((c) => plain(c?.id)).map((c) => [c.id, c]));
-  const unread = doctor.value ? dash : '<span class="none">not read</span>';
+  const unread = doctor.value ? dash : doctor.pending ? computing : '<span class="none">not read</span>';
   const body = release.value
     ? table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(obj(r.components)).map(([id, c]) => {
       const d = rows.get(id);
@@ -165,6 +179,7 @@ function componentsPart(project, { release, doctor }) {
 
 // The sign-in state doctor reports for one account on its archon row ("codex true, claude false (...)").
 function signedIn(doctor, account) {
+  if (doctor.pending) return COMPUTING;
   if (!doctor.value) return 'unknown';
   const text = plain(list(doctor.value.components).find((c) => c?.id === 'archon')?.authenticated);
   const m = new RegExp(`\\b${account} (true|false)\\b`).exec(text);
@@ -172,6 +187,7 @@ function signedIn(doctor, account) {
 }
 
 function resetOf(doctor, account) {
+  if (doctor.pending) return COMPUTING;
   const row = list(doctor.value?.quota?.rows).find((q) => q?.account === account);
   if (!row || row.unknown) return doctor.value?.quota?.unavailable ? `quota unreadable` : 'no recent limit reading';
   return `${row.atLimit ? 'at its limit' : `${plain(row.usedPercent)}% used`}; resets ${plain(row.reset)}`;
@@ -192,6 +208,7 @@ function accountsPart(project, { release, manifest, doctor, env }) {
   const steps = Object.values(obj(obj(r.archon).models)).flatMap((w) => Object.values(obj(w)));
   if (steps.some((s) => typeof s?.model === 'string' && onDeepseek(s))) need(DEEPSEEK.key, 'the DeepSeek steps');
   for (const p of list(doctor.value?.profiles?.profiles)) for (const route of list(p?.routes)) if (route?.mode === 'api-key') need(plain(route.reference), `profile ${plain(p.id)}`);
+  if (doctor.pending) rows.push(['<strong>provider profiles</strong>', 'keys', computing, dash]);
   for (const [name, why] of keys) {
     const value = env[name];
     rows.push([`<strong>${esc(why)}</strong>`, `key <code>${esc(name)}</code>`, state(typeof value === 'string' && value !== '' ? 'present' : 'missing'), dash]);
@@ -209,6 +226,7 @@ function modelsPart(project, { release, manifest, settings, brief, doctor }) {
     body += `<h3>Step mapping</h3>${steps.length ? table(['Workflow', 'Step', 'Provider', 'Model', 'Effort'], steps, 'tall') : '<p class="empty">The release maps no step.</p>'}`;
   }
   const profiles = doctor.value?.profiles;
+  if (doctor.pending) body += `<h3>Provider profiles</h3><p class="note">${COMPUTING}</p>`;
   if (profiles) {
     body += '<h3>Provider profiles</h3>';
     body += profiles.status === 'ok'
@@ -266,10 +284,11 @@ function rolesPart(project, { start, brief }) {
 // The Setup view's body for one project; `readers` are SETUP_READERS with a test's own over them.
 async function setupView(project, readers) {
   const read = await loadSetup(project, readers);
-  const all = { ...read, env: readers.env ?? {} };
+  const doctor = doctorSource(project);
+  const all = { ...read, doctor, env: readers.env ?? {} };
   return `<h1>Setup</h1>
 <p class="lead">How the harness is set up for ${esc(project.name)}, read when this view was first opened and kept until the page restarts. The view is read-only: it changes no setting and never shows a key's value.</p>
-<div class="setup">
+${doctor.pending ? `${REFRESH}<p class="note">The hb doctor part is being computed; this page refreshes itself.</p>\n` : ''}<div class="setup">
 ${releasePart(project, all)}
 ${accountsPart(project, all)}
 ${componentsPart(project, all)}

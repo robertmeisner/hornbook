@@ -133,9 +133,15 @@ test('Running now lists the active runs of this checkout with task, workflow, st
   ], 'the two runs of this checkout, newest start first, with the fixed clock');
   assert.ok(running.includes('href="/p/shop/task/DH-4"'), 'the task links its page');
   assert.ok(!body.includes('elsewhere-flow') && !body.includes('DH-9'), 'the run of another checkout is not listed');
-  const silent = await start(t, [{ dir: fixture(), name: 'shop' }], { up: false });
+  // DH-1373: with no console started, Running now says so in one quiet line with the link that starts it, not a warning.
+  const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
-  assert.match(section(quiet, 'ov-running'), /Archon console is unavailable/, 'an unreadable console gives a note');
+  const idle = section(quiet, 'ov-running');
+  assert.match(idle, /<p class="muted idle">No console is running, so active runs are not shown\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/, idle);
+  assert.ok(!idle.includes('source-problem') && !idle.includes('is unavailable'), 'no warning box names the console unavailable');
+  const allIdle = section(await read(silent.url, '/overview'), 'ov-running');
+  assert.equal((allIdle.match(/No console is running/g) ?? []).length, 1, 'one quiet line serves All projects');
+  assert.ok(!allIdle.includes('source-problem'), 'All projects shows no warning box either');
   assert.equal(cards(quiet).length, 3, 'Needs you still serves');
   section(quiet, 'ov-landed');
 });

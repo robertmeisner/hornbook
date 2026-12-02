@@ -76,7 +76,7 @@ test('the first GET starts the console and says it is starting; once it answers 
   await s.stop();
 });
 
-test('before the route is opened the counter reads running unknown and Workflows names the reason; after it, the runs count', async (t) => {
+test('before the route is opened the counter reads running unknown and Workflows says quietly that no console runs; after it, the runs count', async (t) => {
   const stub = await stubArchon({});
   t.after(() => stub.close());
   const s = await start(t, { port: stub.port, before: (dir) => { stub.codebases.push({ id: 'cb1', name: 'o/shop', default_cwd: fs.realpathSync(dir) }); } });
@@ -85,7 +85,8 @@ test('before the route is opened the counter reads running unknown and Workflows
   // DH-1319: an unread count is a dash whose title says why.
   assert.match(topBar(before), /<span class="counter running unread"><span class="dash" title="Active runs are not counted[^"]*">—<\/span> running<\/span>/, topBar(before));
   const workflows = await page(s.url, '/p/shop/workflows');
-  assert.match(workflows, /Archon console is unavailable: no console is running; the sidebar&#39;s Archon console link starts it/);
+  assert.match(workflows, /<p class="muted idle">No console is running, so live runs are not shown; recorded history is\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  assert.ok(!workflows.includes('Archon console is unavailable') && !workflows.includes('Live runs are unavailable'), 'no console warning before the console opens');
   assert.equal(stub.requests.length, 0, 'no console is read before one runs');
   assert.equal(await openConsole(s.url), `http://127.0.0.1:${stub.port}/`);
   const after = await page(s.url, '/p/shop/backlog');

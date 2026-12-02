@@ -13,11 +13,13 @@ const STEP = { task: 'DH-1', base: 'a'.repeat(40), reviewedHead: 'b'.repeat(40),
 const PASS = { head: STEP.merge, checks: { test: 'npm test' }, records: [{ name: 'test', exitCode: 0 }], at: T1 };
 
 let n = 0;
-function project({ lane = null, journals = [] } = {}) {
+function project({ lane = null, journals = [], closed = [] } = {}) {
   const dir = path.join(TEST_TMP, `p${n++}`);
   const write = (rel, data) => { fs.mkdirSync(path.dirname(rel), { recursive: true }); fs.writeFileSync(rel, `${JSON.stringify(data)}\n`); };
   if (lane) write(statePath(dir, 'integration/lane/current.json'), { v: 1, id: 'lane-1', integration: 'main', remote: 'origin', base: STEP.base, worktree: path.join(dir, 'wt'), steps: [STEP], conflicts: [], result: null, pushed: null, at: T0, ...lane });
   journals.forEach((j, i) => write(statePath(dir, `integration/j${i}.json`), { v: 1, ...j }));
+  // A closed lane leaves its folder with lane.json, as close() in src/lane.mjs writes it.
+  closed.forEach((c) => write(statePath(dir, `integration/lane/${c.id}/lane.json`), { v: 1, integration: 'main', remote: 'origin', base: STEP.base, steps: [STEP], conflicts: [], result: PASS, pushed: STEP.merge, at: T0, closed: T2, ...c }));
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -57,4 +59,38 @@ test('no lane is null; a refused landing is listed until its task has a done lan
   assert.equal(got.lane, null);
   assert.deepEqual(got.refused, [{ task: 'DH-2', code: 'check-failed', kind: 'retry', since: T1, file: statePath(dir, 'integration/j0.json') }]);
   assert.deepEqual(files(dir), before);
+});
+
+const refusal = (task, at = T1) => ({ task, phase: 'refused', refusal: { code: 'check-failed', kind: 'retry', message: 'm', from: 'checks', at } });
+const step = (task) => ({ ...STEP, task });
+const refusedTasks = (dir) => {
+  const before = files(dir);
+  const tasks = laneWaiting(dir).refused.map((r) => r.task);
+  assert.deepEqual(files(dir), before, 'the reader writes nothing');
+  return tasks;
+};
+
+test('a refused landing is dropped once a closed lane landed and recorded its task', () => {
+  const dir = project({ journals: [refusal('DH-2')], closed: [{ id: 'lane-0', steps: [step('DH-2')], recorded: T2, outcome: 'landed' }] });
+  assert.deepEqual(refusedTasks(dir), []);
+});
+
+test('the open recorded lane drops refusals of its landed steps only', () => {
+  const lane = { steps: [step('DH-2'), step('DH-3')], result: PASS, pushed: STEP.merge, recorded: T2, landedSteps: 1 };
+  assert.deepEqual(refusedTasks(project({ lane, journals: [refusal('DH-2'), refusal('DH-3')] })), ['DH-3']);
+  // A closed landed lane is read with the same landedSteps slice.
+  assert.deepEqual(refusedTasks(project({ journals: [refusal('DH-2'), refusal('DH-3')], closed: [{ id: 'lane-0', ...lane, outcome: 'landed' }] })), ['DH-3']);
+});
+
+test('a refusal stays listed for a given-up step, a lane closed in part or dropped, and an open lane not recorded', () => {
+  const journals = [refusal('DH-2'), refusal('DH-3'), refusal('DH-4'), refusal('DH-5')];
+  const closed = [
+    { id: 'lane-a', steps: [step('DH-2'), step('DH-6')], recorded: T2, outcome: 'landed', givenUp: [{ task: 'DH-2', by: 'claude:c', at: T2, why: 'w' }] },
+    { id: 'lane-b', steps: [step('DH-3')], outcome: 'landed in part' },
+    { id: 'lane-c', steps: [step('DH-4')], outcome: 'dropped' },
+  ];
+  const lane = { steps: [step('DH-5')], result: PASS, pushed: STEP.merge };
+  assert.deepEqual(refusedTasks(project({ lane, journals, closed })), ['DH-2', 'DH-3', 'DH-4', 'DH-5']);
+  // An open lane given up on a step does not count it either.
+  assert.deepEqual(refusedTasks(project({ lane: { ...lane, recorded: T2, givenUp: [{ task: 'DH-5', by: 'claude:c', at: T2, why: 'w' }] }, journals: [refusal('DH-5')] })), ['DH-5']);
 });

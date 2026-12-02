@@ -68,15 +68,22 @@ test('a later `*` handover without the coordinator role leaves the recorder', ()
 test('a handover without coordinator, of explicit ids, or superseded does not qualify', () => {
   let p = project();
   handover(p, { roles: ['po', 'owner'] });
-  const err = refused(p, NEW, /limit \(a\)/);
-  assert.ok(err.includes(`coordinator default (${CO})`) && err.includes('latest `*` handover names (none)'), err);
+  refused(p, NEW, /limit \(a\)/);
   p = project();
   handover(p, { ids: ['DH-1', 'DH-2'] });
   refused(p, NEW, /limit \(a\)/);
   p = project();
   handover(p);
   handover(p, { delegate: OTHER });
-  assert.ok(refused(p, NEW, /limit \(a\)/).includes(`latest \`*\` handover names (${OTHER})`));
+  refused(p, NEW, /limit \(a\)/);
+});
+
+test('the limit (a) refusal names both ways to qualify', () => {
+  const p = project();
+  handover(p);
+  handover(p, { delegate: OTHER });
+  const err = refused(p, NEW, /limit \(a\)/);
+  assert.ok(err.includes(`only the coordinator default (${CO}) or the coordinator the latest \`*\` handover names (${OTHER}) may`), err);
 });
 
 test('a `*` handover the ledger did not accept does not qualify', () => {

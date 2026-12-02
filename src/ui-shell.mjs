@@ -8,7 +8,6 @@ import { HELP_VIEW } from './ui-help.mjs';
 // own icon is in its descriptor.
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
-  overview: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>Hornbook</span>';
 
@@ -51,7 +50,6 @@ a{color:var(--accent)}
 .section-link .icon{flex:none;width:16px;height:16px}
 a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .section-link.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
-.section-link.off{opacity:.5;cursor:default}
 .side-heading{margin:0 0 6px;padding:0 10px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .menu{display:flex;flex-direction:column;gap:2px}
 .menu-link{padding:6px 10px;border-radius:8px;color:var(--accent);text-decoration:none;word-break:break-word}
@@ -141,32 +139,30 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 @media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.side-foot{margin:0;border:0;padding:0;flex-direction:row;flex-wrap:wrap;align-items:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
-// DH-1259: All projects stays inactive until an All projects view exists (DH-1260). DH-1271: one project gets the
-// labelled dropdown too, as in the mockups; options carry the name only, the release stays on the Backlog heading.
-function switcher(projects, current, view, views) {
+// DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only, the
+// release stays on the Backlog heading. DH-1284: with two or more projects, All projects opens the Overview of all of them.
+function switcher(projects, current, view, views, all) {
   const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'backlog'}`;
-  const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
-  const all = projects.length > 1 ? '<option disabled>All projects</option>' : '';
-  return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${all}${options}</select></label>`;
+  const options = projects.map((p) => `<option value="${escape(target(p))}"${!all && p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
+  const every = projects.length > 1 ? `<option value="/overview"${all ? ' selected' : ''}>All projects</option>` : '';
+  return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
-// DH-1259: the nav reads in the mockup order. An entry whose view is not registered yet is shown inactive, not as a link,
-// until its task registers it (Overview DH-1260); any other labelled view follows. Help sits in the footer.
+// DH-1259: the nav reads in the mockup order; any other labelled view follows. Help sits in the footer.
 // DH-1261: Board is its own view; the Backlog follows it under its own name. DH-1262 registers Tasks, DH-1234 Connections.
+// On All projects the Overview links `/overview` and every other entry the first named project.
 const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'connections', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
-const PENDING_NAV = { overview: { label: 'Overview', icon: ICONS.overview } };
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
-function nav(views, view, key) {
+function nav(views, view, key, all) {
   const listed = views.filter((v) => v.label && v.id !== 'help');
   const byId = new Map(listed.map((v) => [v.id, v]));
-  const entries = [...NAV_ORDER.map((id) => byId.get(id) ?? PENDING_NAV[id]).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
-  return entries.map((v) => (v.route
-    ? `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="/p/${key}/${encodeURIComponent(v.id)}">${v.icon} ${escape(v.label)}</a>`
-    : `<span class="section-link off" aria-disabled="true">${v.icon} ${escape(v.label)}</span>`)).join('\n');
+  const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
+  return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}</a>`).join('\n');
 }
 
-export function shell(projects, current, view, content, { consoleUrl, views, pagePort, running }) {
+// `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
+export function shell(projects, current, view, content, { consoleUrl, views, pagePort, running, all = false }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   const consoleLink = consoleUrl
@@ -179,16 +175,16 @@ export function shell(projects, current, view, content, { consoleUrl, views, pag
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Hornbook — ${escape(current.name)}</title>
+<title>Hornbook — ${all ? 'All projects' : escape(current.name)}</title>
 ${NOTICE}
 <style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}</style></head>
 <body>
 <div class="app">
 <aside class="sidebar">
 ${BRAND}
-${switcher(projects, current, view, views)}
+${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
-${nav(views, view, key)}
+${nav(views, view, key, all)}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 <footer class="side-foot">
@@ -198,7 +194,7 @@ ${consoleLink}
 </footer>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb"><a href="/p/${key}/backlog">${escape(current.name)}</a> / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
+<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
 <main class="main">${content}</main>
 </div>
 </div>

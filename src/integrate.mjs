@@ -203,6 +203,8 @@ const freshRead = (project, args, fail) => {
   }
 };
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
+// The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
+const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 
 export const checksOf = (project, release) => readJson(sharedWorkflowFile(releasePath(project, release), 'checks.json'), {});
 export const setupOf = (project, release) => {
@@ -233,6 +235,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
   const check = () => {
     const show = freshRead(project, ['show', task, '--json'], throwRefusal);
     const { meta, derived: d } = show;
+    const integration = integrationOf(show);
     const roles = (show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [meta.coordinator, meta.po, ...(show.coordinators ?? [])]).filter((r) => r && r !== 'pool:agents');
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
@@ -241,11 +244,11 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (!pinned.claimBaseline) throw new Refusal('no-claim-baseline', `${task} has no claim baseline`);
     // Refresh merges that keep the reviewed patch cover the head; the reviewed head is still what is merged (DH-1103).
     if (!d.reviewedHead || (d.reviewedHead !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
-    if (!meta.integration) throw new Refusal('no-integration', `${task} has no integration branch`);
+    if (!integration) throw new Refusal('no-integration', `${task} has no integration branch`);
     // The target lives on the workflow route: origin, or the private remote a project names in workflowRemote (DH-1075).
     const route = runRoute(project);
-    const fetched = fetchBranch(project, meta.integration, route);
-    if (!fetched.ref) throw new Refusal('no-origin-target', `${fetched.invalid ? `${meta.integration} is not a valid refs/heads/ name` : `${route.alias} has no readable ${meta.integration}`}${fetched.error ? `: ${fetched.error}` : ''}`);
+    const fetched = fetchBranch(project, integration, route);
+    if (!fetched.ref) throw new Refusal('no-origin-target', `${fetched.invalid ? `${integration} is not a valid refs/heads/ name` : `${route.alias} has no readable ${integration}`}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
     // An unbound journal blocks new launches until its run can be identified.
     const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}`
@@ -258,18 +261,18 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const checks = checksOf(project, release);
     const checkSetup = setupOf(project, release);
     if (!validSetup(checkSetup)) throw new Refusal('no-checks', `release ${release} has malformed checkSetup`);
-    if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
+    if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${integration}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
-    const guarded = protectedTarget(project, target, meta.integration, task, route.alias);
+    const guarded = protectedTarget(project, target, integration, task, route.alias);
     if (!guarded.ok) throw new Refusal('protected-target', guarded.reason);
     if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, route: routeId(route), target, release, workflow: INTEGRATE, checks, checkSetup, fastLaneDigest: d.fastLane?.digest ?? null,
+      ledger: show.ledger, integration, route: routeId(route), target, release, workflow: INTEGRATE, checks, checkSetup, fastLaneDigest: d.fastLane?.digest ?? null,
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
-      base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
+      base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
     };
     const file = fileOf(project, launch);
@@ -796,7 +799,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
       if (j.actor === 'pool:agents' || !(show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
       if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
-      if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
+      if (integrationOf(show) !== j.integration) fail('task-changed', `${j.task} integrates into ${integrationOf(show)}, not the pinned ${j.integration}`);
       const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
       if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);
       if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);

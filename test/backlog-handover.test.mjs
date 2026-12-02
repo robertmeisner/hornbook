@@ -9,6 +9,9 @@ import { fixture as laneFixture, prepared, pushedWithoutRecord, message } from '
 import { fixtures, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone } from './backlog-helpers.mjs';
 import { lostLock, withFirstPush } from './lock-race.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { validateReceipt } from '../components/backlog/lib/state.mjs';
+import { authorizationStatement, handoverRequest } from '../components/backlog/lib/handover.mjs';
+import { canonical, sha256 } from '../components/backlog/lib/format.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -460,4 +463,31 @@ for (const paused of [false, true]) test('handover preserves ' + (paused ? 'an a
   assert.deepEqual(after.sections, before.sections, 'scope, criteria and approval view remain unchanged');
   assert.deepEqual(history(p.project).history.filter((r) => r.type !== 'handover'), receipts);
   for (const role of allRoles) assert.equal(after.roles[role].holder, next);
+});
+
+// A ledger read validates every handover receipt, each with the same large frozen selection, so the selection is checked
+// once per distinct selection, not once per receipt (DH-1323). Receipts are separate parsed copies, as read from the ledger.
+const bigIds = Array.from({ length: 1000 }, (_, i) => `DH-${i + 1}`);
+const bigAuthorization = authorization({ tasks: bigIds });
+const bigReceipt = (id, delegate = next) => JSON.parse(JSON.stringify({ type: 'handover', task: id, scope: id, at: '2026-11-15T00:00:00.000Z',
+  role: 'appointee', harness: 'test', actor: actor(delegate), authorization: bigAuthorization,
+  selection: { ledger: 'a'.repeat(40), tasks: bigIds, requested: bigIds }, request: handoverRequest(bigAuthorization, bigIds) }));
+
+test('validating 300 handover receipts that share one 1,000-id selection takes under a second', () => {
+  const receipts = bigIds.slice(0, 300).map((id) => bigReceipt(id));
+  const start = performance.now();
+  for (const r of receipts) assert.deepEqual(validateReceipt(r), []);
+  const ms = performance.now() - start;
+  assert.ok(ms < 1000, `took ${Math.round(ms)} ms`);
+});
+
+test('a remembered selection still refuses a handover recorded by another agent', () => {
+  assert.deepEqual([bigReceipt('DH-1'), bigReceipt('DH-2', 'codex:other')].map(validateReceipt),
+    [[], ['only the appointed agent records its own handover']]);
+});
+
+test('the handover request hash is unchanged, so receipts recorded before DH-1323 still match', () => {
+  const old = (a, requested) => sha256(canonical({ statement: authorizationStatement(a), roles: [...a.roles].sort(), tasks: [...a.tasks].sort(), requested: [...new Set(requested)].sort() }));
+  for (const [a, requested] of [[authorization(), ['DH-1']], [authorization({ tasks: ['*'], roles: ['po', 'implementer'] }), ['*']],
+    [authorization({ tasks: ['DH-3', 'DH-1', 'DH-3'] }), ['DH-3', 'DH-1', 'DH-1']], [bigAuthorization, [...bigIds].reverse()]]) assert.equal(handoverRequest(a, requested), old(a, requested));
 });

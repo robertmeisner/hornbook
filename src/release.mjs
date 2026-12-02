@@ -16,7 +16,7 @@ import { lockName, manifestName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath, rollback } from './project.mjs';
 import { listRuns } from './pump.mjs';
 import { ownCheckout, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
-import { upgrade } from './upgrade.mjs';
+import { goalReviewRefusal, readGoals, upgrade } from './upgrade.mjs';
 import { git, readJson, run } from './util.mjs';
 
 const tail = (text, lines = 20, chars = 2000) => String(text ?? '').trimEnd().split('\n').slice(-lines).join('\n').slice(-chars);
@@ -118,6 +118,8 @@ function preflight(project, { actor, bump, acceptReleaseCommands, io }) {
   const include = manifest.release?.include ?? [];
   const stray = [...changedPaths(project).keys()].filter((f) => !include.some((dir) => under(f, dir)) && !(f === manifestName(project) && versionOnly(project)));
   if (stray.length) throw new Error(`${stray.length} path${stray.length === 1 ? ' is' : 's are'} changed or untracked and ${stray.length === 1 ? 'is' : 'are'} neither a release.include path nor a version-only edit of ${manifestName(project)}: ${stray.slice(0, 10).join(', ')}${stray.length > 10 ? ', ...' : ''}; commit, stash or remove ${stray.length === 1 ? 'it' : 'them'} first`);
+  const refusal = bump !== 'patch' && goalReviewRefusal(bump, io.goals(project));
+  if (refusal) throw new Error(refusal);
   return { branch, head: tip, previous, include, ...commands, limit: checkLimitSeconds(manifest),
     detail: `${branch} equals origin (${tip.slice(0, 12)}), integration.allow names ${actor}, no integration or lane is open, ${previous} is active${recorded ? '' : ` but records no release commands, so the manifest's were not compared`}` };
 }
@@ -229,14 +231,14 @@ async function stoppedBefore(project, { x, p, actor, env, step }) {
 
 // acceptReleaseCommands runs the manifest's release commands when they differ from the active release's record (the
 // --accept-release-commands flag); without it such a difference refuses in the preflight.
-// io: { integration(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }),
+// io: { integration(project), goals(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }),
 // command(command, { cwd, seconds, env }), claims(project), runs(project), recorded(project), now(), refresh(project, id, actor) } stand in for the
-// ledger read, the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids, the
+// ledger read, the goal questions and reviews (hb task goals show --json), the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids, the
 // project's runs, the run ids with a recorded verdict, the clock in ms and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
 // skipped (--no-push, a live run), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
 // outcome (pushed, no-op, ineligible, ...), refused or conflict, and none of those fails the release.
 export async function release(project, { actor, bump = 'patch', push = true, acceptReleaseCommands = false, io = {} } = {}) {
-  const x = { integration: ledgerIntegration, upgrade, rollback, check: runCheck, command: runCheck, claims: claimedTasks, runs: listRuns, recorded: recordedRuns, now: Date.now, refresh: refreshTask, ...io };
+  const x = { integration: ledgerIntegration, goals: readGoals, upgrade, rollback, check: runCheck, command: runCheck, claims: claimedTasks, runs: listRuns, recorded: recordedRuns, now: Date.now, refresh: refreshTask, ...io };
   const steps = [];
   const step = (name, status, detail = '') => steps.push({ step: name, status, detail });
   let p;

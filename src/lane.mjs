@@ -13,9 +13,10 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { checkExecution, checksOf, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
-import { exists, git, readJson, run, sha256, writeJsonAtomic } from './util.mjs';
+import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
+import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { statePath } from './names.mjs';
 
@@ -48,6 +49,8 @@ const outIn = (extra, cwd, ...args) => {
 };
 // A backlog read that is never answered from an earlier fetch.
 const fresh = (project, args) => taskScript(project, args, { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+// The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
+const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
 // The route a lane lands on is pinned when it is prepared; every later command resolves it again and refuses a change. A
 // lane from before DH-1075 names none and stays on origin.
@@ -216,7 +219,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   const show = fresh(project, ['show', task, '--json']);
   const d = show.derived, rh = d.reviewedHead, base = head(lane), wt = lane.worktree;
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
-  if (show.meta.integration !== lane.integration) return skip(`it integrates into ${show.meta.integration || 'no branch'}, not ${lane.integration}`);
+  if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
   if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
   const open = openIntegration(project, task);
@@ -272,7 +275,7 @@ function prepare(project, tasks, earlier = [], start = null) {
   let lane = readJson(stateFile(project), null);
   if (!lane) {
     if (!tasks.length) throw new Error('usage: hb lane prep <task>...');
-    const integration = fresh(project, ['show', tasks[0], '--json']).meta.integration;
+    const integration = integrationOf(fresh(project, ['show', tasks[0], '--json']));
     if (!integration) throw new Error(`${tasks[0]} has no integration branch`);
     const route = routeOf(project);
     const base = start ?? targetTip(project, integration, route);
@@ -294,6 +297,54 @@ function prepare(project, tasks, earlier = [], start = null) {
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   lines.push(`lane head ${short(head(lane))}: ${lane.steps.map((s) => s.task).join(' ') || 'no task'}${lane.steps.length ? '; next: hb lane check' : ''}`);
   return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, conflicts, lines };
+}
+
+// shortcut: at most this many recheck runs at once, like LANE in src/pump.mjs; make it a setting when a project needs another.
+const RECHECKS = 4;
+const HB = path.join(builderRoot, 'bin/hb.mjs');
+const hbReason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
+// One recheck, as a coordinator starts it by hand: hb run hornbook-recheck, then hb run --wait until the run pauses or ends.
+// The run proposes the recheck; its reviewer confirms it, as for every recheck.
+async function startRecheck(project, { task, merge, actor }) {
+  const hb = (...args) => runAsync(process.execPath, [HB, ...args, '--project', project], { cwd: project, ...startEnv(process.env) });
+  const r = await hb('run', 'hornbook-recheck', '--task', task, '--subject', 'code', '--head', merge, '--as', actor, '--json');
+  let started = null;
+  try { started = JSON.parse(r.stdout); } catch { /* the reason is in stderr */ }
+  if (!r.ok || !started?.run) throw new Error(started?.message ?? hbReason(r));
+  const w = await hb('run', '--wait', started.run, '--as', actor, '--json');
+  let waited = null;
+  try { waited = JSON.parse(w.stdout); } catch { /* the reason is in stderr */ }
+  const verdict = waited?.verdict;
+  if (!w.ok || (verdict && verdict !== 'passed')) throw new Error(`run ${started.run}: ${verdict && verdict !== 'passed' ? `ended ${verdict}` : hbReason(w)}`);
+  return { run: started.run, digest: waited?.proposal?.digest ?? null };
+}
+
+// Starts the independent recheck of every lane merge the ledger still asks one for, at most RECHECKS at once, waits for
+// them all and reports each. It takes no lane lock and writes no lane state: hb lane check holds that lock for the
+// whole suite, and the rechecks run beside it. The lane records no recheck: each run's reviewer does.
+export async function laneRecheck(project, { actor, start = (s) => startRecheck(project, s) } = {}) {
+  if (!ACTOR.test(actor ?? '') || actor === 'pool:agents') throw new Error('name who starts the rechecks with --as <host>:<name>');
+  const lane = load(project);
+  const lines = [], owed = [], skipped = [];
+  for (const s of lane.steps) {
+    const range = fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
+    if (!range.ok && range.problems.some((p) => p.includes('has no recheck'))) owed.push(s);
+    else { skipped.push(s.task); lines.push(`${s.task}: no recheck started; the ledger asks none for its merge ${short(s.merge)}`); }
+  }
+  const results = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < owed.length) {
+      const { task, merge } = owed[next++];
+      try { results.push({ task, merge, result: 'done', ...(await start({ task, merge, actor })) }); } catch (e) { results.push({ task, merge, result: 'failed', reason: e.message }); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(RECHECKS, owed.length) }, worker));
+  results.sort((a, b) => owed.findIndex((s) => s.task === a.task) - owed.findIndex((s) => s.task === b.task));
+  for (const r of results) lines.push(r.result === 'done' ? `${r.task}: the recheck of ${short(r.merge)} ran${r.run ? ` as ${r.run}; its reviewer confirms the proposal with hb run --check ${r.run} --as <reviewer>${r.digest ? ` --digest ${r.digest}` : ''}` : ''}` : `${r.task}: the recheck of ${short(r.merge)} failed: ${r.reason}`);
+  const failed = results.filter((r) => r.result === 'failed').map(({ task, reason }) => ({ task, reason }));
+  lines.push(owed.length ? `${results.length - failed.length} of ${owed.length} recheck(s) ran${failed.length ? `; failed: ${failed.map((f) => f.task).join(' ')}` : ''}` : 'no merge of the lane needs a recheck');
+  return { ok: !failed.length, lane: lane.id, started: owed.map((s) => s.task), skipped, results, failed, lines };
 }
 
 // The results list a check writes to HB_TEST_RESULTS, in the format the build gate reads: unique {id, status} entries; null when it is not one.
@@ -611,8 +662,8 @@ export function laneLand(project, { actor }) {
       for (let attempt = 0; ; attempt++) {
         if (attempt) shows = read();
         owed = steps.map((s, i) => ({ s, show: shows[i] })).filter((_, i) => !held[i]);
-        const faults = owed.map(({ s, show: { meta, derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
-          : meta.integration !== lane.integration ? `${s.task} integrates into ${meta.integration}, not ${lane.integration}`
+        const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
+          : integrationOf(show) !== lane.integration ? `${s.task} integrates into ${integrationOf(show)}, not ${lane.integration}`
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
               : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${d.fastLane.reason}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));
@@ -710,6 +761,22 @@ export function laneStatus(project) {
   };
 }
 
+// Read only, and without a fetch: what waits for the coordinator here, the open lane's stage since when it was reached
+// and every refused landing whose task has no finished one. hb brief and hb report show both.
+export function laneWaiting(project) {
+  const all = journals(project);
+  const done = new Set(all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task));
+  const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
+    .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
+  const state = readJson(stateFile(project), null);
+  if (!state) return { lane: null, refused };
+  const { checks, next } = laneStatus(project), r = state.result;
+  // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
+  const [stage, since] = state.recorded ? ['landed', r?.at] : state.partial ? ['landed in part', state.partial.at] : state.pushed ? ['pushed', r?.at]
+    : !state.steps.length ? ['empty', state.at] : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', state.at];
+  return { lane: { id: state.id, stage, since: since ?? null, next }, refused };
+}
+
 // Removes a lane none of whose commits origin holds, a lane whose every task with a merge on origin holds its receipt or
 // was given up, or what a landed and recorded lane left. Nothing outside this machine changes.
 function drop(project, lane, { giveUp = null, actor = null } = {}) {
@@ -761,7 +828,7 @@ function giveUpTask(project, lane, task, actor, lines) {
   return { ok: true, lane: lane.id, lines: [...lines, `lane ${lane.id} ends landed in part; its record stays in ${folder(project, lane)}`] };
 }
 
-// Rebuilds a lane that was not pushed without the named tasks, or, with none named, with the first half of its tasks
+// Rebuilds a lane that was not pushed without the named tasks (naming every task drops it), or, with none named, with the first half of its tasks
 // (for a batch whose checks failed). The tasks left out wait for the next lane. The merges before the first task left out
 // are kept, so the rechecks recorded for them still count; the merges after it have a new first parent and are made again.
 export function laneSplit(project, without) {
@@ -774,6 +841,10 @@ export function laneSplit(project, without) {
     const unknown = without.filter((t) => !ids.includes(t));
     if (unknown.length) throw new Error(`${unknown.join(' ')} ${unknown.length === 1 ? 'is' : 'are'} not on the lane (${ids.join(' ') || 'no task'})`);
     const keep = without.length ? ids.filter((t) => !without.includes(t)) : ids.slice(0, Math.ceil(ids.length / 2));
+    if (!keep.length && ids.length) {
+      const dropped = drop(project, lane);
+      return { steps: [], left: ids, lines: [...pre, ...dropped.lines, `${ids.join(' ')} wait${ids.length === 1 ? 's' : ''} for the next lane: hb lane prep ${ids.join(' ')} once each is ready`] };
+    }
     if (!keep.length || keep.length === ids.length) throw new Error(`a split of ${ids.join(' ') || 'no task'} without ${without.join(' ') || 'a named task'} leaves ${keep.length ? 'every task' : 'no task'}; name other tasks, or remove the lane with hb lane drop`);
     const rest = ids.filter((t) => !keep.includes(t));
     const dropped = drop(project, lane);

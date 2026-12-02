@@ -533,7 +533,8 @@ const withCohorts = (keys) => () => {
   report.projects[0].cohorts = [...report.projects[0].cohorts, ...extra].filter((c) => keys.includes(c.key));
   return report;
 };
-const toggles = (html) => [...html.matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)].map(([, attrs, inner]) => ({ attrs, inner }));
+// The cohort toggles only: the page's About this page toggle (DH-1319) is not the picker's.
+const toggles = (html) => [...html.matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)].filter(([, attrs]) => attrs.includes('cohort-more')).map(([, attrs, inner]) => ({ attrs, inner }));
 const picked = (key) => `${new URLSearchParams([['cohort', key]])}"`;
 
 test('cohort picker: the shown cohort is named, the two other real cohorts and the key sit in one closed Other cohorts (2) toggle', async (t) => {

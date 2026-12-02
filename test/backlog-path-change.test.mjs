@@ -246,16 +246,21 @@ describe('backlog path changes', () => {
     assert.deepEqual(claimOf(project, 'DH-1').paths, held);
   });
 
-  test('a claimed change onto a shared file is allowed and reported', () => {
-    const { project } = ledgerState([
+  test('a claimed change onto a shared documentation file is allowed and reported, and onto a held source file refused', () => {
+    const { project, remote } = ledgerState([
       { id: 'DH-1', meta: { status: 'READY', paths: ['src/one.mjs'] }, claim: 'codex:a' },
-      { id: 'DH-2', meta: { status: 'READY', paths: ['src/shared.mjs'] }, claim: 'codex:b' },
+      { id: 'DH-2', meta: { status: 'READY', paths: ['docs/shared.md', 'src/shared.mjs'] }, claim: 'codex:b' },
     ]);
-    const res = run(project, ['paths', 'DH-1', 'src/shared.mjs', 'src/own.mjs'], { as: 'claude:coord' });
+    // DH-1356: the same source file as another claim blocks.
+    const tip = ledgerTip(remote);
+    assert.match(refused(project, ['paths', 'DH-1', 'src/shared.mjs', 'src/own.mjs'], { as: 'claude:coord' }),
+      /^task: DH-1 paths overlap DH-2, claimed by codex:b: src\/shared\.mjs \(DH-1\) and src\/shared\.mjs \(DH-2\)\n$/);
+    assert.equal(ledgerTip(remote), tip);
+    const res = run(project, ['paths', 'DH-1', 'docs/shared.md', 'src/own.mjs'], { as: 'claude:coord' });
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stderr, 'note: DH-1 shares src/shared.mjs with DH-2; integration lands them one at a time and merges the files\n');
+    assert.equal(res.stderr, 'note: DH-1 shares docs/shared.md with DH-2; integration lands them one at a time and merges the files\n');
     assert.equal(status(project, 'DH-1').stage, 'IMPLEMENTING');
-    assert.deepEqual(claimOf(project, 'DH-1').paths, ['src/shared.mjs', 'src/own.mjs']);
+    assert.deepEqual(claimOf(project, 'DH-1').paths, ['docs/shared.md', 'src/own.mjs']);
   });
 
   test('changes written from two clones build on each other and leave the claim usable in both', () => {

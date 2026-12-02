@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BUILTIN, PARALLEL_DEFAULTS, claimChecks, parallelSettings, pathOverlap, proposeSet } from '../components/backlog/lib/groom.mjs';
+import { BUILTIN, PARALLEL_DEFAULTS, claimChecks, parallelSettings, pathOverlap, proposeSet, withAdditive } from '../components/backlog/lib/groom.mjs';
 import { taskSize } from '../components/backlog/lib/format.mjs';
 import { git, ledgerTip, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
 
@@ -50,9 +50,10 @@ const settings = (max) => ({ ...PARALLEL_DEFAULTS, max });
 const ids = (list) => list.map((x) => x.id);
 
 describe('graded overlap', () => {
-  test('root, folders, prefixes, `*` entries and exclusive files block; other same files are shared', () => {
+  test('root, folders, prefixes, `*` entries, exclusive files and the same source file block; documentation and additive files are shared', () => {
     const blocks = [
       [['src/a.mjs'], ['src/a.mjs'], ['src/a.mjs']], [['package.json'], ['package.json']], [['.github'], ['.github']],
+      [['src/a.mjs'], ['src/a.mjs']], [['test/a.test.mjs'], ['test/a.test.mjs']], [['package.json'], ['package.json'], ['CHANGELOG.md']], [['CHANGELOG.md'], ['CHANGELOG.md'], ['CHANGELOG.md']],
       [['src/'], ['src/b.mjs']], [['src'], ['src/b.mjs']], [['Makefile'], ['Makefile']],
       [['.'], ['x/y.mjs']], [['./'], ['README.md']], [[''], ['a.md']], [['src/*.mjs'], ['src/a.mjs']], [['src/a*'], ['src/b.mjs']], [['*.md'], ['docs/x.txt']],
     ];
@@ -60,10 +61,15 @@ describe('graded overlap', () => {
       assert.ok(pathOverlap(a, b, ex).blocking.length, `${a} vs ${b} blocks`);
       assert.ok(pathOverlap(b, a, ex).blocking.length, `${b} vs ${a} blocks`);
     }
-    assert.deepEqual(pathOverlap(['README.md', 'docs/guide.md', 'src\\a.mjs', 'x/'], ['./README.md', 'docs/guide.md', 'src/a.mjs', 'y/']),
-      { blocking: [], shared: ['README.md', 'docs/guide.md', 'src\\a.mjs'] });
+    // DH-1356: the same source file blocks, so tasks that change it run one after another.
+    assert.deepEqual(pathOverlap(['src/a.mjs'], ['src/a.mjs']), { blocking: [['src/a.mjs', 'src/a.mjs']], shared: [] });
+    assert.deepEqual(pathOverlap(['test/a.test.mjs'], ['test/a.test.mjs']), { blocking: [['test/a.test.mjs', 'test/a.test.mjs']], shared: [] });
+    assert.deepEqual(pathOverlap(['package.json'], ['package.json'], ['CHANGELOG.md']), { blocking: [['package.json', 'package.json']], shared: [] });
+    // A documentation file (.md, .mdx, .txt, in any case) stays shared, and so does a file inside an additive entry.
+    assert.deepEqual(pathOverlap(['README.md', 'docs\\guide.md', 'docs/notes.txt', 'docs/page.mdx', 'NOTES.TXT', 'x/'], ['./README.md', 'docs/guide.md', 'docs/notes.txt', 'docs/page.mdx', 'NOTES.TXT', 'y/']),
+      { blocking: [], shared: ['README.md', 'docs\\guide.md', 'docs/notes.txt', 'docs/page.mdx', 'NOTES.TXT'] });
+    assert.deepEqual(pathOverlap(['locales/en.json'], ['locales/en.json'], withAdditive([...PARALLEL_DEFAULTS.exclusive], ['locales/'])), { blocking: [], shared: ['locales/en.json'] });
     assert.deepEqual(pathOverlap(['test/a.test.mjs'], ['test/b.test.mjs']), { blocking: [], shared: [] });
-    assert.deepEqual(pathOverlap(['package.json'], ['package.json'], ['CHANGELOG.md']), { blocking: [], shared: ['package.json'] });
   });
 
   test('a claim is refused on a blocking overlap with a path-holding claim and names the shared files otherwise', () => {
@@ -80,10 +86,13 @@ describe('graded overlap', () => {
     };
     assert.throws(pair(['src/shared/a.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A)' });
     assert.throws(pair(['src/shared/a.mjs', 'src/shared/b.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A); src/shared/b.mjs (B) and src/shared (A)' });
-    const paths = ['README.md', 'docs/guide.md', 'src/a.mjs'];
-    const m = model([{ id: 'A', paths, stage: 'IMPLEMENTING', by: 'codex:a' }, { id: 'B', paths }]);
-    assert.deepEqual(claimChecks(m, m.tasks.get('B'), agent('codex:b'), [{ id: 'A', paths, by: 'claimed by codex:a' }], PARALLEL_DEFAULTS.exclusive),
-      paths.map((p) => ({ path: p, with: 'A' })));
+    const paths = ['README.md', 'docs/guide.md'];
+    const m = model([{ id: 'A', paths: [...paths, 'src/a.mjs'], stage: 'IMPLEMENTING', by: 'codex:w1' }, { id: 'B', paths }, { id: 'S', paths: ['src/a.mjs'] }]);
+    const holders = [{ id: 'A', paths: [...paths, 'src/a.mjs'], by: 'claimed by codex:w1' }];
+    assert.deepEqual(claimChecks(m, m.tasks.get('B'), agent('codex:b'), holders, PARALLEL_DEFAULTS.exclusive), paths.map((p) => ({ path: p, with: 'A' })));
+    // DH-1356: the same source file as a claim in flight refuses the claim.
+    assert.throws(() => claimChecks(m, m.tasks.get('S'), agent('codex:b'), holders, PARALLEL_DEFAULTS.exclusive),
+      { message: 'S paths overlap A, claimed by codex:w1: src/a.mjs (S) and src/a.mjs (A)' });
   });
 
   test('settings default to max 3 and the six exclusive files, and an invalid value names its key', () => {
@@ -164,8 +173,9 @@ describe('the task script', () => {
   test('next --parallel only reads, claims note shared files, set is for people only, and claim and groom read the settings', () => {
     const { project, remote } = setup(0);
     const a = addTask(project, 'A', ['src/a.mjs', 'docs/guide.md', 'README.md', 'package.json', 'components']);
-    const b = addTask(project, 'B', ['src/a.mjs', 'docs/guide.md', 'README.md']);
+    const b = addTask(project, 'B', ['src/b.mjs', 'docs/guide.md', 'README.md']);
     const pkg = addTask(project, 'Pkg', ['package.json']);
+    const src = addTask(project, 'Src', ['src/a.mjs']);
     const draft = addTask(project, 'Draft', ['test', 'src/', '*.md', 'Makefile', 'src/a.mjs'], false);
     task(project, ['claim', a], { as: 'codex:w1' });
     // AC 7: no actor, HB_READONLY set, nothing written; AC 4: the defaults apply with no parallel key.
@@ -177,19 +187,28 @@ describe('the task script', () => {
     const p = JSON.parse(res.stdout);
     assert.deepEqual(Object.keys(p).sort(), ['free', 'inFlight', 'ledger', 'max', 'reason', 'skipped', 'tasks']);
     assert.deepEqual([p.max, p.inFlight, p.free, p.reason, ids(p.tasks)], [3, [a], 2, null, [b]]);
-    assert.deepEqual(p.tasks[0].shared, ['src/a.mjs', 'docs/guide.md', 'README.md'].map((f) => ({ path: f, with: a })));
-    assert.deepEqual(p.skipped, [{ id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})` }]);
+    assert.deepEqual(p.tasks[0].shared, ['docs/guide.md', 'README.md'].map((f) => ({ path: f, with: a })));
+    // DH-1356: a task on the same source file as a claim in flight is skipped, like one on an exclusive file.
+    const srcRefusal = `${src} paths overlap ${a}, claimed by codex:w1: src/a.mjs (${src}) and src/a.mjs (${a})`;
+    // Skipped tasks follow proposal order, where the smaller Src comes first.
+    assert.deepEqual(p.skipped, [
+      { id: src, reason: srcRefusal },
+      { id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})` },
+    ]);
     // The line gives why the task is proposed: its unblocks count, its priority (none here) and its run-text size in k.
     const k = (p.tasks[0].chars / 1000).toFixed(1);
-    assert.equal(task(project, ['next', '--parallel', '1']), `${b} B (unblocks 0, no priority, ${k}k) (shares src/a.mjs with ${a}, docs/guide.md with ${a}, README.md with ${a})\nclaim each task under its own --as name: hb task claim <id> --as <host>:<name>\n`);
+    assert.equal(task(project, ['next', '--parallel', '1']), `${b} B (unblocks 0, no priority, ${k}k) (shares docs/guide.md with ${a}, README.md with ${a})\nclaim each task under its own --as name: hb task claim <id> --as <host>:<name>\n`);
     for (const n of ['0', 'x', '1.5']) assert.match(task(project, ['next', '--parallel', n], { fail: true }), /positive whole number/);
     assert.equal(ledgerTip(remote), tip);
     assert.equal(branches(remote), before);
-    // AC 1 and AC 2: package.json is exclusive by default; the same files elsewhere are shared and named.
+    // AC 1 and AC 2: package.json is exclusive by default and the same source file blocks; documentation files are shared and named.
     assert.match(task(project, ['claim', pkg], { as: 'codex:w3', fail: true }), new RegExp(`${pkg} paths overlap ${a}`));
+    const refused = run(project, ['claim', src], { as: 'codex:w4' });
+    assert.equal(refused.status, 1, refused.stdout);
+    assert.ok(refused.stderr.includes(srcRefusal), refused.stderr);
     const shared = run(project, ['claim', b], { as: 'codex:w2' });
     assert.equal(shared.status, 0, shared.stderr);
-    assert.match(shared.stderr, new RegExp(`${b} shares src/a\\.mjs, docs/guide\\.md, README\\.md with ${a}`));
+    assert.match(shared.stderr, new RegExp(`${b} shares docs/guide\\.md, README\\.md with ${a}`));
     // AC 4: refused settings leave the ledger tip unchanged.
     tip = ledgerTip(remote);
     for (const [args, as, env, message] of [
@@ -211,11 +230,9 @@ describe('the task script', () => {
     assert.equal(ledgerTip(remote), tip);
     const hb = JSON.parse(git(remote, 'show', 'refs/heads/hb/backlog:hb.json'));
     assert.deepEqual([hb.parallel, hb.leaseHours, hb.maxRunChars], [{ exclusive: ['README.md'], max: 4 }, 24, 40000]);
-    // AC 4: package.json is now shared, so Pkg can be claimed beside A.
-    const pkgClaim = run(project, ['claim', pkg], { as: 'codex:w3' });
-    assert.equal(pkgClaim.status, 0, pkgClaim.stderr);
-    assert.match(pkgClaim.stderr, new RegExp(`${pkg} shares package\\.json with ${a}`));
-    // AC 6: with README.md exclusive, A and B block each other; A and Pkg share package.json only and are not reported.
+    // DH-1356: off the exclusive list package.json is still a source file, so Pkg still waits for A.
+    assert.ok(task(project, ['claim', pkg], { as: 'codex:w3', fail: true }).includes(`${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})`));
+    // AC 6: with README.md exclusive, A and B block each other.
     // AC 5: the unclaimed draft is flagged per coarse entry; the claimed A is not.
     const findings = task(project, ['groom', '--json', '--no-fetch']).findings;
     const of = (rule) => findings.filter((f) => f.rule === rule).map((f) => `${f.task}: ${f.message}`).sort();

@@ -1,4 +1,4 @@
-// DH-1232 and DH-1265: the read-only Improvements view of hb ui: the optimisation log as one card per entry (DH-1313), the Suggestions from runs and
+// DH-1232 and DH-1265: the read-only Improvements view of hb ui: the optimisation log as a summary line and one row per entry opening to its card (DH-1313, DH-1392), the Suggestions from runs and
 // Lessons on tasks cards, and each recent run's page with its suggestions and retrospective, all as escaped data. Fixtures are real harness projects whose installed
 // backlog script reads their own ledger; the console is a fake child process. No network and no real Archon.
 import assert from 'node:assert/strict';
@@ -76,11 +76,11 @@ function recordRun(dir, box, id, { suggestions, retrospective, provenance = `Bac
   return folder;
 }
 
-// The log's cards by entry id, each from its `entry-<id>` anchor to the next card.
+// The log's cards by entry id: each `article` from its `entry-<id>` anchor to its end, inside its row (DH-1392).
 function logCards(body) {
   const log = section(body, 'Optimisation log');
   assert.ok(!log.includes('<table'), 'the log is no table.optlog');
-  return Object.fromEntries(log.split('<article class="opt-entry" ').slice(1).map((c) => [c.match(/^id="entry-(\w+)"/)[1], c]));
+  return Object.fromEntries([...log.matchAll(/<article class="opt-entry" id="entry-(\w+)">([\s\S]*?)<\/article>/g)].map((m) => [m[1], m[2]]));
 }
 const head = (card) => card.slice(0, card.indexOf('</header>'));
 const fact = (card, name) => card.match(new RegExp(`<dt>${name}</dt><dd>([\\s\\S]*?)</dd>`))?.[1];
@@ -242,10 +242,10 @@ function outsideDetails(html) {
 }
 
 // In-process: an empty journal folder and a fake pinned read answering `entries` and no tasks.
-function viewOf(entries, t) {
+function viewOf(entries, t, { halfLifeDays, tasks = [] } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-view-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const read = (args) => (args[0] === 'optimise' ? { entries } : { tasks: [] });
+  const read = (args) => (args[0] === 'optimise' ? { entries, halfLifeDays } : { tasks });
   return improvementsView({ key: 'shop', dir: path.join(root, 'project'), ledger: 'abc123' }, { read });
 }
 
@@ -263,16 +263,94 @@ test('empty: no value reads not recorded; an empty value is a dash whose title g
   assert.equal(fact(o2, 'Measured'), `<ul class="ba"><li>Pass rate 50% → 60%</li><li>Median wall time ${dash('No evidence line states median wall time a min -&gt; b min')}</li></ul>`, 'a pair no line states is a dash');
 });
 
-test('fold: of 30 log entries 8 cards show and the other 22 sit in one closed Show 22 more toggle', (t) => {
+test('rows: of 30 log entries every one is a row of its own, and the log has no Show more toggle', (t) => {
   const entries = Array.from({ length: 30 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', weight: 1, evidence: [{ date: '2026-12-01', actor: 'a', text: 'e' }] }));
   const log = section(viewOf(entries, t), 'Optimisation log');
-  const shown = outsideDetails(log);
-  assert.equal(shown.split('<article class="opt-entry" ').length - 1, 8, 'at most 8 cards outside a details element');
-  assert.match(shown, /id="entry-O1"[\s\S]*id="entry-O8"/, 'the first 8 entries in log order');
-  const fold = log.match(/<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>/);
-  assert.ok(fold, 'one Show 22 more toggle');
-  assert.equal(fold[1].split('<article class="opt-entry" ').length - 1, 22, 'the toggle holds the other 22');
-  assert.ok(!/<details class="fold" open/.test(log), 'the toggle is closed');
+  assert.equal(log.split('<details class="opt-row">').length - 1, 30, 'one row per entry');
+  assert.deepEqual(Object.keys(logCards(log)), entries.map((e) => e.id), 'every card, in log order');
+  assert.ok(!log.includes('class="fold"') && !log.includes('more</summary>'), 'no Show more toggle in the log');
+});
+
+// DH-1392: kept, still-measuring, dropped, flagged and unknown entries in log order, each with a task id on the ledger in
+// its option or evidence. O1 keep (option led by a task id, newest evidence 'first-time pass 82% to 97%'), O2 still measuring
+// (a long option; a `->` line, then a newer line without numbers), O3 drop (no option, no pair), O4 still measuring and
+// flagged (an option cut at ' ('; 'from 5 to 7 min'), O5 keep and flagged, O6 an unknown status, O7 keep.
+const LONG = 'Run the groom grill on a smaller model and keep the larger ones for the final review of every task';
+const ROW_ENTRIES = [
+  { id: 'O1', option: 'DH-12: Cache the suite between builds', effect: 'Faster', status: 'works', lastConfirmed: '2026-11-30', flagged: false, evidence: [{ date: '2026-11-01', actor: 'a', text: 'pass rate 10% -> 20%' }, { date: '2026-11-30', actor: 'a', text: 'first-time pass 82% to 97% on DH-12' }] },
+  { id: 'O2', option: LONG, status: 'unclear', lastConfirmed: '2026-11-29', flagged: false, evidence: [{ date: '2026-11-28', actor: 'a', text: 'pass rate 57% -> 64%; median wall time 49 min -> 41 min; queue 3 min -> 1 min' }, { date: '2026-11-29', actor: 'a', text: 'Still unclear on DH-12' }] },
+  { id: 'O3', status: 'fails', lastConfirmed: '2026-11-28', flagged: false, evidence: [{ date: '2026-11-28', actor: 'a', text: 'Worse on DH-12, see the runs report' }] },
+  { id: 'O4', option: 'Compress context (DH-12); measured weekly', status: 'unclear', lastConfirmed: '2026-10-01', flagged: true, evidence: [{ date: '2026-10-01', actor: 'a', text: 'grill time from 5 to 7 min' }] },
+  { id: 'O5', option: 'Land lanes of at most 5 tasks', status: 'works', lastConfirmed: '2026-10-02', flagged: true, evidence: [] },
+  { id: 'O6', option: 'Something odd', status: 'retired', lastConfirmed: '2026-11-27', flagged: false, evidence: [] },
+  { id: 'O7', option: 'Read-only loads use the stored cache', status: 'works', lastConfirmed: '2026-11-26', flagged: false, evidence: [] },
+];
+const rowView = (t, entries = ROW_ENTRIES) => viewOf(entries, t, { halfLifeDays: 7, tasks: [{ id: 'DH-12', title: 'T', stage: 'DONE', labels: [] }] });
+// Each row by the id of the card it opens to: its summary and its body.
+function rows(log) {
+  return Object.fromEntries([...log.matchAll(/<details class="opt-row"><summary>([\s\S]*?)<\/summary>([\s\S]*?<\/article>)<\/details>/g)]
+    .map((m) => [m[2].match(/id="entry-(\w+)"/)[1], { summary: m[1], body: m[2] }]));
+}
+
+test('summary: the log opens with one line counting kept, still measuring, dropped and overdue entries', (t) => {
+  const log = section(rowView(t), 'Optimisation log');
+  const line = log.match(/<p class="opt-summary">([\s\S]*?)<\/p>/)?.[1];
+  assert.ok(line, 'a summary line');
+  assert.ok(log.indexOf('<p class="opt-summary">') < log.indexOf('<details class="opt-row">'), 'the line sits above the rows');
+  // An overdue entry also counts under its decision; the unknown status counts under none of the three.
+  assert.equal(plain(line), '3 kept · 2 still measuring · 1 dropped · 2 overdue for a re-check');
+});
+
+test('rows: each active entry is one closed row whose summary shows the short title, the decision in words and the next check, with no task link', (t) => {
+  const log = section(rowView(t), 'Optimisation log');
+  assert.ok(!/<details class="opt-row" open/.test(log), 'every row is closed');
+  const all = rows(log);
+  assert.deepEqual(Object.keys(all).sort(), ROW_ENTRIES.map((e) => e.id), 'one row per entry');
+  const title = (id) => all[id].summary.match(/<strong class="opt-short">([\s\S]*?)<\/strong>/)?.[1];
+  assert.equal(title('O1'), 'Cache the suite between builds', 'a leading task id and its colon are gone');
+  assert.equal(title('O2'), 'Run the groom grill on a smaller model and keep the larger ones for', 'a long option is cut at a word within 70 characters');
+  assert.equal(title('O3'), '<span class="none" title="No option recorded">—</span>', 'no option is the dash');
+  assert.equal(title('O4'), 'Compress context', 'cut at the first " ("');
+  for (const [id, row] of Object.entries(all)) {
+    assert.ok(!row.summary.includes('task-link') && !row.summary.includes('DH-12'), `${id}: no task id in the row`);
+  }
+  assert.match(all.O1.summary, /<span class="opt-status works">keep<\/span>/);
+  assert.match(all.O2.summary, /<span class="opt-status unclear">still measuring<\/span>/);
+  assert.match(all.O3.summary, /<span class="opt-status fails">drop<\/span>/);
+  assert.match(all.O6.summary, /<span class="opt-status">retired<\/span>/);
+  assert.match(plain(all.O1.summary), /Next check 2026-12-14/);
+  assert.match(plain(all.O4.summary), /Overdue since 2026-10-15/);
+  assert.ok(!/<details|<a /.test(all.O1.summary), 'the summary holds no fold and no link');
+});
+
+test('groups: rows sit under Overdue, Still measuring, Keep, Drop and Other in that order, an empty group is left out, and a flagged entry is only in Overdue', (t) => {
+  const groups = (log) => [...log.matchAll(/<h3 class="opt-group">([^<]+)<\/h3>([\s\S]*?)(?=<h3 class="opt-group">|$)/g)]
+    .map((m) => [m[1], Object.keys(rows(m[2]))]);
+  assert.deepEqual(groups(section(rowView(t), 'Optimisation log')), [
+    ['Overdue for a re-check', ['O4', 'O5']], ['Still measuring', ['O2']], ['Keep', ['O1', 'O7']], ['Drop', ['O3']], ['Other', ['O6']],
+  ]);
+  const some = ROW_ENTRIES.filter((e) => ['O2', 'O7', 'O1'].includes(e.id));
+  assert.deepEqual(groups(section(rowView(t, some), 'Optimisation log')), [['Still measuring', ['O2']], ['Keep', ['O1', 'O7']]], 'empty groups are left out');
+});
+
+test('pairs: the row shows up to two before-after pairs of the newest evidence line that holds any, else a plain no-numbers note', (t) => {
+  const all = rows(section(rowView(t), 'Optimisation log'));
+  const pairs = (id) => [...all[id].summary.matchAll(/<span class="opt-pair">([^<]*)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(pairs('O1'), ['first-time pass 82% → 97%'], 'the newest line, with "to"');
+  assert.deepEqual(pairs('O2'), ['pass rate 57% → 64%', 'median wall time 49 min → 41 min'], 'the older -> line, at most two pairs');
+  assert.deepEqual(pairs('O4'), ['grill time 5 min → 7 min'], 'the from before the numbers is dropped and the first unit taken from the second');
+  for (const id of ['O3', 'O5']) {
+    assert.deepEqual(pairs(id), []);
+    assert.ok(all[id].summary.includes('<span class="none">No before/after numbers recorded</span>'), `${id} says no numbers are recorded`);
+  }
+});
+
+test('open: a row opens to the full card with its option, id, facts and evidence links', (t) => {
+  const all = rows(section(rowView(t), 'Optimisation log'));
+  const card = all.O1.body;
+  assert.match(card, /^<article class="opt-entry" id="entry-O1"><header><h3 class="opt-title">DH-12: Cache the suite between builds<\/h3> <small class="opt-id">O1<\/small><\/header>/, 'the full option stays the card title');
+  assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd><dt>Measured<\/dt><dd><ul class="ba"><li>Pass rate 10% → 20%<\/li>/, 'the card keeps its own Measured output');
+  assert.match(card, /<details class="opt-evidence"><summary>Evidence<\/summary>[\s\S]*<a class="task-link" href="\/p\/shop\/task\/DH-12">DH-12<\/a>/, 'the evidence fold keeps its task links');
 });
 
 // In-process: the view with a fake pinned read and a throwaway journal, to reach caps, order, a failed read and the cache.

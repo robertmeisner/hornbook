@@ -219,7 +219,7 @@ test('groom: three rounds are grouped, grills sit side by side, skipped and gate
   // A card is one line: duration, cost and the skip cause are on hover (its title) and in its details, not in the card.
   for (const node of ['synthesis-r1', 'grill-structure-r2']) {
     assert.ok(!card(node).includes('class="step-meta"'), `${node} has no meta line`);
-    assert.match(hover(card(node)), /duration \S+ · cost \S+/, `${node} has its duration and cost on hover`);
+    assert.match(hover(card(node)), /^duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
     assert.match(card(node), /<dt>duration<\/dt><dd>[^<]*(<span class="dash"[^>]*>—<\/span>)?<\/dd>/, `${node} has its duration in its details`);
   }
   assert.ok(!face(card('synthesis-r1')).includes('grill-risk-r1.output'), 'the raw skip condition is not in the card line');

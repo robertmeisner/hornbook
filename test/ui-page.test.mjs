@@ -123,6 +123,9 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(shopBody)?.[1] ?? '';
   assert.ok(foot.includes('href="/p/shop/open/console"'), 'the Archon console link is the open route');
   assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
+  // DH-1336: the Backlog board link sits beside the console link, on every page including Help.
+  const helpFoot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(await readAt(new URL('/p/shop/help', url).toString()))?.[1] ?? '';
+  for (const footer of [foot, helpFoot]) assert.match(footer, /href="\/p\/shop\/open\/console"[\s\S]*href="\/p\/shop\/open\/board"[^>]*>[\s\S]*Backlog board<\/a>/, footer);
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);

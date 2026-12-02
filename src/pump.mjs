@@ -130,7 +130,7 @@ export function launchOutcomes(project) {
 //   quota() -> { readings, workflows } or absent (no pacing): the subscription rows and the accounts each workflow uses
 //   saveQuota(readings) -> records the readings in the project state folder
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
-//   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id }] at VERIFY in the ledger's
+//   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
 //   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or throws its refusal;
 //   laneAsync(sub) -> a promise of the JSON of hb lane <sub> run as a process of its own beside the blocking lane() (recheck)
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
@@ -700,8 +700,9 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     // A task whose lane failed waits, held, until its reviewed head changes.
     const holds = (memo.landHeld ??= new Map());
     const set = [];
-    for (const { id } of verifying) {
-      if (set.length >= LANE || busy(id)) continue;
+    for (const { id, condition } of verifying) {
+      // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
+      if (set.length >= LANE || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         if (readStatus(id)?.reviewedHead === holds.get(id)) continue;
         holds.delete(id);

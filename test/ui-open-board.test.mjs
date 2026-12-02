@@ -84,7 +84,7 @@ test('Ctrl+C ends the board child once and removes the scratch folder, and the b
   await s.stop();
   assert.deepEqual(s.ended, [s.board.calls[0].child], 'the board is passed to endImpl once');
   assert.deepEqual(scratches(s.tmp), [], 'the scratch folder is removed');
-  assert.equal(execFileSync('git', ['status', '--porcelain', '--', 'backlog'], { cwd: s.dir, encoding: 'utf8' }), '');
+  assert.equal(execFileSync('git', ['status', '--porcelain', '--', 'backlog'], { cwd: s.dir, encoding: 'utf8', windowsHide: true }), '');
 });
 
 test('a failed copy and a board that exits before answering each answer a page naming the reason and leave no scratch folder', async (t) => {

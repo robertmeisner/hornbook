@@ -57,7 +57,7 @@ export function boardProbe(address) {
 
 // npx is a .cmd script on Windows, which spawn starts only through cmd.
 export function boardSpawn(cmd, args, opts) {
-  return WINDOWS ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmd, ...args], opts) : spawn(cmd, args, opts);
+  return WINDOWS ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmd, ...args], { ...opts, windowsHide: true }) : spawn(cmd, args, { ...opts, windowsHide: true });
 }
 
 // The `board` target: `open(key)` for the project with that key, with openTarget's answers.

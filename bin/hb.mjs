@@ -14,7 +14,7 @@ import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
-import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
 import { watch } from '../src/waiting.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
@@ -1535,8 +1535,11 @@ const commands = {
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
     const now = isoTime('--now', opts.now) ?? new Date().toISOString();
-    const ui = noHarnessProject(project) ? undefined : await uiState(project);
-    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui });
+    const harness = !noHarnessProject(project);
+    // DH-1386: Archon's run list is read from now on, beside the ui read and the task script inside brief().
+    const archon = harness ? prefetchedArchon(project) : undefined;
+    const ui = harness ? await uiState(project) : undefined;
+    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui, archon });
     if (opts.json) show(result);
     else console.log(briefText(result, now));
   },

@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, todaySpend } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -516,7 +516,8 @@ const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavai
 
 // --- the default Archon client ---
 
-export function defaultArchon(project, limit = 100) {
+// `list` reads the run list; the default reads both known homes now (allRunsJson).
+export function defaultArchon(project, limit = 100, list = () => allRunsJson(project, ['workflow', 'runs', '--json', '--limit', String(limit)])) {
   const cache = { runRows: null, details: new Map() };
   // A project without an active release still gets a brief: the run list reports itself unavailable below.
   let release = null;
@@ -527,7 +528,7 @@ export function defaultArchon(project, limit = 100) {
     runs() {
       if (cache.runRows) return cache.runRows;
       // Both known homes: work started on either engine is part of the project's state.
-      const data = allRunsJson(project, ['workflow', 'runs', '--json', '--limit', String(limit)]);
+      const data = list();
       if (!data) throw new Error("Archon's run list is unreadable");
       cache.runRows = data;
       return data;
@@ -541,6 +542,12 @@ export function defaultArchon(project, limit = 100) {
       return cache.details.get(key);
     },
   };
+}
+
+// The default client, with its run list already being read beside whatever runs until brief() first needs it (DH-1386).
+export function prefetchedArchon(project, limit = 1000) {
+  const listing = startRunsListing(project, { limit });
+  return defaultArchon(project, limit, () => listing.take());
 }
 
 // --- the brief ---

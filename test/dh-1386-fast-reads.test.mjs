@@ -170,6 +170,19 @@ const backlogPart = (text) => between(text, 'task branches on another release', 
 const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';
 const LANE = 'lane:\n  no lane\n  no refused landing';
 
+describe('hb report reads its default run list beside the ledger child', { skip: WINDOWS && 'the fake Archon is a script with a shebang' }, () => {
+  const hbReport = ({ project, env }) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'report', '--project', project, '--json'], { encoding: 'utf8', env, windowsHide: true });
+  test('report cli: the ledger answers while the task script waits for the run list, and a failed list says so', () => {
+    const res = hbReport(briefProject({ list: { runs: [], total: 0 }, wait: true }));
+    assert.equal(res.status, 0, res.stderr);
+    const data = JSON.parse(res.stdout);
+    assert.match(data.ledger, /^[0-9a-f]{40}$/);
+    assert.equal(JSON.stringify(data.running).includes('unavailable'), false, JSON.stringify(data.running));
+    const failed = JSON.parse(hbReport(briefProject({ list: null })).stdout);
+    assert.deepEqual(failed.running.filter((r) => r.outcome === 'Runs'), [{ id: 'unavailable', outcome: 'Runs', result: "Archon's run list is unreadable" }]);
+  });
+});
+
 describe('hb brief reads the run list beside the task script', { skip: WINDOWS && 'the fake Archon is a script with a shebang' }, () => {
   test('brief: the backlog and the runs parts both answer while the task script waits for the run list', () => {
     const res = hbBrief(briefProject({ list: { runs: [], total: 0 }, wait: true }));

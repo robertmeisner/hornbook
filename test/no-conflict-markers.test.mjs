@@ -12,7 +12,7 @@ const MARKER = '^(<<<<<<< |>>>>>>> |=======$)|<<<<<<< ours|>>>>>>> theirs|>>>>>>
 const EXCEPTIONS = new Map();
 
 test('no tracked file in README.md, docs/, components/ or src/ holds a conflict marker', () => {
-  const r = spawnSync('git', ['grep', '-n', '-I', '-E', MARKER, '--', 'README.md', 'docs', 'components', 'src'], { cwd: REPO, encoding: 'utf8' });
+  const r = spawnSync('git', ['grep', '-n', '-I', '-E', MARKER, '--', 'README.md', 'docs', 'components', 'src'], { cwd: REPO, encoding: 'utf8', windowsHide: true });
   assert.ok(r.status === 0 || r.status === 1, `git grep failed: ${r.stderr}`);
   const hits = r.stdout.split('\n').filter((line) => line && !EXCEPTIONS.has(line.slice(0, line.indexOf(':'))));
   assert.deepEqual(hits.map((line) => line.slice(0, 200)), [], 'conflict markers (file:line:text)');

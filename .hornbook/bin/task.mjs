@@ -272,7 +272,7 @@ function callerGroups(model) {
 
 // Whether the workflow remote's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
 function workflowHolds(model, id, head) {
-  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
+  const integration = liveBranch(model.hb, task(model, id).meta.integration) || model.hb?.integration || 'main';
   return [`hb/task/${id}`, integration].some((b) => { const tip = model.refs.get(workflowRef(model, b)); return tip && git(call.project, ['merge-base', '--is-ancestor', head, tip], { allowFail: true }).ok; });
 }
 
@@ -1066,7 +1066,7 @@ function nextAction(model, t, d) {
     if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
-  if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
+  if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
 
@@ -1271,10 +1271,10 @@ function stepView(model, id, actor) {
   const gate = (into) => d.gates.find((g) => g.into === into);
   // The evidence accept takes: the last verify receipt or direct record (hb task direct).
   const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
-  const integration = t.meta.integration || 'main';
+  const integration = liveBranch(model.hb, t.meta.integration) || 'main';
   // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
   const peers = d.stage === 'VERIFY' && lead
-    ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (o.meta.integration || 'main') === integration
+    ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (liveBranch(model.hb, o.meta.integration) || 'main') === integration
       && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
   let nextReady = null;
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
@@ -3101,7 +3101,7 @@ const commands = {
     const model = load(opts);
     const t = task(model, id);
     const d = model.derived(id);
-    const integration = t.meta.integration || 'main';
+    const integration = liveBranch(model.hb, t.meta.integration) || 'main';
     const branch = `hb/task/${id}`;
     const reply = (outcome, data, text) => print(opts, { id, stage: d.stage, integration, outcome, ...data }, text);
 
@@ -3287,7 +3287,7 @@ const commands = {
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
         const implementers = new Set([...named, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-        const integration = t.meta.integration || defaultBranch(model);
+        const integration = liveBranch(model.hb, t.meta.integration) || defaultBranch(model);
         if (!fetched.has(integration)) {
           const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
           if (!f.ok) throw new Error(fetchFailure(integration, f.err));
@@ -3630,14 +3630,21 @@ const commands = {
     const needsYou = [], done = [], claims = [], next = [];
     const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
     // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
+    // DH-1317: ended tasks hold no item; each item names the role holder it waits on, whether that is a person (an
+    // empty holder too: someone must be named) and the newest receipt time as the wait's start.
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: `${material(q.text)} — ${settleLine(t.id)}` });
+      if (ended(d.stage)) continue;
+      const roles = effectiveRoles(model, t);
+      const since = (model.receipts.get(t.id) ?? []).map((r) => r.at).filter((at) => Number.isFinite(Date.parse(at)))
+        .reduce((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), null);
+      const item = (outcome, result, waitsOn) => needsYou.push({ id: t.id, outcome, result, waitsOn, person: !waitsOn || waitsOn.split(',').some((id) => id.trim().startsWith('human:')), since });
+      for (const q of openQuestions(t).filter((x) => x.material)) item('Decision', `${material(q.text)} — ${settleLine(t.id)}`, roles.owner.holder);
       if (d.stage === 'REFINING') {
         const ready = d.gates.find((g) => g.into === 'READY');
-        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') needsYou.push({ id: t.id, outcome: 'PO approval', result: t.meta.title });
+        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') item('PO approval', t.meta.title, roles.po.holder);
       }
-      if (d.stage === 'ACCEPTANCE') needsYou.push({ id: t.id, outcome: 'Acceptance', result: t.meta.title });
+      if (d.stage === 'ACCEPTANCE') item('Acceptance', t.meta.title, roles.owner.holder);
     }
     // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
     for (const t of byOrdinal(model)) {

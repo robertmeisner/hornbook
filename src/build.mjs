@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { checkLimitSeconds, COMPONENT_TEXTS, loadManifest, PROTOTYPE_KEYS, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, currentWorkflow, workflowMigration } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
@@ -852,6 +852,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     const entry = lock.components[cid];
     const enabled = c.enabled !== false;
     components[cid] = { kind: c.kind, enabled, version: entry.version, license: entry.license, blockedBy: c.blockedBy };
+    for (const f of COMPONENT_TEXTS) if (c[f] !== undefined) components[cid][f] = c[f];
     if (c.kind === 'tool') {
       tools[cid] = { version: entry.version, assets: entry.assets, bin: c.bin, repo: c.source.repo, tag: entry.tag };
       continue;

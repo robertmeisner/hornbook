@@ -1,6 +1,7 @@
 // hb pump: the count of a project's running runs and each decision of a cycle, with fakes for the runs and the ledger.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -1531,7 +1532,7 @@ test('pump profile forwarding: the nested hb run of each fresh start names the c
 });
 
 // A pump on fakes whose drift reader returns states[i] at its i-th read (0 at the start, then before each later cycle).
-function drifting(states, { reexec = async () => 0 } = {}) {
+function drifting(states, { reexec = async () => {} } = {}) {
   const p = fake({ ready: ['DH-1', 'DH-2', 'DH-3', 'DH-4'] });
   const log = { cycles: 0, reads: 0, reexecs: [], released: 0 };
   const io = { ...p.io, runs: () => { log.cycles++; return p.io.runs(); } };
@@ -1548,7 +1549,7 @@ const RE_EXEC = /re-execut/;
 test('a pump whose active release changed between cycles says so once and re-executes with the cycles left', async () => {
   const before = { release: 'r1', fingerprint: 'f1' };
   const { p, log, options } = drifting([before, before, { release: 'r2', fingerprint: 'f1' }]);
-  assert.equal(await pump('unused', ACTOR, { ...options, profile: 'fast' }), 0);
+  assert.equal(await pump('unused', ACTOR, { ...options, profile: 'fast' }), undefined);
   assert.equal(log.cycles, 2);
   assert.deepEqual(p.lines.filter((l) => RE_EXEC.test(l)), ['the active release moved from r1 to r2; the pump re-executes on the current hb for the 3 cycles left']);
   assert.deepEqual(log.reexecs, [{ actor: ACTOR, builds: 2, grooms: 1, profile: 'fast', cycles: 3, released: 1 }]);
@@ -1557,24 +1558,20 @@ test('a pump whose active release changed between cycles says so once and re-exe
 
 test('a pump whose hb code fingerprint changed re-executes', async () => {
   const { p, log, options } = drifting([{ release: 'r1', fingerprint: 'f1' }, { release: 'r1', fingerprint: 'f2' }]);
-  assert.equal(await pump('unused', ACTOR, options), 0);
+  assert.equal(await pump('unused', ACTOR, options), undefined);
   assert.equal(log.cycles, 1);
   assert.deepEqual(p.lines.filter((l) => RE_EXEC.test(l)), ['the hb code changed; the pump re-executes on the current hb for the 4 cycles left']);
   assert.equal(log.reexecs.length, 1);
   assert.equal(log.reexecs[0].cycles, 4);
 });
 
-test('the lock is released before the re-exec and its exit code ends the pump', async () => {
-  const states = [{ release: 'r1', fingerprint: 'f1' }, { release: 'r2', fingerprint: 'f2' }];
-  const ok = drifting(states);
-  assert.equal(await pump('unused', ACTOR, ok.options), 0);
-  assert.equal(ok.log.reexecs[0].released, 1);
-  assert.equal(ok.log.released, 1);
-  assert.equal(ok.log.cycles, 1);
-  const failed = drifting(states, { reexec: async () => 3 });
-  await assert.rejects(pump('unused', ACTOR, failed.options), /^Error: the re-executed hb pump ended with exit code 3$/);
-  assert.equal(failed.log.released, 1);
-  assert.equal(failed.log.cycles, 1);
+test('the lock is released once before the hand-over and the pump returns without waiting for the new pump', async () => {
+  const { log, options } = drifting([{ release: 'r1', fingerprint: 'f1' }, { release: 'r2', fingerprint: 'f2' }], { reexec: async () => {} });
+  assert.equal(await pump('unused', ACTOR, options), undefined);
+  assert.equal(log.reexecs.length, 1);
+  assert.equal(log.reexecs[0].released, 1);
+  assert.equal(log.released, 1);
+  assert.equal(log.cycles, 1);
 });
 
 test('a pump whose release or hb code cannot be read, or did not change, runs every cycle', async () => {
@@ -1586,16 +1583,40 @@ test('a pump whose release or hb code cannot be read, or did not change, runs ev
   assert.equal(log.released, 1);
 });
 
-test('the default re-exec runs hb pump on the same script with the explicit arguments and returns its code', async () => {
+// A child process double: it emits `event` (with `value`) on the next turn and never exits; `events` records the emit and unref.
+function child(event, value) {
+  const c = new EventEmitter();
+  c.events = [];
+  c.on('error', () => {}); // a reexecPump that does not listen must fail its assertion, not crash the file
+  c.unref = () => { c.events.push('unref'); };
+  setImmediate(() => { c.events.push(event); c.emit(event, value); });
+  return c;
+}
+
+test('the default re-exec runs hb pump on the same script with the explicit arguments', async () => {
   const calls = [];
-  const spawn = (cmd, argv, opts) => { calls.push([cmd, argv, opts.stdio]); return calls.length === 1 ? { status: 0 } : { status: null, signal: 'SIGTERM' }; };
-  assert.equal(reexecPump('/p', { actor: ACTOR, builds: 2, grooms: 1, cycles: 3 }, spawn), 0);
-  assert.equal(reexecPump('/p', { actor: ACTOR, builds: 0, grooms: 0, cycles: 1, profile: 'fast' }, spawn), 'SIGTERM');
+  const spawn = (cmd, argv, opts) => { calls.push([cmd, argv, opts.stdio]); return child('spawn'); };
+  await reexecPump('/p', { actor: ACTOR, builds: 2, grooms: 1, cycles: 3 }, spawn);
+  await reexecPump('/p', { actor: ACTOR, builds: 0, grooms: 0, cycles: 1, profile: 'fast' }, spawn);
   assert.deepEqual(calls, [
     [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '2', '--grooms', '1', '--cycles', '3', '--project', '/p'], 'inherit'],
     [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '0', '--grooms', '0', '--cycles', '1', '--profile', 'fast', '--project', '/p'], 'inherit'],
   ]);
-  assert.throws(() => reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, () => ({ error: new Error('spawn ENOENT') })), /spawn ENOENT/);
+});
+
+test('the re-exec hands over once the new pump has started: it unrefs the child and never waits for its end', async () => {
+  let options;
+  let c;
+  const spawn = (cmd, argv, opts) => { options = opts; c = child('spawn'); return c; };
+  assert.equal(await reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, spawn), undefined);
+  assert.deepEqual(c.events, ['spawn', 'unref']);
+  assert.equal(options.stdio, 'inherit');
+  assert.ok(!('detached' in options));
+});
+
+test('a new pump that fails to start rejects the re-exec with its error', async () => {
+  const error = new Error('spawn ENOENT');
+  await assert.rejects(async () => reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, () => child('error', error)), (e) => e === error);
 });
 
 // DH-1346: hb run adds a "next:" line after a delivery-lock deferral. The pump reads the last "hb: " line, so that extra

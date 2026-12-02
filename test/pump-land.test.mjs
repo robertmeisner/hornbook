@@ -2,6 +2,7 @@
 // PO approval, under the PO actor test and the ledger setting pumpConfirm, and takes the tasks at VERIFY through hb lane
 // prep, check and land. The facts and the lane commands are fakes, so only the pump's decisions are under test.
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -186,11 +187,18 @@ test('approval: READY is recorded only for a clean groom whose one missing gate 
   assert.deepEqual(delegate.calls.filter((c) => c.startsWith('ready')), [`ready DH-5 ${V.slice(0, 4)}`]);
 });
 
-test('a pump that re-executes on a new hb keeps --land, and a plain pump does not gain it', () => {
+test('a pump that re-executes on a new hb keeps --land, and a plain pump does not gain it', async () => {
   const argv = [];
-  const spawn = (cmd, args) => { argv.push(args); return { status: 0 }; };
-  reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
-  reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2 }, spawn);
+  // A started child: it emits `spawn` on the next turn and never exits.
+  const spawn = (cmd, args) => {
+    argv.push(args);
+    const child = new EventEmitter();
+    child.unref = () => {};
+    setImmediate(() => child.emit('spawn'));
+    return child;
+  };
+  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
+  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2 }, spawn);
   assert.deepEqual(argv.map((a) => a.includes('--land')), [true, false]);
 });
 
@@ -351,9 +359,9 @@ test('a pump that sees hb drift waits for the landing in flight before it re-exe
   const drift = () => ({ release: reads++ === 0 ? 'r1' : 'r2', fingerprint: null });
   // The check settles a little after the second cycle begins, as a real suite ends while the pump waits.
   const sleep = async () => { setImmediate(() => { events.push('check settled'); p.release(); }); };
-  const reexec = () => { events.push('reexec'); return 0; };
+  const reexec = async () => { events.push('reexec'); };
   const ran = pump('unused', PO, { io: p.io, builds: 0, grooms: 0, cycles: 3, land: true, env: {}, lock: async () => async () => {}, say: (l) => p.lines.push(l), sleep, drift, reexec });
-  assert.equal(await ran, 0);
+  assert.equal(await ran, undefined);
   assert.deepEqual(events, ['check settled', 'reexec']);
   assert.equal(p.lines.filter((l) => l.startsWith('landed ')).length, 1, p.lines.join('\n'));
 });

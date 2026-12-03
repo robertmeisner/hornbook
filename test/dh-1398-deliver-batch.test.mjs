@@ -116,7 +116,7 @@ test('the real deliver stops at VERIFY', async () => {
   process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
   importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
   const result = await delivery.deliver(p.project, 'DH-1', COORD, { buildOnly: true, admission: 'isolated test capacity', saySource: () => {}, sayAdmission: () => {} });
-  assert.equal(result.outcome, 'built', JSON.stringify(result));
+  assert.equal(result.outcome, 'built', result.reason);
   assert.equal(result.status.stage, 'VERIFY');
   assert.equal(result.source.verdict, 'passed');
   assert.deepEqual(archon.argv().filter((a) => a[0] === 'run').map((a) => a[1]), ['hornbook-task']);

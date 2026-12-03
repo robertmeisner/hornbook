@@ -80,11 +80,12 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Closing an idea](guide/tasks.md#closing-an-idea)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
-- [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows, protected branches and landing on a private workflow remote.
+- [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch` and landing on a private workflow remote.
   - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)
   - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows), including exact-range review coverage for earlier code findings.
   - [Recording a later landing](guide/landing.md#recording-a-later-landing)
   - [Landing on a protected branch](guide/landing.md#landing-on-a-protected-branch)
+  - [Building and landing a batch with hb deliver --batch](guide/landing.md#building-and-landing-a-batch-with-hb-deliver---batch)
   - [Landing on a private workflow remote](guide/landing.md#landing-on-a-private-workflow-remote)
 - [`guide/findings.md`](guide/findings.md): weighing, rechecking, recording coverage and answering review findings.
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)

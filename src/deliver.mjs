@@ -10,6 +10,7 @@ import { launchDetached, recoverRun } from './detach.mjs';
 import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
+import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
 import { acquireDeliveryLock, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
@@ -142,6 +143,8 @@ export async function deliver(project, id, actor, {
   // A host launch proof is written before Archon names its run, and the binding lands in runs.jsonl seconds later
   // (DH-1020); run evidence waits this window out. Not settings; the tests pass a zero or one-poll window.
   bindingMs = NAMING_MS, bindingPollMs = 2000, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  // hb deliver --batch (DH-1409): a task that reaches VERIFY is reported built, and its integration is left to the lane.
+  buildOnly = false,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
@@ -790,7 +793,7 @@ export async function deliver(project, id, actor, {
         const findings = resumedFindings(source);
         if (findings) return findings;
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
-          if (!auto(state)) return { outcome: 'admission-required', task: id, source, status: state.status,
+          if (!auto(state) && !buildOnly) return { outcome: 'admission-required', task: id, source, status: state.status,
             nextAction: `Assess current capacity, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"` };
         } else return stop(`continued source run ${continued.run} ${goingOn(source) ? `is still ${source.status ?? 'running'}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
           { source, nextAction: `hb run --${goingOn(source) ? 'wait' : 'check'} ${continued.run} --as ${actor}` });
@@ -826,7 +829,7 @@ export async function deliver(project, id, actor, {
           return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}`);
         if (goingOn(source)) return stop(`source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) {
-          if (!(auto(state) && state.status.stage === 'VERIFY')) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
+          if (!((auto(state) || buildOnly) && state.status.stage === 'VERIFY')) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
         } else return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
       }
       if (!attempt) return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${startOverCommand} to review the committed work through the workflow`, state, { nextAction: startOverCommand });
@@ -883,6 +886,10 @@ export async function deliver(project, id, actor, {
         nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}; then run hb deliver ${id} --as ${actor} again. If ineligible or uncertain, use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route.` };
       return stop(`${reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route`, state, { source });
     }
+    // Built: after the findings, owed-repair and attestation stops, before the integration's admission. A task already at
+    // ACCEPTANCE is integrated, so a batch never takes it.
+    if (buildOnly) return state.status.stage === 'VERIFY' ? { outcome: 'built', task: id, source, status: state.status }
+      : stop(`${id} is already integrated (${state.status.stage}); a batch lands only tasks at VERIFY`, state, { source });
     if (source && !auto(state)) {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state, { source }); }
@@ -1002,4 +1009,49 @@ export async function deliver(project, id, actor, {
     release(landingLock);
     release(taskLock);
   }
+}
+
+// hb deliver --batch (DH-1409): builds each task to VERIFY one after another, then lands the built ones through one lane
+// (prep, check, land), so the whole suite runs once for the batch. A task whose build stops is left out and named with
+// its own next step. A recheck owed, a task prep left out, a failed check or a refused lane command stops the batch at
+// that step: the lane stays and the result names the lane command to run next. It starts no recheck and never touches a
+// lane it did not start.
+export async function deliverBatch(project, ids, actor, {
+  deliverOne = deliver, lane = { status: laneStatus, prep: lanePrep, check: laneCheck, land: laneLand }, ...opts
+} = {}) {
+  if (!Array.isArray(ids) || ids.length < 2) throw new Error('hb deliver --batch needs two or more task ids');
+  const blocked = (reason, nextAction, extra) => ({ outcome: 'blocked', reason, nextAction, ...extra });
+  let open;
+  try { open = await lane.status(project); } catch (e) { return blocked(`the lane cannot be read: ${e.message}; nothing was built`, 'hb lane status'); }
+  if (open?.lane) return blocked(`lane ${open.lane} (${(open.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and a batch never extends or lands a lane it did not start; nothing was built`, 'hb lane status', { lane: open.lane });
+  const built = [], left = [];
+  for (const id of ids) {
+    let r;
+    try { r = await deliverOne(project, id, actor, { ...opts, buildOnly: true }); }
+    catch (e) { r = { outcome: 'blocked', reason: e.message, nextAction: `hb deliver ${id} --as ${actor}` }; }
+    if (r?.outcome === 'built') built.push(id);
+    else left.push({ task: id, outcome: r?.outcome ?? null, reason: r?.reason ?? r?.outcome ?? 'no result', nextAction: r?.nextAction ?? null });
+  }
+  if (!built.length) return blocked('no task reached VERIFY; nothing was landed', 'hb deliver <task> --as <actor> for each left task, after its own next step', { built, left });
+  // After a lane step stops, its next step as hb lane status words it.
+  const next = async () => { try { return (await lane.status(project))?.next ?? 'hb lane status'; } catch { return 'hb lane status'; } };
+  const step = async (name, fn) => {
+    try { return { r: await fn() }; } catch (e) { return { stop: blocked(`hb lane ${name} of ${built.join(' ')} was refused: ${e.message}`, await next(), { built, left }) }; }
+  };
+  const prep = await step('prep', () => lane.prep(project, built));
+  if (prep.stop) return prep.stop;
+  const at = { lane: prep.r.lane, built, left };
+  const missing = prep.r.missing ?? [];
+  if (missing.length) return blocked(`lane ${at.lane} left out ${missing.join(' ')}: ${(prep.r.lines ?? []).filter((l) => missing.some((t) => l.startsWith(`${t}: `))).join('; ') || 'hb lane prep gave no reason'}; nothing was checked or landed`,
+    `hb lane status; to land the joined tasks, hb lane check, then hb lane land --as ${actor}`, at);
+  const owed = (prep.r.steps ?? []).filter((s) => s.samePatch === false).map((s) => s.task);
+  if (owed.length) return blocked(`lane ${at.lane}: the merge of ${owed.join(' ')} differs from the reviewed patch and needs an independent recheck; nothing was checked or landed`,
+    `hb lane recheck --as ${actor} beside hb lane check, then hb lane land --as ${actor}`, at);
+  const check = await step('check', () => lane.check(project));
+  if (check.stop) return { ...check.stop, ...at };
+  if (check.r?.ok !== true) return blocked(`the checks of lane ${at.lane} failed; nothing was landed`, await next(), { ...at, lines: check.r?.lines ?? [] });
+  const land = await step('land', () => lane.land(project, { actor }));
+  if (land.stop) return { ...land.stop, ...at };
+  if (land.r?.ok !== true) return blocked(`hb lane land of lane ${at.lane} was refused`, await next(), { ...at, lines: land.r?.lines ?? [] });
+  return { outcome: 'landed', lane: at.lane, landed: land.r.tasks ?? built, left, lines: land.r.lines ?? [] };
 }

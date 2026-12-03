@@ -81,6 +81,21 @@ hb promote APP-3 APP-4 --to main
 - **What the pull request carries.** All of origin's `staging` beyond `main`, not only the named tasks. The body therefore also lists, under "Also on staging, not covered by a named task", each first-parent commit of `main..staging` outside the recorded range of every named task's accepted verify, and a `warning:` line says the pull request carries them. This is a listing, not a refusal: a release activation commit, or a task that is not accepted yet, is legitimate content of `staging`, and you decide whether to open the pull request or to name more tasks.
 - **Merge with a merge commit.** The route expects the pull request to be merged with a merge commit, which makes every integrated commit of `staging` reachable from `main`: the next `hb promote` then lists only what is new and refuses a task whose commit is already on `main`. After a squash or rebase merge the pull request makes new commits on `main` and `staging` still differs from it, so merge `main` back into `staging` before the next promotion, and keep the landings recorded: a task with a landing on `main` is refused the next time.
 
+### Building and landing a batch with hb deliver --batch
+
+`hb deliver --batch <id> <id>... --as <coordinator> [--admission text] [--profile <id>]` delivers two or more tasks and runs the whole suite once for all of them, in place of once per task. One id or none is refused, and so is `--digest` (confirm a weighing with `hb deliver <id> --digest`).
+
+- **What it builds.** Each task goes through `hb deliver` in the order given, one after another: groom, claim, build and review as a single `hb deliver` would. Each passing task stops at VERIFY, after the open-findings, owed-repair and attestation stops and before the integration and its admission. Nothing runs `hornbook-integrate`. A task already at VERIFY counts as built. A task already at ACCEPTANCE does not, because it is integrated. A typed `--admission` goes with each build in the batch.
+- **Where it stops.** The built tasks then go through one lane: `hb lane prep`, `hb lane check` and `hb lane land --as <coordinator>`, so the suite runs once. The JSON result has `outcome: "landed"` with `lane`, `landed` and `left`. Each landed task waits for its owner's acceptance, as after `hb lane land`.
+- **A left-out task.** A task whose build does not reach VERIFY (blocked, admission or approval needed, failed) stays out of the lane, and the others still land. The result's `left` names each one with its outcome, reason and its own `nextAction`, and the CLI prints `hb: left out <id>: <reason>; next: <its next step>`.
+- **A stopped lane.** Nothing further runs and the lane stays for you, with `outcome: "blocked"`, the lane and the lane command to run next, when:
+  - a lane already exists: the batch builds nothing and names `hb lane status`, because it never extends or lands a lane it did not start;
+  - prep leaves a task out (a conflict): `hb lane status`, then `hb lane check` and `hb lane land` for the joined tasks;
+  - a merge's patch differs from the reviewed one: `hb lane recheck --as <coordinator>` beside `hb lane check`, then `hb lane land` (the batch starts no recheck);
+  - the check fails, or a lane command is refused: the next step `hb lane status` prints.
+
+  The CLI exits 1 in each of these cases. No task reaching VERIFY also gives `blocked`, with no lane.
+
 ### Landing on a private workflow remote
 
 These directions apply to a release that supports them (DH-1075 and later; the setup and the other commands from DH-1076, [A private workflow remote](getting-started.md#a-private-workflow-remote)); a retained host without the split-routing marker is refused before `hb deliver` or `hb lane` hands it the landing. Without `workflowRemote` in the primary checkout's manifest, every landing stays on `origin`, the default, as before. With it ([Private workflow remote](tasks.md#private-workflow-remote)), `hb deliver`, `hb run hornbook-integrate` and `hb lane` land on the private remote that setting names, and nothing goes to the public origin.

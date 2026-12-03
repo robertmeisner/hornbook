@@ -402,8 +402,11 @@ export function providerProfileFacts(release, dir, parser = {}) {
 export function applyModels(text, models, provider) {
   const { lines, owner } = parseNodes(text);
   const out = [];
+  let held = []; // a step's model lines, written after the comment lines directly under its id (DH-1486: hb:about markers)
   lines.forEach((l, i) => {
     const node = owner[i];
+    const lead = node && owner[i - 1] === node && new RegExp(`^ {${node.keyIndent},}#(?!hb-)`).test(l);
+    if (held.length && !lead) { out.push(...held); held = []; }
     // The hint is already in the node's pick, which is written below as its effort line.
     if (node?.keys.some((k) => k.name === 'hb_effort' && k.line === i)) return;
     const pick = node?.ai ? models[node.id] : null;
@@ -414,8 +417,9 @@ export function applyModels(text, models, provider) {
     if (pick && node.line === i) {
       const fixed = PROVIDER_TABLE[pick.provider];
       const add = [`provider: ${pick.provider}`, `model: ${JSON.stringify(pick.model)}`, ...(node.loop ? [] : [`effort: ${pick.effort}`, ...(fixed.nonLoopNodeLines ?? [])]), ...(fixed.nodeLines ?? [])];
-      out.push(...add.map((a) => `${' '.repeat(node.keyIndent)}${a}`));
+      held = add.map((a) => `${' '.repeat(node.keyIndent)}${a}`);
     }
   });
+  out.push(...held);
   return out.join('\n');
 }

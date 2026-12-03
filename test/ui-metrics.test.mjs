@@ -974,8 +974,7 @@ test('kept reads: after the page starts the default report, the comparison and t
 });
 
 test('kept reads: a timer refreshes them; while the refresh is held a request gets the old report at once, then the new one, and a failed refresh keeps it', async (t) => {
-  let n = 0, fail = false, asked, release;
-  const refreshing = new Promise((r) => { asked = r; });
+  let n = 0, fail = false, asked = false, release;
   const gate = new Promise((r) => { release = r; });
   const failures = [];
   const read = async (project, args) => {
@@ -983,13 +982,14 @@ test('kept reads: a timer refreshes them; while the refresh is held a request ge
     if (args.length) return reportOf({ current: [], previous: [] });
     if (fail) { failures.push(args); throw new Error('hb metrics: refresh refused'); }
     if (n++ === 0) return reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] });
-    asked();
+    asked = true;
     await gate;
     return reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.75)], previous: [] });
   };
   const first = (body) => rowOf(section(body, OPUS), 'First-pass build rate');
   await withPage(t, { read }, async ({ at }) => {
-    await refreshing;
+    for (let i = 0; i < 200 && !asked; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(asked, 'the timer started a refresh read');
     const during = await fetchPage(at('/p/shop/metrics'));
     assert.ok(!during.body.includes(NOTICE), 'no notice while the refresh is held');
     assert.match(first(during.body), /<strong>0\.5<\/strong>/, 'the old report is answered');

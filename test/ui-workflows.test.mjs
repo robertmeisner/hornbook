@@ -538,8 +538,8 @@ test('no console running: one quiet line with the console link, the recorded his
   const graph = /<section class="graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
   assert.match(graph, /<h2>Step graph<\/h2>/, 'the step graph section is drawn');
   assert.ok(!run.includes('no step graph is drawn') && !run.includes('class="muted idle"'), 'no console line in place of the graph');
-  // The fixture's artifacts folder is outside the test Archon home, so its record is refused and named, not read.
-  assert.match(graph, /Run record is unavailable: its artifacts folder is outside this page&#39;s Archon home\./);
+  // The fixture's journal names an artifacts folder that is not this run's, so its record is refused and named, not read.
+  assert.match(graph, /Run record is unavailable: its artifacts folder is not this run&#39;s\./);
   assert.ok(!run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
   assert.equal(s.stub.requests.length, 0);
 });
@@ -665,7 +665,7 @@ test('recorded build, no console', async (t) => {
     const shown = NODE_IDS.filter((n) => n !== 'provenance');
     assert.deepEqual(drawnIds(body), shown, `every defined step but the bookkeeping one is drawn (console ${consoleUp ? 'up' : 'down'})`);
     assert.deepEqual(drawnIds(all), NODE_IDS, '?steps=all adds the bookkeeping step');
-    assert.match(cardOf(all, 'provenance'), /bookkeeping/);
+    assert.match(all, /class="step st-completed bookkeeping" data-node="provenance"/, 'and marks it bookkeeping');
     for (const n of shown) {
       const x = BUILD_STEPS[n];
       const card = cardOf(body, n);

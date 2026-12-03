@@ -66,7 +66,7 @@ test('with jev off, no Jev node, marker or release file is rendered', async () =
   const kube = read(off, 'archon/hornbook/hornbook-adjudicate/hornbook-adjudicate.yaml');
   assert.ok(!kube.includes('- id: propose-jev'), 'propose-jev is rendered with jev off');
   assert.ok(!kube.includes('save-proposal-jev'), 'the Jev save node is rendered with jev off');
-  assert.match(kube, /- id: propose\n\s+depends_on: \[load\]/);
+  assert.match(kube, /- id: propose\n(?:\s*#.*\n)*\s+depends_on: \[load\]/);
   assert.ok(!fs.existsSync(path.join(off, 'archon/hornbook/.shared/jev.json')));
   for (const file of yamlFiles(off)) assert.ok(!/#hb-(?:jev|nojev)\b/.test(fs.readFileSync(file, 'utf8')), `${file} keeps a jev marker`);
 });
@@ -77,11 +77,11 @@ test('with jev on, propose-jev runs first and the agent proposal runs only on it
   assert.deepEqual(JSON.parse(read(on, 'archon/hornbook/.shared/jev.json')), { enabled: true });
   assert.ok(!fs.existsSync(path.join(off, 'archon/hornbook/.shared/jev.json')));
   const kube = read(on, 'archon/hornbook/hornbook-adjudicate/hornbook-adjudicate.yaml');
-  assert.match(kube, /- id: propose-jev\n\s+depends_on: \[load\]/);
-  assert.match(kube, /- id: propose\n\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'agent'"/);
-  assert.match(kube, /- id: save-proposal\n\s+depends_on: \[propose\]/);
-  assert.match(kube, /- id: save-proposal-jev\n\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'jev'"/);
-  assert.match(kube, /- id: final-gate # hb:gate\n\s+depends_on: \[save-proposal, save-proposal-jev\]\n\s+trigger_rule: all_done/);
+  assert.match(kube, /- id: propose-jev\n(?:\s*#.*\n)*\s+depends_on: \[load\]/);
+  assert.match(kube, /- id: propose\n(?:\s*#.*\n)*\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'agent'"/);
+  assert.match(kube, /- id: save-proposal\n(?:\s*#.*\n)*\s+depends_on: \[propose\]/);
+  assert.match(kube, /- id: save-proposal-jev\n(?:\s*#.*\n)*\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'jev'"/);
+  assert.match(kube, /- id: final-gate # hb:gate\n(?:\s*#.*\n)*\s+depends_on: \[save-proposal, save-proposal-jev\]\n\s+trigger_rule: all_done/);
   for (const file of yamlFiles(on)) assert.ok(!/#hb-(?:jev|nojev)\b/.test(fs.readFileSync(file, 'utf8')), `${file} keeps a jev marker`);
   // Only the adjudication workflow changes.
   for (const name of ['hornbook-groom/hornbook-groom.yaml', 'hornbook-task/hornbook-task.yaml']) {

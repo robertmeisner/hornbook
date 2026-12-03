@@ -1,28 +1,37 @@
 name: hornbook-adjudicate
+# hb:about Prepares decisions on open blocker findings: a fresh model proposes accepted, rejected or deferred for each, with a reason and evidence, and decides nothing itself. The coordinator starts it with hb run hornbook-adjudicate when hb task status shows open findings after a groom or a build. It produces proposal.json, which the coordinator, or the PO's hb pump, confirms by its digest.
 description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
 nodes:
   - id: provenance # hb:gate
+    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:lane Prepare
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
 
   - id: load
+    # hb:about Fetches the ledger and saves every open blocker finding for the task and subject, with a copy of each source receipt as evidence.
+    # hb:lane Prepare
     depends_on: [provenance]
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs load-findings "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   #hb-jev - id: propose-jev
+    #hb-jev # hb:about Only with jev on: asks Jev for a disposition per finding over the handed evidence, and prints whether Jev or the agent proposes.
+    #hb-jev # hb:lane Proposer
     #hb-jev depends_on: [load]
     #hb-jev bash: |
       #hb-jev set -euo pipefail
       #hb-jev node .archon/workflows/hornbook/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
 
   - id: propose
+    # hb:about A fresh model proposes accepted, rejected or deferred for each finding, with a reason and evidence; it decides nothing.
+    # hb:lane Proposer
     #hb-nojev depends_on: [load]
     #hb-jev depends_on: [propose-jev]
     #hb-jev when: "$propose-jev.output == 'agent'"
@@ -64,6 +73,8 @@ nodes:
       Cite code at the finding's head or another commit id. Cite a ledger file (a task file, receipt or version, including another task's) as "<ledger>:<path>" or "<ledger>:<path>:<line>", with <ledger> the full "ledger" value in selection.json, or by its copy under evidence/. Never use a branch name, remote ref, tag or HEAD, and write each path in full, exactly as git ls-tree --name-only <commit> <folder> lists it, never shortened. Do not edit anything.
 
   - id: save-proposal
+    # hb:about Writes proposal.json when every selected finding appears once with a valid disposition, a reason and evidence that resolves.
+    # hb:lane Proposer
     depends_on: [propose]
     bash: |
       set -euo pipefail
@@ -71,6 +82,8 @@ nodes:
       printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
 
   #hb-jev - id: save-proposal-jev
+    #hb-jev # hb:about Only with jev on and when Jev proposed: saves Jev's output with the same checks as save-proposal.
+    #hb-jev # hb:lane Proposer
     #hb-jev depends_on: [propose-jev]
     #hb-jev when: "$propose-jev.output == 'jev'"
     #hb-jev bash: |
@@ -81,6 +94,8 @@ nodes:
   # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
   # hb run --check <run> --digest <sha256> records the coordinator's adjudication.
   - id: final-gate # hb:gate
+    # hb:about Runs even after a failure: checks the harness files, an unchanged backlog/, a still valid proposal.json and a clean worktree.
+    # hb:lane Gates
     #hb-nojev depends_on: [save-proposal]
     #hb-jev depends_on: [save-proposal, save-proposal-jev]
     trigger_rule: all_done

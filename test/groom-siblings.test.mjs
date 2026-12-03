@@ -290,8 +290,8 @@ test('a forced contention assertion cleans up the helpers and their groups', { s
 test('workflow gates model rounds and instructs reviewers on all three premise outcomes', () => {
   const yaml = fs.readFileSync(path.resolve('components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   assert.match(yaml, /id: baseline-check # hb:gate/);
-  assert.match(yaml, /id: split-state # hb:gate\n    depends_on: \[baseline-check\]/);
-  assert.match(yaml, /id: context-pack\n    depends_on: \[split-state\]/);
+  assert.match(yaml, /id: split-state # hb:gate\n(?: *#.*\n)*    depends_on: \[baseline-check\]/);
+  assert.match(yaml, /id: context-pack\n(?: *#.*\n)*    depends_on: \[split-state\]/);
   assert.match(yaml, /depends_on: \[context-pack\]\s+hb_rounds:/);
   assert.match(yaml, /expected pre-change failure/);
   assert.equal(yaml.split('an expected pre-change failure on a red check is not evidence').length - 1, 3);

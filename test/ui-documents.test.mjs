@@ -399,7 +399,7 @@ test('the index lists each document as one row under its group heading', async (
   const first = list.indexOf('<h2>Start here</h2>');
   const topics = list.indexOf('<h2>Guide topics</h2>');
   assert.ok(first >= 0 && topics > first, 'the groups keep their headings and order');
-  const rows = (html) => [...html.matchAll(/<li class="doc-row"><a href="([^"]*)">[^<]*<\/a><\/li>/g)].map((m) => decodeURIComponent(m[1].slice('/p/shop/docs/'.length)));
+  const rows = (html) => [...html.matchAll(/<li class="doc-row"><a href="([^"]*)">(?:(?!<\/?(?:a|li)\b)[\s\S])*<\/a><\/li>/g)].map((m) => decodeURIComponent(m[1].slice('/p/shop/docs/'.length)));
   assert.deepEqual(rows(list.slice(first, topics)), ['README.md', 'docs/guide.md'], 'each start document is one row under Start here');
   assert.deepEqual(rows(list.slice(topics)), ['docs/guide/maintainers.md', 'docs/guide/runs.md'], 'each topic is one row under Guide topics');
 });
@@ -425,9 +425,59 @@ test('the new view rules take their colours from the shell variables only', asyn
   const page = await start(t, [dir], box());
   const style = (await page.get('/p/shop/docs')).body.match(/<style>([\s\S]*?)<\/style>/)[1];
   const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  for (const cls of ['doc-row', 'doc-nav', 'reader']) {
+  for (const cls of ['doc-row', 'doc-title', 'doc-summary', 'doc-path', 'doc-nav', 'reader']) {
     const own = rules.filter((m) => new RegExp(`\\.${cls}(?![\\w-])`).test(m[1])).map((m) => m[2]).join(';');
     assert.match(own, /var\(--/, `.${cls} rules use the shell's colour variables`);
     assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(/i, `.${cls} rules hold no colour literal`);
   }
+});
+
+// DH-1477: an index row reads the document's title, its first sentence on one line and its path in small muted text.
+const row = (html, file) => (html.match(new RegExp(`<li class="doc-row"><a href="${addressOfShop(file)}">([\\s\\S]*?)</a></li>`)) ?? [])[1];
+const addressOfShop = (file) => `/p/shop/docs/${file.split('/').map(encodeURIComponent).join('/')}`.replace(/[.]/g, '\\.');
+const ruleOf = (style, selector) => [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join(';');
+
+test('DH-1477: an index row shows the heading as title, the first sentence as one summary line and the path muted', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  const long = `${'A very long opening sentence that goes on '.repeat(6)}and ends here. Second.`;
+  commit(dir, {
+    'README.md': '> [!NOTE]\n> A quote is skipped.\n\n<p align="center"><em>A caption before the heading.</em></p>\n\n# Readme\n\nThe readme opens here. More.\n',
+    'docs/guide/runs.md': [
+      '---', 'title: front matter is skipped', '---', '<!-- a comment is skipped -->',
+      '# Runs and *their* logs', '', '[![CI](https://example.invalid/badge.svg)](https://example.invalid)', '',
+      '- a list item is skipped', '', '| a | table |', '| - | - |', '| is | skipped |', '', '```', 'code is skipped.', '```', '',
+      'Each run keeps its [log](logs.md) in the `run` folder, e.g. here. A second sentence follows.', 'More text.', '',
+    ].join('\n'),
+    'docs/guide/long.md': `# Long\n\n${long}\n`,
+  });
+  const page = await start(t, [dir], box());
+  const html = (await page.get('/p/shop/docs')).body;
+  assert.equal(row(html, 'docs/guide/runs.md'),
+    '<span class="doc-title">Runs and their logs</span><span class="doc-summary">Each run keeps its log in the run folder, e.g. here.</span><span class="doc-path">docs/guide/runs.md</span>',
+    'the row is title, first sentence and path');
+  assert.equal(row(html, 'README.md'), '<span class="doc-title">Readme</span><span class="doc-summary">The readme opens here.</span><span class="doc-path">README.md</span>',
+    'the summary is the first paragraph under the first heading');
+  const cut = /<span class="doc-summary">([^<]*)<\/span>/.exec(row(html, 'docs/guide/long.md'))[1];
+  assert.ok(cut.endsWith('…') && cut.length <= 141 && long.startsWith(cut.slice(0, -1)), `a long first sentence is cut to one line: ${cut}`);
+  const style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert.match(ruleOf(style, '.doc-summary'), /white-space:nowrap/, 'the summary stays on one line');
+  assert.match(ruleOf(style, '.doc-summary'), /text-overflow:ellipsis/);
+  assert.match(ruleOf(style, '.doc-path'), /color:var\(--muted\)/, 'the path is muted');
+  assert.match(ruleOf(style, '.doc-path'), /font-size:1[0-2]px/, 'the path is small');
+  assert.match(style, /@media \(min-width:\d+px\)\{\.docs-list\{[^}]*grid-template-columns:repeat\(2,/, 'a wide window shows the rows in two columns');
+});
+
+test('DH-1477: a document without a heading is titled by its file name, and markup in a title or summary is escaped', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': '# Readme\n',
+    'docs/notes.md': 'Plain <b>text</b> & more. Next sentence.\n',
+    'docs/guide/tagged.md': '# A <i>tag</i> & title\n\nBody <script>x</script> here.\n',
+  });
+  const page = await start(t, [dir], box());
+  const html = (await page.get('/p/shop/docs')).body;
+  assert.equal(row(html, 'docs/notes.md'),
+    '<span class="doc-title">notes.md</span><span class="doc-summary">Plain &lt;b&gt;text&lt;/b&gt; &amp; more.</span><span class="doc-path">docs/notes.md</span>');
+  assert.equal(row(html, 'docs/guide/tagged.md'),
+    '<span class="doc-title">A &lt;i&gt;tag&lt;/i&gt; &amp; title</span><span class="doc-summary">Body &lt;script&gt;x&lt;/script&gt; here.</span><span class="doc-path">docs/guide/tagged.md</span>');
 });

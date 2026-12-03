@@ -11,7 +11,7 @@ import test from 'node:test';
 import { setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
-import { readJson, writeJson } from '../src/util.mjs';
+import { HARNESS_GITIGNORE, readJson, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
 const ROBERT = { as: 'human:robert' };
@@ -422,6 +422,7 @@ test('doctor cache case: a restart reuses the stored doctor result, names when i
   assert.equal(state.doctor, 1);
   const kept = readJson(stored(shop));
   assert.ok(!fs.readFileSync(stored(shop), 'utf8').includes(SENTINEL), 'the stored file holds no key value');
+  assert.match(HARNESS_GITIGNORE, /^ui-doctor\.json$/m, 'a project state folder ignores the stored doctor result, so the checkout stays clean');
   const { first } = await startOnce(t, shop, counting(state).readers);
   assert.equal(state.doctor, 1, 'the restart reads no doctor');
   for (const id of ['release', 'components', 'accounts']) assert.ok(!text(partOf(first, id)).includes('being computed'), `the ${id} part has its doctor places at once`);

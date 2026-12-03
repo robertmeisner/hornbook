@@ -205,7 +205,7 @@ function handler(state) {
       if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
-      const status = /task: no task|no task |no decision |^No such run\.$/.test(String(e.message)) ? 404 : 500;
+      const status = /task: no task|no task |no decision |^No such run\.$|^No such workflow\.$/.test(String(e.message)) ? 404 : 500;
       try { send(res, status, `<!doctype html><p>${escapeHtml(e.message)}</p>`, 'GET'); } catch { /* the connection is already gone */ }
     } finally {
       state.requests -= 1;

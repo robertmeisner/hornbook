@@ -267,3 +267,34 @@ test('phone', () => {
   assert.match(phone, /\.flow-scroll[^{]*\{display:none\}/, 'the phone hides the chart');
   assert.match(phone, /\.flow-list\{display:block\}/, 'and shows the list');
 });
+
+// DH-1426: a definition draws every step pending and dashed, with its model and effort, an if mark for a conditional
+// step and one bracket per cycle with its round limit; the same steps in run mode draw none of these.
+test('definition mode', () => {
+  const pending = { state: 'pending', durationMs: null };
+  const graph = {
+    nodes: [
+      step('load', [], { ...pending, kind: 'exec', bookkeeping: true }),
+      step('work', ['load'], { ...pending, kind: 'loop', model: 'opus', effort: 'xhigh', max: 15 }),
+      ...[1, 2, 3].flatMap((r) => [
+        step(`review-r${r}`, [r === 1 ? 'work' : `loop-check-r${r - 1}`], { ...pending, model: 'sonnet', effort: 'high' }),
+        step(`fix-r${r}`, [`review-r${r}`], { ...pending, model: 'sonnet', when: `$review-r${r}.output == 'fix'` }),
+        step(`loop-check-r${r}`, [`fix-r${r}`], { ...pending, kind: 'exec', bookkeeping: true }),
+      ]),
+    ],
+  };
+  const html = renderFlow(graph, 'definition');
+  assert.match(html, /<div class="flow definition">/);
+  assert.equal(bars(html).length, graph.nodes.length, 'every step is drawn');
+  assert.match(barOf(html, 'work'), /<span class="def-model">opus · xhigh<\/span>/);
+  assert.match(barOf(html, 'fix-r1'), /<span class="def-model">sonnet<\/span>/, 'a model with no effort');
+  assert.ok(!barOf(html, 'load').includes('def-model'), 'a script step has no model');
+  assert.match(barOf(html, 'fix-r2'), /<span class="if-mark" title="runs only if: \$review-r2\.output == &#39;fix&#39;">if<\/span>/);
+  assert.match(barOf(html, 'fix-r2'), /title="[^"]*runs only if: \$review-r2\.output == &#39;fix&#39;/, 'the bar\'s hover names the condition');
+  assert.match(html, /<div class="cycle pos w" data-cycle="loop" [^>]*>loop · limit 3<\/div>/, 'one bracket with the limit and no settled round');
+  assert.ok(!html.includes('settled in round') && !html.includes('class="band'), 'nothing ran');
+  // A bar is as wide as its name, model and if mark need, so nothing is cut.
+  assert.ok(pxOf(barOf(html, 'fix-r1'), 'min') > pxOf(barOf(renderFlow(graph, 'run'), 'fix-r1'), 'min'), 'the extra parts widen the bar');
+  const run = renderFlow(graph, 'run');
+  assert.ok(!run.includes('def-model') && !run.includes('if-mark') && !run.includes('data-cycle='), 'run mode is unchanged');
+});

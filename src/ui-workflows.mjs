@@ -10,7 +10,7 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, bar, chip, escapeHtml as esc, stableLink, table } from './ui-components.mjs';
+import { badge, bar, chip, escapeHtml as esc, newTab, stableLink, table } from './ui-components.mjs';
 import { ago, artifactView, dash, DETAIL_STYLE, runDetail } from './ui-run-detail.mjs';
 import { roundResults } from './ui-round-results.mjs';
 
@@ -303,7 +303,7 @@ function stepCard(n, { consoleUrl, runId }) {
   const facts = [['duration', time ? esc(time) : dash('the step reported no duration')], ['cost', usd ? esc(usd) : dash('the step reported no cost')], ['provider', esc(n.provider ?? 'none')], ['model', esc(n.model ?? 'none')], ['effort', esc(n.effort ?? 'none')], ['tokens', tok]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   const flow = [n.deps.length ? `after ${n.deps.join(', ')}` : null, n.trigger ? `trigger ${n.trigger}` : null, n.when ? `when ${n.when}` : null].filter(Boolean).join(' · ');
-  const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}">transcript</a>` : '';
+  const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}" ${newTab('transcript')}>transcript</a>` : '';
   const passes = n.pass ? `<p class="pass">pass ${n.pass}${n.max ? ` of ${n.max}` : ''}</p><div class="passes">${Array.from({ length: n.pass }, (_, i) => {
     const state = i + 1 <= (n.passDone ?? 0) ? 'completed' : n.state === 'running' ? 'running' : n.state;
     return `<span class="pass-row st-${state}">${stateIcon(state)} Pass ${i + 1}</span>`;
@@ -347,7 +347,7 @@ const runLink = (project, id, text = id.slice(0, 8)) => `<a class="run-link" hre
 
 // DH-1373: with no console started the pages say so in one quiet line, with the sidebar's link that starts it.
 export const isIdle = (live) => live.unavailable.some((u) => u.idle);
-export const idleLine = (key, what) => `<p class="muted idle">No console is running, so ${what}. The <a href="/p/${encodeURIComponent(key)}/open/console">Archon console</a> link in the sidebar starts it.</p>`;
+export const idleLine = (key, what) => `<p class="muted idle">No console is running, so ${what}. The <a href="/p/${encodeURIComponent(key)}/open/console" ${newTab('Archon console')}>Archon console</a> link in the sidebar starts it.</p>`;
 
 function notes(live) {
   const items = live.unavailable.filter((u) => !u.idle).map((u) => `<li class="unavailable">${esc(u.source)} is unavailable: ${esc(u.reason)}. Recorded history is shown.</li>`);
@@ -355,7 +355,7 @@ function notes(live) {
   return items.length ? `<ul class="notes">${items.join('')}</ul>` : '';
 }
 
-const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}">${text}</a>` : '');
+const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}" ${newTab(text)}>${text}</a>` : '');
 const verdictChip = (status) => (status ? chip(word(status), `chip v-${status}`) : dash('no verdict recorded yet'));
 // The run id, its attempt and Archon's own status, folded away: a person reads the task, workflow and verdict first.
 const idToggle = (id, attempt, status) => `<details class="run-id"><summary>Run id</summary><code>${esc(id)}</code>${attempt ? ` attempt ${esc(attempt)}` : ''} · ${status ? `Archon status: ${esc(status)}` : 'Archon does not list it'}</details>`;

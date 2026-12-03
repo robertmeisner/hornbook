@@ -125,6 +125,12 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   assert.equal(cons.calls.length, 0, 'the page starts no Archon console by itself');
   const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(shopBody)?.[1] ?? '';
   assert.ok(foot.includes('href="/p/shop/open/console"'), 'the Archon console link is the open route');
+  // DH-1396: the console link opens in a new tab and says so; the Backlog board link stays in this tab.
+  const consoleTag = /<a [^>]*href="\/p\/shop\/open\/console"[^>]*>/.exec(foot)?.[0] ?? '';
+  assert.ok(consoleTag.includes('target="_blank"') && consoleTag.includes('rel="noopener noreferrer"'), consoleTag);
+  assert.match(consoleTag, /aria-label="[^"]*\(opens in a new tab\)"/, consoleTag);
+  const boardTag = /<a [^>]*href="\/p\/shop\/open\/board"[^>]*>/.exec(foot)?.[0] ?? '';
+  assert.ok(boardTag && !boardTag.includes('target='), `the Backlog board link opens in this tab: ${boardTag}`);
   assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
   // DH-1336: the Backlog board link sits beside the console link, on every page including Help.
   const helpFoot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(await readAt(new URL('/p/shop/help', url).toString()))?.[1] ?? '';
@@ -491,7 +497,7 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const url = await pageUrl(out);
   const landing = await readPage(url);
   assert.ok(!/unavailable/i.test(/<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(landing)?.[1] ?? ''), 'the footer names nothing unavailable');
-  assert.ok(landing.includes('href="/p/shop/open/console"'), 'the console link is the open route');
+  assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console (opens in a new tab)"'), 'the console link is the open route, opened in a new tab');
   assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');

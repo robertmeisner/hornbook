@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
-import { statePath } from '../src/names.mjs';
+import { lockPath, statePath } from '../src/names.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
@@ -113,6 +113,15 @@ async function withPage(t, dirs, body, extra = {}) {
 }
 
 const get = async (url, init) => { const res = await fetch(url, init); return { status: res.status, body: await res.text() }; };
+// DH-1415: the Setup view answers before its background reads settle, so a test that reads their values reads the view
+// until `ready` holds for its body (by default: nothing is being computed); the bound only keeps a broken page from hanging.
+async function settled(url, ready = (body) => !body.includes('being computed')) {
+  for (const end = Date.now() + 120_000; ;) {
+    const res = await get(url);
+    if (ready(res.body) || Date.now() > end) return res;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
 const main = (body) => /<main class="main">([\s\S]*)<\/main>/.exec(body)[1];
 const partOf = (body, id) => {
   const m = new RegExp(`<section class="setup-part[^"]*" id="${id}"[\\s\\S]*?</section>`).exec(body);
@@ -133,9 +142,8 @@ test('release case: each project names only its own release, builder and compone
   const broken = project('broken', { release: { id: 'rel-broken-1' } });
   fs.writeFileSync(statePath(broken, 'releases', 'rel-broken-1', 'release.json'), '{"id": "rel-broken-1",');
   await withPage(t, [shop, lab, broken], async ({ at, calls }) => {
-    await get(at('/p/shop/backlog'));
-    assert.equal(calls.doctor, 0, 'nothing is read before the view is requested');
-    const first = await get(at('/p/shop/setup'));
+    assert.equal(calls.doctor, 3, 'each project is read when the page starts, before its view is requested');
+    const first = await settled(at('/p/shop/setup'));
     assert.equal(first.status, 200);
     const shopPage = main(first.body);
     const release = text(partOf(shopPage, 'release'));
@@ -153,19 +161,19 @@ test('release case: each project names only its own release, builder and compone
     assert.match(text(rowOf(comps, '>egm<')), /^egm no description in this release plugin 0\.1\.1 /);
     for (const other of ['rel-lab-2', '0.11.5', 'local-sg22', 'shell-guard', 'rel-broken-1']) assert.ok(!shopPage.includes(other), `shop's Setup names nothing of another project (${other})`);
 
-    const labPage = main((await get(at('/p/lab/setup'))).body);
+    const labPage = main((await settled(at('/p/lab/setup'))).body);
     assert.match(text(partOf(labPage, 'release')), /Active release rel-lab-2 Release version 0\.9\.0 Built by hb 0\.11\.5/);
     const labComps = partOf(labPage, 'components');
     assert.match(text(rowOf(labComps, '>rtk<')), /^rtk no description in this release tool 1\.2\.0 false claude: hook missing, codex: hook not installed —$/);
     assert.match(text(rowOf(labComps, '>shell-guard<')), /^shell-guard disabled no description in this release plugin local-sg22 — — —$/, 'a disabled component doctor does not list has no doctor state');
     for (const other of ['rel-shop-7', '0.12.300', 'local-aa11', 'ponytail']) assert.ok(!labPage.includes(other), `lab's Setup names nothing of shop (${other})`);
 
-    const brokenPage = main((await get(at('/p/broken/setup'))).body);
+    const brokenPage = main((await settled(at('/p/broken/setup'))).body);
     assert.match(text(partOf(brokenPage, 'release')), /the release record of rel-broken-1 cannot be read: .*JSON/, 'the unreadable record is named, not shown as absent');
     assert.match(text(partOf(brokenPage, 'components')), /the release record of rel-broken-1 cannot be read/);
 
     await get(at('/p/shop/setup'));
-    assert.equal(calls.doctor, 3, 'each project is read once, the first time its view is requested, and kept');
+    assert.equal(calls.doctor, 3, 'each project is read once, when the page starts, and kept');
   });
 });
 
@@ -175,7 +183,7 @@ test('accounts case: each account and key is present or missing by name with the
   const release = { ...RELEASES.shop, archon: { ...archon, modelSource: 'set:work-claude', models: { 'hornbook-task': { ...archon.models['hornbook-task'], verify } } } };
   const shop = project('shop', { release, manifest: { providers: { pi: { keys: { google: 'GEMINI_API_KEY', mistral: 'MISTRAL_API_KEY' } } } } });
   await withPage(t, [shop], async ({ at, out }) => {
-    const res = await get(at('/p/shop/setup'));
+    const res = await settled(at('/p/shop/setup'));
     const accounts = partOf(main(res.body), 'accounts');
     assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
     assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);
@@ -198,7 +206,7 @@ test('accounts case: each account and key is present or missing by name with the
 test('settings case: the step mapping, efforts, profiles and each setting match the fixture and name their source', async (t) => {
   const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, modelSet: 'mixed', limits: { stepUsd: 4, dayUsd: 40 }, checks: { test: 'npm test' }, lfs: { runs: 'pointers' } } });
   await withPage(t, [shop], async ({ at }) => {
-    const models = partOf(main((await get(at('/p/shop/setup'))).body), 'models');
+    const models = partOf(main((await settled(at('/p/shop/setup'))).body), 'models');
     assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     assert.match(text(rowOf(models, '<strong>review</strong>')), /^hornbook-task review codex gpt-6\.2-sol medium$/);
     assert.match(text(models), /Model source set:mixed/);
@@ -224,7 +232,7 @@ test('settings case: the step mapping, efforts, profiles and each setting match 
 test('roles case: every role holder and delegation matches the ledger with its role, delegate, delegator and scope', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at }) => {
-    const roles = partOf(main((await get(at('/p/shop/setup'))).body), 'roles');
+    const roles = partOf(main((await settled(at('/p/shop/setup'))).body), 'roles');
     const holders = (role) => text(rowOf(roles, `<strong>${role}</strong></td><td>`));
     assert.equal(holders('owner'), 'owner human:robert');
     assert.equal(holders('po'), 'po human:robert');
@@ -241,7 +249,7 @@ test('roles case: every role holder and delegation matches the ledger with its r
 test('links case: each part links to a guide heading under /p/<project>/ that exists at the pinned commit, and a missing file or heading is named', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at }) => {
-    const body = main((await get(at('/p/shop/setup'))).body);
+    const body = main((await settled(at('/p/shop/setup'))).body);
     const linked = { release: 'docs/guide/updating.md#keeping-the-harness-up-to-date', components: 'docs/guide/customising.md#guards-in-workflow-steps', roles: 'docs/guide/roles.md#roles-and-the-skill-of-each-role' };
     for (const [id, target] of Object.entries(linked)) {
       const head = /<div class="part-head">[\s\S]*?<\/div><\/div>/.exec(partOf(body, id))[0];
@@ -277,12 +285,14 @@ test('table wrap case: Setup table cells and headers wrap at word boundaries, ne
   });
 });
 
-// DH-1370: a doctor read the test settles by hand; the page must not wait for it.
+// DH-1370: a read the test settles by hand; the page must not wait for it. `signal` is the stop signal it was given.
 function deferredDoctor() {
   const d = { calls: 0 };
-  d.read = () => { d.calls += 1; return new Promise((resolve, reject) => Object.assign(d, { resolve, reject })); };
+  d.read = (project, opts) => { d.calls += 1; d.signal = opts?.signal; return new Promise((resolve, reject) => Object.assign(d, { resolve, reject })); };
   return d;
 }
+// A task-script reader that hands `start` and `brief` to their own readers.
+const taskOf = (start, brief) => (project, args, opts) => (args[0] === 'start' ? start : brief).read(project, opts);
 // One event-loop turn: every promise the settled doctor read chains has run by then.
 const turn = () => new Promise((r) => setImmediate(r));
 const REFRESH_TAG = '<meta http-equiv="refresh"';
@@ -291,8 +301,8 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
   const shop = project('shop', { release: RELEASES.shop });
   const doctor = deferredDoctor();
   await withPage(t, [shop], async ({ at }) => {
-    // shortcut: a page that waits for the doctor never answers, so the request is cut off rather than hanging the file.
-    const pending = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(30_000) });
+    // The roles part is shown once the task script's reads settle, while the doctor places stay pending.
+    const pending = await settled(at('/p/shop/setup'), (b) => !partOf(main(b), 'roles').includes('being computed'));
     assert.equal(pending.status, 200);
     const body = main(pending.body);
     assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
@@ -304,16 +314,16 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
 
     doctor.resolve(doctorOf('shop'));
     await turn();
-    const settled = main((await get(at('/p/shop/setup'))).body);
-    assert.match(text(partOf(settled, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
-    assert.equal(text(rowOf(partOf(settled, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 true claude: hook current 1.3.0, codex: hook installed —`);
-    const accounts = partOf(settled, 'accounts');
+    const done = main((await settled(at('/p/shop/setup'))).body);
+    assert.match(text(partOf(done, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
+    assert.equal(text(rowOf(partOf(done, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 true claude: hook current 1.3.0, codex: hook installed —`);
+    const accounts = partOf(done, 'accounts');
     assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
     assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);
     assert.match(text(rowOf(accounts, 'profile thrifty')), /^profile thrifty key DEEPSEEK_API_KEY missing —$/);
-    assert.match(text(partOf(settled, 'models')), /Allowed: steady \(default\) thrifty/);
-    assert.ok(!settled.includes(REFRESH_TAG), 'a settled view does not refresh itself');
-    assert.ok(!settled.includes('being computed'), 'nothing is being computed once the doctor settles');
+    assert.match(text(partOf(done, 'models')), /Allowed: steady \(default\) thrifty/);
+    assert.ok(!done.includes(REFRESH_TAG), 'a settled view does not refresh itself');
+    assert.ok(!done.includes('being computed'), 'nothing is being computed once the doctor settles');
     assert.equal(doctor.calls, 1, 'the doctor is read once');
   }, { doctor: doctor.read });
 });
@@ -322,11 +332,11 @@ test('failed doctor case: a doctor read that fails is named in each part that us
   const shop = project('shop', { release: RELEASES.shop });
   const doctor = deferredDoctor();
   await withPage(t, [shop], async ({ at }) => {
-    const pending = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(30_000) });
+    const pending = await get(at('/p/shop/setup'));
     assert.ok(pending.body.includes(REFRESH_TAG));
     doctor.reject(new Error('doctor exploded\nhb doctor stopped: no Archon home'));
     await turn();
-    const body = main((await get(at('/p/shop/setup'))).body);
+    const body = main((await settled(at('/p/shop/setup'))).body);
     for (const id of ['release', 'components', 'accounts', 'models']) {
       assert.match(text(partOf(body, id)), /hb doctor --json cannot be read: hb doctor stopped: no Archon home/, `the ${id} part names the failed doctor read`);
     }
@@ -337,4 +347,134 @@ test('failed doctor case: a doctor read that fails is named in each part that us
     assert.match(text(rowOf(partOf(body, 'models'), '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     assert.equal(doctor.calls, 1);
   }, { doctor: doctor.read });
+});
+
+// DH-1415: role holders and settings the stub task script reports for `start` and `brief`.
+const START = { named: { owner: ['human:robert'], po: ['human:robert'], coordinator: ['claude:coord'], implementer: ['pool:agents'] } };
+const BRIEF = { settings: { admission: { value: 'declared', source: 'stored' }, pumpConfirm: { value: false, source: 'stored' } }, delegations: [] };
+// Readers that answer at once and count their calls; `fail` makes the doctor read fail.
+function counting(state = { doctor: 0, start: 0, brief: 0, fail: false }) {
+  state.reads = [];
+  const settle = (value) => { const read = Promise.resolve(value); state.reads.push(read.catch(() => {})); return read; };
+  return {
+    state,
+    readers: {
+      doctor: (project) => { state.doctor += 1; return settle(state.fail ? Promise.reject(new Error('doctor failed on purpose')) : doctorOf(project.name)); },
+      task: (project, args) => { state[args[0]] += 1; return settle(args[0] === 'start' ? START : BRIEF); },
+    },
+  };
+}
+
+test('first screen case: the Setup view answers at once from the release record, the manifest and hb.json while start, brief and doctor are being computed', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, providers: { pi: { keys: { google: 'GEMINI_API_KEY' } } } } });
+  const [doctor, start, brief] = [deferredDoctor(), deferredDoctor(), deferredDoctor()];
+  await withPage(t, [shop], async ({ at }) => {
+    const first = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(1000) });
+    assert.equal(first.status, 200);
+    const body = main(first.body);
+    assert.match(text(partOf(body, 'release')), /^Release and builder .*Active release rel-shop-7 Release version 1\.4\.0 Built by hb 0\.12\.300 /);
+    assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
+    assert.match(text(rowOf(partOf(body, 'accounts'), 'pi (google)')), /^pi \(google\) key GEMINI_API_KEY present —$/);
+    const models = partOf(body, 'models');
+    assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
+    assert.equal(text(rowOf(models, '<strong>Jev mode</strong>')), 'Jev mode on harness.json');
+    assert.match(text(rowOf(models, '<strong>Parallel places</strong>')), /^Parallel places 5 the ledger's hb\.json at [0-9a-f]{12}$/);
+    assert.equal(text(rowOf(models, '<strong>Admission</strong>')), 'Admission being computed the task script brief --json');
+    assert.equal(text(rowOf(models, '<strong>Pump confirmation</strong>')), 'Pump confirmation being computed the task script brief --json');
+    const roles = partOf(body, 'roles');
+    assert.match(text(roles), /being computed/, 'the roles part says it is being computed');
+    assert.ok(!roles.includes('human:robert'), 'no role holder is shown before start settles');
+    assert.ok(body.includes(REFRESH_TAG), 'the first screen refreshes itself');
+  }, { doctor: doctor.read, task: taskOf(start, brief) });
+});
+
+test('start reads case: the page starts the doctor, start and brief reads when it starts, and the first visit after they settle is complete', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const { state, readers } = counting();
+  await withPage(t, [shop], async ({ at }) => {
+    assert.deepEqual([state.doctor, state.start, state.brief], [1, 1, 1], 'each read starts with the page, before any request');
+    await Promise.all(state.reads);
+    await turn();
+    const body = main((await get(at('/p/shop/setup'))).body);
+    assert.ok(!body.includes('being computed'), 'nothing is being computed on the first visit');
+    assert.ok(!body.includes(REFRESH_TAG), 'the first visit does not refresh itself');
+    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
+    assert.match(text(partOf(body, 'release')), /Previous release rel-shop-6/);
+    assert.deepEqual([state.doctor, state.start, state.brief], [1, 1, 1], 'the visit starts no read again');
+  }, readers);
+});
+
+// Starts the page over one project, reads its Setup view's first answer and its settled answer, and stops the page.
+async function startOnce(t, dir, readers) {
+  let first, done;
+  await withPage(t, [dir], async ({ at }) => {
+    first = main((await get(at('/p/shop/setup'))).body);
+    done = main((await settled(at('/p/shop/setup'))).body);
+  }, readers);
+  return { first, done };
+}
+const stored = (dir) => statePath(dir, 'ui-doctor.json');
+
+test('doctor cache case: a restart reuses the stored doctor result, names when it was read and stores no key value', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const { state, readers } = counting();
+  await startOnce(t, shop, readers);
+  assert.equal(state.doctor, 1);
+  const kept = readJson(stored(shop));
+  assert.ok(!fs.readFileSync(stored(shop), 'utf8').includes(SENTINEL), 'the stored file holds no key value');
+  const { first } = await startOnce(t, shop, counting(state).readers);
+  assert.equal(state.doctor, 1, 'the restart reads no doctor');
+  for (const id of ['release', 'components', 'accounts']) assert.ok(!text(partOf(first, id)).includes('being computed'), `the ${id} part has its doctor places at once`);
+  assert.match(text(partOf(first, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
+  assert.match(text(rowOf(partOf(first, 'accounts'), '<strong>claude</strong>')), /^claude account signed in at its limit/);
+  assert.ok(text(partOf(first, 'release')).includes(`hb doctor --json, read at ${kept.at}`), 'the view names when the doctor was read');
+});
+
+test('cache bounds case: a changed lock file or release record, an old entry and a failed read each make the next start read doctor again', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const { state, readers } = counting();
+  const start = () => startOnce(t, shop, counting(state).readers);
+  await startOnce(t, shop, readers);
+  await start();
+  assert.equal(state.doctor, 1, 'control: an unchanged key and a young entry are reused');
+  fs.writeFileSync(lockPath(shop), `${JSON.stringify({ changed: 1 })}\n`);
+  await start();
+  assert.equal(state.doctor, 2, 'a changed lock file reads doctor again');
+  const release = statePath(shop, 'releases', RELEASES.shop.id, 'release.json');
+  writeJson(release, { ...readJson(release), version: '1.4.1' });
+  await start();
+  assert.equal(state.doctor, 3, 'a changed release record reads doctor again');
+  writeJson(stored(shop), { ...readJson(stored(shop)), at: new Date(Date.now() - 16 * 60 * 1000).toISOString() });
+  await start();
+  assert.equal(state.doctor, 4, 'an entry older than 15 minutes reads doctor again');
+  await start();
+  assert.equal(state.doctor, 4, 'control: the fresh entry is reused');
+  const before = fs.readFileSync(stored(shop), 'utf8');
+  fs.writeFileSync(lockPath(shop), `${JSON.stringify({ changed: 2 })}\n`);
+  state.fail = true;
+  const failed = await start();
+  assert.equal(state.doctor, 5);
+  assert.match(text(partOf(failed.done, 'release')), /hb doctor --json cannot be read: doctor failed on purpose/);
+  assert.equal(fs.readFileSync(stored(shop), 'utf8'), before, 'a failed read stores nothing');
+  state.fail = false;
+  const after = await start();
+  assert.equal(state.doctor, 6, 'the start after a failed read reads doctor again');
+  assert.match(text(partOf(after.done, 'release')), /Previous release rel-shop-6/);
+});
+
+test('stop case: stopping the page aborts the doctor, start and brief reads it gave its stop signal and does not wait for them', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const [doctor, start, brief] = [deferredDoctor(), deferredDoctor(), deferredDoctor()];
+  const out = output();
+  const signals = new EventEmitter();
+  const done = startUi(t, [shop], optionsFor(boxFor('setup'), out, { signals, extra: { setup: { doctor: doctor.read, task: taskOf(start, brief), env: {} } } }));
+  const url = await pageUrl(out);
+  // A visit makes even a page that starts no read at start call the readers; one that waits for them is cut off.
+  await get(new URL('/p/shop/setup', url), { signal: AbortSignal.timeout(1000) }).catch(() => null);
+  signals.emit('SIGINT');
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, 5000, 'late'); });
+  assert.equal(await Promise.race([done, late]), 0, 'the page stops within 5 s');
+  clearTimeout(timer);
+  for (const [name, read] of Object.entries({ doctor, start, brief })) assert.equal(read.signal?.aborted, true, `the ${name} read's signal is aborted`);
 });

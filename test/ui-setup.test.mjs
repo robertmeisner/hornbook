@@ -54,11 +54,15 @@ function project(name, { release, manifest = {} }) {
 }
 
 const component = (kind, version, enabled = true) => ({ kind, enabled, version });
+// DH-1391: the texts shop's release record carries for rtk; its other components carry none.
+const RTK_INFO = { description: 'A CLI proxy that shortens command output.', rationale: 'Agents read less output, so steps cost less.', effect: 'Without it steps read full output & cost more.' };
+const NONE = 'no description in this release';
+const ABOUT_RTK = `What it is ${RTK_INFO.description} Why the harness uses it ${RTK_INFO.rationale} What it changes ${RTK_INFO.effect}`;
 const RELEASES = {
   shop: {
     id: 'rel-shop-7', version: '1.4.0', builder: { version: '0.12.300' }, agents: ['claude', 'codex', 'pi'],
     tools: { rtk: { version: '1.3.0' } },
-    components: { archon: component('tool', '0.14.0'), rtk: component('tool', '1.3.0'), ponytail: component('plugin', '5.3.3'), egm: component('plugin', '0.1.1'),
+    components: { archon: component('tool', '0.14.0'), rtk: { ...component('tool', '1.3.0'), ...RTK_INFO }, ponytail: component('plugin', '5.3.3'), egm: component('plugin', '0.1.1'),
       'read-guard': component('plugin', 'local-aa11'), policy: component('policy', 'local-po11'), authoring: component('skills', 'local-sk11') },
     archon: { provider: 'claude', model: 'opus', effort: 'high', modelSource: 'set:mixed', models: {
       'hornbook-task': { implement: { provider: 'claude', model: 'opus', effort: 'high' }, review: { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } },
@@ -140,18 +144,20 @@ test('release case: each project names only its own release, builder and compone
     assert.match(release, /Built by hb 0\.12\.300/);
     assert.match(release, /Previous release rel-shop-6/);
     const comps = partOf(shopPage, 'components');
-    assert.deepEqual(text(rowOf(comps, '>rtk<')).split(' '), ['rtk', 'tool', '1.3.0', 'true', 'claude:', 'hook', 'current', '1.3.0,', 'codex:', 'hook', 'installed', '—'], 'the Claude and Codex hook states sit on the rtk row');
-    assert.match(text(rowOf(comps, '>policy<')), /^policy policy local-po11 — claude: session hook, codex: instructions file —$/);
-    assert.match(text(rowOf(comps, '>archon<')), /^archon tool 0\.14\.0 true — codex false, claude true \(\/home\/x\/\.claude\)$/);
+    assert.deepEqual(text(rowOf(comps, '>rtk<')).split(' '), ['rtk', ...ABOUT_RTK.split(' '), 'tool', '1.3.0', 'true', 'claude:', 'hook', 'current', '1.3.0,', 'codex:', 'hook', 'installed', '—'], 'the Claude and Codex hook states sit on the rtk row');
+    assert.ok(rowOf(comps, '>rtk<').includes('<dt>What it is</dt><dd>A CLI proxy that shortens command output.</dd>'), 'each text sits under its label');
+    assert.ok(rowOf(comps, '>rtk<').includes('steps read full output &amp; cost more'), 'the texts are escaped');
+    assert.equal(text(rowOf(comps, '>policy<')), `policy ${NONE} policy local-po11 — claude: session hook, codex: instructions file —`, 'a component without texts says so');
+    assert.match(text(rowOf(comps, '>archon<')), /^archon no description in this release tool 0\.14\.0 true — codex false, claude true \(\/home\/x\/\.claude\)$/);
     for (const name of ['ponytail', 'egm', 'read-guard', 'authoring']) rowOf(comps, `>${name}<`);
-    assert.match(text(rowOf(comps, '>egm<')), /^egm plugin 0\.1\.1 /);
+    assert.match(text(rowOf(comps, '>egm<')), /^egm no description in this release plugin 0\.1\.1 /);
     for (const other of ['rel-lab-2', '0.11.5', 'local-sg22', 'shell-guard', 'rel-broken-1']) assert.ok(!shopPage.includes(other), `shop's Setup names nothing of another project (${other})`);
 
     const labPage = main((await get(at('/p/lab/setup'))).body);
     assert.match(text(partOf(labPage, 'release')), /Active release rel-lab-2 Release version 0\.9\.0 Built by hb 0\.11\.5/);
     const labComps = partOf(labPage, 'components');
-    assert.match(text(rowOf(labComps, '>rtk<')), /^rtk tool 1\.2\.0 false claude: hook missing, codex: hook not installed —$/);
-    assert.match(text(rowOf(labComps, '>shell-guard<')), /^shell-guard disabled plugin local-sg22 — — —$/, 'a disabled component doctor does not list has no doctor state');
+    assert.match(text(rowOf(labComps, '>rtk<')), /^rtk no description in this release tool 1\.2\.0 false claude: hook missing, codex: hook not installed —$/);
+    assert.match(text(rowOf(labComps, '>shell-guard<')), /^shell-guard disabled no description in this release plugin local-sg22 — — —$/, 'a disabled component doctor does not list has no doctor state');
     for (const other of ['rel-shop-7', '0.12.300', 'local-aa11', 'ponytail']) assert.ok(!labPage.includes(other), `lab's Setup names nothing of shop (${other})`);
 
     const brokenPage = main((await get(at('/p/broken/setup'))).body);
@@ -255,6 +261,22 @@ test('links case: each part links to a guide heading under /p/<project>/ that ex
   });
 });
 
+// DH-1375: the shell's `.main{overflow-wrap:anywhere}` let a table column shrink below one letter, so Setup headers and
+// values broke inside a word. The Setup tables keep each column at least as wide as its longest word.
+test('table wrap case: Setup table cells and headers wrap at word boundaries, never anywhere', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = (await get(at('/p/shop/setup'))).body;
+    const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map(([, sel, decl]) => ({ sel: sel.split(',').map((s) => s.trim()), decl }))
+      .filter((r) => r.sel.some((s) => s.includes('setup-table')));
+    assert.ok(rules.some((r) => r.sel.includes('table.setup-table th') && r.sel.includes('table.setup-table td') && /(^|;)overflow-wrap:break-word(;|$)/.test(r.decl)),
+      'one table.setup-table rule gives th and td overflow-wrap:break-word');
+    assert.ok(!rules.some((r) => /overflow-wrap:anywhere/.test(r.decl)), 'no setup-table rule lets a word break anywhere');
+  });
+});
+
 // DH-1370: a doctor read the test settles by hand; the page must not wait for it.
 function deferredDoctor() {
   const d = { calls: 0 };
@@ -277,14 +299,14 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
     for (const id of ['release', 'components', 'accounts', 'models']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
     assert.ok(body.includes(REFRESH_TAG), 'the pending view refreshes itself');
-    assert.match(text(rowOf(partOf(body, 'components'), '>rtk<')), /^rtk tool 1\.3\.0 being computed being computed being computed$/);
+    assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
     for (const value of ['signed in', 'signed out', 'rel-shop-6', '0.12.301', 'resets', 'claude: hook current']) assert.ok(!body.includes(value), `no doctor value is shown while it is pending (${value})`);
 
     doctor.resolve(doctorOf('shop'));
     await turn();
     const settled = main((await get(at('/p/shop/setup'))).body);
     assert.match(text(partOf(settled, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
-    assert.match(text(rowOf(partOf(settled, 'components'), '>rtk<')), /^rtk tool 1\.3\.0 true claude: hook current 1\.3\.0, codex: hook installed —$/);
+    assert.equal(text(rowOf(partOf(settled, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 true claude: hook current 1.3.0, codex: hook installed —`);
     const accounts = partOf(settled, 'accounts');
     assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
     assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);

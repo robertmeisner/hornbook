@@ -33,18 +33,43 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -->`;
 
+// DH-1381: the two palettes. Every view colour that differs between them is a token here, so the theme switch's
+// `data-theme` (or, with none, the system setting) controls every view. The ok, bad and state tokens are the status
+// colours the Workflows, Setup and Improvements views use.
+// DH-1328: the green design system (docs/designs/ui-design-system.md, which test/ui-design-tokens.test.mjs keeps equal
+// to these tokens). Green leads, coral marks only trouble; COMMON holds the scheme-independent tokens and the old names.
+const COMMON = '--font-title:"Inter Tight",Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-text:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;--text-xs:12px;--text-sm:13px;--text-md:14px;--text-lg:17px;--text-xl:22px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--radius-sm:6px;--radius:10px;--radius-lg:14px;--radius-pill:999px;--shadow:var(--elev-1);--lift:var(--elev-2);--ok:var(--done);--ok-bg:var(--done-bg);--bad:var(--trouble-text);--bad-bg:var(--trouble-bg);--state-ok:var(--done);--state-ok-bg:var(--done-bg)';
+const LIGHT = '--bg:#ffffff;--panel:#ffffff;--panel-2:#f2f6f4;--line:#dfe6e3;--text:#0d1f1b;--muted:#52645f;--accent:#00463c;--accent-soft:#e3efeb;--brand:#e6f5c8;--band:#00463c;--band-soft:#0d5c4f;--band-line:#1f6a5d;--band-text:#ffffff;--band-muted:#b4d3ca;--done:#2f5d12;--done-bg:#e6f5c8;--trouble:#d9452f;--trouble-text:#c03a25;--trouble-bg:#fdebe7;--warn:#8a5a00;--warn-bg:#fff3d6;--elev-1:0 1px 2px rgba(13,31,27,.06);--elev-2:0 4px 12px rgba(13,31,27,.1);--elev-3:0 12px 32px rgba(13,31,27,.16);--dot:#5f716c;--ok-step:#f3faea;--ok-step-line:#cfe8ad;--bad-step:#fdf1ee';
+const DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403a;--text:#e9f1ee;--muted:#9fb3ad;--accent:#2bb39a;--accent-soft:#12352e;--brand:#c9ec9a;--band:#0e3029;--band-soft:#174438;--band-line:#215548;--band-text:#e9f1ee;--band-muted:#9fc0b6;--done:#c9ec9a;--done-bg:#1e3a2c;--trouble:#ff8a76;--trouble-text:#ff8a76;--trouble-bg:#3a1a15;--warn:#f0c36a;--warn-bg:#33270f;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 6px 18px rgba(0,0,0,.45);--elev-3:0 16px 40px rgba(0,0,0,.55);--dot:#8fa39d;--ok-step:#14271f;--ok-step-line:#2c5a3a;--bad-step:#2a1512';
+
+// DH-1381: the theme switch. It runs in the head before the style, so the first paint already has the stored theme;
+// storage that is missing or throws leaves System. Clicks are delegated, as the buttons are parsed after it runs.
+const THEME_SCRIPT = `<script id="theme-switch">(function(){var K='hb-theme',d=document,r=d.documentElement,v=null;
+try{v=localStorage.getItem(K)}catch(e){}
+if(v!=='light'&&v!=='dark')v='system';
+function apply(){if(v==='system')r.removeAttribute('data-theme');else r.setAttribute('data-theme',v);var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===v))}
+apply();d.addEventListener('DOMContentLoaded',apply);
+d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');apply();try{localStorage.setItem(K,v)}catch(e){}});})();</script>`;
+const THEMES = [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']];
+const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="${v === 'system'}">${label}</button>`).join('')}</div>`;
+
 // The page style: the base rules, then each view's own `style`.
 const BASE_STYLE = `
-:root{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--brand:#1b2a41;--warn:#b45309;--warn-bg:#fef3c7;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b}
-@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--brand:#b08d57;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
+:root{color-scheme:light dark;${COMMON};${LIGHT}}
+:root[data-theme=light]{color-scheme:light;${LIGHT}}
+:root[data-theme=dark]{color-scheme:dark;${DARK}}
+@media (prefers-color-scheme: dark){:root:not([data-theme]){${DARK}}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+body{background:var(--bg);color:var(--text);font:var(--text-md)/1.5 var(--font-text);-webkit-font-smoothing:antialiased}
+h1,h2{font-family:var(--font-title)}
 a{color:var(--accent)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+a:hover{text-decoration-thickness:2px}
+button:hover,select:hover{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
-.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
-.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--brand)}
+.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--line:var(--band-line);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand)}
 .brand-mark{flex:none;width:24px;height:24px}
 .side-body{display:contents}
 .menu-button{display:none;align-items:center;gap:6px;min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
@@ -70,6 +95,12 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .breadcrumb a{color:var(--muted);text-decoration:none}
 .breadcrumb [aria-current]{color:var(--text);font-weight:600}
 .counters{display:flex;flex-wrap:wrap;gap:8px}
+.topbar-end{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.theme-switch{display:inline-flex;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2)}
+.theme-switch button{padding:2px 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.theme-switch button:hover{color:var(--text)}
+.theme-switch button[aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:var(--shadow)}
+.theme-switch button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:999px}
 .counter{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
 .counter::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .counter.running{color:var(--accent)}
@@ -80,6 +111,8 @@ details.more>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-
 details.more[open]>summary{margin-bottom:6px}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
+th{overflow-wrap:normal}
+td .task-link{white-space:nowrap;overflow-wrap:normal}
 h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px}
 h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .badge{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:650;letter-spacing:0;vertical-align:middle}
@@ -95,6 +128,10 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .needs-why{color:var(--muted);font-size:14px}
 .chat-note{margin:14px 0 0;font-size:13px;color:var(--muted)}
 .empty{color:var(--muted)}
+.empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel);color:var(--muted);text-align:center}
+.is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s ease-in-out infinite}
+@keyframes hb-loading{50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.is-loading{animation:none}}
 .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;align-items:start}
 .stage{margin:0;padding:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
 .stage h2{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.07em}
@@ -119,6 +156,19 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .finding .severity,.advice-item .severity{display:inline-block;padding:0 8px;margin-right:8px;border-radius:999px;background:var(--warn-bg);font-size:12px;font-weight:650;color:var(--warn)}
 .history .type{font-weight:650;margin-right:8px}
 .history .who,.history .outcome{color:var(--muted);font-size:13px}
+.timeline{list-style:none;margin:0;padding:0}
+.tl-stage{position:relative;padding:0 0 12px 22px;border-left:2px solid var(--line);margin-left:6px}
+.tl-stage:last-child{padding-bottom:0}
+.tl-stage::before{content:"";position:absolute;left:-7px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--dot)}
+.tl-heading{margin:0 0 6px;font-size:12px;font-weight:650;letter-spacing:.04em;color:var(--dot)}
+.tl-entries{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.tl-entry{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:6px 10px;background:var(--panel-2);border-radius:8px;overflow-wrap:anywhere}
+.tl-entry .type{font-weight:650}
+.tl-entry .who,.tl-entry .outcome{color:var(--muted);font-size:13px}
+.tl-entry .who:last-child{margin-left:auto}
+.tl-entry.mark{background:var(--accent-soft);border-left:3px solid var(--accent)}
+.all-receipts{margin-top:12px}
+.all-receipts summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:8px}
 .detail.wide{max-width:1100px}
 .stage-tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
 .entries .card-list{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
@@ -145,7 +195,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only, the
@@ -192,6 +242,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <title>Hornbook — ${all ? 'All projects' : escape(current.name)}</title>
 <link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
+${THEME_SCRIPT}
 <style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}</style></head>
 <body>
 <div class="app">
@@ -213,7 +264,7 @@ ${boardLink}
 </div>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
+<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="topbar-end"><div class="counters">${counters}</div>${THEME_SWITCH}</div></header>
 <main class="main">${content}</main>
 </div>
 </div>

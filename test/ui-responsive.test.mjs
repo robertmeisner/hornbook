@@ -11,8 +11,8 @@ const project = { key: 'shop', name: 'Shop', ledger: 'abc123', menu: [{ url: 'ht
 const page = (content = '') => shell([project], project, 'board', content, { views: REGISTERED, pagePort: 4000, running: 0 });
 const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
 
-// The bodies of every `@media (max-width:760px){...}` block, joined; braces are balanced, so nested rules stay inside.
-function narrow(css) {
+// The bodies of every `@media (max-width:760px){...}` block; braces are balanced, so nested rules stay inside.
+function narrowBlocks(css) {
   const out = [];
   for (let at = css.indexOf('@media (max-width:760px){'); at >= 0; at = css.indexOf('@media (max-width:760px){', at + 1)) {
     let depth = 0;
@@ -22,8 +22,11 @@ function narrow(css) {
       else if (css[i] === '}' && (depth -= 1) === 0) { out.push(css.slice(start + 1, i)); break; }
     }
   }
-  return out.join('\n');
+  return out;
 }
+const narrow = (css) => narrowBlocks(css).join('\n');
+// The style with every 760 px block removed: what a wide window reads.
+const wideOf = (css) => narrowBlocks(css).reduce((c, b) => c.replace(`@media (max-width:760px){${b}}`, ''), css);
 // Each `selectors{declarations}` rule of a flat block, as [selector list, declarations].
 const rules = (block) => [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.split(',').map((s) => s.trim()), body]);
 
@@ -81,4 +84,21 @@ test('tap targets: a narrow window gives each main link, the project select and 
       && Number(/(?:^|;)min-height:(\d+)px/.exec(decl)?.[1] ?? 0) >= 32);
     assert.ok(tall, `${sel} has a min-height of at least 32px below 760px`);
   }
+});
+
+// DH-1388: on a short view (Board, Metrics) the 100vh grid spread its free height over both rows, so the folded sidebar
+// row grew into a blank band above the top bar; a narrow window packs the rows at the top instead.
+test('narrow shell: the page grid packs its rows at the top below 760px only', () => {
+  const css = styleOf(page());
+  const packs = ([sels, decl]) => sels.includes('.app') && /(?:^|;)align-content:start(?:;|$)/.test(decl);
+  assert.ok(rules(narrow(css)).some(packs), 'the 760 px block gives .app align-content:start');
+  assert.ok(!rules(wideOf(css)).some(([sels, decl]) => sels.includes('.app') && /(?:^|;)align-content:/.test(decl)), 'a wide window keeps the grid as before');
+});
+
+// DH-1388: `.main{overflow-wrap:anywhere}` let an auto table column break an id ('DH-13 / 79') and its header ('Tas / k').
+test('tables: a task id link in a cell stays on one line and a header word is not cut', () => {
+  const all = rules(styleOf(page()));
+  const has = (match, decl) => all.some(([sels, body]) => sels.some(match) && body.split(';').includes(decl));
+  assert.ok(has((s) => /(?:^|\s|>)td(?:\s+|\s*>\s*)\.task-link$/.test(s), 'white-space:nowrap'), 'a task link inside a table cell does not wrap');
+  assert.ok(has((s) => s === 'th', 'overflow-wrap:normal'), 'a table header breaks only between words');
 });

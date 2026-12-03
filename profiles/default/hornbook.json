@@ -14,6 +14,9 @@
   "testBudget": { "suiteSeconds": 240, "fileSeconds": null, "fileWriteMB": 512 },
   "components": {
     "archon": {
+      "description": "Archon is the workflow engine that runs each harness workflow as a series of agent steps and keeps the run state.",
+      "rationale": "The harness uses it so grooming, building, review and landing run as fixed steps with retry limits rather than as one long free chat.",
+      "effect": "Without it no workflow runs, so hb run cannot groom, build or land a task and every step would have to be done by hand.",
       "kind": "tool",
       "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.17.2" },
       "license": "MIT",
@@ -29,6 +32,9 @@
       }
     },
     "rtk": {
+      "description": "RTK is a command-line proxy that shortens the output of common commands such as git, test runners and searches before an agent reads it.",
+      "rationale": "The harness uses it so agents spend fewer tokens on long command output in every session and workflow step.",
+      "effect": "Without it agents read full command output, which costs more tokens and time per step but removes no function.",
       "kind": "tool",
       "source": { "type": "github-release", "repo": "rtk-ai/rtk", "constraint": "1.3.0" },
       "license": "Apache-2.0",
@@ -40,6 +46,9 @@
       "bin": { "win32-x64": "rtk.exe", "linux-x64": "rtk", "darwin-arm64": "rtk" }
     },
     "ponytail": {
+      "description": "Ponytail is a plugin and skill holding the lean-code rules: the smallest complete change and no features nobody asked for.",
+      "rationale": "The harness uses it as the single source of those rules, so every agent and workflow step writes code the same lean way.",
+      "effect": "Without it agents tend to write larger changes with extra options and abstractions, which take longer to review and carry more risk of defects.",
       "kind": "plugin",
       "source": { "type": "git", "repo": "DietrichGebert/ponytail", "constraint": "5.3.3" },
       "include": [".claude-plugin/plugin.json", "LICENSE", "package.json", "hooks/claude-codex-hooks.json", "hooks/ponytail-activate.js", "hooks/ponytail-config.js", "hooks/ponytail-instructions.js", "hooks/ponytail-mode-tracker.js", "hooks/ponytail-runtime.js", "hooks/ponytail-subagent.js", "skills/ponytail", "skills/ponytail-review"],
@@ -47,21 +56,62 @@
       "codexSkills": ["ponytail"]
     },
     "egm": {
+      "description": "Elephant-Goldfish is a plugin of reviewer personas, each a checklist for reading a change or a task from one angle.",
+      "rationale": "The harness uses its persona files in the review steps of its workflows, so tasks and changes get structured, independent reviews.",
+      "effect": "Without it the review steps have no persona files to apply, so reviews are less structured and more defects reach acceptance.",
       "kind": "plugin",
       "source": { "type": "git", "repo": "google/elephant-goldfish-model", "constraint": "0.1.1" },
       "include": [".claude-plugin/plugin.json", ".claude-plugin/agents", "LICENSE", "agents", "docs/claude.md", "docs/harnesses.md", "resources", "skills"]
     },
-    "core": { "kind": "plugin", "source": { "type": "local", "path": "../../components/core" } },
-    "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/hb-read-guard" } },
-    "shell-guard": { "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/hb-shell-guard" } },
-    "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
-    "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
-    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer", "hb-engineering"] },
+    "core": {
+      "description": "Core is a small plugin that loads the harness's effective policy into every Claude Code session.",
+      "rationale": "The harness uses it so every interactive session starts with the same project rules, roles and gates.",
+      "effect": "Without it Claude Code sessions start without the policy, so agents may skip workflows or gates and make mistakes the rules prevent.",
+      "kind": "plugin", "source": { "type": "local", "path": "../../components/core" }
+    },
+    "read-guard": {
+      "description": "Read-guard is a Claude Code plugin that stops unbounded reads of large files and offers a cheap reading subagent instead.",
+      "rationale": "The harness uses it to keep large files from filling an agent's context and raising the cost of every later turn.",
+      "effect": "Without it agents may read whole large files, which costs more tokens and time; the saving is small and unmeasured, so turning it off is low risk.",
+      "kind": "plugin", "source": { "type": "local", "path": "../../components/hb-read-guard" }
+    },
+    "shell-guard": {
+      "description": "Shell-guard is a Claude Code plugin that stops the clearest unsafe shell commands before they run and names the safer call.",
+      "rationale": "The harness offers it for projects that want a hard stop on commands such as ending processes by name, rewriting Git state or recursive deletes.",
+      "effect": "It is off by default; turned on, it lowers the risk of an agent destroying work, but a refused unsafe command stops the step until the agent uses the safer call.",
+      "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/hb-shell-guard" }
+    },
+    "policy": {
+      "description": "Policy is the one rule file of the harness: how agents use hb, write code, report evidence and treat secrets and boundaries.",
+      "rationale": "The harness uses it as the shared rule set that every session and workflow step reads, so all agents follow the same rules.",
+      "effect": "Without it sessions and workflow steps get no shared rules, so agents work inconsistently and the risk of skipped gates and leaked secrets rises.",
+      "kind": "policy", "source": { "type": "local", "path": "../../components/policy" }
+    },
+    "backlog": {
+      "description": "Backlog is the task script that keeps the project's tasks, receipts and roles on the ledger branch.",
+      "rationale": "The harness uses it as the single record of what is planned, who approved it and what was delivered, which every gate reads.",
+      "effect": "Without it there is no backlog or ledger, so no task can be groomed, claimed, approved or accepted and no workflow can run.",
+      "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" }
+    },
+    "delivery": {
+      "description": "Delivery is a plugin of skills for every role in delivering backlog work: coordinator, PO, owner, implementer, reviewer and tester.",
+      "rationale": "The harness uses it so each agent knows the steps, gates and commands of its role without being told in every prompt.",
+      "effect": "Without it agents lack the role guidance, so they spend more turns finding the right command and more often stop at a refused gate.",
+      "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer", "hb-engineering"]
+    },
     "workflows": {
+      "description": "Workflows is the set of Archon workflows the harness ships: groom, task, adjudicate, recheck, conflict, integrate and self-test.",
+      "rationale": "The harness uses them as the fixed routes for refining, building, reviewing and landing work, each with its own checks.",
+      "effect": "Without them hb run has no workflow to start, so tasks are refined and built by hand without the shipped checks and reviews.",
       "kind": "workflows",
       "source": { "type": "local", "path": "../../components/workflows" },
       "shared": { "egm": "egm:agents" }
     },
-    "authoring": { "kind": "skills", "enabled": false, "source": { "type": "local", "path": "../../components/authoring" } }
+    "authoring": {
+      "description": "Authoring is a skill that guides an agent in creating, changing and validating harness workflows for the pinned Archon.",
+      "rationale": "The harness offers it to projects that write their own workflows, so the workflow files match what the pinned Archon accepts.",
+      "effect": "It is off by default; without it an agent writing a workflow guesses Archon's format more often, which costs more failed runs.",
+      "kind": "skills", "enabled": false, "source": { "type": "local", "path": "../../components/authoring" }
+    }
   }
 }

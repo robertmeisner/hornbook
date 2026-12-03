@@ -122,7 +122,8 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.ok(!pane.includes('<img') && !pane.includes('onerror'), 'a line-leading img tag is left out and never an element');
   assert.ok(pane.includes('It works'), 'the pane shows the criteria');
   assert.ok(pane.includes('Open-Finding-Marker'), 'the pane shows the open finding');
-  assert.match(pane, /<section><h2>History<\/h2><ul class="history"><li class="history-row"><span class="type">/, 'the pane shows the receipt history');
+  // DH-1389: History is a timeline of stage groups, with the raw receipts in a closed "All receipts" disclosure.
+  assert.match(pane, /<section><h2>History<\/h2><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading">[^]*?<details class="all-receipts"><summary>All receipts \(\d+\)<\/summary><ul class="history"><li class="history-row">/, 'the pane shows the history timeline and its raw receipts');
   assert.ok(pane.includes('grill'));
   assert.ok(pane.includes(QUESTION), 'the pane shows the full long question');
   assert.match(pane, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the stable link and its text stay');

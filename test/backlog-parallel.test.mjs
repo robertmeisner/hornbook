@@ -31,8 +31,9 @@ function model(specs) {
       gates: [{ into: 'READY', ok: true, reasons: [] }, { into: 'IMPLEMENTING', ok: !s.dep, reasons: s.dep ? [`dependency ${s.dep} is IMPLEMENTING`] : [] }],
     };
   };
-  // No task here has children, parents, dependencies or receipts (DH-44): claimChecks reads the parent links first.
-  return { tasks, derived, children: new Map(), parents: new Map(), receipts: new Map() };
+  // No task here has children, parents or dependencies (DH-44): claimChecks reads the parent links first. A claimed task
+  // has its claim receipt, since pathHolders derives only a task with one (DH-1386).
+  return { tasks, derived, children: new Map(), parents: new Map(), receipts: new Map(specs.filter((s) => s.by).map((s) => [s.id, [{ type: 'claim' }]])) };
 }
 
 // The AC 8 fixture.

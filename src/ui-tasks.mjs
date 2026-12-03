@@ -1,11 +1,12 @@
 // DH-1262: the read-only Tasks view of hb ui. The selected project's tasks are a compact list grouped by stage, each row
 // with its stable id link, title, stage chip and why it waits, beside one task's detail pane: the task a stable address
 // `/p/<project>/task/<id>` names, else the first task that needs a person. The list is one `list` read; the pane reads the
-// task with `show`, its code-subject findings and its receipt history, all at the page's pinned ledger revision.
+// task with `show`, its code-subject findings and its history of receipts, all at the page's pinned ledger revision.
 import { allDoneLink, byOrdinalDesc } from './ui-board.mjs';
 import { renderMarkdown } from './ui-documents.mjs';
 import { FOLD_AT, errorView, fold, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
+import { historyCard } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { taskRuns } from './ui-workflows.mjs';
 
@@ -55,12 +56,12 @@ function criterionLine(key, item) {
   return `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${unwrap(markdown(key, item.text))}</li>`;
 }
 
-// The pane's reads of one task: `show`, its code-subject findings and its receipt history.
+// The pane's reads of one task: `show`, its code-subject findings and its history of receipts.
 const paneArgs = (project, id) => [['show', id], ['findings', id, '--subject', 'code'], ['history', id]]
   .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
 
 // One task's detail as cards: description, open questions, notes, criteria, open findings, review and code-review advice,
-// receipt history and workflow runs.
+// the history timeline (src/ui-history.mjs) and workflow runs.
 function taskPane(project, id, read, ctx) {
   const [show, code, history] = paneArgs(project, id).map(read);
   const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
@@ -69,7 +70,6 @@ function taskPane(project, id, read, ctx) {
     : '<li class="empty">No open findings.</li>';
   const adviceList = advice.length ? advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('') : '<li class="empty">No review advice.</li>';
   const codeAdvice = (code.advice ?? []).length ? code.advice.map((f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('') : '<li class="empty">No code-review advice.</li>';
-  const rows = (history.history ?? []).length ? history.history.map((r) => `<li class="history-row"><span class="type">${esc(r.type)}</span><span class="who">${esc(r.actor?.id ?? '')}</span> <span class="outcome">${esc(r.outcome ?? '')}</span> <span class="who">${esc(r.at ?? '')}</span></li>`).join('') : '<li class="empty">No receipts.</li>';
   const criteria = (show.sections?.acceptance ?? []).map((item) => criterionLine(project.key, item)).join('');
   const text = (value) => `<div class="task-text">${markdown(project.key, value)}</div>`;
   return `<h1>${esc(show.id)} ${esc(show.meta?.title ?? '')}</h1>
@@ -84,7 +84,7 @@ ${stableLink(`/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(sh
 <section><h2>Open findings</h2><ul class="findings">${findings}</ul></section>
 <section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
 <section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
-<section><h2>History</h2><ul class="history">${rows}</ul></section>
+<section><h2>History</h2>${historyCard(history.history, ctx?.now ?? Date.now())}</section>
 ${taskRuns(project, show.id, ctx)}
 </div>`;
 }
@@ -130,7 +130,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, here 
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and receipt history; Done shows its newest 8 rows with a link to all.",
+  help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; Done shows its newest 8 rows with a link to all.",
   route: async ({ project, parts, query, ctx, read }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const id = parts[2] === 'tasks' && parts.length === 3 ? null

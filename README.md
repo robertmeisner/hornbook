@@ -28,13 +28,13 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - list every task by stage with why it waits in the Tasks view at `/p/<project>/tasks`; a task's stable link `/p/<project>/task/<id>` opens its detail beside the list; `?done=all` lists all Done
   - see every task as a compact card in a column for its stage on the Board at `/p/<project>/board`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them
   - on a phone, open the sidebar with its menu button and see the Board one stage at a time
-  - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links, with pan, zoom and highlight
+  - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links; pan, zoom, and a click highlights the whole path, fits it and labels it
   - follow runs in the Workflows view: active and recorded runs in one table, and for each run its summary, step graph, models, tools, log and artifacts
   - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs`
-  - see the optimisation log in the Improvements view, one plain card per experiment with its before and after numbers and decision, then suggestions from runs and lessons on tasks
-  - see the read-only Metrics view of `hb metrics` by model cohort: a dashboard for one cohort and the last 7, 14 or 30 days beside the previous period
-  - see the read-only Setup view at `/p/<project>/setup`: the release, component pins, provider keys as present or missing, step models, settings and roles
-  - read the recorded decisions, approvals and answers on a read-only Decisions page (decisions are still made in the chat)
+  - see the optimisation log in the Improvements view, counts, then rows by decision with before and after numbers that open to the full card, then suggestions and lessons
+  - see the read-only Metrics view of `hb metrics`: five questions answered for one model cohort against the previous period, its tables in a closed fold, one cohort at a time
+  - see the read-only Setup view at `/p/<project>/setup`: the release, component pins with each one's purpose and effect, provider keys as present or missing, step models, settings and roles
+  - read the project's recorded decisions on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat)
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way
   - The backlog refreshes when you restart it and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
 - Ready-made workflows that refine a task, build it, review it, merge a conflicting integration branch into it and land it, with checks between the steps.

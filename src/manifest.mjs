@@ -340,6 +340,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
 
 // A patch must never write one of these keys: an assignment to it reaches a prototype, directly or through a
 // constructor. mergePatch refuses them too, so an overlay that bypassed this check still cannot pollute.
+export const COMPONENT_TEXTS = ['description', 'rationale', 'effect'];
 export const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 // An overlay file key is relative to the component's destination folder, so an absolute or drive path or a `..`
@@ -388,6 +389,8 @@ export function validate(m, MANIFEST = 'the manifest') {
       checkPatchKeys(id, file, patch, fail);
     }
     if (c.licenseDecision !== undefined && !(typeof c.licenseDecision === 'string' && c.licenseDecision.trim())) fail(`${id}: licenseDecision must be a reason string`);
+    // DH-1391: the texts the Setup view shows for the component.
+    for (const f of COMPONENT_TEXTS) if (c[f] !== undefined && !(typeof c[f] === 'string' && c[f].trim())) fail(`${id}: ${f} must be a nonblank string`);
     if (c.source.commit !== undefined) {
       if (c.source.type !== 'git') fail(`${id}: commit is for a git source`);
       if (c.source.constraint !== undefined) fail(`${id}: constraint and commit both pin one source; keep one`);

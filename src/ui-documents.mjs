@@ -321,12 +321,16 @@ const GROUPS = [
   ['Other documents in docs/', (p) => p.startsWith('docs/')],
   ['Root documents', () => true],
 ];
+// DH-1395: task- and issue-bound historical documents. The index does not list them; search and their address still
+// reach them, since they stay in the pinned index.
+const TASK_BOUND = (p) => /^docs\/(?:upstream|investigations|incidents|designs)\//.test(p) || /^docs\/(?:issue|dh)-\d[^/]*$/i.test(p)
+  || p === 'docs/archon-node-facts-proposal.md';
 // A document's group: the first one that takes it.
 const groupOf = (file) => GROUPS.findIndex(([, take]) => take(file));
 const inGroup = (docs, n) => [...docs.files.keys()].filter((f) => groupOf(f) === n).sort();
 
-function notice(docs) {
-  return `<p class="lead">The project's committed Markdown, read-only.${docs.omitted ? ` ${docs.omitted} larger or surplus documents are left out.` : ''}</p>
+function notice(docs, bound) {
+  return `<p class="lead">The project's committed Markdown, read-only.${docs.omitted ? ` ${docs.omitted} larger or surplus documents are left out.` : ''}${bound ? ` ${bound} task- and issue-bound documents are left out of this list; search and each document's address still reach them.` : ''}</p>
 ${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.</p>`)}`;
 }
 
@@ -362,7 +366,8 @@ export function documentsView(project, query = '') {
   const docs = project.docs;
   if (!docs || docs.error) return unavailable(project, docs ?? { error: 'the page has no committed read for this project' });
   const q = query.trim();
-  const head = `<h1>Documents ${badge(docs.files.size)}</h1>\n${notice(docs)}\n${searchForm(project, q)}`;
+  const bound = [...docs.files.keys()].filter(TASK_BOUND).length;
+  const head = `<h1>Documents ${badge(docs.files.size - bound)}</h1>\n${notice(docs, bound)}\n${searchForm(project, q)}`;
   if (q) {
     if (q.length > LIMITS.query) return `${head}<p class="empty">The search is limited to ${LIMITS.query} characters.</p>`;
     let found;
@@ -373,7 +378,7 @@ export function documentsView(project, query = '') {
   }
   if (!docs.files.size) return `${head}<p class="empty">This commit holds no Markdown documents.</p>`;
   const groups = GROUPS.map(([title], n) => {
-    const files = inGroup(docs, n);
+    const files = inGroup(docs, n).filter((f) => !TASK_BOUND(f));
     return files.length ? `<section class="docs-group"><h2>${title}</h2><ul class="docs-list">${files.map((f) => `<li class="doc-row"><a href="${escape(addressOf(project.key, f))}">${escape(f)}</a></li>`).join('')}</ul></section>` : '';
   }).join('');
   return `${head}\n${groups}`;
@@ -404,7 +409,7 @@ export const DOCUMENTS_VIEW = {
   id: 'docs',
   label: 'Documents',
   icon: '<svg class="icon docs" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8h4M6 10.6h4"/></svg>',
-  help: "<strong>Documents</strong> lists and searches the project's committed Markdown, read-only.",
+  help: "<strong>Documents</strong> lists the project's committed reference Markdown, leaving out task- and issue-bound documents, and searches all of it, read-only.",
   style: DOCS_STYLE,
   keepOnSwitch: true,
   load: (project) => { project.docs = loadDocuments(project.dir); },

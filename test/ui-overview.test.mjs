@@ -162,6 +162,25 @@ test('Landed today lists the tasks accepted in the report window as id and title
   assert.deepEqual(rows(none), []);
 });
 
+// DH-1388: on a phone each Overview table scrolls sideways in its own box, so a long title never cuts an id.
+test('Running now and Landed today each put their table in its own sideways-scrolling box', async (t) => {
+  const ID = `${'1'.padStart(8, '0')}-0000-4000-8000-${'1'.padStart(12, '0')}`;
+  const dir = fixture();
+  const now = acceptedAt(dir, 'DH-5') + DAY;
+  const runs = [{ run: runObject({ id: ID, workflow: 'hornbook-task', status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, nodeIds: ['implement'] }), events: eventsFor({ implement: { state: 'running' } }) }];
+  writeJournal(dir, box('journal'), [{ run: ID, task: 'DH-4' }]);
+  const s = await start(t, [{ dir, name: 'shop' }], { now, runs, definitions: [definition('hornbook-task', [['implement']])] });
+  const body = await read(s.url, '/p/shop/overview');
+  for (const cls of ['ov-running', 'ov-landed']) {
+    const panel = section(body, cls);
+    assert.equal(rows(panel).length, 1, `${cls} has one row`);
+    const tables = panel.match(/<table class="ov-table">/g) ?? [];
+    const boxed = panel.match(/<div class="ov-scroll"><table class="ov-table">[\s\S]*?<\/table><\/div>/g) ?? [];
+    assert.ok(tables.length > 0 && boxed.length === tables.length, `every ${cls} table sits in a div.ov-scroll`);
+  }
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-scroll\{(?:[^}]*;)?overflow-x:auto[;}]/m, 'the box scrolls sideways');
+});
+
 test('Landed today shows its first 8 rows and folds the other 4 behind a closed "Show 4 more", with a badge of 12', async () => {
   // In-process over a fake report and task read; with no console the Running now panel only notes it.
   const done = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}` }));

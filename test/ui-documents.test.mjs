@@ -185,6 +185,26 @@ test('the inventory lists exactly the committed in-scope Markdown and each docum
   assert.ok(!gone.body.includes('Committed-Runs-Text'));
 });
 
+// DH-1395: one document per part of the task- and issue-bound rule, and one current reference document.
+const BOUND = ['docs/upstream/DH-9/README.md', 'docs/investigations/dh-198-x.md', 'docs/incidents/i.md', 'docs/designs/DH-2-x.md', 'docs/issue-46-leftovers.md', 'docs/archon-node-facts-proposal.md'];
+test('DH-1395: the index leaves out task- and issue-bound documents and counts them, while search and their address reach them', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { ...Object.fromEntries(BOUND.map((f, i) => [f, `# Bound ${i}\n\nBound-Text-${i}\n`])), 'docs/guide/runs.md': '# Runs\n' });
+  const page = await start(t, [dir], box());
+  const list = (await page.get('/p/shop/docs')).body;
+  assert.deepEqual(docLinks(list), ['docs/guide/runs.md'], 'the index lists the reference document and none of the six');
+  assert.match(list, /<h1>Documents <span class="badge">1<\/span>/, 'the badge counts the listed documents');
+  const lead = /<p class="lead">([^<]*)<\/p>/.exec(list)?.[1] ?? '';
+  assert.match(lead, /\b6 task- and issue-bound documents are left out\b/, 'the lead says how many are left out');
+  assert.match(lead, /search and each document's address still reach them/);
+
+  const found = (await page.get('/p/shop/docs?q=Bound-Text-0')).body;
+  assert.deepEqual(docLinks(found), ['docs/upstream/DH-9/README.md'], 'a search finds a left-out document');
+  const opened = await page.get('/p/shop/docs/docs/upstream/DH-9/README.md');
+  assert.equal(opened.status, 200);
+  assert.ok(article(opened.body).includes('Bound-Text-0'), 'its address opens it');
+});
+
 test('a guide page renders its Markdown and links to the other topic in the same project at its own address', async (t) => {
   const dir = install(shopFixture(), 'shop');
   commit(dir, {
@@ -266,7 +286,7 @@ test('raw HTML is escaped and no external address becomes a fetched resource or 
   assert.equal(res.status, 200);
   const doc = article(res.body);
   assert.ok(doc.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'raw HTML is shown as text');
-  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '')), 'no script, image or frame element is emitted');
+  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '').replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '')), 'no script, image or frame element is emitted');
   assert.ok(!/<[^>]* on\w+=/.test(doc), 'no event handler attribute is emitted');
   for (const found of hrefs(res.body)) assert.ok(!/evil\.example|javascript:|^\/\//i.test(found), `no external address in an attribute: ${found}`);
   assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');
@@ -405,7 +425,7 @@ test('the new view rules take their colours from the shell variables only', asyn
   const page = await start(t, [dir], box());
   const style = (await page.get('/p/shop/docs')).body.match(/<style>([\s\S]*?)<\/style>/)[1];
   const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  for (const cls of ['doc-row', 'doc-nav', 'reader', 'record-more']) {
+  for (const cls of ['doc-row', 'doc-nav', 'reader']) {
     const own = rules.filter((m) => new RegExp(`\\.${cls}(?![\\w-])`).test(m[1])).map((m) => m[2]).join(';');
     assert.match(own, /var\(--/, `.${cls} rules use the shell's colour variables`);
     assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(/i, `.${cls} rules hold no colour literal`);

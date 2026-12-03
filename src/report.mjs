@@ -1,15 +1,14 @@
 // `hb report`: the status panel. The ledger command supplies the backlog facts; this file adds the run log, Archon's
 // runs, the active release history and the DeepSeek balance, then renders Markdown or returns the JSON object.
 // Provider spend stays provider-native: Anthropic's reported USD, DeepSeek's balance, Codex as tokens only.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { settleLine } from '../components/backlog/lib/format.mjs';
-import { allRunsJson } from './archon.mjs';
+import { startRunsListing } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { onDeepseek } from './models.mjs';
-import { run, writeJsonAtomic } from './util.mjs';
+import { run, runAsync, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
@@ -58,8 +57,9 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 // Archon's run list, or { error }. Never throws: a report marks what it cannot read.
 async function defaultRuns(project) {
   try {
-    // Both known homes, each read by its engine; a home that cannot be read makes the whole list unavailable.
-    const list = allRunsJson(project, ['workflow', 'runs', '--json', '--limit', '1000']);
+    // Both known homes, each read by its engine; a home that cannot be read makes the whole list unavailable. Read by
+    // children, so the ledger child runs at the same time (DH-1386).
+    const list = await startRunsListing(project, { limit: 1000 }).wait();
     return Array.isArray(list?.runs) ? { runs: list.runs } : { error: "Archon's run list is unreadable" };
   } catch (e) {
     return { error: e.message };
@@ -148,14 +148,19 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   since ??= new Date(Date.parse(now) - WINDOW_MS).toISOString();
   const nowMs = Date.parse(now), sinceMs = Date.parse(since);
 
-  // The ledger command runs read-only; a failure makes only the ledger part unavailable.
+  // The ledger command runs read-only; a failure makes only the ledger part unavailable. It and Archon's run list are
+  // read at the same time (DH-1386).
   const script = statePath(project, 'bin/task.mjs');
   let data = null, ledgerError = null;
-  if (!fs.existsSync(script)) ledgerError = 'no backlog in this project';
+  const ledgerEnv = { ...env, HB_ACTOR: '', HB_SESSION: '' };
+  const ledgerRead = fs.existsSync(script)
+    ? runAsync(process.execPath, [script, 'report', '--json', '--no-fetch', '--now', now, '--since', since], { cwd: project, env: ledgerEnv, ...startEnv(ledgerEnv) })
+    : null;
+  const listing = Promise.resolve(runs(project, env));
+  listing.catch(() => {}); // awaited below, after the ledger child: a rejection meanwhile is not unhandled
+  if (!ledgerRead) ledgerError = 'no backlog in this project';
   else {
-    const res = spawnSync(process.execPath, [script, 'report', '--json', '--no-fetch', '--now', now, '--since', since], {
-      cwd: project, encoding: 'utf8', env: { ...env, HB_ACTOR: '', HB_SESSION: '' }, ...startEnv({ ...env, HB_ACTOR: '', HB_SESSION: '' }), windowsHide: true,
-    });
+    const res = await ledgerRead;
     if (res.status !== 0) ledgerError = (res.stderr ?? '').trim() || `the task script exited ${res.status}`;
     else {
       try { data = JSON.parse(res.stdout); } catch { ledgerError = "the task script's report is unreadable"; }
@@ -184,7 +189,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
 
   // Running: Archon's in-flight runs for this checkout first, newest start first, then the active claims.
   const running = [];
-  let listed = await runs(project, env);
+  let listed = await listing;
   if (!listed?.error && (!Array.isArray(listed?.runs) || listed.runs.some((r) => !r || typeof r !== 'object' || Array.isArray(r)))) listed = { error: "Archon's run list is unreadable" };
   if (listed?.error) running.push(unavailable('Runs', listed.error));
   else {

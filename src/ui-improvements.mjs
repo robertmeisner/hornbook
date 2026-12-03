@@ -1,5 +1,5 @@
 // DH-1232: the read-only Improvements view of hb ui; DH-1265 lays it out as the owner's mockup: the active optimisation log
-// entries as one card each in plain words (DH-1313), then two cards, the suggestions recent runs left and the newest lesson on each open improvement and
+// entries as a summary line and one compact row each, grouped by decision, opening to its card in plain words (DH-1313, DH-1392), then two cards, the suggestions recent runs left and the newest lesson on each open improvement and
 // intake task, all as escaped data. It reads the project's verified task script at the page's pinned ledger revision
 // (`optimise list`, `list --all` and at most 8 `show` reads, kept per revision), and from the project's runs.jsonl only the
 // latest 50 rows and, inside a run's recorded artifacts folder, only suggestions/<node-id>.json, retrospective.json and
@@ -20,10 +20,8 @@ const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NODE_FILE = /^[\w-]+\.json$/;
 
-// shortcut: local stand-ins for DH-1312 child 1's shared dash and fold helpers; switch to those once they land.
+// shortcut: local stand-in for DH-1312 child 1's shared dash helper; switch to it once it lands.
 const dash = (reason) => `<span class="none" title="${esc(reason)}">—</span>`;
-const fold = (items, wrap) => (items.length <= MAX_ITEMS ? wrap(items.join(''))
-  : `${wrap(items.slice(0, MAX_ITEMS).join(''))}<details class="fold"><summary>Show ${items.length - MAX_ITEMS} more</summary>${wrap(items.slice(MAX_ITEMS).join(''))}</details>`);
 
 const oneLine = (e) => String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable';
 
@@ -147,25 +145,80 @@ function dueDay(lastConfirmed, halfLifeDays) {
   return Number.isNaN(due.getTime()) ? null : due.toISOString().slice(0, 10);
 }
 
-function nextCheck(ctx, e, halfLifeDays) {
+// The entry's due day, or why it has none.
+function checkDay(e, halfLifeDays) {
   const usable = typeof halfLifeDays === 'number' && Number.isFinite(halfLifeDays) && halfLifeDays > 0;
   const due = usable ? dueDay(e.lastConfirmed, halfLifeDays) : null;
-  const when = !usable ? NO_DATE : !due ? 'No date: the entry records no last confirmed day.' : null;
+  return { due, when: !usable ? NO_DATE : !due ? 'No date: the entry records no last confirmed day.' : null };
+}
+
+function nextCheck(ctx, e, halfLifeDays) {
+  const { due, when } = checkDay(e, halfLifeDays);
   const after = `${2 * halfLifeDays} days after it was last confirmed on ${ctx.text(e.lastConfirmed)}.`;
   if (!e.flagged) return when ? dash(when) : `${due}, ${after}`;
   return `${chip('re-test or archive', 'stage-tag flag')} Overdue${when ? ` ${dash(when)}` : `: it was due on ${due}, ${after}`}`;
 }
 
+// DH-1392: a row's short title: no task id, no leading punctuation, cut at the first ' (', ';' or ':', then at 70 characters on a word.
+// An id takes its possessive with it; shortcut: only upper-case prefixes count, so version names such as gpt-6.2 stay.
+const OPTION_ID = /(?<![\w.-])[A-Z][A-Z0-9]*-\d+(?:['’]s)?(?![\w-]|\.\d)/g;
+const cut70 = (text) => (text.length <= 70 ? text : text.slice(0, text.slice(0, 71).lastIndexOf(' ') > 0 ? text.slice(0, 71).lastIndexOf(' ') : 70)).trimEnd();
+function shortTitle(option) {
+  const full = String(option);
+  const stripped = full.replace(OPTION_ID, '').replace(/^[\s\p{P}]+/u, '');
+  const at = [' (', ';', ':'].map((mark) => stripped.indexOf(mark)).filter((i) => i >= 0);
+  return cut70(stripped.slice(0, at.length ? Math.min(...at) : undefined).trimEnd()) || cut70(full);
+}
+
+// DH-1392: a row's before-after pairs: those of the newest evidence line holding any, at most two, as `label a → b`.
+// A label is up to four words of letters and hyphens; the first unit may be left out when the second states it.
+const PAIR = /(?<![A-Za-z-])(?:([A-Za-z-]+(?: [A-Za-z-]+){0,3}) )?(?<![\w.])(\d+(?:\.\d+)?)\s*(%|min|s|h)?\s*(?:->|→|to)\s*(\d+(?:\.\d+)?)\s*(%|min|s|h)(?![A-Za-z])/g;
+const withUnit = (n, unit) => (unit === '%' ? `${n}%` : `${n} ${unit}`);
+function rowPairs(evidence) {
+  for (const line of [...evidence].reverse()) {
+    const found = [...String(line?.text ?? '').matchAll(PAIR)].slice(0, 2).map(([, label, a, unitA, b, unitB]) => {
+      const words = (label ?? '').split(' ').filter((w, i, all) => w && !(w.toLowerCase() === 'from' && (i === 0 || i === all.length - 1)));
+      return `${words.length ? `${words.join(' ')} ` : ''}${withUnit(a, unitA ?? unitB)} → ${withUnit(b, unitB)}`;
+    });
+    if (found.length) return found.map((pair) => `<span class="opt-pair">${esc(pair)}</span>`).join(' ');
+  }
+  return '<span class="none">No before/after numbers recorded</span>';
+}
+
+// A row's next check in a few words; the opened card gives the full sentence.
+function rowCheck(e, halfLifeDays) {
+  const { due, when } = checkDay(e, halfLifeDays);
+  if (e.flagged) return due ? `Overdue since ${due}` : `Overdue ${dash(when)}`;
+  return due ? `Next check ${due}` : `Next check ${dash(when)}`;
+}
+
+const GROUPS = ['Overdue for a re-check', 'Still measuring', 'Keep', 'Drop', 'Other'];
+const groupOf = (e) => (e.flagged ? GROUPS[0] : { unclear: GROUPS[1], works: GROUPS[2], fails: GROUPS[3] }[e.status] ?? GROUPS[4]);
+
+// The counts above the rows; an overdue entry is also counted under its decision.
+function summaryLine(entries) {
+  const count = (test) => entries.filter(test).length;
+  const parts = [[count((e) => e.status === 'works'), 'kept'], [count((e) => e.status === 'unclear'), 'still measuring'],
+    [count((e) => e.status === 'fails'), 'dropped'], [count((e) => e.flagged), 'overdue for a re-check']];
+  return `<p class="opt-summary">${parts.map(([n, words]) => `<span><strong>${n}</strong> ${words}</span>`).join(' · ')}</p>`;
+}
+
 function logSection(ctx, log, known) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${problems([log.problem])}</section>`;
-  const cards = log.value.entries.map((e) => {
+  const { entries, halfLifeDays } = log.value;
+  const rows = new Map(GROUPS.map((g) => [g, []]));
+  for (const e of entries) {
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
-    return `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
-<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`)}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, log.value.halfLifeDays)}</dd></dl>
+    const decision = chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`);
+    const title = e.option === undefined || e.option === null || e.option === '' ? dash('No option recorded') : esc(shortTitle(e.option));
+    const card = `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
+<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
 ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
-  });
-  return `<section class="entries"><h2>Optimisation log</h2>${cards.length ? fold(cards, (html) => `<div class="opt-cards">${html}</div>`) : '<p class="empty">No active entries.</p>'}</section>`;
+    rows.get(groupOf(e)).push(`<details class="opt-row"><summary><strong class="opt-short">${title}</strong> ${decision} <span class="opt-pairs">${rowPairs(evidence)}</span> <span class="opt-next">${rowCheck(e, halfLifeDays)}</span></summary>${card}</details>`);
+  }
+  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${list.join('')}`).join('');
+  return `<section class="entries"><h2>Optimisation log</h2>${entries.length ? `${summaryLine(entries)}${groups}` : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
@@ -228,23 +281,26 @@ function lessonsCard(project, ctx, list) {
 }
 
 const IMPROVEMENTS_STYLE = `
-.opt-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;align-items:start}
+.opt-summary{margin:0 0 4px;font-size:15px}.opt-summary strong{font-size:18px}
+.opt-group{margin:18px 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.opt-row{border-bottom:1px solid var(--line)}.opt-row>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:8px 4px;cursor:pointer}
+.opt-short{flex:1 1 280px}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
+.opt-pairs .none,.opt-next{color:var(--muted);font-size:13px}.opt-row[open]>summary{border-bottom:1px dashed var(--line)}.opt-row>.opt-entry{margin:10px 0 14px}
 .opt-entry{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
 .opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:14px}.opt-facts dt{color:var(--muted);font-size:13px;white-space:nowrap}.opt-facts dd{margin:0}
 .opt-evidence summary{cursor:pointer;color:var(--muted);font-size:13px}.opt-evidence .evidence{font-size:13px}
 .imp-legend{color:var(--muted);font-size:13px;max-width:900px}
 .opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
-.opt-status.works{background:#dcfce7;color:#15803d}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:#fee2e2;color:#b91c1c}
+.opt-status.works{background:var(--ok-bg);color:var(--ok)}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:var(--bad-bg);color:var(--bad)}
 .ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
-.opt-evidence{margin:0;color:var(--muted);font-size:13px}.fold>summary{margin:12px 0;cursor:pointer;color:var(--muted);font-size:13px}
+.opt-evidence{margin:0;color:var(--muted);font-size:13px}
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .imp-items{list-style:none;margin:0;padding:0}
 .imp-item{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.imp-item:last-child{border-bottom:0}
 .imp-title{display:block}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
 .imp-ref{display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
-@media (prefers-color-scheme: dark){.opt-status.works{background:#12301e;color:#86efac}.opt-status.fails{background:#3a1616;color:#fca5a5}}
 @media (max-width:900px){.imp-cards{grid-template-columns:1fr}}
 `;
 

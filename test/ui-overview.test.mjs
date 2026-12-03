@@ -112,7 +112,7 @@ test('Needs you holds one compact card per waiting item: project tag, task link 
   }
 });
 
-test('Running now lists the active runs of this checkout with task, workflow, step and elapsed time; a silent console leaves a note', async (t) => {
+test('Running now lists the active runs of this checkout with task, workflow, step and elapsed time; with no console and an empty run list it is one line', async (t) => {
   const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const dir = fixture();
   const checkout = fs.realpathSync(dir);

@@ -1295,7 +1295,7 @@ test('a run list slower than the bound gives a dash, and its late answer counts 
   let calls = 0, answer;
   const { bar, stop } = await counterPage(t, 'slow-count', { countMs: 50, list: (x) => { calls++; return new Promise((resolve) => { answer = () => resolve({ runs: [x] }); }); } });
   const first = await bar();
-  assert.ok(first.includes(unread("Archon's run list gave no answer within 0.05 seconds")), first);
+  assert.ok(first.includes(unread('Archon&#39;s run list gave no answer within 0.05 seconds')), first);
   answer();
   const second = await bar();
   assert.ok(second.includes('<span class="counter running">1 running</span>'), `the late answer is counted: ${second}`);

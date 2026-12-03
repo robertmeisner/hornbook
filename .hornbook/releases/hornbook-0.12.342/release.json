@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.341",
+  "id": "hornbook-0.12.342",
   "name": "hornbook",
-  "version": "0.12.341",
-  "content": "1c8740d81b3ea78e529f17e155c979dc049735ac37af880c38ea9b97e7356577",
+  "version": "0.12.342",
+  "content": "24d816344f63dae9454fa64f5f1f351df3dcde64227dec1cde14347985193260",
   "lockFingerprint": "a1d15f4b36495023026e51f2814fd2029057fbd82dd5351160a69b828fb23162",
   "builder": {
-    "version": "0.12.341",
-    "fingerprint": "173fd0aa2b8d077d9c50e431c69a7b3c2b6dfd79a9f881090af92552026113c9",
-    "hostFingerprint": "ce02528bd452f5d84084ebe8050d8ef38e4e311f2f55ac5ebdb965b5e5fc0720",
+    "version": "0.12.342",
+    "fingerprint": "bf72b29e5feddfc979cc05eba903f90addc72a5a96e197181f8191fd5302a058",
+    "hostFingerprint": "7054fec6c9d2a0953f0f53d627a590d11a889af389b36b6a670129aa941a0f8d",
     "revision": null,
-    "sourceContent": "06d7153b8558e08827beaf31091c5aa42876a9fc209a65e9e2b2bbd522b0e720",
-    "source": "files:06d7153b8558e08827beaf31091c5aa42876a9fc209a65e9e2b2bbd522b0e720"
+    "sourceContent": "53766e6e5d59f17e7e3920857031fc31c22d8ed95463d7ec78eac99d40161414",
+    "source": "files:53766e6e5d59f17e7e3920857031fc31c22d8ed95463d7ec78eac99d40161414"
   },
   "components": {
     "archon": {
@@ -429,45 +429,30 @@
     "label": "estimate",
     "source": "docs/costs.md",
     "workflows": {
-      "hornbook-adjudicate": {
-        "runs": 483,
-        "seconds": 95,
-        "usd": null
+      "hornbook-groom": {
+        "runs": 171,
+        "seconds": 452,
+        "usd": 1.33
       },
       "hornbook-task": {
-        "runs": 939,
-        "seconds": 1928,
-        "usd": null
-      },
-      "hornbook-groom": {
-        "runs": 876,
-        "seconds": 754,
-        "usd": null
-      },
-      "hornbook-selftest": {
-        "runs": 111,
-        "seconds": 420,
-        "usd": null
-      },
-      "hornbook-integrate": {
-        "runs": 156,
-        "seconds": 2,
-        "usd": null
+        "runs": 192,
+        "seconds": 1255,
+        "usd": 2.99
       },
       "hornbook-recheck": {
-        "runs": 293,
-        "seconds": 346,
+        "runs": 129,
+        "seconds": 174,
+        "usd": 0.54
+      },
+      "hornbook-adjudicate": {
+        "runs": 3,
+        "seconds": 80,
+        "usd": 0.02
+      },
+      "hornbook-integrate": {
+        "runs": 1,
+        "seconds": 0,
         "usd": null
-      },
-      "hb-probe-1": {
-        "runs": 1,
-        "seconds": 0,
-        "usd": 0.04
-      },
-      "hb-probe-2": {
-        "runs": 1,
-        "seconds": 0,
-        "usd": 0.03
       },
       "hornbook-conflict": {
         "runs": 10,
@@ -478,23 +463,23 @@
     "classes": {
       "S": {
         "tasks": 219,
-        "seconds": 2100,
-        "usd": 6.11
+        "seconds": 960,
+        "usd": 2.06
       },
       "M": {
-        "tasks": 412,
-        "seconds": 3120,
-        "usd": 10.53
+        "tasks": 414,
+        "seconds": 2040,
+        "usd": 5.04
       },
       "L": {
         "tasks": 217,
-        "seconds": 4800,
-        "usd": 23.8
+        "seconds": 1680,
+        "usd": 5.66
       },
       "XL": {
         "tasks": 66,
-        "seconds": 6540,
-        "usd": 33.76
+        "seconds": 2520,
+        "usd": 8.05
       }
     }
   },
@@ -513,36 +498,36 @@
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 1.21,
+        "usd": 1.2,
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 0.78,
+        "usd": 0.72,
         "samples": 20
       },
       "grill-risk-r1": {
         "usd": 0.71,
-        "samples": 15
+        "samples": 13
       },
       "synthesize-r1": {
-        "usd": 0.02,
-        "samples": 7
+        "usd": 0.03,
+        "samples": 6
       },
       "draft-r2": {
-        "usd": 0.81,
-        "samples": 7
+        "usd": 0.45,
+        "samples": 6
       },
       "grill-structure-r2": {
         "usd": 0.23,
-        "samples": 7
+        "samples": 6
       },
       "grill-structure-fresh-r2": {
         "usd": 9999,
         "samples": 0
       },
       "grill-risk-r2": {
-        "usd": 0.23,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "grill-risk-fresh-r2": {
         "usd": 9999,
@@ -588,7 +573,7 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.52,
+        "usd": 1.45,
         "samples": 20
       }
     },

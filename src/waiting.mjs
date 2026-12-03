@@ -6,6 +6,7 @@ import { laneWaiting } from './lane.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 const FETCH_EVERY_MS = 5 * 60000;
+const IN_FLIGHT = new Set(['running', 'pending', 'paused', 'paused at a decision']);
 
 // What waits for the coordinator now, by part: { items: [{ part, kind, id, stage, since, action }], unavailable: { part: reason } }.
 // A part that cannot be read gives no items, so its items are never compared with a baseline that lacked them.
@@ -31,12 +32,36 @@ export function readWaiting(project, { fetch = false, now = new Date().toISOStri
     }
     if (!Array.isArray(read)) unavailable.runsPartly = read.unavailable.join('; ');
   } catch (e) { unavailable.runs = firstLine(e.message); }
+  items.push(...readLane(project, unavailable));
+  return { items, unavailable };
+}
+
+// The lane's stage and its refused landings as waiting items; an unreadable lane sets unavailable.lane and gives none.
+function readLane(project, unavailable) {
+  const items = [];
   try {
     const { lane, refused } = laneWaiting(project);
     if (lane) items.push({ part: 'lane', kind: 'lane', id: lane.id, stage: lane.stage, since: lane.since, action: lane.next });
     for (const r of refused) items.push({ part: 'lane', kind: 'landing', id: r.task ?? '-', stage: `[${r.code ?? 'unknown'}] ${r.kind ?? 'unknown'}`, since: r.since, action: `journal ${r.file}` });
-  } catch (e) { unavailable.lane = `lane: ${firstLine(e.message)}`; }
-  return { items, unavailable };
+  } catch (e) { unavailable.lane = `lane: ${firstLine(e.message)}`; return []; }
+  return items;
+}
+
+// Every run of the project with its state (its Archon status, or `paused at a decision` at a hornbook-task decision
+// wait) and next command, and the lane's items: { runs: [{ id, workflow, task, state, next }], lane, unavailable }.
+export function readInFlight(project, { now = new Date().toISOString(), client } = {}) {
+  const runs = [], unavailable = {};
+  try {
+    const archon = client ?? defaultArchon(project, 1000);
+    for (const r of runList(archon)) {
+      const row = activeRow(r, now, archon);
+      const state = row.decision ? 'paused at a decision' : r.status;
+      const next = row.decision ? row.next : ['completed', 'failed', 'cancelled'].includes(state) ? `hb run --check ${r.id} --as <you>`
+        : state === 'running' || state === 'pending' ? 'hb watch --all --as <you>' : 'hb brief --as <you>';
+      runs.push({ id: String(r.id), workflow: row.workflow, task: row.task, state, next });
+    }
+  } catch (e) { unavailable.runs = `Archon runs: ${firstLine(e.message)}`; }
+  return { runs, lane: readLane(project, unavailable), unavailable };
 }
 
 // A lane's key holds its stage, so a stage change is a new item.
@@ -77,5 +102,49 @@ export async function watch(project, {
     }
   }
   say(`hb watch: nothing new in ${maxMinutes} minutes`);
+  return 0;
+}
+
+// Reads a baseline, then polls every everySeconds: says one CHANGED: line per run whose state changed since its last
+// known state (a run first seen after the baseline was `new`) and lane items as plain watch's NEEDS COORDINATOR lines.
+// Returns 0 after the first read, the baseline included, whose run list holds no run in flight, or after maxMinutes.
+// An unreadable run list keeps the last known states and never counts as ended. Reads only local state and Archon.
+export async function watchAll(project, {
+  actor = '<you>', maxMinutes = 30, everySeconds = 60, read = readInFlight, say = console.log,
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = () => new Date().toISOString(),
+} = {}) {
+  const states = new Map(), knownLane = new Set(), said = new Set();
+  let first = true, runsDown = false, laneDown = new Set();
+  const take = () => {
+    const { runs = [], lane = [], unavailable = {} } = read(project, { now: now() });
+    for (const reason of Object.values(unavailable)) {
+      if (!said.has(reason)) { said.add(reason); say(`unavailable: ${reason}`); }
+    }
+    runsDown = 'runs' in unavailable;
+    if (!runsDown) {
+      for (const r of runs) {
+        const old = states.get(r.id) ?? (first ? null : 'new');
+        if (old !== null && old !== r.state) say(`CHANGED: run ${r.id.slice(0, 8)} ${r.workflow ?? '-'} ${r.task ?? '-'}: ${old} -> ${r.state}: ${String(r.next).replaceAll('<you>', actor)}`);
+        states.set(r.id, r.state);
+      }
+    }
+    // A lane read again after being unavailable joins the baseline, as in plain watch.
+    for (const i of lane) {
+      if (!first && !laneDown.has('lane') && !knownLane.has(keyOf(i))) say(`NEEDS COORDINATOR: ${i.kind} ${i.id} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${String(i.action).replaceAll('<you>', actor)}`);
+      knownLane.add(keyOf(i));
+    }
+    laneDown = new Set(Object.keys(unavailable));
+    first = false;
+    return runsDown || [...states.values()].some((s) => IN_FLIGHT.has(s));
+  };
+  const done = () => { say('hb watch --all: nothing in flight'); return 0; };
+  if (!take()) return done();
+  const limit = maxMinutes * 60000, step = everySeconds * 1000, started = Date.now();
+  for (let waited = 0; waited < limit && Date.now() - started < limit;) {
+    await sleep(Math.min(step, limit - waited));
+    waited += step;
+    if (!take()) return done();
+  }
+  say(runsDown ? `hb watch --all: run list unavailable after ${maxMinutes} minutes` : `hb watch --all: still in flight after ${maxMinutes} minutes`);
   return 0;
 }

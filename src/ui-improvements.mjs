@@ -10,6 +10,7 @@ import { statePath } from './names.mjs';
 import { errorView, fold } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, problems, stableLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
+import { retroReads, retroSection } from './ui-retro.mjs';
 
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
@@ -350,7 +351,7 @@ export function improvementsView(project, deps) {
 <p class="lead">What the harness tried, measured and suggested. Everything here is recorded text shown as data; this view changes nothing and runs nothing.</p>
 <p class="imp-legend">Each experiment is a change we tried to make delivery faster or cheaper. <strong>Decision</strong>: keep means the measurements show it works; drop means it made things worse; still measuring means the evidence is not clear yet. <strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. After that day it is overdue, to be measured again or archived.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
-<div class="detail wide">${summaryRow(loaded)}${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div></div>`;
+<div class="detail wide">${summaryRow(loaded)}${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div>${retroSection(project, deps)}</div>`;
 }
 
 // null when the run is not among the latest 50 journal rows.
@@ -389,7 +390,7 @@ export const IMPROVEMENTS_VIEW = {
     if (project.error) return errorView(project, project.error);
     // A run's detail reads no ledger.
     if (run) return runView(project, parts[4], { read: await fromMemory(project, read, []) });
-    const lists = [logArgs(project), allArgs(project)];
+    const lists = [logArgs(project), allArgs(project), ...retroReads(project)];
     const listed = await fromMemory(project, read, lists);
     let shows = [];
     try { shows = openImprovements(listed(allArgs(project))?.tasks ?? []).slice(0, MAX_ITEMS).map((t) => ['show', t.id, ...pinned(project)]); } catch { /* the view names the list's problem */ }

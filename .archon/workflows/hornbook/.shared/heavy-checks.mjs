@@ -270,6 +270,38 @@ function create(file, slot, me) {
   }
 }
 
+// Waiters are admitted in arrival order (DH-1484): each records its arrival in the slot folder and tries the slots only
+// when no live earlier waiter is left. Builders before this rule write no record and still take any free slot.
+const ARRIVAL = /^wait-(\d+)-\d+-[0-9a-f]+\.json$/;
+
+function arrive(dir, me) {
+  const at = Date.now();
+  const file = path.join(dir, `wait-${at}-${me.pid}-${randomBytes(6).toString('hex')}.json`);
+  writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at });
+  return file;
+}
+
+// The number of live waiters that arrived before this one, by arrival time and then file name. A record whose process
+// is confirmed gone leaves the line and is removed; an unreadable or incomplete record cannot hold it.
+function aheadOf(dir, mine) {
+  const name = path.basename(mine);
+  const at = Number(ARRIVAL.exec(name)[1]);
+  let ahead = 0;
+  for (const other of fs.readdirSync(dir)) {
+    const match = ARRIVAL.exec(other);
+    if (!match || Number(match[1]) > at || (Number(match[1]) === at && other >= name)) continue;
+    const file = path.join(dir, other);
+    let record;
+    try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    if (!Number.isInteger(record?.pid) || record.pid <= 0) continue;
+    if (ended({ pid: record.pid, start: record.start })) { try { fs.rmSync(file, { force: true }); } catch {} continue; }
+    ahead++;
+  }
+  return ahead;
+}
+
+const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ahead in line` : '');
+
 // Finds a free slot, reclaiming stale ones. Several passes let a contender retry a slot another contender took in the
 // same pass.
 function scan(dir, limit, me, log, env) {
@@ -459,36 +491,40 @@ export async function acquireHeavyCheck(options = {}) {
   if (error) return idleHolder(0, true, log);
   const me = myIdentity(options);
   const started = performance.now();
-  let announced = false, nextReport = waitLimitMs;
-  for (;;) {
-    let got;
-    try {
-      got = scan(dir, settings.limit, me, log, context.env);
-    } catch (e) {
-      log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
-      return idleHolder(Math.round(performance.now() - started), true, log);
-    }
-    const waited = Math.round(performance.now() - started);
-    if (got) {
-      if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
-    }
-    if (!announced) {
-      log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free`);
-      announced = true;
-    }
-    if (waited >= nextReport) {
-      const holders = holdersOf(dir, settings.limit, context.env);
-      // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
-      if (holders.unverifiable) {
-        log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
-        return idleHolder(waited, true, log);
+  let announced = false, nextReport = waitLimitMs, mine = null;
+  try {
+    for (;;) {
+      let got, ahead;
+      try {
+        mine ??= arrive(dir, me);
+        ahead = aheadOf(dir, mine);
+        got = ahead ? null : scan(dir, settings.limit, me, log, context.env);
+      } catch (e) {
+        log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
+        return idleHolder(Math.round(performance.now() - started), true, log);
       }
-      log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free`);
-      nextReport += Math.max(waitLimitMs, pollMs);
+      const waited = Math.round(performance.now() - started);
+      if (got) {
+        if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
+        return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
+      }
+      if (!announced) {
+        log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free${place(ahead)}`);
+        announced = true;
+      }
+      if (waited >= nextReport) {
+        const holders = holdersOf(dir, settings.limit, context.env);
+        // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
+        if (holders.unverifiable) {
+          log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
+          return idleHolder(waited, true, log);
+        }
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}`);
+        nextReport += Math.max(waitLimitMs, pollMs);
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, nextReport - waited)));
     }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, nextReport - waited)));
-  }
+  } finally { if (mine) try { fs.rmSync(mine, { force: true }); } catch {} }
 }
 
 export function acquireHeavyCheckSync(options = {}) {
@@ -499,34 +535,38 @@ export function acquireHeavyCheckSync(options = {}) {
   if (error) return idleHolder(0, true, log);
   const me = myIdentity(options);
   const started = performance.now();
-  let announced = false, nextReport = waitLimitMs;
-  for (;;) {
-    let got;
-    try {
-      got = scan(dir, settings.limit, me, log, context.env);
-    } catch (e) {
-      log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
-      return idleHolder(Math.round(performance.now() - started), true, log);
-    }
-    const waited = Math.round(performance.now() - started);
-    if (got) {
-      if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
-    }
-    if (!announced) {
-      log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free`);
-      announced = true;
-    }
-    if (waited >= nextReport) {
-      const holders = holdersOf(dir, settings.limit, context.env);
-      // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
-      if (holders.unverifiable) {
-        log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
-        return idleHolder(waited, true, log);
+  let announced = false, nextReport = waitLimitMs, mine = null;
+  try {
+    for (;;) {
+      let got, ahead;
+      try {
+        mine ??= arrive(dir, me);
+        ahead = aheadOf(dir, mine);
+        got = ahead ? null : scan(dir, settings.limit, me, log, context.env);
+      } catch (e) {
+        log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
+        return idleHolder(Math.round(performance.now() - started), true, log);
       }
-      log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free`);
-      nextReport += Math.max(waitLimitMs, pollMs);
+      const waited = Math.round(performance.now() - started);
+      if (got) {
+        if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
+        return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
+      }
+      if (!announced) {
+        log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free${place(ahead)}`);
+        announced = true;
+      }
+      if (waited >= nextReport) {
+        const holders = holdersOf(dir, settings.limit, context.env);
+        // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
+        if (holders.unverifiable) {
+          log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
+          return idleHolder(waited, true, log);
+        }
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}`);
+        nextReport += Math.max(waitLimitMs, pollMs);
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));
-  }
+  } finally { if (mine) try { fs.rmSync(mine, { force: true }); } catch {} }
 }

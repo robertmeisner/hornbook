@@ -17,8 +17,6 @@
 //             `signal` the page's stop signal for the reads it starts, `setup` its Setup readers (a test injects its
 //             own), `named` the --project values, `views` every view in order and `projects` every named project
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.
-import { BACKLOG_VIEW } from './ui-backlog.mjs';
-import { BOARD_VIEW } from './ui-board.mjs';
 import { CONNECTIONS_VIEW } from './ui-connections.mjs';
 import { DECISIONS_VIEW } from './ui-decisions.mjs';
 import { DOCUMENTS_VIEW } from './ui-documents.mjs';
@@ -31,7 +29,7 @@ import { TASKS_VIEW } from './ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
 // The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
-export const REGISTERED = [OVERVIEW_VIEW, BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, CONNECTIONS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
+export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, CONNECTIONS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
 
 // Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
 // a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.

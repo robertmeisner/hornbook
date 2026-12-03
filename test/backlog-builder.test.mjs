@@ -341,7 +341,7 @@ nodes:
 
 test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
   const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n(?: *#.*\\n)*    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const task = expand('hornbook-task');
   assert.equal(deps(task, 'review-head-r1'), 'verify');
   assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, fix-check-r1, verify');

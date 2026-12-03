@@ -117,6 +117,8 @@ In this repository only files named `*.test.mjs` under `test/` run as tests; `np
 
 A harness or test-practice fix found in this repository is made in the shipped components where it applies, so every project using hb gets it and not only this repository's own tests. `human:robert` set this rule in the coordinator session on 2026-11-30. Tracked by DH-1243.
 
+Shipped guidance serves projects of every kind, not only code: writing, research, design, planning and data work kept in git. A rule that holds only for code or tests says so, as the policy's Lean code line, the hb-engineering and hb-testing skills and the Kind-of-work paragraph of the hornbook-task prompts do. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-03. Tracked by DH-1436.
+
 ## Diagnosing blockers
 
 For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.

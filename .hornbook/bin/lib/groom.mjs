@@ -261,15 +261,17 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const current = d.claim;
   if (current && current.actor.id !== actor?.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
   if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
-  const shared = [], blocked = [];
+  const shared = [], blocked = [], held = [];
   for (const h of holders) {
     if (h.id === id) continue;
     const o = pathOverlap(t.meta.paths ?? [], h.paths, exclusive);
+    held.push(...o.blocking.map(([own]) => own));
     if (o.blocking.length) blocked.push(`${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
     for (const p of o.shared) shared.push({ path: p, with: h.id });
   }
   // Every overlapping holder is named at once, so releasing one does not just uncover the next refusal.
-  if (blocked.length) throw refuse(`${id} paths overlap ${blocked.join('; also ')}`);
+  // held: this task's own entries that block, so next --parallel can name what held it back (DH-1405).
+  if (blocked.length) throw Object.assign(refuse(`${id} paths overlap ${blocked.join('; also ')}`), { held });
   const who = actor?.id ?? 'a pool agent';
   const implementer = effectiveRoles(model, t).implementer.holder;
   if (!current && implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
@@ -461,12 +463,23 @@ export function buildPlaces(model, records) {
   return { inFlight, noRun };
 }
 
+// How many READY tasks, unclaimed and not parents, name each path entry, as written: Map entry -> count (DH-1405).
+export function readyPathCounts(model) {
+  const counts = new Map();
+  for (const t of model.tasks.values()) {
+    const d = model.derived(t.id);
+    if (d.claim || d.stage !== 'READY' || model.children.has(t.id)) continue;
+    for (const p of new Set(t.meta.paths ?? [])) counts.set(p, (counts.get(p) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export function proposeSet(model, actor, n, { max, exclusive, running }) {
   const claims = pathHolders(model);
   const { inFlight, noRun } = buildPlaces(model, running);
   const free = Math.max(0, max - inFlight.length);
   const limit = Math.min(n, free);
-  const tasks = [], skipped = [];
+  const tasks = [], skipped = [], held = new Set();
   for (const { task: t, unblocks, priority, chars } of proposalOrder(model)) {
     const d = model.derived(t.id);
     if (d.claim || d.stage !== 'READY') continue;
@@ -477,12 +490,17 @@ export function proposeSet(model, actor, n, { max, exclusive, running }) {
       else tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared, unblocks, priority, chars });
     } catch (e) {
       if (!e.refusal) throw e;
+      for (const p of e.held ?? []) held.add(p);
       skipped.push({ id: t.id, reason: e.message });
     }
   }
+  // An entry held back counts only when READY tasks share it; one held by a claim alone is named in skipped already.
+  const counts = tasks.length < n && held.size ? readyPathCounts(model) : new Map();
+  const heldBack = [...held].map((p) => ({ path: p, tasks: counts.get(p) ?? 0 })).filter((h) => h.tasks >= 2);
   const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
   // With nothing proposed, every unfinished task says why it was passed over; a proposal keeps its own skipped list.
-  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
+  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }),
+    ...(heldBack.length && { heldBack }) };
 }
 
 // A refusal names its task: claim and the reason lines print it with the id first; skipped in a proposal keeps its own text.

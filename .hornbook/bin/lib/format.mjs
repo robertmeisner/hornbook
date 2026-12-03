@@ -221,6 +221,18 @@ export function openQuestions(task) {
     .filter(([, mark]) => mark === ' ').map(([, , text]) => ({ text, material: /^material:/i.test(text) }));
 }
 
+// One line added to a task's Implementation Notes; the notes are not normative, so the version stays.
+export function appendNote(raw, line) {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const begin = '<!-- SECTION:NOTES:BEGIN -->';
+  const end = '<!-- SECTION:NOTES:END -->';
+  const a = text.indexOf(begin);
+  const b = a < 0 ? -1 : text.indexOf(end, a);
+  if (b < 0) return `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n${begin}\n${line}\n${end}\n`;
+  const before = text.slice(0, b);
+  return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
+}
+
 // How to settle an open owner question: Open Questions is not normative, so the ticked decision saves without a new version.
 export const settleLine = (id) => `write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save ${id} --as the owner or PO; no new version is made`;
 

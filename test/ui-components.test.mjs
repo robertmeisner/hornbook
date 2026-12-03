@@ -2,7 +2,7 @@
 // exact markup the views wrote by hand before, so the pages stay as they were.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { STAGES, ago, badge, bar, byStage, card, chip, dash, details, escapeHtml, fold, problems, stableLink, table, taskLink } from '../src/ui-components.mjs';
+import { STAGES, ago, badge, bar, byStage, card, chip, criterionLine, dash, details, escapeHtml, fold, markdown, problems, stableLink, table, taskLink, unwrap } from '../src/ui-components.mjs';
 
 const HOSTILE = '<script>"&';
 const SAFE = '&lt;script&gt;&quot;&amp;';
@@ -81,4 +81,14 @@ test('dash holds its reason in the title, details is closed and fold shows 8 row
   assert.ok(rest.includes('<summary>Show 22 more</summary>'), rest);
   assert.equal(rest.match(/<li>/g).length, 22, 'the other 22 rows are inside it');
   assert.equal(fold([1, 2], (n) => `<li>${n}</li>`), '<li>1</li><li>2</li>', 'a short list is not folded');
+});
+
+// DH-1440: the task-text helpers the Tasks pane uses live here once.
+test('criterionLine renders criterion Markdown inline with its mark and escapes a script; markdown keeps links inert', () => {
+  assert.equal(criterionLine('shop', { checked: false, text: 'Uses `code` and <script>alert(1)</script>' }),
+    '<li class="">&#9744; Uses <code>code</code> and &lt;script&gt;alert(1)&lt;/script&gt;</li>');
+  assert.equal(criterionLine('shop', { checked: true, text: 'Done' }), '<li class="done">&#9745; Done</li>');
+  assert.ok(!markdown('shop', 'see [label](docs/x.md)').includes('<a '), 'a link in task text is not an anchor');
+  assert.equal(unwrap('<p>one</p>\n'), 'one');
+  assert.equal(unwrap('<p>one</p>\n<p>two</p>\n'), '<p>one</p>\n<p>two</p>\n', 'two paragraphs keep their wrappers');
 });

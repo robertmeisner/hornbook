@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.332.
+Applies to builder 0.12.334.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -78,6 +78,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [One actor who holds every role](guide/tasks.md#one-actor-who-holds-every-role)
     - [Filing outside events](guide/tasks.md#filing-outside-events): `hb intake github` files labelled open GitHub issues, and `hb task intake` any outside event, as inert IDEA tasks labelled intake, the text quoted as data, once per source and at most 5 per call.
     - [Closing an idea](guide/tasks.md#closing-an-idea)
+    - [Answering an owner question](guide/tasks.md#answering-an-owner-question)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
 - [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows, protected branches and landing on a private workflow remote.
@@ -115,9 +116,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
 - [`guide/ui-overview.md`](guide/ui-overview.md): the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
-- [`guide/ui-backlog.md`](guide/ui-backlog.md): the Backlog, with its Needs you section, the agents' queue and the tasks in stage groups.
-- [`guide/ui-board.md`](guide/ui-board.md): the read-only Board of stage columns at `/p/<project>/board`.
-- [`guide/ui-tasks.md`](guide/ui-tasks.md): the Tasks view at `/p/<project>/tasks` and a task's stable address `/p/<project>/task/<id>`.
+- [`guide/ui-tasks.md`](guide/ui-tasks.md): the Tasks board of stage columns at `/p/<project>/tasks`, its list layout and a task's stable address `/p/<project>/task/<id>`.
 - [`guide/ui-connections.md`](guide/ui-connections.md): the Connections view of parent, dependency and related links, with pan, zoom and path highlighting.
 - [`guide/ui-documents.md`](guide/ui-documents.md): the read-only, searchable Documents view of the committed Markdown.
 - [`guide/ui-decisions.md`](guide/ui-decisions.md): the read-only Decisions view of the recorded decisions.

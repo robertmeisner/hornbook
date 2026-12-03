@@ -1,6 +1,8 @@
 // DH-1278: the markup every hb ui view shares. Each helper escapes the plain text it is given; an argument named `*Html`,
 // `head` or `tail` is trusted markup the caller built. Each writes exactly the markup the views wrote by hand before.
 
+import { renderMarkdown } from './ui-documents.mjs';
+
 // Every value the page takes from a ledger, a manifest or a project is HTML-escaped; a missing value shows as empty.
 export const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const esc = escapeHtml;
@@ -27,6 +29,12 @@ export const problems = (lines, label = 'Not shown') => (lines.length ? `<ul cla
 export const stableLink = (href) => `<p class="stable">Stable link: <a class="stable-link" href="${esc(href)}">${esc(href)}</a></p>`;
 // DH-1396: a link into the Archon console opens in a new tab, so the hb page keeps its place; its name says so.
 export const newTab = (text) => `target="_blank" rel="noopener noreferrer" aria-label="${esc(text)} (opens in a new tab)"`;
+// Task text as Markdown against an empty document index, so every link stays inert text and raw HTML is escaped.
+export const markdown = (key, text) => renderMarkdown(text, { docs: { files: new Map() }, key, file: '' });
+// A single rendered paragraph without its <p> wrapper, for inline use in a list item.
+export const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexOf('<p>', 3) < 0 ? html.slice(3, -5) : html);
+// One acceptance criterion as a list item with its checked or open mark.
+export const criterionLine = (key, item) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${unwrap(markdown(key, item.text))}</li>`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
 
 // DH-1319: readability helpers. A value never recorded is a dash whose title says why, not words in the cell.

@@ -1,19 +1,24 @@
-// DH-1262: the read-only Tasks view of hb ui. The selected project's tasks are a compact list grouped by stage, each row
-// with its stable id link, title, stage chip and why it waits, beside one task's detail pane: the task a stable address
-// `/p/<project>/task/<id>` names, else the first task that needs a person. The list is one `list` read; the pane reads the
-// task with `show`, its code-subject findings and its history of receipts, all at the page's ledger revision. A task
-// newer than that revision answers a notice that reloads itself while the page reads the newer one (DH-1399).
-import { allDoneLink, byOrdinalDesc } from './ui-board.mjs';
-import { renderMarkdown } from './ui-documents.mjs';
+// DH-1262: the read-only Tasks view of hb ui. It opens as the stage board (src/ui-board.mjs, DH-1440), with a selected
+// task's detail pane under it; `?layout=list` shows the tasks as a compact list grouped by stage, each row with its
+// stable id link, title, stage chip and why it waits, beside one task's detail pane: the selected task, else the first
+// task that needs a person. A task is selected by its stable address `/p/<project>/task/<id>` or by `?task=<id>`. The
+// list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
+// all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
+// reads the newer one (DH-1399).
+import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
+import { badge, byStage, criterionLine, escapeHtml as esc, markdown, stableLink, taskLink } from './ui-components.mjs';
 import { historyCard } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { taskRuns } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
 
-const TASKS_STYLE = `
+// A task id is a plain token, never an option or a path.
+const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+const TASKS_STYLE = `${BOARD_STYLE}
+.stage-board+.task-pane{margin-top:24px}
 .tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
 .task-list{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .stage-group summary{display:flex;align-items:center;gap:8px;padding:4px 8px;cursor:pointer;list-style:none;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
@@ -48,14 +53,6 @@ function waitingReason(task, waiting) {
 
 // At most `max` characters; a longer text is cut and ends in an ellipsis. The full text is only in the detail pane.
 const cut = (text, max = REASON_MAX) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
-
-// Task text as Markdown against an empty document index, so every link stays inert text and raw HTML is escaped.
-const markdown = (key, text) => renderMarkdown(text, { docs: { files: new Map() }, key, file: '' });
-const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexOf('<p>', 3) < 0 ? html.slice(3, -5) : html);
-
-function criterionLine(key, item) {
-  return `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${unwrap(markdown(key, item.text))}</li>`;
-}
 
 // The pane's reads of one task: `show`, its code-subject findings and its history of receipts.
 const paneArgs = (project, id) => [['show', id], ['findings', id, '--subject', 'code'], ['history', id]]
@@ -132,34 +129,47 @@ export function tasksView(project, { read, selected, ctx, allDone = false, here 
 </div>`;
 }
 
+// DH-1440: the default layout: the stage board with the selected task's stage-column card marked, and the task's detail
+// pane under it; with nothing selected, the board alone. dates: the board's creation-date read.
+export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, here, newer = false }) {
+  const board = boardView(project, { read, now: ctx?.now, dates, allDone, selected, here });
+  if (!selected) return board;
+  return `${board}\n<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx)}</article>`;
+}
+
 // Whether the project's ledger tip, read now, differs from the page's revision; an unreadable tip counts as not moved.
 function movedOn(project, ledgerTip) {
   try { const at = ledgerTip?.(project); return Boolean(at) && at !== project.ledger; } catch { return false; }
 }
 
-// DH-1262: Tasks lists every task by stage beside one task's detail; `/task/<id>` is that task's stable address.
+// DH-1262: Tasks shows every task by stage with one task's detail; `/task/<id>` is that task's stable address.
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; Done shows its newest 8 rows with a link to all.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions under the board, with the raw receipts behind All receipts. Add <code>?layout=list</code> for the tasks as a list by stage, each with why it waits, beside the first task that needs a person.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
-    const id = parts[2] === 'tasks' && parts.length === 3 ? null
-      : parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? parts[3] : undefined;
-    if (id === undefined) return null;
+    const path = parts[2] === 'tasks' && parts.length === 3 ? null
+      : parts[2] === 'task' && parts.length === 4 && PLAIN_ID.test(parts[3]) ? parts[3] : undefined;
+    if (path === undefined) return null;
     if (project.error) return errorView(project, project.error);
-    // No id selects the first task that needs a person.
-    const shown = id ?? project.needsYou?.[0]?.id ?? null;
+    // The path wins over `?task=`; a query value that is not a plain id selects nothing.
+    const asked = query?.get('task');
+    const id = path ?? (asked && PLAIN_ID.test(asked) ? asked : null);
+    const list = query?.get('layout') === 'list';
+    // The list with no id selects the first task that needs a person; the board selects nothing.
+    const shown = list ? id ?? project.needsYou?.[0]?.id ?? null : id;
     const reads = [listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
-    const here = `/p/${encodeURIComponent(project.key)}/${id ? `task/${encodeURIComponent(id)}` : 'tasks'}`;
-    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone: query?.get('done') === 'all', here };
+    const here = `/p/${encodeURIComponent(project.key)}/${path ? `task/${encodeURIComponent(path)}` : 'tasks'}`;
+    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone: query?.get('done') === 'all', here, dates: () => readCreated(project) };
+    const render = (more) => (list ? tasksView : tasksBoard)(project, { ...options, ...more });
     try {
-      return tasksView(project, options);
+      return render();
     } catch (e) {
       // DH-1399: a task the pinned revision lacks while the local tip has moved on is newer than the page, not missing.
       if (!id || !/no task/.test(String(e.message)) || !movedOn(project, ledgerTip)) throw e;
       refresh?.(project);
-      return tasksView(project, { ...options, newer: true });
+      return render({ newer: true });
     }
   },
 };

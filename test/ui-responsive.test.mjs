@@ -1,5 +1,5 @@
-// DH-1371: hb ui on a phone. Below the 760 px breakpoint the sidebar folds behind a menu button, the Board shows one
-// stage at a time, no text is under 12 px and the main links and toggles are at least 32 px tall. The page and the Board
+// DH-1371: hb ui on a phone. Below the 760 px breakpoint the sidebar folds behind a menu button, the Tasks board shows
+// one stage at a time, no text is under 12 px and the main links and toggles are at least 32 px tall. The page and the board
 // are rendered in-process; the style rules are read from the served <style> block.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
 const project = { key: 'shop', name: 'Shop', ledger: 'abc123', menu: [{ url: 'http://127.0.0.1:6591/', title: 'Docs' }], needsYou: [], agentQueue: [] };
-const page = (content = '') => shell([project], project, 'board', content, { views: REGISTERED, pagePort: 4000, running: 0 });
+const page = (content = '') => shell([project], project, 'tasks', content, { views: REGISTERED, pagePort: 4000, running: 0 });
 const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
 
 // The bodies of every `@media (max-width:760px){...}` block; braces are balanced, so nested rules stay inside.

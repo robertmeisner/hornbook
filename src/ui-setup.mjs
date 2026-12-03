@@ -167,7 +167,8 @@ const GUIDE = {
   release: [['docs/guide/updating.md', 'Keeping the harness up to date']],
   components: [['docs/guide/customising.md', 'Guards in workflow steps']],
   accounts: [['docs/guide/getting-started.md', 'Reading hb doctor']],
-  models: [['docs/guide/models.md', 'Choosing the model for each step'], ['docs/guide/models.md', 'Spend limits'], ['docs/guide/models.md', 'Jev mode']],
+  models: [['docs/guide/models.md', 'Choosing the model for each step']],
+  settings: [['docs/guide/models.md', 'Spend limits'], ['docs/guide/models.md', 'Jev mode']],
   roles: [['docs/guide/roles.md', 'Roles and the skill of each role']],
 };
 
@@ -213,7 +214,7 @@ ${problems(sources)}${body}
 ${sourcesLine(sources)}</section>`;
 }
 
-// ---- The five parts ----------------------------------------------------------------------------------------------
+// ---- The six parts -----------------------------------------------------------------------------------------------
 
 function releasePart(project, { release, doctor }) {
   const r = obj(release.value);
@@ -231,9 +232,12 @@ function releasePart(project, { release, doctor }) {
 // DH-1391: the component's own texts from the release record, each under its label; an older record carries none.
 const ABOUT = [['description', 'What it is'], ['rationale', 'Why the harness uses it'], ['effect', 'What it changes']];
 const NO_ABOUT = '<span class="none">no description in this release</span>';
+// DH-1475: folded behind "About", so each component stays one short row.
 function about(c) {
-  if (!ABOUT.some(([k]) => plain(c[k]))) return `<div class="about">${NO_ABOUT}</div>`;
-  return `<dl class="about">${ABOUT.map(([k, label]) => `<dt>${label}</dt><dd>${plain(c[k]) ? esc(plain(c[k])) : NO_ABOUT}</dd>`).join('')}</dl>`;
+  const texts = ABOUT.some(([k]) => plain(c[k]))
+    ? `<dl class="about">${ABOUT.map(([k, label]) => `<dt>${label}</dt><dd>${plain(c[k]) ? esc(plain(c[k])) : NO_ABOUT}</dd>`).join('')}</dl>`
+    : `<div class="about">${NO_ABOUT}</div>`;
+  return `<details class="about-fold"><summary>About</summary>${texts}</details>`;
 }
 
 function componentsPart(project, { release, doctor }) {
@@ -246,7 +250,7 @@ function componentsPart(project, { release, doctor }) {
       const pinned = obj(obj(r.tools)[id]).version ?? obj(c).version;
       return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${about(obj(c))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
         d ? shown(d.installed) : unread, d ? shown(d.active) : unread, d ? shown(d.authenticated) : unread];
-    }))
+    }), 'tall')
     : '';
   return part(project, { id: 'components', title: 'Components', sources: [release, doctor], body, wide: true });
 }
@@ -291,7 +295,7 @@ function accountsPart(project, { release, manifest, doctor, env }) {
   return part(project, { id: 'accounts', title: 'Providers and accounts', sources: [release, manifest, doctor, { label: 'the page environment (names only)' }], body });
 }
 
-function modelsPart(project, { release, manifest, settings, brief, doctor }) {
+function modelsPart(project, { release, doctor }) {
   const archon = obj(obj(release.value).archon);
   let body = '';
   if (release.value) {
@@ -307,6 +311,10 @@ function modelsPart(project, { release, manifest, settings, brief, doctor }) {
       ? `<p>Allowed: ${list(profiles.allowed).map((id) => `<span class="state">${esc(plain(id))}${id === profiles.default ? ' (default)' : ''}</span>`).join(' ') || 'none'}${profiles.selectable ? '; a run may select one' : ''}.</p>`
       : `<p class="source-problem">Provider profiles unavailable: ${esc(plain(profiles.reason))}</p>`;
   }
+  return part(project, { id: 'models', title: 'Models', sources: [release, doctor], body, wide: true });
+}
+
+function settingsPart(project, { manifest, settings, brief }) {
   const m = obj(manifest.value);
   const hb = settings.value ? obj(settings.value) : null;
   const rows = [];
@@ -334,8 +342,8 @@ function modelsPart(project, { release, manifest, settings, brief, doctor }) {
     const value = typeof set.value === 'boolean' ? (set.value ? 'on' : 'off') : plain(set.value);
     rows.push([name, `${value || 'unknown'} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`, from(brief)]);
   }
-  body += `<h3>Settings</h3>${rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src]) => [`<strong>${esc(k)}</strong>`, esc(v), src])) : '<p class="empty">No settings source could be read.</p>'}`;
-  return part(project, { id: 'models', title: 'Models and settings', sources: [release, manifest, settings, brief, doctor], body, wide: true });
+  const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src]) => [`<strong>${esc(k)}</strong>`, esc(v), src]), 'tall') : '<p class="empty">No settings source could be read.</p>';
+  return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body, wide: true });
 }
 
 function rolesPart(project, { start, brief }) {
@@ -358,6 +366,8 @@ function rolesPart(project, { start, brief }) {
   return part(project, { id: 'roles', title: 'Roles and delegations', sources: [start, brief], body, wide: true });
 }
 
+const CONTENTS = [['release', 'Release'], ['accounts', 'Providers'], ['components', 'Components'], ['models', 'Models'], ['settings', 'Settings'], ['roles', 'Roles']];
+
 // The Setup view's body for one project; `readers` are SETUP_READERS with a test's own over them.
 async function setupView(project, readers, signal) {
   const read = await loadSetup(project, readers, signal);
@@ -366,19 +376,24 @@ async function setupView(project, readers, signal) {
   const brief = scriptSource(project, 'brief', BRIEF);
   const all = { ...read, doctor, start, brief, env: readers.env ?? {} };
   return `<h1>Setup</h1>
+<nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 <p class="lead">How the harness is set up for ${esc(project.name)}, read when the page started and kept until it restarts; a recent hb doctor result is reused across a restart. The view is read-only: it changes no setting and never shows a key's value.</p>
 ${doctor.pending || start.pending ? `${REFRESH}<p class="note">Some parts are still being computed; this page refreshes itself.</p>\n` : ''}<div class="setup">
 ${releasePart(project, all)}
 ${accountsPart(project, all)}
 ${componentsPart(project, all)}
 ${modelsPart(project, all)}
+${settingsPart(project, all)}
 ${rolesPart(project, all)}
 </div>`;
 }
 
 const SETUP_STYLE = `
 .setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px;align-items:start}
-.setup-part{margin:0;padding:18px 20px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.setup-contents{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.setup-contents a{padding:4px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:13px;font-weight:600;color:var(--accent);text-decoration:none}
+.setup-contents a:hover{background:var(--accent-soft)}
+.setup-part{scroll-margin-top:12px;margin:0;padding:18px 20px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .setup-part.wide{grid-column:1/-1}
 .part-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 14px}
 .part-head h2{margin:0;font-size:17px}
@@ -403,6 +418,8 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}
 .setup .none,.setup .from,.setup .note,.setup .source{color:var(--muted)}
 .setup .from{font-size:12px}
+.setup .about-fold{margin:4px 0 0;font-size:12px}
+.setup .about-fold>summary{cursor:pointer;color:var(--muted);font-weight:600}
 .setup .about{min-width:260px;max-width:560px;margin:6px 0 0;font-size:12px;font-weight:400;white-space:normal}
 .setup .about dt{margin:4px 0 0;font-weight:600;color:var(--muted)}
 .setup .about dd{margin:0}

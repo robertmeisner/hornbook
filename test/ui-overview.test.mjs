@@ -81,7 +81,7 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
   assert.match(all, /<h1>Overview<\/h1>/);
   assert.match(all, /<option value="\/overview" selected>All projects<\/option>/, 'the switcher shows All projects, as a link');
   assert.match(all, /<a class="section-link on" href="\/overview">/, 'the nav marks the Overview current');
-  assert.match(await read(two.url, '/p/lab/backlog'), /<h1>lab /, 'the Backlog keeps its route');
+  assert.match(await read(two.url, '/p/lab/tasks'), /<h1>Tasks<\/h1>/, 'Tasks keeps its route');
 });
 
 test('Needs you holds one compact card per waiting item: project tag, task link and one action line, no question text', async (t) => {

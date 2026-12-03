@@ -194,7 +194,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Sampling and what it does not prove](guide/benchmark.md#sampling-and-what-it-does-not-prove)
   - [Cost and time](guide/benchmark.md#cost-and-time)
   - [Isolation and what it leaves behind](guide/benchmark.md#isolation-and-what-it-leaves-behind)
-- [`guide/bench-replay.md`](guide/bench-replay.md): choosing the project's own accepted tasks for a replay benchmark with `hb bench-replay select`, checking and scoring them with `validate` and `grade`, and attempting each with the harness and a plain Claude Code session with `run`. [Selecting tasks](guide/bench-replay.md#selecting-tasks), [Grading](guide/bench-replay.md#grading), [Running](guide/bench-replay.md#running)
+- [`guide/bench-replay.md`](guide/bench-replay.md): choosing the project's own accepted tasks for a replay benchmark with `hb bench-replay select`, checking and scoring them with `validate` and `grade`, attempting each with the harness and a plain Claude Code session with `run`, and comparing the two arms with `report`. [Selecting tasks](guide/bench-replay.md#selecting-tasks), [Grading](guide/bench-replay.md#grading), [Running](guide/bench-replay.md#running), [Report](guide/bench-replay.md#report)
 - [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)

@@ -18,6 +18,7 @@ import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, run, sha256 } from './util.mjs';
+import { loadSensitiveOf, rerunAlone } from './rerun-alone.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -649,7 +650,19 @@ function hostChecks(project, at, candidate) {
       save(at.file, j);
       if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
-    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env, release: j.release }));
+    // Each check gets its own results file under host-checks/<run>; a failed one whose failed test files all pass alone
+    // through singleTest counts as passed, as in hb lane check (DH-1397). The rerun notes have no output channel here.
+    const singleTest = singleTestOf(project, j.release), folder = path.resolve(dir(project), 'host-checks', j.run);
+    return Object.entries(j.checks).map(([name, command]) => {
+      fs.mkdirSync(folder, { recursive: true });
+      const results = path.join(folder, `results-${randomBytes(8).toString('hex')}.json`);
+      const settle = (rec) => {
+        let log;
+        try { log = fs.readFileSync(path.join(project, rec.output), 'utf8'); } catch { return rec; }
+        return rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env });
+      };
+      return keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env: { ...env, HB_TEST_RESULTS: results }, release: j.release, results, settle });
+    });
   } finally {
     if (cleanupConfirmed) {
       git(project, 'worktree', 'remove', '--force', wt);
@@ -895,7 +908,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     progress('done', { stage });
     return {
       ...record, journal: at.file,
-      recorded: { task: j.task, integration: j.integration, candidate, receipts: 1, status: stage, reconciled: j.reconciled, checks: checks.map((c) => `${c.name} ${c.exitCode}`) },
+      recorded: { task: j.task, integration: j.integration, candidate, receipts: 1, status: stage, reconciled: j.reconciled, checks: checks.map((c) => `${c.name} ${c.exitCode}`), loadSensitive: loadSensitiveOf(checks) },
     };
   });
 }

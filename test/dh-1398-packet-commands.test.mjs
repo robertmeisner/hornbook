@@ -14,7 +14,7 @@ import { writeJson } from '../src/util.mjs';
 const VERIFY = 'receipts/DH-1/verify/01.json';
 const DELEGATION = 'receipts/_global/delegation/01.json';
 const git = (cwd, ...args) => {
-  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
 };

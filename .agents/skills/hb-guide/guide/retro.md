@@ -4,7 +4,7 @@ The `hornbook-retro` workflow looks back over the delivery of the last seven UTC
 
 ## Running it
 
-Start it by hand, for example once a week or after a batch of acceptances:
+`hb pump` starts it by itself at the pace the project sets (see [Cadence](#cadence)). Start it by hand at any other time, for example after a batch of acceptances:
 
 ```bash
 hb run hornbook-retro --as claude:me
@@ -12,6 +12,21 @@ hb run --check <run-id> --as claude:me
 ```
 
 It needs no `--task` and no message. A passed run leaves three files in its artifacts folder: `evidence.json`, `retro-report.md` and `proposals.json`.
+
+## Cadence
+
+`hb pump` starts one `hb run hornbook-retro --as <its actor>`, with no task, at the first of these thresholds reached since the last retrospective that passed. Set them under `deliveryRetro` in the project's `hornbook.json`:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `deliveryRetro.everyHours` | hours since the last retrospective | 72 |
+| `deliveryRetro.everyAccepted` | tasks that reached DONE since then | 10 |
+| `deliveryRetro.everyLanded` | lanes landed and `hornbook-integrate` runs passed since then | 10 |
+| `deliveryRetro.off` | `true` switches the cadence off | `false` |
+
+Each threshold is a positive integer, or `null` to leave it out; a key you leave out keeps its default. For example `"deliveryRetro": { "everyHours": 168, "everyLanded": null }` runs it weekly or after 10 accepted tasks, and `"deliveryRetro": { "off": true }` stops the pump from starting it. Any other key or value is refused with a message naming the key, by `hb build` and by the pump, which then starts no retrospective and says so once.
+
+The last retrospective is read from the run journal (`.hornbook/runs.jsonl`): the newest passed `hornbook-retro` verdict. With none, the period starts at the journal's first recorded run. The pump reads the setting from `hornbook.json` when it looks, at most every 15 minutes, so a change applies without a new release. It takes no build or groom place, starts none while one runs, records the run's verdict when it ends as it does for builds, and starts one run per period: a run that fails is not started again by that pump, and its `recorded` line shows it to you.
 
 ## What it reads
 

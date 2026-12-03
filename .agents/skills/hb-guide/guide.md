@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.345.
+Applies to builder 0.12.346.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -145,8 +145,9 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Goal questions and reviews](guide/roles.md#goal-questions-and-reviews): `hb task goals show` and `hb task goals review`
   - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only as a summary of counts, then one compact row per experiment grouped by decision (a short title, the decision, its before and after numbers and next check) that opens to the full card (its option as the title, then why, measured, decision, next check, and the evidence folded), beside run suggestions and lessons on open improvement tasks
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
-- [`guide/retro.md`](guide/retro.md): the read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, which writes a delivery retrospective and a list of proposals.
+- [`guide/retro.md`](guide/retro.md): the read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, which writes a delivery retrospective and a list of proposals; `hb pump` also starts it at the `deliveryRetro` cadence in `hornbook.json`.
   - [Running it](guide/retro.md#running-it)
+  - [Cadence](guide/retro.md#cadence)
   - [What it reads](guide/retro.md#what-it-reads)
   - [What the counts mean](guide/retro.md#what-the-counts-mean)
   - [The report and the proposals](guide/retro.md#the-report-and-the-proposals)

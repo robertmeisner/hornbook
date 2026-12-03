@@ -19,11 +19,13 @@ const label = (value) => (typeof value === 'string' && value.trim() ? value : nu
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const stepOf = (node) => node.replace(/-r\d+$/, '').replace(/-fresh$/, '');
 
-// What each catalogue measure observes: a run, a step of a run, a task (its ledger history), or no model work at all.
+// What each catalogue measure observes: a run, a step of a run, a task (its ledger history), a reviewer step's receipts
+// (each in the cohort of its own run), or no model work at all.
 const TASK_MEASURES = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns']);
 export function observedKind(id) {
   if (id.startsWith('flow.') || TASK_MEASURES.has(id)) return 'task';
   if (id === 'quality.lane_failures') return 'none';
+  if (id === 'quality.reviewer_findings') return 'reviewer';
   return id.startsWith('step.') || id.startsWith('model.') || id === 'timing.step.ms' ? 'step' : 'run';
 }
 
@@ -176,6 +178,9 @@ export function cohortWindow(sources, window, by) {
     part({ ...sources, ...noRuns, lane: null, hostTiming: null, ledger: readable ? ledgerOf(ledger, tasks) : ledger },
       (row) => observedKind(row.measureId) === 'task', { cohort, size });
   }
+  // Reviewer steps: the whole ledger once, each row keeping the cohort of its receipt's run that qualityRows gave it.
+  out.rows.push(...qualityRows({ ...sources, ...noRuns, lane: null }, window, by, { DAY, floorDiv, iso, timestamp })
+    .filter((row) => observedKind(row.measureId) === 'reviewer'));
   // No model work: lane failures, and what the lane and integration runs executed themselves: their check times, slot waits and reruns.
   const HOST = new Set(['timing.suite.ms', 'timing.wait.ms', 'timing.rerun.ms']);
   const rest = part({ ...sources, ...noRuns, ledger: null }, (row) => observedKind(row.measureId) === 'none' || HOST.has(row.measureId), { cohort: 'none' });

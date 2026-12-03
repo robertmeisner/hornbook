@@ -194,9 +194,12 @@ test('DH-1395: the index leaves out task- and issue-bound documents and counts t
   const list = (await page.get('/p/shop/docs')).body;
   assert.deepEqual(docLinks(list), ['docs/guide/runs.md'], 'the index lists the reference document and none of the six');
   assert.match(list, /<h1>Documents <span class="badge">1<\/span>/, 'the badge counts the listed documents');
+  // DH-1471: the count stays on the page, outside the one-sentence lead.
   const lead = /<p class="lead">([^<]*)<\/p>/.exec(list)?.[1] ?? '';
-  assert.match(lead, /\b6 task- and issue-bound documents are left out\b/, 'the lead says how many are left out');
-  assert.match(lead, /search and each document's address still reach them/);
+  assert.ok(!lead.includes('left out'), `the lead holds no count: ${lead}`);
+  const left = /<p class="docs-left-out">([^<]*)<\/p>/.exec(list)?.[1] ?? '';
+  assert.match(left, /\b6 task- and issue-bound documents are left out\b/, 'the page says how many are left out');
+  assert.match(left, /search and each document's address still reach them/);
 
   const found = (await page.get('/p/shop/docs?q=Bound-Text-0')).body;
   assert.deepEqual(docLinks(found), ['docs/upstream/DH-9/README.md'], 'a search finds a left-out document');

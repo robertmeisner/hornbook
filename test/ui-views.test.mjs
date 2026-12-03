@@ -10,6 +10,7 @@ import { setup, refine, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { noMetrics, noSetup } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -38,13 +39,13 @@ function install(project, { name = 'shop' } = {}) {
   return dir;
 }
 
-function options(root, said, signals, views) {
+function options(root, said, signals, views, extra = {}) {
   const child = () => { const c = new EventEmitter(); c.pid = 71000; setImmediate(() => c.emit('spawn')); return c; };
   return {
     port: 0, cwd: root, health: async () => ({ version: '0.14.0' }), consoleSpawn: child, signals, views,
     endImpl: (c) => { c.emit('exit', null); c.emit('close', 0); return Promise.resolve(); },
     consoleEnv: {}, archonHome: path.join(root, 'archon-home'), consolePort: async () => 6600,
-    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup,
+    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, ...extra,
   };
 }
 
@@ -63,12 +64,12 @@ function fixtureView(extra = {}) {
 }
 
 // Starts the page with the fixture view and returns what the tests read; the page stops after the test.
-async function start(t, views) {
+async function start(t, views, extra) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-views-'));
   const dir = install(shopFixture());
   const said = [];
   const signals = new EventEmitter();
-  const run = openUi([dir], options(root, said, signals, views));
+  const run = openUi([dir], options(root, said, signals, views, extra));
   run.catch(() => {});
   // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
   t.after(() => { signals.emit('SIGTERM'); return run.catch(() => {}); });
@@ -140,4 +141,45 @@ test('openUi refuses an id the page already uses and a view without an id or a l
   assert.match((await refusal([fixtureView({ id: 'help' }).view]))?.message ?? 'started', /"help"/, 'Help is the page\'s own id');
   assert.match((await refusal([fixtureView({ id: '' }).view]))?.message ?? 'started', /needs an id/);
   assert.match((await refusal([fixtureView({ label: '' }).view]))?.message ?? 'started', /nonempty label/);
+});
+
+// DH-1471: each index page leads with one short sentence saying what it is for; what a lead used to say about its data
+// sources, read times and read-only nature is in the view's Help sentence. Metrics and Setup get readers that answer.
+const INDEX = ['overview', 'tasks', 'workflows', 'docs', 'metrics', 'decisions', 'improvements', 'setup'];
+const WORKING = {
+  metrics: async () => ({ schemaVersion: 2, measures: {}, projects: [] }),
+  setup: { doctor: async () => ({}), task: async () => ({}), settings: async () => ({}), env: {} },
+};
+const plain = (html) => html.replace(/<[^>]*>/g, '').replace(/&[#\w]+;/g, "'").trim();
+const MOVED = {
+  workflows: ['read when you load the page; reload to refresh', "A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon.",
+    'A value that was never recorded is a dash; hover it for the reason.', 'Open a run for its steps, tools, log and artifacts; for controls open it in Archon.'],
+  setup: ['kept until it restarts', 'a recent hb doctor result is reused across a restart', "changes no setting and never shows a key's value"],
+  improvements: ['Everything here is recorded text shown as data; this view changes nothing and runs nothing.'],
+  decisions: ["approvals and acceptances are on each task's page"],
+};
+
+test('every index page leads with one sentence of at most 120 characters, and no title names the project', async (t) => {
+  const page = await start(t, [], WORKING);
+  for (const id of INDEX) {
+    const res = await page.get(`/p/shop/${id}`);
+    assert.equal(res.status, 200, `${id} answers`);
+    const lead = /<p class="lead">([\s\S]*?)<\/p>/.exec(res.body)?.[1];
+    assert.ok(lead !== undefined, `${id} has a lead`);
+    const text = plain(lead);
+    assert.ok(text.length <= 120, `${id}: the lead is at most 120 characters: ${text}`);
+    assert.match(text, /^[^.!?]+[.!?]$/, `${id}: the lead is one sentence: ${text}`);
+    for (const moved of MOVED[id] ?? []) assert.ok(!text.includes(plain(moved)), `${id}: the lead no longer says "${moved}"`);
+    const h1 = /<h1>[\s\S]*?<\/h1>/.exec(res.body)?.[0] ?? '';
+    if (id === 'workflows' || id === 'decisions') assert.ok(h1 && !h1.includes('shop'), `${id}: the title does not name the project: ${h1}`);
+  }
+});
+
+test('the text moved out of each lead is in that view\'s Help sentence, after the sentence it had', async (t) => {
+  const byId = new Map(REGISTERED.map((v) => [v.id, v.help]));
+  for (const [id, texts] of Object.entries(MOVED)) for (const text of texts) assert.ok(byId.get(id).includes(text), `${id} Help says "${text}"`);
+  assert.ok(byId.get('docs').startsWith("<strong>Documents</strong> lists the project's committed reference Markdown, leaving out task- and issue-bound documents, and searches all of it, read-only."), 'the Documents sentence is kept as its prefix');
+  const page = await start(t, []);
+  const help = (await page.get('/p/shop/help')).body;
+  for (const [id, texts] of Object.entries(MOVED)) for (const text of texts) assert.ok(help.includes(text), `the Help page shows the ${id} text "${text}"`);
 });

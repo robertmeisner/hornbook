@@ -928,7 +928,7 @@ test('filter form and bad input: a GET form prefilled with the filters; invalid 
   const form = body.slice(body.indexOf('<form class="run-filter"')).split('</form>')[0];
   assert.match(form, /^<form class="run-filter" method="get" action="\/p\/shop\/workflows">/);
   assert.match(form, /<input type="text" name="task" value="DH-1"/);
-  const options = (name) => [...form.split(`<select name="${name}">`)[1].split('</select>')[0].matchAll(/<option value="([^"]*)"( selected)?>/g)].map((m) => `${m[1]}${m[2] ? '*' : ''}`);
+  const options = (name) => [...form.split(`<select name="${name}"`)[1].split('</select>')[0].matchAll(/<option value="([^"]*)"( selected)?>/g)].map((m) => `${m[1]}${m[2] ? '*' : ''}`);
   assert.deepEqual(options('workflow'), ['', 'hornbook-groom*', 'hornbook-task'], 'the journal\'s workflows, the current one selected');
   assert.deepEqual(options('verdict'), ['', 'passed', 'blocked*', 'failed', 'paused', 'interrupted', 'retired', 'running', 'queued', 'pending']);
   assert.match(form, /<a href="\/p\/shop\/workflows">Clear filters<\/a>/);

@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.327 af7c8483f7233ad0481b53dee49c192971de8d4cd312af0240b37973afddefbe
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.328 3f808fa7d122ed4667166dde55b1b6c0ab28ba53d82cab4c859a2fdaae932fe3
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -396,7 +396,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 1.74
+    maxBudgetUsd: 1.59
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -1387,7 +1387,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.327 af7c8483f7233ad0481b53dee49c192971de8d4cd312af0240b37973afddefbe
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.328 3f808fa7d122ed4667166dde55b1b6c0ab28ba53d82cab4c859a2fdaae932fe3
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

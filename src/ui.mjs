@@ -111,8 +111,9 @@ function runningCount(state) {
   return value;
 }
 
-// The views whose reads the page starts in the background right after it listens (DH-1285).
-const WARM = ['tasks', 'improvements', 'decisions'];
+// The views whose reads the page starts in the background right after it listens (DH-1285). Setup's warm answer waits
+// only for its quick reads; its doctor, `start` and `brief` reads keep running (DH-1415).
+const WARM = ['tasks', 'improvements', 'decisions', 'setup'];
 
 // Starts the WARM views' reads of a project and waits for them; a view whose read fails answers on its next request.
 const warmViews = (state, project) => Promise.all(WARM.map((id) => answer(state, project, ['p', project.key, id], new URLSearchParams()).catch(() => null)));

@@ -1,0 +1,152 @@
+// hb bench-replay run (DH-1448): each replay instance is attempted twice from its baseline commit with the same text,
+// once through the harness (a throwaway task delivered by hb run, keeping the project's own checks) and once by one plain
+// Claude Code session, on one model and effort. Each attempt is graded by DH-1447 and saved as a card per arm.
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { chooseModel, deliverThrowaway, directSession, harnessStep, insideCheckout, manifestCap, projectRelease, runRecords, withBatchClaim } from './bench.mjs';
+import { gradeAttempt, readReplaySet } from './bench-replay-grade.mjs';
+import { reads } from './bench-replay-select.mjs';
+import { EFFORTS } from './models.mjs';
+import { exists, readJson, run, writeJsonAtomic } from './util.mjs';
+
+const ARMS = ['harness', 'direct'];
+// More instances than this in one set are a paid heavy run, which the owner reserves (DH-1412).
+const MAX_UNAPPROVED = 2;
+const SETTINGS_FILE = 'batch.json';
+const APPROVAL_FILE = 'approved.txt';
+const RESERVED = new Set(['cards', 'archon-home']);
+
+const fail = (message) => { throw new Error(message); };
+
+// The one text both arms get: the task's Description, Scope and Acceptance Criteria as the ledger holds them.
+export function replayText(task) {
+  const s = task.sections ?? {};
+  const criteria = (s.acceptance ?? []).map((c, i) => `${i + 1}. ${String(c.text ?? '').trim()}`);
+  return [String(s.description ?? '').trim(), `Scope:\n${String(s.scope ?? '').trim()}`, `Acceptance criteria:\n${criteria.join('\n')}`].join('\n\n');
+}
+
+// A fresh repository fetched at the baseline commit: it holds the baseline's history and nothing later, so the held-back
+// tests are absent or at their baseline content and the accepted change cannot be read from it.
+const checkoutAt = (project, baseline, dir) => () => {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const args of [['init', '--quiet'], ['fetch', '--quiet', project, baseline], ['switch', '--quiet', '-C', 'main', 'FETCH_HEAD']]) run('git', args, { cwd: dir });
+};
+
+// A folder an interrupted call left behind is kept aside, and the arm starts again from the baseline.
+const aside = (file) => { if (exists(file)) fs.renameSync(file, `${file}.interrupted-${randomUUID()}`); };
+const seconds = (started) => Math.round((Date.now() - started) / 100) / 10;
+
+function attemptHarness({ project, dir, instance, text, env, choice, effort }) {
+  const armDir = path.join(dir, 'harness');
+  const headDir = path.join(dir, 'harness-head');
+  aside(armDir);
+  aside(headDir);
+  const started = Date.now();
+  const { arm, runIds, head } = deliverThrowaway({
+    dir: armDir, checkout: checkoutAt(project, instance.baseline, armDir), label: instance.id, title: `${instance.id}: ${instance.title ?? ''}`.slice(0, 140),
+    description: text, hb: 'hb', env, choice, harnessEffort: effort, keepChecks: true,
+  });
+  const wallSeconds = seconds(started);
+  if (arm.ok) run('git', ['worktree', 'add', '--quiet', '--detach', headDir, head], { cwd: armDir });
+  const reviewRounds = runRecords(armDir, runIds).flatMap((r) => (r.tokens?.nodes ?? [])
+    .filter((n) => typeof n?.node === 'string' && !n.includedIn && harnessStep(r.workflow, n.node) === 'review')).length;
+  // shortcut: the integrated head is graded with the throwaway setup (manifest model, workflow mapping) in it, keeping the checks; grade baseline plus the task's diff once a check reads those files.
+  return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? headDir : null, wallSeconds, costUsd: arm.usd, reviewRounds };
+}
+
+function attemptDirect({ project, dir, instance, text, env, choice, effort }) {
+  const armDir = path.join(dir, 'direct');
+  aside(armDir);
+  const harnessDir = path.join(dir, 'harness');
+  const started = Date.now();
+  const arm = directSession({
+    dir: armDir, checkout: checkoutAt(project, instance.baseline, armDir), base: instance.baseline, prompt: text,
+    streamFile: path.join(dir, 'direct-stream.jsonl'), harnessDir, env, choice, effort, harnessEffort: effort, cap: manifestCap(harnessDir),
+  });
+  return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? armDir : null, wallSeconds: seconds(started), costUsd: arm.usd, reviewRounds: 0 };
+}
+
+function savedSettings(work, opts, given) {
+  const saved = readJson(path.join(work, SETTINGS_FILE), null);
+  if (!opts.resume) {
+    if (saved) fail(`bench-replay run: ${work} already holds a replay run; pass --resume or choose another --work folder`);
+    return null;
+  }
+  if (saved?.schema !== 1) fail(`bench-replay run --resume needs saved settings in ${path.join(work, SETTINGS_FILE)}`);
+  for (const [key, value] of Object.entries(given)) {
+    if (value !== undefined && value !== saved[key]) fail(`bench-replay run --resume: --${key} was saved as ${JSON.stringify(saved[key])}, given ${JSON.stringify(value)}`);
+  }
+  return saved;
+}
+
+export function replayRun(project, opts = {}) {
+  if (!opts.work) fail('bench-replay run needs --work <dir>');
+  if (opts.batch !== undefined && !/^[1-9]\d*$/.test(String(opts.batch))) fail(`bench-replay run --batch needs a positive whole number, not "${opts.batch}"`);
+  if (opts.approved !== undefined && !String(opts.approved).trim()) fail('bench-replay run --approved needs the text of the approval');
+  const work = path.resolve(opts.work);
+  const tree = insideCheckout(work);
+  if (tree) fail(`bench-replay run: the work folder ${work} is inside the git work tree ${tree}; --work must be outside every checkout`);
+  const saved = savedSettings(work, opts, { set: opts.set === undefined ? undefined : path.resolve(opts.set), model: opts.model, effort: opts.effort });
+  const setFile = saved?.set ?? path.resolve(opts.set ?? fail('bench-replay run needs --set <replay-set.json>'));
+  const instances = readReplaySet(setFile).tasks;
+  const ids = instances.map((t) => t.id);
+  if (!ids.length) fail(`bench-replay run: the replay set ${setFile} holds no task`);
+  if (new Set(ids).size !== ids.length || ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(String(id)) || RESERVED.has(String(id).toLowerCase()))) {
+    fail(`bench-replay run: the replay set ${setFile} names a task id twice, or one that cannot name a work folder`);
+  }
+
+  let settings = saved;
+  if (!settings) {
+    const release = projectRelease(project);
+    const choice = chooseModel(opts.model, release);
+    settings = { schema: 1, set: setFile, model: `${choice.provider}/${choice.model}`, effort: opts.effort ?? release?.archon?.effort ?? 'high' };
+  }
+  const choice = chooseModel(settings.model);
+  if (!EFFORTS.includes(settings.effort)) fail(`bench-replay run --effort must be one of ${EFFORTS.join(', ')}`);
+  const approvalFile = path.join(work, APPROVAL_FILE);
+  const approved = opts.approved ?? (saved && exists(approvalFile) ? fs.readFileSync(approvalFile, 'utf8').trim() : undefined);
+  if (ids.length > MAX_UNAPPROVED && !approved) {
+    fail(`bench-replay run: the set holds ${ids.length} instances; a run of more than ${MAX_UNAPPROVED} needs --approved "<the owner's recorded approval>", since paid heavy runs are the owner's decision`);
+  }
+
+  return withBatchClaim(work, () => {
+    if (!saved) writeJsonAtomic(path.join(work, SETTINGS_FILE), settings);
+    if (opts.approved !== undefined) fs.writeFileSync(approvalFile, `${String(opts.approved).trim()}\n`);
+    const cardFile = (id, arm) => path.join(work, 'cards', `${id}-${arm}.json`);
+    const pending = instances.filter((t) => ARMS.some((arm) => !exists(cardFile(t.id, arm))))
+      .slice(0, opts.batch === undefined ? instances.length : Number(opts.batch));
+    // Every pending task's text is read before any arm starts, so a missing task stops the call before it spends.
+    const texts = pending.length ? reads(project, pending.map((t) => ['show', t.id])).map(replayText) : [];
+    const env = { ...(opts.env ?? process.env), ARCHON_HOME: path.join(work, 'archon-home') };
+    fs.mkdirSync(env.ARCHON_HOME, { recursive: true });
+    fs.mkdirSync(path.join(work, 'cards'), { recursive: true });
+    pending.forEach((instance, i) => {
+      const dir = path.join(work, instance.id);
+      for (const arm of ARMS) {
+        if (exists(cardFile(instance.id, arm))) continue;
+        opts.print?.(`bench-replay: ${instance.id}: ${arm} arm`);
+        const attempt = (arm === 'harness' ? attemptHarness : attemptDirect)({ project, dir, instance, text: texts[i], env, choice, effort: settings.effort });
+        let grade = { solved: false, regressed: null };
+        if (!attempt.ok) opts.print?.(`bench-replay: ${instance.id}: ${arm} arm unresolved: ${attempt.reason}`);
+        else {
+          try { grade = gradeAttempt(project, { set: setFile, task: instance.id, worktree: attempt.graded }); } catch (e) {
+            grade = { solved: null, regressed: null };
+            opts.print?.(`bench-replay: ${instance.id}: ${arm} arm not graded: ${e.message}`);
+          }
+        }
+        writeJsonAtomic(cardFile(instance.id, arm), {
+          task: instance.id, arm, sizeClass: instance.size ?? null, kind: instance.kind ?? null, model: settings.model, effort: settings.effort,
+          solved: grade.solved, regressed: grade.regressed, wallSeconds: attempt.wallSeconds, costUsd: attempt.costUsd, reviewRounds: attempt.reviewRounds,
+        });
+      }
+    });
+    const cards = ids.flatMap((id) => ARMS.filter((arm) => exists(cardFile(id, arm))).map((arm) => readJson(cardFile(id, arm))));
+    return { work, instances: ids.length, cards };
+  });
+}
+
+export const replayRunText = (r) => [
+  ...r.cards.map((c) => `${c.task} ${c.arm} solved ${c.solved} regressed ${c.regressed} ${c.wallSeconds}s $${c.costUsd ?? 'n/a'} review rounds ${c.reviewRounds}`),
+  `${new Set(r.cards.filter((c) => r.cards.filter((d) => d.task === c.task).length === ARMS.length).map((c) => c.task)).size} of ${r.instances} instances finished; cards in ${path.join(r.work, 'cards')}`,
+].join('\n');

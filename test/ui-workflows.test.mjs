@@ -231,7 +231,10 @@ test('groom: the lane chart draws every step, grills side by side, skipped and g
   const grill = barOf(chart, 'grill-structure-r2');
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
   assert.match(grill, /<span class="dur">1m 00s<\/span>/, 'the bar shows its duration');
-  assert.ok(grill.startsWith('<a ') && grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'a step links its transcript in Archon, in a new tab');
+  // DH-1425: on the run page a bar opens the step's card, and the card links its transcript in Archon, in a new tab.
+  assert.ok(grill.startsWith('<a ') && grill.includes(`href="/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2"`), 'a step opens its card');
+  const card = (await page(s.url, `/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2`)).split('<aside class="step-card"')[1]?.split('</aside>')[0] ?? '';
+  assert.ok(card.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'the card links its transcript in Archon, in a new tab');
   assert.match(hover(barOf(chart, 'load')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
   const wait = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
   assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-waiting hot"/);
@@ -355,6 +358,28 @@ test('bookkeeping: every step is drawn; completed and skipped script steps that 
   assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w st-running"/, 'and the running one as a bar');
   assert.ok(barOf(graph, 'tidy').includes(`console/r/${ID(71)}?node=tidy`), 'linked to its transcript');
   assert.ok(!graph.includes('Show all steps'));
+});
+
+// DH-1425: the run header leads the graph section, a bar opens its step's card, and the selected bar is marked.
+test('run page cards', async (t) => {
+  const s = await start(t);
+  s.add(runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS }), buildEvents(), buildDef);
+  writeJournal(s.dir, s.b, [buildRow()]);
+  const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
+  const [section, header, chart] = ['<section class="graph-section">', '<div class="run-header">', '<div class="flow">'].map((m) => body.indexOf(m));
+  assert.ok(section >= 0 && section < header && header < chart, 'the header sits in the graph section, before the chart');
+  assert.ok(visible(body.slice(header)).trim().startsWith('settled in round 2'), 'it leads with the outcome');
+  assert.match(visible(body.slice(header, chart)).replace(/\s+/g, ' '), /Wall time 20m 00s/, 'with the recorded wall time');
+  assert.ok(body.slice(section, chart).includes('Where the time went'), 'the time block is in the graph section');
+  const href = `/p/shop/workflows/run/${ID(7)}?step=review-r1`;
+  assert.ok(barOf(body, 'review-r1').includes(`href="${href}"`), 'a step bar links its card');
+  assert.ok(!body.includes('<aside class="step-card"') && !body.includes('aria-current="step"'), 'no card and no selected bar without ?step');
+  const open = await page(s.url, href);
+  const card = open.split('<aside class="step-card"')[1]?.split('</aside>')[0] ?? '';
+  assert.match(card, /^ data-card="review-r1"/, "the step's card is shown");
+  assert.ok(card.includes('href="#step-review-r1"'), 'it links the step on the run detail');
+  assert.match(barOf(open, 'review-r1'), /aria-current="step"/, 'the selected bar is marked');
+  assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
 test('run page order: the panel and step graph come before the runs table; the list page keeps the table first', async (t) => {
@@ -936,4 +961,146 @@ test('links: page 2 rows link their tasks, and a task\'s "All workflow runs" ope
   }
   const task = await page(s.url, '/p/shop/task/DH-1');
   assert.match(task, /<a href="\/p\/shop\/workflows\?task=DH-1">All workflow runs<\/a>/);
+});
+
+// ---- DH-1426: the available workflows, each definition's page, descriptions and measured time and cost ----
+
+// A shipped workflow with a workflow default model, a loop, two parallel reviewers, a conditional fix and two rounds of
+// a `refine` cycle, and a project's own workflow with no description, as installed files.
+const GROOM_ABOUT = 'Turns a rough task into one ready to build.';
+const GROOM_YAML = `name: hornbook-groom
+# hb:about ${GROOM_ABOUT}
+description: Draft and review in rounds.
+provider: claude
+model: sonnet
+effort: high
+nodes:
+  - id: load
+    # hb:about Reads the task.
+    # hb:lane Prepare
+    bash: |
+      true
+  - id: implement
+    # hb:about Builds until the gate passes.
+    depends_on: [load]
+    model: opus
+    effort: xhigh
+    loop:
+      max_iterations: 15
+      prompt: |
+        work
+${[1, 2].map((r) => `  - id: review-a-r${r}
+    depends_on: [${r === 1 ? 'implement' : 'refine-check-r1'}]
+    prompt: |
+      review
+  - id: review-b-r${r}
+    # hb:about The second reviewer.
+    depends_on: [${r === 1 ? 'implement' : 'refine-check-r1'}]
+    effort: medium
+    prompt: |
+      review
+  - id: fix-r${r}
+    # hb:about Repairs what the reviewers found.
+    depends_on: [review-a-r${r}, review-b-r${r}]
+    when: "$review-a-r${r}.output == 'fix'"
+    prompt: |
+      fix
+  - id: refine-check-r${r}
+    # hb:about Decides whether another round is needed.
+    depends_on: [fix-r${r}]
+    trigger_rule: all_done
+    bash: |
+      true`).join('\n')}
+`;
+const TIDY_YAML = 'name: tidy\nnodes:\n  - id: sweep\n    bash: |\n      true\n';
+const GROOM_IDS = ['load', 'implement', ...[1, 2].flatMap((r) => [`review-a-r${r}`, `review-b-r${r}`, `fix-r${r}`, `refine-check-r${r}`])];
+function catalogueProject(dir) {
+  for (const [rel, text] of [['hornbook/hornbook-groom/hornbook-groom.yaml', GROOM_YAML], ['mine/tidy/tidy.yaml', TIDY_YAML]]) {
+    const file = path.join(dir, '.archon', 'workflows', rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+}
+const catalogueRow = (body, name) => {
+  const at = body.indexOf(`<tr data-workflow="${name}">`);
+  assert.ok(at >= 0, `the catalogue lists ${name}`);
+  return [...body.slice(at).split('</tr>')[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
+};
+const aboutLine = (body) => /<p class="wf-about">([\s\S]*?)<\/p>/.exec(body)?.[1] ?? null;
+
+test('available workflows', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const body = await page(s.url, '/p/shop/workflows');
+  const section = /<section class="catalogue">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
+  assert.match(section, /<h2>Available workflows<\/h2>/);
+  const head = section.slice(section.indexOf('<thead>')).split('</thead>')[0];
+  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost']);
+  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Shipped', String(GROOM_IDS.length), 'not measured yet']);
+  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'Project', '1', 'not measured yet']);
+  assert.ok(body.indexOf('<table class="runs"') < 0 || body.indexOf('<table class="runs"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
+  assert.equal(s.stub.requests.length, 0, 'no console is read');
+});
+
+test('definition page', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const body = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
+  assert.match(body, /<h1>hornbook-groom <span class="badge">Shipped<\/span><\/h1>/);
+  assert.match(body, /<div class="flow definition">/, 'the steps are drawn dashed');
+  assert.deepEqual(drawnIds(body).sort(), GROOM_IDS.slice().sort(), 'every defined step is drawn');
+  const model = (id) => barOf(body, id).match(/<span class="def-model">([^<]*)<\/span>/)?.[1] ?? null;
+  assert.equal(model('implement'), 'opus · xhigh', 'a step\'s own model and effort');
+  assert.equal(model('review-a-r1'), 'sonnet · high', 'a step with none takes the workflow\'s');
+  assert.equal(model('review-b-r1'), 'sonnet · medium');
+  assert.equal(model('load'), null, 'a script step names no model');
+  assert.match(barOf(body, 'fix-r1'), /<span class="if-mark" title="runs only if: \$review-a-r1\.output == &#39;fix&#39;">if<\/span>/, 'a conditional step has the if mark with its condition');
+  assert.ok(!barOf(body, 'review-a-r1').includes('if-mark'), 'an unconditional step has none');
+  const level = (id) => barOf(body, id).match(/data-level="(\d+)"/)[1];
+  assert.equal(level('review-a-r1'), level('review-b-r1'), 'the two reviewers sit side by side');
+  assert.match(body, /<div class="cycle pos w" data-cycle="refine" [^>]*>refine · limit 2<\/div>/, 'one bracket names the cycle and its round limit');
+  assert.match(body, /<li data-step="fix-r1">[\s\S]*?runs only if: \$review-a-r1\.output == &#39;fix&#39;/, 'the step list names the condition too');
+  for (const name of ['nope', 'bad..name']) {
+    const r = await get(new URL(`/p/shop/workflows/def/${name}`, s.url));
+    assert.equal(r.status, 404, `${name} is not found`);
+    assert.match(r.body, /No such workflow\./);
+  }
+});
+
+test('descriptions on three pages', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  writeJournal(s.dir, s.b, [{ run: ID(700), workflow: 'hornbook-groom', task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
+  const list = await page(s.url, '/p/shop/workflows');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[1], GROOM_ABOUT, 'on the list');
+  const run = await page(s.url, `/p/shop/workflows/run/${ID(700)}`);
+  assert.match(aboutLine(run) ?? '', new RegExp(`^${GROOM_ABOUT.replaceAll('.', '\\.')}`), 'at the top of a run page');
+  assert.ok(run.indexOf('<p class="wf-about">') < run.indexOf('<section class="graph-section">'), 'above the step graph');
+  const def = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
+  assert.match(aboutLine(def) ?? '', new RegExp(`^${GROOM_ABOUT.replaceAll('.', '\\.')}`), 'on the definition page');
+  const stepAbout = (body, id) => body.match(new RegExp(`<li data-step="${id}">([\\s\\S]*?)</li>`))?.[1] ?? '';
+  assert.match(stepAbout(def, 'review-b-r1'), /The second reviewer\./, 'a step with a description gives it');
+  assert.match(stepAbout(def, 'review-a-r1'), /<span class="muted">no description<\/span>/, 'a step with none says so');
+  const tidy = await page(s.url, '/p/shop/workflows/def/tidy');
+  assert.match(aboutLine(tidy) ?? '', /^<span class="muted">no description<\/span>/, 'a workflow with none says so');
+  assert.match(stepAbout(tidy, 'sweep'), /<span class="muted">no description<\/span>/);
+});
+
+test('measured', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const run = (n, workflow, minutes, usd, verdict = 'passed') => ({ run: ID(n), workflow, task: 'DH-1', verdict, at: iso(n * MIN), startedAt: iso(0), completedAt: iso(minutes * MIN), cost: usd, usd });
+  writeJournal(s.dir, s.b, [
+    run(1, 'hornbook-groom', 2, 1), run(2, 'hornbook-groom', 9, 3), run(3, 'hornbook-groom', 4, 2),
+    // A blocked run stops early or late, so it is no usual time: it is left out.
+    run(4, 'hornbook-groom', 60, 50, 'blocked'),
+    run(5, 'tidy', 1, 1), run(6, 'tidy', 3, 1),
+  ]);
+  const list = await page(s.url, '/p/shop/workflows');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[4], 'usual time 4m 00s, cost $2.00', 'the medians of the three passed runs');
+  assert.equal(catalogueRow(list, 'tidy')[4], 'not measured yet', 'two runs are not enough');
+  const def = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
+  assert.match(aboutLine(def), /<span class="wf-usual">usual time 4m 00s, cost \$2\.00<\/span>/);
+  const tidy = await page(s.url, '/p/shop/workflows/def/tidy');
+  assert.match(aboutLine(tidy), /<span class="wf-usual">not measured yet<\/span>/);
 });

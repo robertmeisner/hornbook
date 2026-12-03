@@ -3,6 +3,7 @@ import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.
 import { bench } from '../src/bench.mjs';
 import { replaySetText, selectReplaySet } from '../src/bench-replay-select.mjs';
 import { gradeAttempt, gradeText, validateSet, validateText } from '../src/bench-replay-grade.mjs';
+import { replayRun, replayRunText } from '../src/bench-replay-run.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -59,6 +60,7 @@ import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
+import { retroFile, retroList, retroText } from '../src/retro-file.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -145,6 +147,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json]
     solved (the held-back tests pass on the attempt) and regressed (its full check fails where the baseline's passes);
     the worktree is left as it is
+  bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>]
+    [--resume] [--approved <text>] [--json]
+    attempt each instance from its baseline with the harness (hb run on PATH) and one Claude Code session, on one
+    model and effort; grade both and write <work>/cards/<task>-<arm>.json; more than 2 instances need --approved
     docs/guide/bench-replay.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
@@ -279,6 +285,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   intake github --label <label> --as host:name [--json]
     file the open GitHub issues that carry the label (read with gh) as IDEA tasks
     labelled intake, through hb task intake: once per issue, at most 5 per call
+  retro <run-id> [--file <n> --as host:name] [--json]
+    the numbered proposals of a passed hornbook-retro run; --file files a task or bug proposal as an idea task
+    (a bug labelled hb-bug, with its whole draft), once each; it never publishes and a workflow step cannot file
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
@@ -461,7 +470,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json]',
+  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
@@ -480,6 +489,7 @@ const HELP = {
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
   intake: 'hb intake github --label <label> --as host:name [--json]',
+  retro: 'hb retro <run-id> [--file <n> --as host:name] [--json]',
   projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
@@ -511,7 +521,7 @@ const EXAMPLE = {
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
-  'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json',
+  'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json, then hb bench-replay run --set ../replay/replay-set.json --work ../replay/work --batch 1',
   report: 'hb report --since 2026-11-10',
   clean: 'hb clean (lists; --yes removes)',
   tools: 'hb tools',
@@ -530,6 +540,7 @@ const EXAMPLE = {
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
   intake: 'hb intake github --label hb-intake --as claude:coordinator',
+  retro: 'hb retro <run-id>, then hb retro <run-id> --file 2 --as claude:coordinator (an optimisation proposal goes to hb task optimise; an hb bug reaches GitHub only on a person\'s approval in chat)',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
@@ -557,12 +568,12 @@ try {
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
-    'give-up': { type: 'string' }, label: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -574,6 +585,7 @@ try {
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
+  if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1180,7 +1192,13 @@ const commands = {
     console.log(result.report);
   },
   'bench-replay'() {
-    if (args.length !== 1 || !['select', 'validate', 'grade'].includes(args[0])) throw new Error(`usage: ${HELP['bench-replay']}`);
+    if (args.length !== 1 || !['select', 'validate', 'grade', 'run'].includes(args[0])) throw new Error(`usage: ${HELP['bench-replay']}`);
+    if (args[0] === 'run') {
+      const r = replayRun(project, {
+        set: opts.set, work: opts.work, model: opts.model, effort: opts.effort, batch: opts.batch, resume: opts.resume, approved: opts.approved, print: toStderr,
+      });
+      return opts.json ? show(r) : console.log(replayRunText(r));
+    }
     if (args[0] === 'validate') {
       const r = validateSet(project, { set: opts.set, task: opts.task });
       return opts.json ? show(r) : console.log(validateText(r));
@@ -1248,6 +1266,18 @@ const commands = {
     for (const d of r.duplicates) console.log(`duplicate of ${d.task}: ${d.source}`);
     for (const i of r.invalid) console.log(`invalid event ${i.index}: ${i.reason}`);
     console.log(`read ${r.read} issues; ${r.left} left for the next call`);
+  },
+  // A retrospective's proposals (DH-1460): listed, or one filed as an idea task; nothing is published.
+  retro() {
+    if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.retro}`), { exitCode: 2 });
+    if (opts.file === undefined) {
+      const list = retroList(project, args[0]);
+      return opts.json ? show(list) : console.log(retroText(list));
+    }
+    const r = retroFile(project, args[0], opts.file, { actor: opts.as ?? process.env.HB_ACTOR });
+    if (opts.json) return show(r);
+    console.log(`filed proposal ${r.proposal} (${r.kind}) as ${r.task}${r.labels.length ? `, labelled ${r.labels.join(', ')}` : ''}: ${r.title}`);
+    if (r.kind === 'bug') toStderr(`next: offer ${r.task} to a person in chat; file the GitHub issue only on their approval and record the link and their words in ${r.task}`);
   },
   projects() {
     const rows = projectsList();

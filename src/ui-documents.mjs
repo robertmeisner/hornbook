@@ -108,7 +108,7 @@ function inline(src, ctx) {
       const found = resolveTarget(target, ctx);
       // An address that is not an indexed document stays inert text: the reader still sees it, nothing can open it.
       out += found
-        ? `<a href="${escape(addressOf(ctx.key, found.file))}${found.fragment ? `#${escape(encodeURIComponent(found.fragment))}` : ''}">${label}</a>`
+        ? `<a href="${escape((ctx.address ?? addressOf)(ctx.key, found.file))}${found.fragment ? `#${escape(encodeURIComponent(found.fragment))}` : ''}">${label}</a>`
         : m[1].startsWith('![') ? label : `${label} <span class="doc-unlinked">(${escape(target)})</span>`;
       continue;
     }
@@ -257,6 +257,7 @@ function uncomment(lines) {
   return out;
 }
 
+// `ctx.address`, optional `(key, file)` -> the address a resolved relative link opens; Documents leaves it unset (addressOf).
 export function renderMarkdown(text, ctx) {
   return blocks(uncomment(text.replace(/\r\n?/g, '\n').split('\n')), { ...ctx, ids: new Map() });
 }

@@ -2,7 +2,7 @@
 // returns them. No server, console or browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHAR_WIDTH, FLOW_STYLE, renderFlow } from '../src/ui-flow.mjs';
+import { CHAR_WIDTH, FLOW_STYLE, renderFlow, renderRunHeader, renderStepCard, renderTimeBlock } from '../src/ui-flow.mjs';
 
 const MIN = 60_000;
 // One step of the model; its round comes from a `-r<N>` suffix, as buildGraph reads it.
@@ -180,4 +180,121 @@ test('names in full', () => {
     }
   }
   assert.ok(!FLOW_STYLE.includes('text-overflow:ellipsis'), 'no name is cut with an ellipsis');
+});
+
+// DH-1425: the step card, the run header, the time block and the phone list.
+const text = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const listed = (html, key) => [...(html.match(new RegExp(`data-list="${key}">([\\s\\S]*?)</ul>`))?.[1] ?? '').matchAll(/<li>(?:<a [^>]*>)?([^<]+)/g)].map((m) => m[1]);
+
+test('step card', () => {
+  const g = groom();
+  Object.assign(g.nodes.find((n) => n.id === 'risk-r1'), {
+    about: 'Reads the plan for risks.', model: 'opus', effort: 'high', startedAt: Date.parse('2026-12-01T10:03:00Z'),
+    durationMs: 90_000, cost: 0.25, tokens: { input: 1200, output: 340, cacheRead: 900 },
+  });
+  const html = renderStepCard(g, 'risk-r1', { consoleUrl: 'http://127.0.0.1:9/', runId: 'run-1', stepHref: (id) => `?step=${id}` });
+  const t = text(html);
+  for (const want of ['Reads the plan for risks.', 'opus, effort high', '2026-12-01 10:03:00 UTC', '1m 30s', '$0.2500', '1,540']) assert.ok(t.includes(want), `the card shows ${want}`);
+  assert.deepEqual(listed(html, 'waited'), ['write-r1'], 'the steps it waited for');
+  assert.deepEqual(listed(html, 'beside'), ['structure-r1'], 'the steps of its Flow level');
+  assert.deepEqual(listed(html, 'led'), ['merge-r1'], 'the steps that waited for it');
+  assert.ok(html.includes('<a href="?step=write-r1">write-r1</a>'), 'a listed step opens its own card');
+  assert.match(html, /href="http:\/\/127\.0\.0\.1:9\/console\/r\/run-1\?node=risk-r1" target="_blank"/, 'the transcript link');
+  assert.ok(html.includes('href="#step-risk-r1"'), 'the link to the step on the run detail');
+  const plain = text(renderStepCard(groom(), 'load'));
+  assert.ok(plain.includes('load: no description'), 'a step with no description shows its id and no description');
+  assert.ok(plain.includes('script'), 'a script step runs as script');
+  assert.match(renderStepCard(groom(), 'nope'), /No step named nope/, 'an unknown step is named');
+});
+
+// Settled in round 2 (round 3 not needed), two steps side by side in each round.
+const settledRun = () => ({ nodes: [
+  step('prep', [], { kind: 'exec', durationMs: MIN }),
+  step('left-r1', ['prep'], { durationMs: 10 * MIN, cost: 1 }),
+  step('right-r1', ['prep'], { durationMs: 10 * MIN, cost: 0.5 }),
+  step('left-r2', ['left-r1', 'right-r1'], { durationMs: 5 * MIN, cost: 0.25 }),
+  step('right-r2', ['left-r1', 'right-r1'], { durationMs: 5 * MIN, cost: 0.25 }),
+  step('left-r3', ['left-r2', 'right-r2'], { state: 'skipped', durationMs: null }),
+] });
+
+test('header', () => {
+  const t = text(renderRunHeader(settledRun(), { wallMs: 21 * MIN }));
+  assert.ok(t.startsWith('settled in round 2'), t);
+  const at = ['Wall time 21m 00s', 'Model time 30m 00s', 'Cost $2.00', 'Time saved 10m 00s'].map((s) => t.indexOf(s));
+  assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `wall time, model time, cost and time saved in order: ${t}`);
+  const own = text(renderRunHeader(settledRun()));
+  assert.ok(own.includes('Wall time 16m 00s') && own.includes('Time saved 15m 00s'), 'with no wallMs the chart wall time counts');
+  const failed = settledRun();
+  Object.assign(failed.nodes[4], { state: 'failed', reason: 'GATE FAILED: no criteria' });
+  const f = text(renderRunHeader(failed, { wallMs: 40 * MIN }));
+  assert.ok(f.startsWith('failed at right-r2: GATE FAILED: no criteria'), f);
+  assert.ok(!f.includes('Time saved'), 'no time saved when the steps took no longer than the wall time');
+  const running = settledRun();
+  running.nodes[4].state = 'running';
+  assert.ok(text(renderRunHeader(running)).startsWith('running right-r2'));
+});
+
+test('time block', () => {
+  const nodes = [
+    step('prep', [], { lane: 'Prepare', durationMs: MIN }),
+    step('write', ['prep'], { lane: 'Writer', durationMs: 3 * MIN }),
+    step('check-a', ['write'], { lane: 'Check', durationMs: 9 * MIN }),
+    step('check-b', ['write'], { lane: 'Check', durationMs: 8 * MIN }),
+    step('note', ['check-a'], { lane: 'Writer', durationMs: null }),
+  ];
+  const html = renderTimeBlock({ nodes });
+  assert.match(html, /Where the time went/);
+  const lanes = [...html.matchAll(/<li data-lane="([^"]+)">[\s\S]*?<span class="lt-time">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(lanes, [['Prepare', '1m 00s'], ['Writer', '3m 00s'], ['Check', '17m 00s']], 'time per lane');
+  const lead = [...html.matchAll(/<p class="time-lead">([^<]*)<\/p>/g)].map((m) => m[1]);
+  assert.equal(lead.length, 1, 'one line names the lane');
+  assert.match(lead[0], /^Check took 81% /);
+});
+
+test('phone', () => {
+  const html = renderFlow(groom(), 'run');
+  const list = html.match(/<ol class="flow-list">([\s\S]*?)<\/ol>/)?.[1];
+  assert.ok(list, 'an ordered list of the steps');
+  const levels = [...list.matchAll(/<li class="fl-level([^"]*)"[^>]*>([\s\S]*?)<\/li>/g)];
+  const pair = levels.find((m) => m[2].includes('data-phone="structure-r1"'));
+  assert.ok(pair && pair[2].includes('data-phone="risk-r1"') && pair[1].includes('fl-bracket'), 'the two parallel steps sit under one bracket');
+  assert.equal(levels.filter((m) => m[1].includes('fl-bracket')).length, 1, 'only that level is bracketed');
+  assert.match(list, /<li class="fl-gates[^"]*">2 gates<\/li>/, 'the gates fold into one counted line');
+  assert.ok(!list.includes('data-phone="provenance"'), 'a gate has no item of its own');
+  assert.match(FLOW_STYLE, /(^|[}\n])\.flow-list\{display:none/, 'the list is hidden on a wide screen');
+  const phone = FLOW_STYLE.slice(FLOW_STYLE.indexOf('@media (max-width:760px){'));
+  assert.ok(phone.length > 30, 'a phone rule');
+  assert.match(phone, /\.flow-scroll[^{]*\{display:none\}/, 'the phone hides the chart');
+  assert.match(phone, /\.flow-list\{display:block\}/, 'and shows the list');
+});
+
+// DH-1426: a definition draws every step pending and dashed, with its model and effort, an if mark for a conditional
+// step and one bracket per cycle with its round limit; the same steps in run mode draw none of these.
+test('definition mode', () => {
+  const pending = { state: 'pending', durationMs: null };
+  const graph = {
+    nodes: [
+      step('load', [], { ...pending, kind: 'exec', bookkeeping: true }),
+      step('work', ['load'], { ...pending, kind: 'loop', model: 'opus', effort: 'xhigh', max: 15 }),
+      ...[1, 2, 3].flatMap((r) => [
+        step(`review-r${r}`, [r === 1 ? 'work' : `loop-check-r${r - 1}`], { ...pending, model: 'sonnet', effort: 'high' }),
+        step(`fix-r${r}`, [`review-r${r}`], { ...pending, model: 'sonnet', when: `$review-r${r}.output == 'fix'` }),
+        step(`loop-check-r${r}`, [`fix-r${r}`], { ...pending, kind: 'exec', bookkeeping: true }),
+      ]),
+    ],
+  };
+  const html = renderFlow(graph, 'definition');
+  assert.match(html, /<div class="flow definition">/);
+  assert.equal(bars(html).length, graph.nodes.length, 'every step is drawn');
+  assert.match(barOf(html, 'work'), /<span class="def-model">opus · xhigh<\/span>/);
+  assert.match(barOf(html, 'fix-r1'), /<span class="def-model">sonnet<\/span>/, 'a model with no effort');
+  assert.ok(!barOf(html, 'load').includes('def-model'), 'a script step has no model');
+  assert.match(barOf(html, 'fix-r2'), /<span class="if-mark" title="runs only if: \$review-r2\.output == &#39;fix&#39;">if<\/span>/);
+  assert.match(barOf(html, 'fix-r2'), /title="[^"]*runs only if: \$review-r2\.output == &#39;fix&#39;/, 'the bar\'s hover names the condition');
+  assert.match(html, /<div class="cycle pos w" data-cycle="loop" [^>]*>loop · limit 3<\/div>/, 'one bracket with the limit and no settled round');
+  assert.ok(!html.includes('settled in round') && !html.includes('class="band'), 'nothing ran');
+  // A bar is as wide as its name, model and if mark need, so nothing is cut.
+  assert.ok(pxOf(barOf(html, 'fix-r1'), 'min') > pxOf(barOf(renderFlow(graph, 'run'), 'fix-r1'), 'min'), 'the extra parts widen the bar');
+  const run = renderFlow(graph, 'run');
+  assert.ok(!run.includes('def-model') && !run.includes('if-mark') && !run.includes('data-cycle='), 'run mode is unchanged');
 });

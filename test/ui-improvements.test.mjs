@@ -185,7 +185,7 @@ test('evidence: every line sits in a collapsed Evidence fold with date, actor, e
     assert.ok(cards.O1.includes('2026-01-02</span> <span class="who">claude:coord</span> Still slow on <a class="task-link" href="/p/shop/task/DH-3">DH-3</a> &lt;b&gt;raw&lt;/b&gt;</li>'), 'the text is escaped');
     assert.ok(cards.O2.includes('<span class="who">claude:coord</span> Held on <a class="task-link" href="/p/shop/task/DH-2">DH-2</a>'), 'an id on the ledger is a task link');
     assert.ok(!body.includes('<b>raw</b>'));
-    assert.match(await readPage(at('/p/shop/task/DH-2')), /<h1>DH-2 /, 'the link opens that task');
+    assert.match(await readPage(at('/p/shop/task/DH-2')), /<h2 class="pane-title" title="DH-2 /, 'the link opens that task');
   });
 });
 
@@ -211,7 +211,7 @@ test('tasks: list --json carries labels and the Lessons card lists exactly the o
     const list = section(body, 'Lessons on tasks');
     const links = [...list.matchAll(/class="task-link" href="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(links, ['/p/shop/task/DH-1', '/p/shop/task/DH-2'], 'only the two labelled tasks are listed');
-    for (const href of links) assert.match(await readPage(at(href)), /Stable link/);
+    for (const href of links) assert.match(await readPage(at(href)), /class="stable-link"/);
   });
 });
 
@@ -226,8 +226,8 @@ test('lesson: the two cards sit in one container, and each open improvement or i
     assert.match(items[0], /<strong class="imp-title">[^<]+<\/strong><p class="imp-why">2026-11-05: Claims go stale after a release<\/p>[\s\S]*href="\/p\/shop\/task\/DH-1"/, 'the newest lesson, not the newer goal-fit line');
     assert.match(items[1], /<p class="imp-why">No lesson recorded yet<\/p>[\s\S]*href="\/p\/shop\/task\/DH-2"/);
     const detail = await readPage(at('/p/shop/task/DH-1'));
-    assert.match(detail, /<h1>DH-1 ([^<]+)<\/h1>/);
-    assert.ok(items[0].includes(`<strong class="imp-title">${detail.match(/<h1>DH-1 ([^<]+)<\/h1>/)[1]}</strong>`), 'the title is the task title');
+    assert.match(detail, /<h2 class="pane-title" title="[^"]*">DH-1 ([^<]+)<\/h2>/);
+    assert.ok(items[0].includes(`<strong class="imp-title">${detail.match(/<h2 class="pane-title" title="[^"]*">DH-1 ([^<]+)<\/h2>/)[1]}</strong>`), 'the title is the task title');
   });
 });
 

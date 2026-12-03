@@ -2,7 +2,8 @@
 
 `hb bench-replay` measures the harness on the project's own accepted tasks instead of public ones. A replay is meant to
 rerun an accepted task from the commit it started on and check the result against the tests that task added. This page covers
-the first step, choosing the tasks. It calls no model and changes nothing in the project.
+choosing the tasks, grading an attempt and running both arms of the comparison. Only `run` calls a model; the other commands
+call none and change nothing in the project.
 
 ## Selecting tasks
 
@@ -67,3 +68,53 @@ held-back tests in from the accepted commit and prints:
   at the baseline commit. It is a yes or no per attempt, not a count of tests.
 
 The attempt's worktree is left exactly as it was. Both arms of a replay are graded by the same rule.
+
+## Running
+
+```sh
+hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>]
+  [--resume] [--approved <text>] [--json]
+```
+
+`run` attempts each instance of the replay set twice, once per arm, and writes one card per arm. Both arms start from the
+instance's baseline commit in a fresh repository fetched at that commit, so they hold the baseline's history and nothing
+later: the held-back tests are absent or at their baseline content, and the accepted change cannot be read. Both arms get
+the same text, built by one function from the task as the ledger holds it: its Description, then its Scope, then its
+numbered Acceptance Criteria.
+
+- The `direct` arm is one headless Claude Code session (`claude` on PATH) in its own repository at the baseline, with the
+  text as its prompt, as the direct arm of `hb bench` runs.
+- The `harness` arm is a throwaway task delivered through `hb run` (the `hb` on PATH) in its own repository at the baseline,
+  as the harness arm of `hb bench` is: groom, READY, claim, build and integrate. The text is the throwaway task's
+  Description. Unlike `hb bench`, the throwaway project keeps the project's own checks, so the build's check-and-repair
+  loop runs the real tests; the integrated head is graded.
+
+Each attempt is graded as `hb bench-replay grade` does and saved as `<work>/cards/<task id>-<arm>.json` with exactly these
+fields:
+
+- `task`, `arm` (`harness` or `direct`), `sizeClass` and `kind` (from the replay set);
+- `model` (`<provider>/<model>`) and `effort`, the same for both arms;
+- `solved` and `regressed`, from the grader; an arm that stopped before it produced a result is `solved: false` with
+  `regressed: null`, and one the grader could not grade has both `null`, with the reason printed;
+- `wallSeconds`, the time the attempt took, without grading;
+- `costUsd`: for the direct arm the session's `total_cost_usd`, for the harness arm the sum of `costUsd` in the run
+  records of its runs;
+- `reviewRounds`: for the harness arm the number of review steps in those run records, for the direct arm 0.
+
+Options:
+
+- `--model <provider>/<model>` and `--effort <level>` choose the one model and effort both arms use. Without them the
+  project's release names them, and the effort defaults to `high`. The provider must be `claude`, as for `hb bench`; any
+  other provider, or no model at all, is refused before anything starts.
+- `--work <dir>` holds the settings (`batch.json`), the cards, each instance's two repositories and the direct session's
+  stream. It must be outside every git work tree. A work folder that already holds a run is refused without `--resume`.
+- `--batch <k>` runs at most `k` instances that still lack a card in this call.
+- `--resume` continues the run saved in `--work` with its saved settings; a different `--set`, `--model` or `--effort` is
+  refused. Arms that have a card are skipped, so a finished instance starts nothing; an arm a stopped call left without a
+  card starts again, its old folder kept aside as `<folder>.interrupted-<id>`.
+- `--json` prints the work folder, the number of instances and the cards; without it the command prints one line per
+  card and how many instances are finished.
+
+**The approval rule.** A replay set of more than 2 instances is refused before anything starts unless
+`--approved <text>` carries the owner's recorded approval, because paid heavy benchmark runs are the owner's decision. The
+text is saved as `approved.txt` in the work folder, and a `--resume` of that run uses it.

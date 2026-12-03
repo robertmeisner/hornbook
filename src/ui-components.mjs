@@ -22,6 +22,8 @@ export function byStage(tasks) {
 
 export const badge = (text) => `<span class="badge">${esc(text)}</span>`;
 export const chip = (text, cls = 'stage-tag') => `<span class="${esc(cls)}">${esc(text)}</span>`;
+// DH-1479: a task's stage as a chip; its dot takes the stage colour the shell sets for `data-stage`.
+export const stageChip = (stage) => `<span class="stage-chip" data-stage="${esc(stage)}">${esc(stage)}</span>`;
 export const card = ({ head = '', title = '', titleHtml = esc(title), tail = '', cls = 'card' }) => `<li class="${esc(cls)}">${head}<span class="task-title">${titleHtml}</span>${tail}</li>`;
 export const table = (cls, headers, rowsHtml, colgroupHtml = '') => `<table class="${esc(cls)}">${colgroupHtml}<thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
 export const bar = (percent, cls) => `<span class="bar"><span class="fill ${esc(cls)}" style="width:${Number(percent).toFixed(1)}%"></span></span>`;
@@ -35,6 +37,8 @@ export const markdown = (key, text) => renderMarkdown(text, { docs: { files: new
 export const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexOf('<p>', 3) < 0 ? html.slice(3, -5) : html);
 // One acceptance criterion as a list item with its checked or open mark.
 export const criterionLine = (key, item) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${unwrap(markdown(key, item.text))}</li>`;
+// DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs).
+export const howLink = (key, page, anchor) => `<a class="how-link" href="/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}">How this works</a>`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
 
 // DH-1319: readability helpers. A value never recorded is a dash whose title says why, not words in the cell.

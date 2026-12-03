@@ -2,7 +2,7 @@
 
 `<store>` is the [selected user store](guide/overview.md#user-store), separate from project state.
 
-The harness ships seven workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships eight workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 On a release compiled from a `providerProfiles` policy, a fresh run of a model-bearing workflow selects one approved account and model with `hb run <workflow> --profile <id>`; an omitted option takes the first allowed profile. The run executes that profile's compiled variant, and its settlement and continuation stay bound to it. A roster-only release, a model-free workflow and a protected recheck refuse an explicit profile. See [provider profiles](guide/models.md#provider-profiles).
 
@@ -260,7 +260,7 @@ A detached run (`--detach`) also leaves its supervisor's log, `.hornbook/last-ru
 
 Every verdict is written to the run's `run-record.json` through a temporary file, so a reader never sees half of it. The batch of receipts for a recorded run is written the same way, to `receipts-batch.json` in the run's artifacts, each time it is recorded; the record lock (`refs/hb/record/<run-id>`) makes the write and the `record-batch` call one step per run. The guide's [Starting a run in the background](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it) section says when a call reclaims a lock.
 
-To watch a run, start `hb ui` and open <http://localhost:3090>, then the Workflows view. Its runs table lists an active run with Archon's status, round, step, elapsed time, tokens and cost, and a finished one with Hornbook's verdict; the second line of a row names the run id, which starts with the `run` value `hb run` printed. Open the run: a one-line summary under its heading says what the run is for and where it stands (for example `Build of DH-1308: passed · round 2 · 7 of 10 steps done`, or `failed at <step>: <reason>` and `waiting for an answer at <step>` when a step failed or waits), then comes its step graph, with a panel of its step timings beside it and the runs table below them; the graph is a lane chart drawn from the workflow definition and the run's events: one lane per role (a step's `# hb:lane`, else `Steps`) in the order the lanes first appear, one bar per step with its status icon, name, gate shield, duration and, for a loop, `pass N of M`, and one fork or join line per dependency. A `Flow` and `Time` switch, with no script, moves the bars between dependency-level columns and a timeline in which each step starts when the steps it waited for end; a step that took over half the wall time is drawn shorter with a `≈` break and keeps its real duration as its label. Each round that ran is a shaded band whose label shows the round's result chip, `1 blocker` or `N blockers` when its review or synthesis found blockers and `approved` when it found none (a run with no recorded artifacts folder, such as a running one, shows none); each round cycle has one bracket with its name, `limit N` and `settled in round N`, and a round that did not run is one line, `Round N skipped, not needed`, with no band, also when its round check completed. Bookkeeping steps (a script step that is no gate and completed, was skipped or has not started) are small diamonds in a `Gates` lane, so every step is drawn. Hover a bar for its duration, cost and a short sentence on what kind of step it is (`AI step, <model>`, `script`, `repeats, up to N passes` or `waits for a person's answer`, a gate adding `gate: the run stops if it fails`) with, for a skipped, failed, stopped or waiting step, why; the failed or waiting step is highlighted, and each bar links to its transcript in Archon. Archon's own console holds each node's log, tools and output. See [The Workflows view in hb ui](guide/ui-workflows.md#the-workflows-view-in-hb-ui).
+To watch a run, start `hb ui` and open <http://localhost:3090>, then the Workflows view. Its runs table lists an active run with Archon's status, round, step, elapsed time, tokens and cost, and a finished one with Hornbook's verdict; the second line of a row names the run id, which starts with the `run` value `hb run` printed. Open the run: a one-line summary under its heading says what the run is for and where it stands (for example `Build of DH-1308: passed · round 2 · 7 of 10 steps done`, or `failed at <step>: <reason>` and `waiting for an answer at <step>` when a step failed or waits), then comes its step graph, with a panel of its step timings beside it and the runs table below them; the graph is a lane chart drawn from the workflow definition and the run's events: one lane per role (a step's `# hb:lane`, else `Steps`) in the order the lanes first appear, one bar per step with its status icon, name, gate shield, duration and, for a loop, `pass N of M`, and one fork or join line per dependency. A `Flow` and `Time` switch, with no script, moves the bars between dependency-level columns and a timeline in which each step starts when the steps it waited for end; a step that took over half the wall time is drawn shorter with a `≈` break and keeps its real duration as its label. Each round that ran is a shaded band whose label shows the round's result chip, `1 blocker` or `N blockers` when its review or synthesis found blockers and `approved` when it found none (a run with no recorded artifacts folder, such as a running one, shows none); each round cycle has one bracket with its name, `limit N` and `settled in round N`, and a round that did not run is one line, `Round N skipped, not needed`, with no band, also when its round check completed. Bookkeeping steps (a script step that is no gate and completed, was skipped or has not started) are small diamonds in a `Gates` lane, so every step is drawn. Hover a bar for its duration, cost and a short sentence on what kind of step it is (`AI step, <model>`, `script`, `repeats, up to N passes` or `waits for a person's answer`, a gate adding `gate: the run stops if it fails`) with, for a skipped, failed, stopped or waiting step, why; the failed or waiting step is highlighted, and each bar links to its transcript in Archon. Archon's own console holds each node's log, tools and output. Below the runs, `Available workflows` lists every installed workflow, shipped and the project's own, with its description, step count and usual time and cost, each opening a page that draws its steps (`/p/<project>/workflows/def/<name>`). See [The Workflows view in hb ui](guide/ui-workflows.md#the-workflows-view-in-hb-ui).
 
 ### The retrospective
 
@@ -292,6 +292,7 @@ Some steps use a full AI agent only to pick one answer from a few, such as wheth
 | `hornbook-task.fix` | code and commits | agent | prose and code |
 | `hornbook-recheck.review` | the recheck proposal the coordinator reads and confirms | agent | prose |
 | `hornbook-conflict.resolve` | edited conflicted files that the finish gate commits | agent | prose and code |
+| `hornbook-retro.report` | the retrospective report and its proposals, which the coordinator reads | agent | prose |
 | `hornbook-adjudicate.propose` | one disposition and its cited evidence references per finding | Jev | a choice and yes/no questions over handed evidence |
 | `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
 | `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the task, the summary and each criterion's evidence |
@@ -712,6 +713,65 @@ In the run's artifacts folder: `provenance.json`, `conflict.json`, `conflict-che
 ### Time and tokens
 
 Not yet measured: no `hornbook-conflict` run has been recorded in a release that contains it.
+
+## `hornbook-retro`: Write a delivery retrospective
+
+### What it is for
+
+It looks back over the last seven UTC days, today included, against the seven before them, and says what was delivered, what was not and why, and what the time and money went on, with a list of proposals for the coordinator: optimisations, tasks and hb bugs. It reads the run journal and the ledger only through hb's read-only commands and changes no file, task or remote; the coordinator decides what to do with each proposal. Run it by hand, for example once a week or after a batch of acceptances. The guide's [retrospective page](guide/retro.md) says what each count means and how to read the result.
+
+### Commands
+
+```bash
+hb run hornbook-retro --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+- It needs no `--task` and no message.
+
+### Checks before it starts
+
+Only the general ones: an active release, Archon installed, and a sign-in or key for the `report` step.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> evidence["evidence<br/>read hb runs report, hb metrics, hb task list"]
+  evidence --> report["report<br/>model, fresh, read-only"]
+  report --> save["save-report"]
+  save --> final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
+| `evidence` | script | Runs `hb runs report`, `hb metrics` and `hb task list` on the project's main checkout, where the run journal is, and writes `evidence.json` with the counts of both periods. A command that fails is named in its `sources` and leaves its counts empty; the step still passes. |
+| `report` | model | One fresh agent reads `evidence.json`, and may read the checkout, earlier run artifacts and hb's source to explain a cause. It returns the report and the proposals and changes nothing. |
+| `save-report` | script | Writes the report as `retro-report.md` and the proposals as `proposals.json`, keeping each proposal's own fields. |
+| `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, a report with the headings Delivered, Not delivered and why, and Time and money, proposals with every field their kind needs, and a clean worktree. |
+
+### What it records
+
+Nothing on the ledger and nothing on a remote. The result is the three files in the run's artifacts.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed | `retro-report.md` and `proposals.json` in the artifacts. | Read the report and decide each proposal; file the ones you keep as tasks yourself. |
+| Refused: shape | `final-gate` failed with `retro: retro-report.md has no "<heading>" heading` or `retro: proposals.json item <n> (<kind>) has no <field>`. | Run it again; if it repeats, read the `report` step's output in hb ui. |
+| Failed Archon run | Status `failed` for another reason, such as a provider error. | Read the failed node's log in hb ui, fix the cause, and run again. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `evidence.json`, `retro-report.md` and `proposals.json`. In hb ui, the run is listed as `hornbook-retro`, with five nodes.
+
+### Time and tokens
+
+Not yet measured: no `hornbook-retro` run has been recorded in a release that contains it.
 
 ## `hornbook-task`: Implement and review a task
 

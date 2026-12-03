@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.342.
+Applies to builder 0.12.345.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -128,6 +128,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/ui-metrics.md`](guide/ui-metrics.md): the read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views).
 - [`guide/ui-setup.md`](guide/ui-setup.md): the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): the Improvements view of the optimisation log, suggestions from runs and lessons on tasks.
+- [`guide/ui-manual.md`](guide/ui-manual.md): the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
@@ -144,6 +145,13 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Goal questions and reviews](guide/roles.md#goal-questions-and-reviews): `hb task goals show` and `hb task goals review`
   - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only as a summary of counts, then one compact row per experiment grouped by decision (a short title, the decision, its before and after numbers and next check) that opens to the full card (its option as the title, then why, measured, decision, next check, and the evidence folded), beside run suggestions and lessons on open improvement tasks
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
+- [`guide/retro.md`](guide/retro.md): the read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, which writes a delivery retrospective and a list of proposals.
+  - [Running it](guide/retro.md#running-it)
+  - [What it reads](guide/retro.md#what-it-reads)
+  - [What the counts mean](guide/retro.md#what-the-counts-mean)
+  - [The report and the proposals](guide/retro.md#the-report-and-the-proposals)
+  - [Filing](guide/retro.md#filing): `hb retro <run-id>` lists the proposals and `--file <n>` files one as an idea task; it never publishes
+  - [What it never does](guide/retro.md#what-it-never-does)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
   - [A task branch built on an older release](guide/updating.md#keeping-the-harness-up-to-date): `hb run` and `hb deliver` bring it to the active release themselves when the merge is clean; a conflict stops with the files named, and `hb pump`'s failed-start refresh remains the fallback.
@@ -186,7 +194,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Sampling and what it does not prove](guide/benchmark.md#sampling-and-what-it-does-not-prove)
   - [Cost and time](guide/benchmark.md#cost-and-time)
   - [Isolation and what it leaves behind](guide/benchmark.md#isolation-and-what-it-leaves-behind)
-- [`guide/bench-replay.md`](guide/bench-replay.md): choosing the project's own accepted tasks for a replay benchmark with `hb bench-replay select`, and checking and scoring them with `validate` and `grade`. [Selecting tasks](guide/bench-replay.md#selecting-tasks), [Grading](guide/bench-replay.md#grading)
+- [`guide/bench-replay.md`](guide/bench-replay.md): choosing the project's own accepted tasks for a replay benchmark with `hb bench-replay select`, checking and scoring them with `validate` and `grade`, and attempting each with the harness and a plain Claude Code session with `run`. [Selecting tasks](guide/bench-replay.md#selecting-tasks), [Grading](guide/bench-replay.md#grading), [Running](guide/bench-replay.md#running)
 - [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)

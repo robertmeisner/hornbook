@@ -194,7 +194,7 @@ function handler(state) {
       if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
-      const status = /task: no task|no task |no decision |^No such run\.$/.test(String(e.message)) ? 404 : 500;
+      const status = /task: no task|no task |no decision |^No such run\.$|^No such workflow\.$/.test(String(e.message)) ? 404 : 500;
       try { send(res, status, `<!doctype html><p>${escapeHtml(e.message)}</p>`, 'GET'); } catch { /* the connection is already gone */ }
     } finally {
       state.requests -= 1;
@@ -239,7 +239,7 @@ export async function openUi(named = [], options = {}) {
     // builds its model meanwhile; it is the Tasks view's own read whenever the report pins that tip.
     const fetched = (ledger) => { read(project, listArgs({ ledger })).catch(() => {}); };
     try { loadProject(project, now().toISOString(), fetched); healthy += 1; } catch (e) { project.error = e.message; }
-    for (const view of views) view.load?.(project, { metrics, signal: reads.signal });
+    for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now, refreshMs: options.metricsRefreshMs });
   }
   if (!healthy) {
     reads.abort();

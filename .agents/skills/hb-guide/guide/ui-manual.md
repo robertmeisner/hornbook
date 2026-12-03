@@ -1,0 +1,10 @@
+# Hornbook guide: hb ui Manual
+
+The hb ui Manual at `/p/<project>/manual` explains the page to the person using it: what each view and panel shows, where its numbers come from and what to do about them, with a glossary of the words the page uses. Help links it in its first paragraph and names it in "What each view shows", and the sidebar footer has a Manual link beside Help, marked current on a manual page; like Help, it is not in the main navigation.
+
+The manual's pages are Markdown files under `docs/guide/manual/` in the hb package. The page reads them from the installed hb, never from the project's repository, so every project sees the manual of the hb release it runs and a project cannot change it. Each page `<name>.md` has the address `/p/<project>/manual/<name>`, and `/p/<project>/manual` opens `index.md`. A page opens beside a list of the manual's pages, rendered by the same Markdown renderer as the [Documents view](ui-documents.md): a relative link to another manual page, such as `glossary.md#gate`, opens `/p/<project>/manual/glossary#gate`, and an address that names no manual page, or a path with `..`, is not found (404).
+
+- `index.md` says what the manual is, how a section reads (what it shows, where it comes from, how to read it, what to do) and which pages it has.
+- `glossary.md` defines stage, gate, groom, grill, READY, claim, build, review, recheck, lane, landing, acceptance, fast lane, cohort and optimisation entry, one heading each. Pages link a term to its entry by hand with an ordinary relative link; terms are not linked automatically.
+
+The pages for the views themselves follow in later releases. A view module points a title or panel at its section with `howLink(key, page, anchor)` from `src/ui-components.mjs`, which returns a small "How this works" link to `/p/<key>/manual/<page>#<anchor>`, and declares its page in its descriptor's `manual` field. `test/ui-manual.test.mjs` keeps them honest: every registered view either names a manual page that exists or is listed as pending, and every relative link in the manual resolves to an existing page and heading.

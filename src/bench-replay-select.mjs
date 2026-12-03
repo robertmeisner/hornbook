@@ -14,8 +14,8 @@ const TEST_NAME = /(?:^|\/)(?:[^/]*\.test\.[^/]+|[^/]*_test\.[^/]+|test_[^/]*)$/
 export const isTestFile = (file) => TEST_DIR.test(file) || TEST_NAME.test(file);
 export const kindOf = (files) => (files.every((f) => f.endsWith('.md') || f.startsWith('docs/')) ? 'docs' : 'code');
 
-// One task script process per call: each read prints what it would print alone.
-function reads(project, list) {
+// One task script process per call: each read prints what it would print alone. Exported for bench-replay run.
+export function reads(project, list) {
   const { results } = taskScript(project, ['reads', '--json', '--no-fetch', ...list.flatMap((args) => ['--', ...args, '--json'])]);
   return results.map((r, i) => {
     if (r.status !== 0) throw new Error(`task ${list[i].join(' ')}: ${r.stderr.trim() || `exited ${r.status}`}`);

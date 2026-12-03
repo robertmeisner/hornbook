@@ -1,0 +1,105 @@
+// DH-1479: the Tasks view's detail pane. Its header carries the id and title as an h2, a stage chip and a condition
+// chip, one facts row and the Copy link and Links actions; its long text folds into details elements and its empty
+// sections shrink to one muted line. The pane is rendered in-process from a fake pinned `show` read.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { needsText } from '../src/ui-backlog.mjs';
+import { tasksHref, tasksView } from '../src/ui-tasks.mjs';
+
+const WAITING = { id: 'DH-5', outcome: 'PO approval', result: 'Pane title', waitsOn: 'human:robert' };
+const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890', needsYou: [WAITING], agentQueue: [] };
+
+// A `show` read of DH-5 with every fact set; `over` replaces sections or derived values.
+const showOf = ({ sections = {}, derived = {}, meta = {}, ...rest } = {}) => ({
+  id: 'DH-5', owner: 'claude:owner',
+  meta: { title: 'Pane title', priority: 'high', dependencies: ['DH-7', 'DH-8'], ...meta },
+  sections: { description: 'Short description.', acceptance: [], questions: '', notes: '', ...sections },
+  derived: { stage: 'IMPLEMENTING', condition: 'blocked', claim: { actor: { id: 'codex:w1' } }, parent: 'DH-2',
+    children: [{ id: 'DH-10', stage: 'READY' }, { id: 'DH-11', stage: 'IDEA' }], advice: [], open: {}, ...derived },
+  ...rest,
+});
+
+// The list layout's pane for `show`, with `code` the code-subject findings read.
+function pane(show, code = { advice: [] }) {
+  const read = (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? show : args[0] === 'findings' ? code : { history: [] });
+  const href = (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over });
+  const body = tasksView(project, { read, selected: 'DH-5', ctx: { now: 0 }, href });
+  const found = /<article class="task-pane">([\s\S]*)<\/article>/.exec(body);
+  assert.ok(found, 'the page has a detail pane');
+  return found[1];
+}
+
+// The HTML outside every details element: what shows before anything is opened.
+function outsideDetails(html) {
+  let depth = 0;
+  return html.split(/(<details\b[^>]*>|<\/details>)/).filter((part) => {
+    if (part.startsWith('<details')) { depth += 1; return false; }
+    if (part === '</details>') { depth -= 1; return false; }
+    return depth === 0;
+  }).join('');
+}
+// The pane's section headings, in order.
+const headings = (html) => [...html.matchAll(/<section[^>]*><h2>([^<]+)<\/h2>/g)].map((m) => m[1]);
+
+test('header: the id and title as an h2, stage and condition chips, one facts row with links, and Copy link and Links actions', () => {
+  const html = pane(showOf());
+  assert.match(html, /^<header class="pane-head"><h2 class="pane-title" title="DH-5 Pane title">DH-5 Pane title<\/h2>/, 'the pane opens with the id and title as an h2');
+  assert.ok(!html.includes('<h1>'), 'no h1 in the pane');
+  assert.ok(html.includes('<span class="stage-chip" data-stage="IMPLEMENTING">IMPLEMENTING</span>'), 'a stage chip');
+  assert.ok(html.includes('<span class="cond-chip">blocked</span>'), 'a condition chip');
+  const facts = html.match(/<ul class="pane-facts">[\s\S]*?<\/ul>/g) ?? [];
+  assert.equal(facts.length, 1, 'one facts row');
+  const row = facts[0];
+  for (const value of ['high', 'claude:owner', 'codex:w1', '2 children', 'human:robert']) assert.ok(row.includes(value), `the facts row names ${value}: ${row}`);
+  assert.ok(row.includes(needsText(WAITING)), 'the facts row says what the task waits on');
+  for (const id of ['DH-2', 'DH-7', 'DH-8']) assert.ok(row.includes(`<a href="/p/shop/tasks?task=${id}&amp;layout=list">${id}</a>`), `${id} is a link that keeps the layout`);
+  assert.match(html, /<a class="stable-link" href="\/p\/shop\/task\/DH-5" title="\/p\/shop\/task\/DH-5">Copy link<\/a>/, 'Copy link is the stable address');
+  assert.match(html, /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-5&amp;links=1">Links<\/a>/, 'Links opens the diagram');
+  assert.ok(!html.includes('Stable link:') && !html.includes('Connections of'), 'neither old paragraph remains');
+});
+
+test('header: a fact without a value is left out', () => {
+  const html = pane(showOf({ owner: null, meta: { priority: null, dependencies: [] }, derived: { condition: null, claim: null, parent: null, children: [] } }));
+  const row = /<ul class="pane-facts">([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? '';
+  for (const label of ['Priority', 'Owner', 'Claimed by', 'Parent', 'children', 'Depends on']) assert.ok(!row.includes(label), `no ${label} fact: ${row}`);
+  assert.ok(!html.includes('cond-chip'), 'no condition chip');
+});
+
+test('folds: the description past its first paragraph, answered questions and the notes fold into details', () => {
+  const para = (tag, n) => `${tag} ${'word '.repeat(n)}`.trim();
+  const first = para('First-Para-Marker', 260);
+  const second = para('Second-Para-Marker', 260);
+  const third = `Third-Para-Marker ${'x'.repeat(4000 - first.length - second.length - 4 - 'Third-Para-Marker '.length)}`;
+  const description = [first, second, third].join('\n\n');
+  assert.equal(description.length, 4000);
+  const questions = ['- [x] Answered-One-First-Line?', '  Answer: Answered-One-Answer-Marker.', '- [x] Answered-Two-First-Line?', '  Answer: Answered-Two-Answer-Marker.', '- [ ] Unanswered-Start which layout should we pick? Unanswered-End'].join('\n');
+  const notes = [1, 2, 3, 4, 5].map((n) => `Note-${n}-Marker`).join('\n\n');
+  const html = pane(showOf({ sections: { description, questions, notes } }));
+  const shown = outsideDetails(html);
+  assert.ok(shown.includes('First-Para-Marker'), 'the first paragraph shows');
+  assert.ok(!shown.includes('Second-Para-Marker') && !shown.includes('Third-Para-Marker'), 'the rest is folded');
+  assert.match(html, /<details class="more"><summary>Show full description<\/summary>[\s\S]*Second-Para-Marker[\s\S]*Third-Para-Marker[\s\S]*?<\/details>/, 'the rest is behind Show full description');
+  for (const n of ['One', 'Two']) {
+    assert.match(html, new RegExp(`<details class="question answered"><summary>[^]*?Answered-${n}-First-Line\\?[^]*?<span class="answered-mark">answered</span></summary>[^]*?Answered-${n}-Answer-Marker`), `answered question ${n} folds to its first line with an answered mark`);
+    assert.ok(!shown.includes(`Answered-${n}-Answer-Marker`), `answered question ${n}'s answer is folded`);
+  }
+  assert.match(shown, /Unanswered-Start which layout should we pick\? Unanswered-End/, 'the unanswered question shows in full');
+  const notesSection = /<section><h2>Implementation notes<\/h2>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+  assert.match(notesSection, /^<details class="more"><summary>[^<]*\b5\b[^<]*<\/summary>/, 'the notes fold with their paragraph count');
+  for (const n of [1, 2, 3, 4, 5]) assert.ok(!shown.includes(`Note-${n}-Marker`) && html.includes(`Note-${n}-Marker`), `note ${n} is folded`);
+});
+
+test('empty sections: no findings or advice is one muted line; one finding shows its section alone', () => {
+  const empty = pane(showOf());
+  for (const title of ['Open findings', 'Review advice', 'Code-review advice']) assert.ok(!headings(empty).includes(title), `no empty ${title} section`);
+  assert.ok(!/<li class="empty">/.test(empty.split('<section><h2>History')[0]), 'no empty card');
+  const muted = empty.match(/<p class="muted empty-sections">[^<]*<\/p>/g) ?? [];
+  assert.equal(muted.length, 1, 'one muted line');
+  for (const name of ['open findings', 'review advice', 'code-review advice']) assert.ok(muted[0].includes(name), `the line names ${name}: ${muted[0]}`);
+
+  const one = pane(showOf({ derived: { open: { task: [{ severity: 'blocker', receipt: 'r.json', finding: 'F1', text: 'Finding-Marker' }] } } }));
+  const sections = headings(one).filter((h) => ['Open findings', 'Review advice', 'Code-review advice'].includes(h));
+  assert.deepEqual(sections, ['Open findings'], 'the Open findings section alone');
+  assert.match(one, /<section><h2>Open findings<\/h2><ul class="findings"><li class="finding">[^]*?Finding-Marker/);
+  assert.ok(!/<p class="muted empty-sections">[^<]*open findings/.test(one), 'the muted line no longer names open findings');
+});

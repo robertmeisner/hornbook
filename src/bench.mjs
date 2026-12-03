@@ -192,7 +192,7 @@ function selectInstances(opts, byId) {
 }
 
 // The project the command runs in: its release supplies the default provider, model and effort.
-function projectRelease(project) {
+export function projectRelease(project) {
   let active;
   try { active = readActive(project); } catch { return null; }
   if (typeof active?.release !== 'string' || !active.release) return null;
@@ -243,7 +243,7 @@ export function releaseSteps(dir, archon) {
   } catch { return []; }
 }
 
-function harnessStep(workflow, node) {
+export function harnessStep(workflow, node) {
   if (workflow === 'hornbook-groom') return 'groom';
   if (workflow === 'hornbook-task') {
     const step = node.replace(/-r\d+$/, '');
@@ -258,17 +258,25 @@ function harnessStep(workflow, node) {
 
 // Cost, tokens, tool calls and per-step bindings of the runs an arm started, from the throwaway project's
 // own run records; a value no record holds stays null rather than being guessed.
-function runEvidence(project, runIds) {
-  const evidence = { usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
-  if (!runIds.length) return evidence;
+// The run records of the runs an arm started, read through the throwaway project's runs.jsonl; a run without a
+// readable record is left out. Exported for hb bench-replay run (DH-1448).
+export function runRecords(project, runIds) {
+  if (!runIds.length) return [];
   let lines;
-  try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return evidence; }
+  try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
   const records = [];
   for (const id of runIds) {
     const line = lines.filter((l) => l?.run === id).at(-1);
     if (!line?.artifacts) continue;
     try { records.push(readJson(path.join(path.resolve(project, line.artifacts), 'run-record.json'))); } catch { /* no record */ }
   }
+  return records;
+}
+
+function runEvidence(project, runIds) {
+  const evidence = { usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
+  const records = runRecords(project, runIds);
+  if (!records.length) return evidence;
   evidence.usd = sumKnown(records.map((r) => r.costUsd));
   evidence.input = sumKnown(records.map((r) => r.tokens?.run?.input));
   evidence.output = sumKnown(records.map((r) => r.tokens?.run?.output));
@@ -289,7 +297,7 @@ export function insideCheckout(dir, env) {
   return top.code === 0 ? top.stdout.trim() : null;
 }
 
-function manifestCap(dir) {
+export function manifestCap(dir) {
   try {
     const limits = readJson(manifestPath(dir), {}).limits ?? {};
     return Number.isFinite(limits.runUsd) && limits.runUsd > 0 ? limits.runUsd : NEW_PROJECT_LIMITS.runUsd;
@@ -301,11 +309,11 @@ function manifestCap(dir) {
 // runs used. The inherited model set or mapping is cleared, and one mapping in its place names exactly the chosen model
 // for every AI step: it keeps each step's own effort, and it is what makes hb run the release on that model's provider
 // (a DeepSeek release gets hb run's environment rewrite).
-function rewriteManifest(dir, { provider, model, effort }) {
+function rewriteManifest(dir, { provider, model, effort, keepChecks }) {
   const file = manifestPath(dir);
   let manifest;
   try { manifest = readJson(file); } catch (e) { fail(`bench cannot read the throwaway manifest ${file}: ${e.message}`); }
-  manifest.checks = { test: BENCH_CHECK };
+  if (!keepChecks) manifest.checks = { test: BENCH_CHECK };
   manifest.archon = { provider, model, effort };
   manifest.limits = { ...(manifest.limits ?? {}), ...BENCH_LIMITS };
   delete manifest.modelSet;
@@ -327,25 +335,23 @@ function editDescription(dir, file, problem) {
   fs.writeFileSync(taskFile, next);
 }
 
-// One harness arm: a disposable project at the instance's base commit, its setup committed as the pre-task main, then a
-// task card taken through the real delivery route (groom, READY, claim, build, integrate). The patch is the diff from
-// the setup commit to the integrated head, so the harness setup never enters it.
-function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
-  const dir = path.join(attempt, 'harness');
+// A throwaway project delivers one task card through the real route (groom, READY, claim, build, integrate). checkout()
+// prepares dir with main at base; the setup is then committed as the pre-task main, so the patch, the diff from the setup
+// commit to the integrated head, never holds it. keepChecks keeps the project's own checks in place of BENCH_CHECK.
+// Returns the arm, the runs it started and the integrated head. Exported for hb bench-replay run (DH-1448).
+export function deliverThrowaway({ dir, checkout, label, title, description, hb, env, choice, harnessEffort, keepChecks = false }) {
   const arm = { ok: false, reason: null, patch: null, project: dir, usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
   const runIds = [];
   let setup = null;
+  let head = null;
   let untrust = null;
   try {
-    fs.mkdirSync(path.dirname(dir), { recursive: true });
-    git(['clone', '--quiet', repoUrl(instance.repo), dir], { env });
+    checkout();
     // Claude loads the workflow plugins only in a trusted folder, and no one is there to accept the prompt, so the arm
     // trusts its own throwaway project for as long as it runs (DH-1178).
     // shortcut: the folder follows the manifest's provider, not the built release's steps, so a DeepSeek arm with
     // HB_CLAUDE_CONFIG_DIR set trusts in that folder while its runs read the ambient or default one; upgrade if benched.
     untrust = trustFolder(claudeConfig({ provider: choice.provider }, env) ?? folderInForce(env), env, dir);
-    git(['remote', 'remove', 'origin'], { cwd: dir, env });
-    git(['switch', '--quiet', '-C', 'main', instance.base_commit], { cwd: dir, env });
     // A local bare that an earlier attempt at this same path left behind still holds its last setup, so hb init's first
     // push would be refused as a non-fast-forward. Move its main to this attempt's base commit first, as a fresh bare
     // starts; the bare is keyed by this path, so it belongs to this throwaway project and no other.
@@ -353,22 +359,21 @@ function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
     if (exists(bare)) git(['push', '--quiet', '--force', bare, 'main:main'], { cwd: dir, env });
     const hbCall = (...args) => execute([...hbArgv(hb), ...args], { cwd: dir, env });
     hbCall('init', '--local-remote', '--as', BENCH_ACTOR);
-    rewriteManifest(dir, { provider: choice.provider, model: choice.model, effort: harnessEffort });
+    rewriteManifest(dir, { provider: choice.provider, model: choice.model, effort: harnessEffort, keepChecks });
     const applied = parseJson(hbCall('apply', '--json', '--as', BENCH_ACTOR).stdout, 'hb apply');
     git(['add', '-A'], { cwd: dir, env });
     // The release's files can sit under the instance repository's own ignore rules (pytest ignores any bin/), which
     // `git add -A` leaves out; hb apply names them, and the release folder, so they are forced in and HEAD is runnable.
     const forced = [...new Set([...(applied.setup?.ignored ?? []), ...(applied.setup?.release ? [applied.setup.release] : [])])];
     if (forced.length) git(['add', '-f', '--', ...forced.map((rel) => `:(literal)${rel}`)], { cwd: dir, env });
-    git(['commit', '--quiet', '-m', `${SETUP_MESSAGE}: ${instance.instance_id}`], { cwd: dir, env });
+    git(['commit', '--quiet', '-m', `${SETUP_MESSAGE}: ${label}`], { cwd: dir, env });
     git(['push', '--quiet', 'origin', 'main'], { cwd: dir, env });
     setup = git(['rev-parse', 'HEAD'], { cwd: dir, env }).stdout.trim();
-    const title = `${instance.instance_id}: ${firstLine(instance.problem_statement).slice(0, 120)}`;
-    const created = parseJson(hbCall('task', 'new', title, '--po', BENCH_ACTOR, '--owner', BENCH_ACTOR, '--coordinator', BENCH_ACTOR, '--implementer', BENCH_ACTOR, '--channel', APPROVAL, '--json', '--as', BENCH_ACTOR).stdout, `hb task new ${instance.instance_id}`);
+    const created = parseJson(hbCall('task', 'new', title, '--po', BENCH_ACTOR, '--owner', BENCH_ACTOR, '--coordinator', BENCH_ACTOR, '--implementer', BENCH_ACTOR, '--channel', APPROVAL, '--json', '--as', BENCH_ACTOR).stdout, `hb task new ${label}`);
     const id = created.id;
     if (typeof id !== 'string' || !id) fail('bench: hb task new named no task id');
     const shown = parseJson(hbCall('task', 'show', id, '--json').stdout, `hb task show ${id}`);
-    editDescription(dir, shown.file, instance.problem_statement);
+    editDescription(dir, shown.file, description);
     hbCall('task', 'save', id, '--as', BENCH_ACTOR);
     const started = (workflow, ...extra) => {
       const run = parseJson(hbCall('run', workflow, ...extra, '--as', BENCH_ACTOR).stdout, `hb run ${workflow}`).run;
@@ -392,7 +397,7 @@ function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
     wait(started('hornbook-task', '--task', id), 'build');
     wait(started('hornbook-integrate', '--task', id), 'integration');
     git(['fetch', '--quiet', 'origin'], { cwd: dir, env });
-    const head = git(['rev-parse', 'origin/main'], { cwd: dir, env }).stdout.trim();
+    head = git(['rev-parse', 'origin/main'], { cwd: dir, env }).stdout.trim();
     arm.patch = git(['diff', setup, head], { cwd: dir, env }).stdout;
     arm.ok = true;
   } catch (e) {
@@ -401,23 +406,31 @@ function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
     untrust?.();
   }
   Object.assign(arm, runEvidence(dir, runIds));
-  return arm;
+  return { arm, runIds, head };
+}
+
+// One harness arm: a disposable project cloned at the instance's base commit, delivered as above.
+function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
+  const dir = path.join(attempt, 'harness');
+  const checkout = () => {
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    git(['clone', '--quiet', repoUrl(instance.repo), dir], { env });
+    git(['remote', 'remove', 'origin'], { cwd: dir, env });
+    git(['switch', '--quiet', '-C', 'main', instance.base_commit], { cwd: dir, env });
+  };
+  const title = `${instance.instance_id}: ${firstLine(instance.problem_statement).slice(0, 120)}`;
+  return deliverThrowaway({ dir, checkout, label: instance.instance_id, title, description: instance.problem_statement, hb, env, choice, harnessEffort }).arm;
 }
 
 // One direct arm: a single headless Claude Code session in its own clone at the base commit, hard-capped by the
 // throwaway project's runUsd and allowed to edit that clone (a headless session cannot answer a permission prompt, so
 // without acceptEdits its edits are denied and the arm produces no change). Its stream is kept under the work folder;
-// cost and tokens come from its result event and tool calls from its tool_use blocks.
-function runDirectArm({ attempt, instance, harnessDir, env, choice, effort, harnessEffort, cap }) {
-  const dir = path.join(attempt, 'direct');
-  const streamFile = path.join(attempt, 'direct-stream.jsonl');
+// cost and tokens come from its result event and tool calls from its tool_use blocks. checkout() prepares dir at base.
+// Exported for hb bench-replay run (DH-1448).
+export function directSession({ dir, checkout, base, prompt, streamFile, harnessDir, env, choice, effort, harnessEffort, cap }) {
   const arm = { ok: false, reason: null, patch: null, usd: null, input: null, output: null, toolCalls: null, cap };
   try {
-    fs.mkdirSync(path.dirname(dir), { recursive: true });
-    git(['clone', '--quiet', repoUrl(instance.repo), dir], { env });
-    git(['remote', 'remove', 'origin'], { cwd: dir, env });
-    git(['checkout', '--quiet', instance.base_commit], { cwd: dir, env });
-    const prompt = `You are given a software issue in this repository. Plan the change first, then implement it.\n\nInstance: ${instance.instance_id}\n\nProblem statement:\n${instance.problem_statement}\n`;
+    checkout();
     const argv = ['claude', '-p', '--model', choice.model, '--output-format', 'stream-json', '--verbose', '--effort', effort, '--max-budget-usd', String(cap), '--permission-mode', 'acceptEdits', prompt];
     // The direct session carries the throwaway release's environment rewrite, exactly as the harness runs do, so a shared
     // DeepSeek model gets its route and key. A harness arm that failed before hb apply built no release; the mapping bench
@@ -437,12 +450,26 @@ function runDirectArm({ attempt, instance, harnessDir, env, choice, effort, harn
     arm.output = parsed.usage.output_tokens;
     arm.toolCalls = countStep(events).toolCalls;
     git(['add', '-A'], { cwd: dir, env });
-    arm.patch = git(['diff', '--cached', instance.base_commit], { cwd: dir, env }).stdout;
+    arm.patch = git(['diff', '--cached', base], { cwd: dir, env }).stdout;
     arm.ok = true;
   } catch (e) {
     arm.reason = oneLine(e.message);
   }
   return arm;
+}
+
+function runDirectArm({ attempt, instance, harnessDir, env, choice, effort, harnessEffort, cap }) {
+  const dir = path.join(attempt, 'direct');
+  const checkout = () => {
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    git(['clone', '--quiet', repoUrl(instance.repo), dir], { env });
+    git(['remote', 'remove', 'origin'], { cwd: dir, env });
+    git(['checkout', '--quiet', instance.base_commit], { cwd: dir, env });
+  };
+  const prompt = `You are given a software issue in this repository. Plan the change first, then implement it.\n\nInstance: ${instance.instance_id}\n\nProblem statement:\n${instance.problem_statement}\n`;
+  return directSession({
+    dir, checkout, base: instance.base_commit, prompt, streamFile: path.join(attempt, 'direct-stream.jsonl'), harnessDir, env, choice, effort, harnessEffort, cap,
+  });
 }
 
 function readGradeJson(file) {
@@ -694,7 +721,7 @@ function runInstance({ dir, work, instance, settings, env, choice, print, archiv
   return result;
 }
 
-function withBatchClaim(work, run) {
+export function withBatchClaim(work, run) {
   const hostname = os.hostname();
   const host = Buffer.from(hostname).toString('hex');
   const claims = path.join(work, BATCH_CLAIMS);

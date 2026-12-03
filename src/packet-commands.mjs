@@ -13,10 +13,16 @@ const SAFE = /^[A-Za-z0-9_./=:@+,-]+$/;
 const testFile = (t) => /^test\/[A-Za-z0-9_./-]+$/.test(t) && !t.includes('..');
 const NOT_ALLOWED = 'not an allowed command: acceptance runs only `node --test <one test/ file>` or the release singleTest command for one test file, never the whole suite (DH-1348)';
 
-// A criterion's command (its first backticked text with a space) as an argument list, or the reason it does not run.
+// A criterion's command (its first backticked text that is an allowed command) as an argument list, or, when none is,
+// the reason its first backticked text with a space does not run (DH-1465: quoted output before the command).
 export function parseCommand(text, singleTest) {
-  const command = (String(text ?? '').match(/`[^`]*`/g) ?? []).map((t) => t.slice(1, -1).trim()).find((t) => t.includes(' ')) ?? null;
-  if (!command) return { command, reason: 'the criterion names no command' };
+  const spans = (String(text ?? '').match(/`[^`]*`/g) ?? []).map((t) => t.slice(1, -1).trim()).filter((t) => t.includes(' '));
+  if (!spans.length) return { command: null, reason: 'the criterion names no command' };
+  const parsed = spans.map((command) => parseSpan(command, singleTest));
+  return parsed.find((p) => p.argv) ?? parsed[0];
+}
+
+function parseSpan(command, singleTest) {
   const tokens = command.split(/\s+/);
   if (!tokens.every((t) => SAFE.test(t))) return { command, reason: 'the command has a shell character' };
   if (tokens.length === 3 && tokens[0] === 'node' && tokens[1] === '--test') {

@@ -2,7 +2,7 @@
 // dependency edge, a shaded band per round that ran, one bracket per cycle and a CSS-only Flow and Time switch. It reads
 // the step model buildGraph returns (src/ui-workflows.mjs) and imports nothing from that file, which imports its
 // helpers from here.
-import { chip, escapeHtml as esc, newTab } from './ui-components.mjs';
+import { bar as fillBar, chip, escapeHtml as esc, newTab } from './ui-components.mjs';
 
 export function duration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return null;
@@ -35,9 +35,12 @@ export const CHAR_WIDTH = 7.2; // px, one character of a bar's 12 px monospace n
 const TEXT_WIDTH = 6.7; // px, one character of the 12 px text beside it (pass, duration)
 const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth, so a rounded width never falls short
 const passOf = (n) => (n.pass ? `pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : n.kind === 'loop' ? 'loop' : '');
+// DH-1426: what a definition's bar adds: an AI step's model and effort, and `if` for a step with a condition.
+const modelOf = (n) => (SCRIPT.has(n.kind) || !n.model ? '' : [n.model, n.effort].filter(Boolean).join(' · '));
+const defParts = (n, def) => (def ? [modelOf(n), n.when ? 'if' : ''] : []);
 // The px a bar needs to show its name in full: padding, border, icon, name, then a 4 px gap and each other part.
-const minOf = (n, squeezed) => Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
-  + [passOf(n), duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0));
+const minOf = (n, squeezed, def) => Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+  + [passOf(n), duration(n.durationMs ?? NaN) ?? '', ...defParts(n, def)].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -64,8 +67,9 @@ function schedule(nodes, level, length) {
   return { start, end, wall: Math.max(0, ...end.values()) };
 }
 
-// Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`).
-function place(nodes) {
+// Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `def` sizes
+// a definition's bars.
+function place(nodes, def = false) {
   const level = levels(nodes);
   const real = (n) => n.durationMs ?? 0;
   const first = schedule(nodes, level, real);
@@ -78,7 +82,7 @@ function place(nodes) {
   const cols = Math.max(0, ...level.values()) + 1;
   const wall = plan.wall || 1;
   // The track (px) makes every Flow bar at least its --min; a Time bar is widened to its --min as a percent of it.
-  const fw = round2(88 / cols), min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed)]));
+  const fw = round2(88 / cols), min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed, def)]));
   const track = Math.ceil((Math.max(0, ...min.values()) * 100) / fw + 1e-6);
   const pos = new Map(nodes.map((n) => {
     const tw = Math.max(MIN, (100 * (plan.end.get(n.id) - plan.start.get(n.id))) / wall, up2((min.get(n.id) * 100) / track));
@@ -105,12 +109,8 @@ function roundsOf(nodes) {
   });
 }
 
-// `mode` is 'run' (states drawn) or 'definition' (dashed steps); `consoleUrl` and `runId` link each step to its
-// transcript, and `chips` maps a round number to its result chip ({ text, state }).
-export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = null, chips = new Map() } = {}) {
-  const all = graph?.nodes ?? [];
-  if (!all.length) return '';
-  // A round that was not needed draws no step; an edge through its steps runs from their nearest drawn ancestors.
+// A round that was not needed draws no step; an edge through its steps runs from their nearest drawn ancestors.
+function drawnOf(all) {
   const rounds = roundsOf(all);
   const hidden = new Map(rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])));
   const drawnDeps = (deps, seen = new Set()) => [...new Set(deps.flatMap((d) => {
@@ -119,9 +119,32 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     seen.add(d);
     return drawnDeps(hidden.get(d).deps, seen);
   }))];
-  const nodes = all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) }));
-  const { pos, cols, squeezed, wall, track } = place(nodes);
-  const laneOf = (n) => (n.bookkeeping ? 'Gates' : n.lane || 'Steps');
+  return { rounds, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
+}
+const laneOf = (n) => (n.bookkeeping ? 'Gates' : n.lane || 'Steps');
+const transcriptOf = (consoleUrl, runId, id) => (consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(id)}`, consoleUrl) : null);
+// A link to a step: its card when `stepHref` is given (the run page), else its transcript in a new tab, else none.
+const linkTo = (n, attrs, body, { consoleUrl, runId, stepHref, current }) => {
+  const mark = n.id === current ? ' aria-current="step"' : '';
+  if (stepHref) return `<a ${attrs} href="${esc(stepHref(n.id))}"${mark}>${body}</a>`;
+  const href = transcriptOf(consoleUrl, runId, n.id);
+  return href ? `<a ${attrs} href="${esc(href)}" ${newTab(`${n.id}, ${n.state}: transcript`)}${mark}>${body}</a>` : `<div ${attrs}${mark}>${body}</div>`;
+};
+
+// A definition's hover: what kind of step it is, its model and effort and its condition (DH-1426).
+const defHover = (n) => [KIND(n), modelOf(n) && `model ${modelOf(n)}`, n.when && `runs only if: ${n.when}`].filter(Boolean).join(' · ');
+
+// `mode` is 'run' (states drawn) or 'definition' (dashed steps, each AI step's model and effort, an `if` mark on a
+// conditional step and each cycle's bracket with its round limit); `consoleUrl` and `runId` link each step to its
+// transcript, `stepHref(id)` links it to its card instead and `current` marks the selected step; `chips` maps a round
+// number to its result chip ({ text, state }).
+export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = null, chips = new Map(), stepHref = null, current = null } = {}) {
+  const all = graph?.nodes ?? [];
+  if (!all.length) return '';
+  const { rounds, nodes } = drawnOf(all);
+  const links = { consoleUrl, runId, stepHref, current };
+  const def = mode === 'definition';
+  const { pos, cols, squeezed, wall, track } = place(nodes, def);
   const lanes = [...new Set(nodes.map(laneOf))].map((name) => ({ name, steps: nodes.filter((n) => laneOf(n) === name) }));
   // Each lane stacks a step, per mode, on the first row where it overlaps no other step in that mode.
   const row = new Map();
@@ -147,10 +170,10 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     const time = duration(n.durationMs ?? NaN);
     const pass = passOf(n) ? `<span class="pass">${passOf(n)}</span>` : '';
     const cut = n.id === squeezed ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
-    const attrs = `class="flow-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${p.level}" title="${esc(hoverOf(n))}" style="--rf:${row.get(n.id).f};--rt:${row.get(n.id).t};--min:${p.min}px;${posStyle(p)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
-    const body = `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
-    const href = consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl) : null;
-    return href ? `<a ${attrs} href="${esc(href)}" ${newTab(`${n.id}, ${n.state}: transcript`)}>${body}</a>` : `<div ${attrs}>${body}</div>`;
+    const extra = def ? `${modelOf(n) ? `<span class="def-model">${esc(modelOf(n))}</span>` : ''}${n.when ? `<span class="if-mark" title="${esc(`runs only if: ${n.when}`)}">if</span>` : ''}` : '';
+    const attrs = `class="flow-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${p.level}" title="${esc(def ? defHover(n) : hoverOf(n))}" style="--rf:${row.get(n.id).f};--rt:${row.get(n.id).t};--min:${p.min}px;${posStyle(p)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
+    const body = `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${extra}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
+    return linkTo(n, attrs, body, links);
   };
   const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
   // One connector per dependency edge: from the end of the step waited for to the start of the step that waited.
@@ -168,18 +191,94 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const names = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
   const brackets = (names.length ? names : ['rounds']).map((name) => {
     const numbers = new Set(all.filter((n) => n.round !== null && ((name === 'rounds' && !names.length) || n.id.match(CHECK)?.[1] === name)).map((n) => n.round));
+    // A definition ran nothing: its bracket spans every planned round and names only the limit.
+    if (def) return !numbers.size ? '' : `<div class="cycle pos w" data-cycle="${esc(name)}" style="${posStyle(span(nodes.filter((n) => numbers.has(n.round)).map((n) => pos.get(n.id))))}">${esc(name)} · limit ${Math.max(...numbers)}</div>`;
     const ran = rounds.filter((r) => numbers.has(r.round) && r.ran);
     if (!ran.length) return '';
     const settled = ran.at(-1).round;
     return `<div class="cycle pos w" data-cycle="${esc(name)}" style="${posStyle(span(ran.flatMap((r) => r.steps.map((n) => pos.get(n.id)))))}">${esc(name)} · limit ${Math.max(...numbers)} · settled in round ${settled}</div>`;
   }).join('');
   const skipped = rounds.filter((r) => r.skipped).map((r) => `<p class="muted round-skip" data-round="${r.round}">Round ${r.round} skipped, not needed (${r.steps.length} step${r.steps.length === 1 ? '' : 's'} not drawn)</p>`).join('');
+  // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket, the Gates lane counted.
+  const byLevel = new Map();
+  for (const n of nodes) if (laneOf(n) !== 'Gates') byLevel.set(pos.get(n.id).level, [...(byLevel.get(pos.get(n.id).level) ?? []), n]);
+  const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`,
+    `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`, links);
+  const gates = nodes.filter((n) => laneOf(n) === 'Gates').length;
+  const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}${gates ? `<li class="fl-gates muted">${gates} gate${gates === 1 ? '' : 's'}</li>` : ''}</ol>`;
   const id = (m) => `flow-${key}-${m}`;
   return `<div class="flow${mode === 'definition' ? ' definition' : ''}">
 <input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label><input type="radio" class="flow-mode fm-time" name="flow-${key}" id="${id('time')}"><label class="fm-label" for="${id('time')}">Time</label>
 <p class="muted flow-note">Flow: each column is one dependency level. Time: each step starts when the steps it waited for end${wall ? `; wall time ${duration(wall)}` : ''}.</p>
 <div class="flow-scroll"><div class="flow-chart" style="--cols:${cols};--rows:${total};--track:${track}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>
-${skipped}</div>`;
+${phone}${skipped}</div>`;
+}
+
+const count = (x) => Number(x).toLocaleString('en-US');
+const total = (values) => values.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+const isAi = (n) => !SCRIPT.has(n.kind) && (n.kind === 'agent' || Boolean(n.model));
+const facts = (rows, cls) => `<dl class="${cls}">${rows.filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+// A missing value is a dash with its reason on hover, as on the rest of the page.
+const unknown = (why = 'not recorded') => `<span class="dash" title="${esc(why)}">—</span>`;
+
+// DH-1425: the selected step's card: what it is, who ran it, when and for how long, its cost and tokens, the steps it
+// waited for, ran beside (its Flow level) and led to, and its transcript and run-detail links.
+export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null } = {}) {
+  const all = graph?.nodes ?? [];
+  const n = all.find((x) => x.id === id);
+  if (!n) return `<p class="muted step-missing">No step named ${esc(id)} in this run.</p>`;
+  const drawn = drawnOf(all).nodes;
+  const pool = drawn.some((x) => x.id === id) ? drawn : all;
+  const level = levels(pool);
+  const list = (key, ids) => (ids.length ? `<ul class="card-steps" data-list="${key}">${ids.map((s) => `<li>${stepHref ? `<a href="${esc(stepHref(s))}">${esc(s)}</a>` : esc(s)}</li>`).join('')}</ul>` : '<span class="muted">none</span>');
+  const runner = SCRIPT.has(n.kind) ? 'script' : n.model ? `${n.model}${n.effort ? `, effort ${n.effort}` : ''}` : KIND(n) ?? 'not recorded';
+  const start = Number.isFinite(n.startedAt) ? new Date(n.startedAt).toISOString() : null;
+  const t = n.tokens;
+  const tokens = t ? `${count((t.input ?? 0) + (t.output ?? 0))} (${count(t.input ?? 0)} in, ${count(t.output ?? 0)} out)` : null;
+  const transcript = transcriptOf(consoleUrl, runId, id);
+  return `<aside class="step-card" data-card="${esc(id)}"><h3>${stateIcon(n.state)}<span class="name">${esc(id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</h3>
+<p class="card-about">${n.about ? esc(n.about) : `${esc(id)}: <span class="muted">no description</span>`}</p>${facts([
+    ['State', `${esc(n.state)}${n.reason ? `: ${esc(n.reason)}` : ''}`], ['Runner', esc(runner)],
+    ['Start', start ? `<time datetime="${start}">${start.slice(0, 19).replace('T', ' ')} UTC</time>` : unknown()],
+    ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ? esc(tokens) : unknown()],
+    ['Waited for', list('waited', n.deps)], ['Ran beside', list('beside', pool.filter((x) => x.id !== id && level.get(x.id) === level.get(id)).map((x) => x.id))],
+    ['Led to', list('led', all.filter((x) => x.deps.includes(id)).map((x) => x.id))],
+  ], 'card-facts')}
+<p class="card-links">${transcript ? `<a href="${esc(transcript)}" ${newTab(`${id}: transcript`)}>Transcript in Archon</a>` : `Transcript ${unknown('no console address is known, so no transcript link')}`} <a href="#step-${esc(id)}">Step detail below</a></p></aside>`;
+}
+
+// DH-1425: how the run ended, first, then its wall time (`wallMs`, the run's recorded elapsed time, else the chart's),
+// the time its AI steps took, its cost and the time its parallel steps saved.
+export function renderRunHeader(graph, { wallMs = null } = {}) {
+  const all = graph?.nodes ?? [];
+  if (!all.length) return '';
+  const { rounds, nodes } = drawnOf(all);
+  const stop = all.find((n) => n.state === 'failed') ?? all.find((n) => n.state === 'stopped');
+  const running = all.filter((n) => n.state === 'running').map((n) => n.id);
+  const waiting = all.find((n) => n.state === 'waiting');
+  const round = rounds.filter((r) => r.ran).at(-1)?.round;
+  const outcome = stop ? `${stop.state} at ${stop.id}${stop.reason ? `: ${stop.reason}` : ''}` : running.length ? `running ${running.join(', ')}`
+    : waiting ? `waiting for an answer at ${waiting.id}` : all.every((n) => n.state === 'pending') ? 'not started' : round ? `settled in round ${round}` : 'settled';
+  const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
+  const saved = total(all.map((n) => n.durationMs)) - wall;
+  const cost = all.some((n) => typeof n.cost === 'number') ? money(total(all.map((n) => n.cost))) : null;
+  return `<div class="run-header"><p class="run-outcome${stop ? ' bad' : ''}">${esc(outcome)}</p>${facts([
+    ['Wall time', esc(duration(wall))], ['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))], ['Cost', cost ? esc(cost) : unknown()],
+    saved > 0 && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(saved))}</span>`],
+  ], 'run-figures')}</div>`;
+}
+
+// DH-1425: the time per lane (its steps' durations added up) and the lane with the largest share of all step time.
+export function renderTimeBlock(graph) {
+  const all = graph?.nodes ?? [];
+  if (!all.length) return '';
+  const lanes = [...new Set(all.map(laneOf))].map((name) => ({ name, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) }));
+  const sum = total(lanes.map((l) => l.ms));
+  const head = '<div class="time-block"><h3>Where the time went</h3>';
+  if (!sum) return `${head}<p class="muted">No step reported a duration.</p></div>`;
+  const share = (ms) => `${Math.round((100 * ms) / sum)}%`;
+  const top = lanes.reduce((a, b) => (b.ms > a.ms ? b : a));
+  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p><ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
 }
 
 // Theme tokens only (`var(--...)`), so the light, dark and system themes all apply.
@@ -213,6 +312,7 @@ export const FLOW_STYLE = `
 .flow-bar.st-skipped,.flow-bar.st-pending{opacity:.7}
 .flow-bar.hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
 .flow.definition .flow-bar{border-style:dashed}
+.def-model{color:var(--muted)}.if-mark{padding:0 4px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-weight:650;cursor:help}
 .flow-bar.diamond{border:0;background:none;box-shadow:none;padding-left:20px;overflow:visible}
 .flow-bar.diamond::before{content:"";position:absolute;left:4px;top:50%;width:10px;height:10px;transform:translateY(-50%) rotate(45deg);border:1px solid var(--muted);background:var(--panel-2)}
 .flow-bar.diamond.st-completed::before{background:var(--ok-step-line);border-color:var(--ok)}.flow-bar.diamond.hot::before{background:var(--bad);border-color:var(--bad)}
@@ -226,4 +326,25 @@ export const FLOW_STYLE = `
 .flow-edges path{fill:none;stroke:var(--muted);stroke-width:1.2;vector-effect:non-scaling-stroke}
 .flow-edges .e-time{display:none}.fm-time:checked~.flow-scroll .e-time{display:inline}.fm-time:checked~.flow-scroll .e-flow{display:none}
 .round-skip{margin:6px 0 0}
+.flow-bar[aria-current],.fl-step[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
+.flow-list{display:none;list-style:none;margin:8px 0 0;padding:0}
+.fl-level{margin:0 0 6px}.fl-bracket{padding:2px 0 2px 8px;border-left:2px solid var(--accent);border-radius:4px 0 0 4px}
+.fl-note{display:block;font-size:12px;color:var(--muted)}
+.fl-beside{display:flex;flex-wrap:wrap;gap:6px}
+.fl-step{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:13px;text-decoration:none}
+.fl-step.st-completed{background:var(--ok-step);border-color:var(--ok-step-line)}.fl-step.hot{background:var(--bad-step);border-color:var(--bad)}
+.fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted)}
+.fl-gates{font-size:13px}
+@media (max-width:760px){.flow-scroll,.fm-label,.flow-note{display:none}.flow-list{display:block}}
+.run-header{margin:0 0 12px}.run-outcome{margin:0 0 6px;font-size:16px;font-weight:650}.run-outcome.bad{color:var(--bad)}
+.run-figures{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0;font-size:14px}.run-figures div{display:flex;gap:6px}.run-figures dt{color:var(--muted)}.run-figures dd{margin:0;font-variant-numeric:tabular-nums}
+.time-block{margin:0 0 14px}.time-block h3{margin:0 0 6px;font-size:15px}.time-lead{margin:0 0 6px;font-size:14px}
+.lane-times{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:13px}
+.lane-times li{display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:8px;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}
+.graph-body{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}.graph-body>.flow{flex:1 1 480px;min-width:0}
+.step-card{flex:0 1 300px;padding:12px 14px;border:1px solid var(--accent);border-radius:var(--radius);background:var(--panel-2)}
+.step-card h3{display:flex;gap:6px;align-items:center;margin:0 0 6px;font-size:15px}.step-card .name{font-family:var(--font-mono)}.card-about{margin:0 0 8px;font-size:14px}
+.card-facts{display:grid;gap:3px;margin:0 0 8px;font-size:13px}.card-facts div{display:grid;grid-template-columns:90px 1fr;gap:6px}.card-facts dt{color:var(--muted)}.card-facts dd{margin:0;overflow-wrap:anywhere}
+.card-steps{list-style:none;margin:0;padding:0}
+.card-links{display:flex;flex-wrap:wrap;gap:12px;margin:0;font-size:13px;font-weight:600}
 `;

@@ -15,11 +15,12 @@ import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources } from './ui-run-detail.mjs';
 import { roundResults } from './ui-round-results.mjs';
-import { readDefinition } from './workflow-definitions.mjs';
-import { FLOW_STYLE, SCRIPT, duration, money, renderFlow } from './ui-flow.mjs';
+import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
+import { currentWorkflow } from './names.mjs';
+import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderRunHeader, renderStepCard, renderTimeBlock, stepAbout } from './ui-flow.mjs';
 
 
-export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100 };
+export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100, measured: 9 };
 export const ACTIVE = new Set(['running', 'pending', 'queued', 'paused']);
 export const NO_CODEBASE = 'no codebase is registered for this checkout';
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
@@ -63,6 +64,29 @@ export function recordedRow(row, journal, readRecord) {
     usd: cost ?? null, tokens: tokens ?? null, record, recordStatus: found.status, artifacts: typeof row.artifacts === 'string' ? row.artifacts : null,
   };
 }
+
+// DH-1426: a workflow's usual wall time and cost: the medians over its newest passed runs (at most LIMITS.measured each,
+// so a page reads a bounded number of run records; a blocked or failed run stops early or late), each figure from at least
+// 3 runs that recorded it. A cost of zero is no figure (recordedRow), as Archon records an unmetered step as zero.
+const median = (values) => {
+  const v = values.filter((x) => typeof x === 'number').sort((a, b) => a - b);
+  const m = v.length >> 1;
+  return v.length < 3 ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+};
+export function usualFigures(journal, readRecord, names, ctx) {
+  const max = limits(ctx).measured ?? LIMITS.measured;
+  const runs = new Map(names.map((n) => [currentWorkflow(n), []]));
+  for (const v of journal.verdicts) {
+    const list = v.verdict === 'passed' && runs.get(currentWorkflow(v.workflow ?? journal.launches.get(v.run)?.workflow ?? ''));
+    if (list && list.length < max) list.push(recordedRow(v, journal, readRecord));
+  }
+  return new Map(names.map((n) => { const list = runs.get(currentWorkflow(n)); return [n, { durationMs: median(list.map((r) => r.durationMs)), usd: median(list.map((r) => r.usd)) }]; }));
+}
+const usualText = ({ durationMs, usd } = {}) => (durationMs == null && usd == null ? 'not measured yet'
+  : durationMs == null ? `usual cost ${money(usd)}, time not measured yet` : `usual time ${duration(durationMs)}, ${usd == null ? 'cost not measured yet' : `cost ${money(usd)}`}`);
+const noDescription = '<span class="muted">no description</span>';
+// The workflow's description and, beside it, its usual time and cost: one line on a run page and a definition page.
+const aboutLine = (about, figures) => `<p class="wf-about">${about ? esc(about) : noDescription} · <span class="wf-usual">${esc(usualText(figures))}</span></p>`;
 
 // ---- the bounded, same-origin console reader ----
 
@@ -270,7 +294,7 @@ export function buildGraph({ definition, events, run, record, now }) {
       provider: d.binding?.provider ?? d.provider ?? f.provider ?? null,
       model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model ?? null,
       effort: d.binding?.effort ?? d.effort ?? f.effort ?? null, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
-      cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null,
+      cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started,
       about: def.about ?? null, lane: def.lane ?? null,
     };
   });
@@ -444,9 +468,14 @@ function split(table, panel, graph) {
 }
 // A run page: the run's step graph with its panel beside it first, then the runs table with the run selected.
 const runSplit = (table, panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div><section class="runs-section"><h2>Runs</h2>${table}</section>`;
-// The run's step graph as the lane chart (DH-1424); every step is drawn, bookkeeping steps as diamonds.
-const graphSection = (drawn, summary, ctx, id, { chips, note = '' } = {}) => `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}${renderFlow(summary.graph, 'run', { consoleUrl: ctx.consoleUrl, runId: id, chips })}
+// The run's step graph as the lane chart (DH-1424); every step is drawn, bookkeeping steps as diamonds. On a run page
+// (`page`, DH-1425) the run header and time block lead it, a bar opens its step's card and the selected step's card sits beside it.
+function graphSection(drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
+  const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
+  const card = page?.step ? renderStepCard(summary.graph, page.step, links) : '';
+  return `<section class="graph-section"><h2>Step graph</h2>${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}${card}</div>
 ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
+}
 
 // DH-1400: the list page pages and filters the journal's verdict rows by the journal's own fields (its launch row's task,
 // its workflow, its verdict), so only the shown page's run records are read. An invalid value is ignored.
@@ -492,9 +521,21 @@ function pager(project, list, total) {
   return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
 }
 
+const defHref = (project, name) => `/p/${encodeURIComponent(project.key)}/workflows/def/${encodeURIComponent(name)}`;
+// DH-1426: every installed workflow, shipped and the project's own, with no task or run needed.
+function catalogue(project, defs, figures) {
+  const row = (d) => `<tr data-workflow="${esc(d.name)}"><td><a class="wf-link" href="${defHref(project, d.name)}">${esc(d.name)}</a></td>
+<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${word(d.source)}</td>
+<td class="num">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td>${esc(usualText(figures.get(d.name)))}</td></tr>`;
+  const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
+    : '<p class="empty">No workflows are installed in this project.</p>';
+  return `<section class="catalogue"><h2>Available workflows</h2>${body}</section>`;
+}
+
 async function workflowsView(project, ctx, query) {
   let list;
-  const { journal, recorded, live, own, active, drawn, drawnById, liveById } = await readRuns(project, ctx, (j) => (list = listPage(j, query, limits(ctx).recent)).shown);
+  const { journal, readRecord, recorded, live, own, active, drawn, drawnById, liveById } = await readRuns(project, ctx, (j) => (list = listPage(j, query, limits(ctx).recent)).shown);
+  const defs = readDefinitions(project.dir);
   // Active runs sit above the recorded rows on page 1 only, under the same filters (the verdict is Archon's status).
   const shownActive = list.f.page === 1 ? active.filter((run) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status })) : [];
   const rows = [...activeRows(project, ctx, shownActive, drawnById, journal), ...settledRows(recorded, liveById, ctx)];
@@ -510,7 +551,29 @@ async function workflowsView(project, ctx, query) {
   return `<h1>Workflows ${badge(project.name)}</h1>
 <p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
 ${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
-${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}`;
+${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}
+${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
+}
+
+// DH-1426: one installed definition drawn as the lane chart in definition mode, then what each step does. It reads no
+// console; its usual time and cost come from the journal.
+function definitionView(project, ctx, name) {
+  const found = readDefinitions(project.dir).find((d) => d.name === name);
+  if (!found) return null;
+  const figures = usualFigures(readJournal(project.dir), runRecordReader(project.dir), [name], ctx).get(name);
+  const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(name)}</p>
+<h1>${esc(name)} ${badge(word(found.source))}</h1>`;
+  if (!found.definition) return `${head}<p class="unavailable">Workflow definition is unavailable: ${esc(found.error)}.</p>`;
+  const byId = new Map(found.definition.nodes.map((n) => [n.id, n]));
+  const graph = buildGraph({ definition: found.definition, events: [], run: null, record: null, now: ctx.now });
+  const nodes = graph.nodes.map((n) => ({ ...n, model: byId.get(n.id)?.model ?? null, effort: byId.get(n.id)?.effort ?? null }));
+  const facts = (n) => [stepAbout(n), n.effort && !SCRIPT.has(n.kind) ? `effort ${n.effort}` : null, n.when ? `runs only if: ${n.when}` : null].filter(Boolean).join(' · ');
+  const steps = nodes.map((n) => `<li data-step="${esc(n.id)}"><code>${esc(n.id)}</code> ${n.about ? esc(n.about) : noDescription}${facts(n) ? `<div class="sub">${esc(facts(n))}</div>` : ''}</li>`).join('');
+  return `${head}
+${aboutLine(found.definition.about, figures)}
+<p class="muted">Read from <code>${esc(found.file)}</code>. Steps are dashed: this is the plan, not a run.</p>
+<section class="graph-section"><h2>Step graph</h2>${renderFlow({ nodes }, 'definition', { runId: `def-${name}` })}</section>
+<section class="runs-section def-steps"><h2>Steps</h2><ol class="def-list">${steps}</ol></section>`;
 }
 
 // The result chip of each drawn round, read once from the artifacts folder the run's journal row names (none: no chips).
@@ -534,7 +597,7 @@ function runSummary({ workflow, task, verdict, summary }) {
   return `${head}${round ? ` · round ${round}` : ''} · ${nodes.filter((n) => n.state === 'completed').length} of ${nodes.length} steps done${where}`;
 }
 
-async function runView(project, ctx, id, q) {
+async function runView(project, ctx, id, q, query) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
   const settled = journal.verdicts.filter((v) => v.run === id).map((v) => recordedRow(v, journal, readRecord));
@@ -559,12 +622,18 @@ async function runView(project, ctx, id, q) {
   // A run with no verdict that the console does not draw shows its defined steps as pending, and says why.
   const note = first || listed ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
     : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
-  const graph = graphSection(drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note });
+  // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
+  const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
+  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `${runHref(project, id)}?step=${encodeURIComponent(s)}`,
+    wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
+  const graph = graphSection(drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
   const status = first?.verdict ?? found?.status ?? inProgress?.status;
+  const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 <h1>${esc(heading)}${status ? ` ${badge(word(status))}` : ''}</h1>
+${aboutLine(drawn.definition?.about, usual)}
 <p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
 <p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
@@ -639,6 +708,13 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
 .run-filter{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 10px;font-size:14px}.run-filter label{display:flex;gap:6px;align-items:center}
 .pager{display:flex;gap:14px;align-items:baseline;margin:0 0 10px}.pager a{font-weight:600}
+.catalogue{margin:18px 0 0}.catalogue h2{margin:0 0 10px;font-size:17px}
+table.workflows{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
+table.workflows th,table.workflows td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+table.workflows th{font-size:13px;font-weight:650;color:var(--muted);white-space:nowrap}table.workflows td:first-child,table.workflows td.num{white-space:nowrap}
+table.workflows td:nth-child(2){min-width:260px}table.workflows tr:last-child td{border-bottom:0}.wf-link{font-weight:600}
+.wf-about{margin:0 0 10px;font-size:15px}.wf-usual{color:var(--muted)}
+.def-list{margin:0;padding-left:22px;display:grid;gap:6px;font-size:14px}.def-list code{font-weight:650}
 `;
 
 // DH-1229's Workflows view (DH-1256): it reads the console and the journal through the page context. A run the listing
@@ -646,14 +722,20 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 export const WORKFLOWS_VIEW = {
   id: 'workflows', label: 'Workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts.',
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn.',
   route: async ({ project, parts, query, ctx }) => {
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';
-    if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run') || artifact)) return null;
+    const def = parts.length === 5 && parts[3] === 'def';
+    if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run') || artifact || def)) return null;
     if (project.error) return errorView(project, project.error);
+    if (def) {
+      const body = definitionView(project, ctx, parts[4]);
+      if (body === null) throw new Error('No such workflow.');
+      return body;
+    }
     const q = String(query?.get('q') ?? '').slice(0, 200);
     const body = parts.length === 3 ? await workflowsView(project, ctx, query)
-      : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q);
+      : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q, query);
     if (body === null) throw new Error('No such run.');
     return body;
   },

@@ -353,7 +353,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are hidde
   const body = await page(s.url, `/p/shop/workflows/run/${ID(70)}`);
   assert.deepEqual(drawn(body), ['check', 'work', 'publish'], 'the default page draws the gate, the agent and the failed script step');
   assert.match(body, new RegExp(`2 bookkeeping steps hidden · <a href="/p/shop/workflows/run/${ID(70)}\\?steps=all">Show all steps</a>`));
-  assert.ok(!/<script\b/.test(body.slice(body.indexOf('<section class="graph-section">'))), 'the toggle is a link, no script');
+  assert.ok(!/<script\b/.test(body.slice(body.indexOf('<section class="graph-section">')).replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the toggle is a link, no script');
   const every = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
   assert.deepEqual(drawn(every), ['prep', 'tidy', 'check', 'work', 'publish'], '?steps=all draws every step');
   assert.deepEqual([...every.matchAll(/class="step [^"]*\bbookkeeping\b[^"]*" data-node="([^"]+)"/g)].map((m) => m[1]), ['prep', 'tidy'], 'and marks the extra ones');

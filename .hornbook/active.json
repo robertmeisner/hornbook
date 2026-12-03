@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.342",
-  "content": "24d816344f63dae9454fa64f5f1f351df3dcde64227dec1cde14347985193260",
+  "release": "hornbook-0.12.343",
+  "content": "a4058ec1124ab6b04647f3f7a2a319a9a683edcb893a6bae528b53c7535fd0bd",
   "lockFingerprint": "a1d15f4b36495023026e51f2814fd2029057fbd82dd5351160a69b828fb23162",
   "builder": {
-    "version": "0.12.342",
-    "fingerprint": "bf72b29e5feddfc979cc05eba903f90addc72a5a96e197181f8191fd5302a058",
-    "hostFingerprint": "7054fec6c9d2a0953f0f53d627a590d11a889af389b36b6a670129aa941a0f8d",
+    "version": "0.12.343",
+    "fingerprint": "965643a3a139fb446d07a4f35bc0e2b70851d7f6f4c4367bf00c1e68547f9ed6",
+    "hostFingerprint": "92c7bd80f9d732c933093e41786e2170f818aae29c87c67d0afc3b3ba95b5789",
     "revision": null,
-    "sourceContent": "53766e6e5d59f17e7e3920857031fc31c22d8ed95463d7ec78eac99d40161414",
-    "source": "files:53766e6e5d59f17e7e3920857031fc31c22d8ed95463d7ec78eac99d40161414"
+    "sourceContent": "916378464ad0b4d6af077d7ae8f6e090b9296f7510c4ae3372208781c3dd9fb5",
+    "source": "files:916378464ad0b4d6af077d7ae8f6e090b9296f7510c4ae3372208781c3dd9fb5"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -100,7 +100,7 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.45,
+        "usd": 1.31,
         "samples": 20
       }
     },
@@ -137,11 +137,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.342",
-    "fingerprint": "bf72b29e5feddfc979cc05eba903f90addc72a5a96e197181f8191fd5302a058",
+    "version": "0.12.343",
+    "fingerprint": "965643a3a139fb446d07a4f35bc0e2b70851d7f6f4c4367bf00c1e68547f9ed6",
     "revision": null,
-    "source": "files:53766e6e5d59f17e7e3920857031fc31c22d8ed95463d7ec78eac99d40161414",
-    "sourceContent": "53766e6e5d59f17e7e3920857031fc31c22d8ed95463d7ec78eac99d40161414"
+    "source": "files:916378464ad0b4d6af077d7ae8f6e090b9296f7510c4ae3372208781c3dd9fb5",
+    "sourceContent": "916378464ad0b4d6af077d7ae8f6e090b9296f7510c4ae3372208781c3dd9fb5"
   },
   "previous": null,
   "history": []

@@ -13,7 +13,7 @@ const DOCS = {
     limit: 2500,
     views: ['Backlog', 'Board', 'Tasks', 'Connections', 'Documents', 'Improvements', 'Metrics', 'Decisions'],
     phrases: ['--legacy-console', '`/p/<project>/decisions`', '`ui-page.json`', '`keepOnSwitch`', '`X-Frame-Options: DENY`',
-      '`src/ui-views.mjs`', 'one `git grep` of the pinned ledger revision', '`?focus=<id>`', '`/p/<project>/docs/<path>`',
+      '`src/ui-views.mjs`', 'one `git grep` of the page\'s ledger revision', '`?focus=<id>`', '`/p/<project>/docs/<path>`',
       '`No lesson recorded yet`', '`/p/<project>/metrics/effort-ladder`', '`ui.menu`', '`/api/health`', '`N need you`',
       'All projects Overview at `/overview`', 'it stops only a console it started itself'],
   },

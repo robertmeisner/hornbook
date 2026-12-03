@@ -132,7 +132,7 @@ test('the default shows open work without DONE and CLOSED and their edges, ?done
   assert.equal(unknown.nodes.length, 7);
 });
 
-test('the lead is one plain line with no read-when-started text, and the ledger revision only inside a details element', () => {
+test('DH-1481: the Links layout has no lead, and the ledger revision sits only inside its toggle under the diagram', () => {
   const { body } = render([{ id: 'DH-1', title: 'A', stage: 'READY' }]);
   let depth = 0;
   const outside = body.split(/(<details\b[^>]*>|<\/details>)/).filter((part) => {
@@ -140,8 +140,9 @@ test('the lead is one plain line with no read-when-started text, and the ledger 
     if (part === '</details>') { depth -= 1; return false; }
     return depth === 0;
   }).join('');
-  assert.match(body, /<p class="lead">[^<]*<\/p>/, 'the lead is one plain line');
+  assert.ok(!body.includes('<p class="lead">'), 'no lead paragraph');
   assert.ok(!body.includes('read when this page started'));
+  assert.ok(body.indexOf('<details class="ledger-more">') > body.indexOf('<div class="conn-scroll">'), 'the Ledger toggle is under the diagram');
   assert.ok(!outside.includes('abc123def456'), 'no ledger hash outside a details element');
   assert.ok(body.includes('abc123def456'), 'the ledger revision stays inside the toggle');
 });
@@ -161,7 +162,7 @@ test('DH-1387: with no console started, one quiet line links the console and no 
   const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };
   const { body } = render(tasks, { runs });
   assert.ok(!body.includes('Run states not shown'), 'no warning box');
-  const quiet = body.match(/<p class="muted idle">[\s\S]*?<\/p>/g) ?? [];
+  const quiet = body.match(/<p class="muted conn-note">[\s\S]*?<\/p>/g) ?? [];
   assert.equal(quiet.length, 1, 'one quiet line');
   assert.match(quiet[0], /href="\/p\/shop\/open\/console"/);
   assert.deepEqual(nodes(body).map((n) => [n.id, n.run ?? '']), [['DH-2', ''], ['DH-1', '']], 'no run text on any card');
@@ -244,7 +245,7 @@ function parse(html) {
     const listeners = {};
     const only = (sel) => { assert.match(sel, /^\.[\w-]+$/, `the stub answers single-class selectors, not ${sel}`); return sel.slice(1); };
     const e = {
-      tag, attrs, parent, children: [], listeners, hidden: 'hidden' in attrs, textContent: '',
+      tag, attrs, parent, children: [], listeners, hidden: 'hidden' in attrs, textContent: '', style: {},
       classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c), toggle: (c, on = !classes.has(c)) => { if (on) classes.add(c); else classes.delete(c); return on; } },
       getAttribute: (n) => (n in attrs ? attrs[n] : null),
       setAttribute: (n, v) => { attrs[n] = String(v); },
@@ -283,14 +284,15 @@ function live(tasks = FOCUS_TASKS, query = { allDone: true }) {
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body.replace(scripts[0][0], ''));
-  vm.runInNewContext(scripts[0][1], { document: doc });
+  const win = { document: doc, innerHeight: 900, scrollY: 0, listeners: {}, addEventListener: (type, fn) => { win.listeners[type] = fn; } };
+  vm.runInNewContext(scripts[0][1], win);
   const q = (sel) => doc.querySelector(sel);
   const svg = q('.conn-graph');
   const node = (id) => svg.querySelectorAll('.node').find((n) => n.getAttribute('data-id') === id);
   const edge = (pair) => svg.querySelectorAll('.edge').find((g) => `${g.getAttribute('data-from')}>${g.getAttribute('data-to')}` === pair);
   const button = (name) => q('.conn-bar').querySelectorAll('.conn-zoom').find((b) => b.getAttribute('data-zoom') === name);
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
-  return { body, doc, scroll: q('.conn-scroll'), svg, bar: q('.conn-bar'), selection: q('.conn-selection'), open: q('.conn-open'), node, edge, button, box, first: svg.getAttribute('viewBox') };
+  return { body, doc, win, scroll: q('.conn-scroll'), svg, bar: q('.conn-bar'), selection: q('.conn-selection'), open: q('.conn-open'), node, edge, button, box, first: svg.getAttribute('viewBox') };
 }
 
 // The diagram point under a client point, as an SVG viewBox with the default xMidYMid meet maps it into the SVG's rect r.
@@ -319,8 +321,8 @@ test('a drag of more than 4 pixels pans the viewBox by the distance in diagram u
   const { scroll, svg, node, box, first } = live();
   const b0 = box();
   const r = svg.getBoundingClientRect(), s = Math.max(b0[2] / r.width, b0[3] / r.height);
-  // DH-1379: five columns are 1580 units wide; the 466-pixel inner box fits them at the half-size floor, k = 0.5.
-  assert.equal(s, 2, 'the first view draws one diagram unit per k = 0.5 pixels');
+  // DH-1481: five columns are 1580 units wide, wider than the 466-pixel inner box, so the first view is at the 11/12 floor.
+  assert.ok(s <= 12 / 11 + 1e-9, `the first view draws at least 11/12 of a pixel per diagram unit, not ${1 / s}`);
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 102, clientY: 103 });
   fire(scroll, 'pointerup', { clientX: 102, clientY: 103 });
@@ -360,7 +362,7 @@ test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25
   for (let i = 0; i < 40; i++) fire(scroll, 'wheel', { deltaY: 50, clientX: 200, clientY: 200 });
   near(m(), 0.25, 'zoom out stops at 0.25');
   const fitted = [svg.getAttribute('width'), svg.getAttribute('height')];
-  assert.deepEqual(fitted, [String(base[2] / 2), String(base[3] / 2)], 'the first view of five columns is the fitted half size');
+  assert.deepEqual(fitted, [String(Math.ceil(base[2] * 11 / 12)), String(Math.ceil(base[3] * 11 / 12))], 'the first view of five columns is at the 11/12 floor');
   fire(button('fit'), 'click');
   assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first viewBox exactly');
   assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], fitted, 'and the fitted pixel size, never shrunk again');
@@ -373,35 +375,39 @@ test('a large project starts at full size and zooms to 4 times it: the SVG keeps
   assert.ok(h > 80000, `a column of 800 tasks is ${h} units tall`);
   assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], [String(w), String(h)], 'the SVG keeps its own size, one unit per pixel');
   assert.doesNotMatch(STYLE, /\.conn-graph\{[^}]*(?:width|height):/, 'no style stretches or shrinks the SVG to the box');
-  assert.match(STYLE, /\.conn-scroll\.pannable\{[^}]*max-height:70vh/, 'the box clips it');
+  assert.match(STYLE, /\.conn-scroll\.pannable\{[^}]*overflow:hidden/, 'the box clips it');
+  assert.doesNotMatch(STYLE, /70vh/, 'the box is not a fixed 70% of the window high');
   const pixelsPerUnit = () => svg.getBoundingClientRect().width / box()[2];
   assert.equal(pixelsPerUnit(), 1, 'the first view draws every node at full size');
   for (let i = 0; i < 20; i++) fire(button('in'), 'click');
   near(pixelsPerUnit(), 4, 'the largest zoom draws a node at 4 times full size');
 });
 
-// DH-1379: the first view fits the SVG's width to the box's inner width (the 500-pixel RECT less 34 of padding and
-// border), never below half size, and a note says the diagram continues when even half size is wider.
+// DH-1481: the first view and Fit fit the SVG's width to the box's inner width (the 500-pixel RECT less 34 of padding
+// and border), never below 11/12 of natural size, so a card's 12-unit text is at least 11 pixels high, and a note says
+// the diagram continues when it is wider than the box.
 const inColumns = (n) => NINE.slice(0, n).map((stage, i) => ({ id: `DH-${i + 1}`, title: `In ${stage}`, stage }));
 const size = (svg) => [Number(svg.getAttribute('width')), Number(svg.getAttribute('height'))];
+// Pixels per diagram unit as the default xMidYMid meet draws the viewBox into the SVG's rect.
+const rendered = (svg, box) => { const r = svg.getBoundingClientRect(); return Math.min(r.width / box[2], r.height / box[3]); };
 
-test('two columns shrink to the 466-pixel inner width of the box, and the continues note stays hidden', () => {
-  const { svg, first, doc } = live(inColumns(2));
-  const [, , w, h] = first.split(' ').map(Number);
-  assert.equal(w, 620, 'two columns are 620 units wide');
-  assert.deepEqual(size(svg), [466, Math.round(h * 466 / 620)], 'the SVG fits the inner width, its aspect kept');
-  assert.equal(svg.getAttribute('viewBox'), first, 'the viewBox is unchanged');
-  assert.equal(doc.querySelector('.conn-more')?.hidden, true);
-});
-
-test('seven columns stop at half size, and the note says the diagram continues to the right', () => {
-  const { svg, first, doc, body } = live(inColumns(7));
-  const [, , w, h] = first.split(' ').map(Number);
-  assert.equal(w, 2220, 'seven columns are 2220 units wide');
-  assert.deepEqual(size(svg), [1110, Math.round(h / 2)], 'half size is the floor');
-  const more = doc.querySelector('.conn-more') ?? {};
-  assert.equal(more.hidden, false, 'the note is shown');
-  assert.match(body, /<p class="conn-more" hidden>The diagram continues to the right: drag to pan\.<\/p>/, 'hidden without scripting');
+test('DH-1481: a diagram wider than the box starts and fits at 11/12 of natural size or more, and the note says it continues', () => {
+  for (const n of [2, 7]) {
+    const { svg, first, doc, button, box, body } = live(inColumns(n));
+    const [, , w, h] = first.split(' ').map(Number);
+    assert.ok(w > 466, `${n} columns are ${w} units wide, wider than the inner box`);
+    const check = (what) => {
+      assert.ok(rendered(svg, box()) >= 11 / 12, `${n} columns, ${what}: card text is drawn at ${12 * rendered(svg, box())} px, under 11`);
+      assert.deepEqual(size(svg), [Math.ceil(w * 11 / 12), Math.ceil(h * 11 / 12)], `${n} columns, ${what}: the floor, its aspect kept`);
+      assert.equal(doc.querySelector('.conn-more')?.hidden, false, `${n} columns, ${what}: the note says the diagram continues`);
+    };
+    check('first view');
+    for (let i = 0; i < 3; i++) fire(button('out'), 'click');
+    fire(button('fit'), 'click');
+    assert.equal(svg.getAttribute('viewBox'), first, 'Fit with no selection restores the first viewBox');
+    check('after Fit');
+    assert.match(body, /<p class="conn-more" hidden>The diagram continues to the right: drag to pan\.<\/p>/, 'hidden without scripting');
+  }
   assert.match(STYLE, /\.conn-more\[hidden\]\{display:none\}/);
 });
 
@@ -556,7 +562,7 @@ test('a plain click on a task is prevented and names it in the bar with its Open
 test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
   assert.ok(TASKS_VIEW.style.includes(LINKS_STYLE), 'the Tasks page carries the diagram style');
   assert.match(TASKS_VIEW.help, /^<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/);
-  for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path']) assert.ok(TASKS_VIEW.help.includes(word), `Help names ${word}`);
+  for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path', 'toolbar', 'fills the window', '11 px', 'frames']) assert.ok(TASKS_VIEW.help.includes(word), `Help names ${word}`);
   for (const file of ['docs/guide/ui-tasks.md', 'README.md']) {
     const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
     assert.equal(lines.length, 1, `${file} says once that a click highlights the whole path`);
@@ -584,7 +590,7 @@ function card(body, id) {
 test('DH-1394: the open-work view carries the finished tasks on open paths as hidden cards and counts every finished task, its size unchanged', () => {
   const page = render(HISTORY).body;
   const openOnly = render(HISTORY.filter((t) => t.stage !== 'DONE')).body;
-  assert.match(page, /<p class="muted conn-hidden">3 finished tasks are hidden: select a task to show those on its path, or <a href="\/p\/shop\/tasks\?links=1&amp;done=all">show all tasks<\/a>\.<\/p>/);
+  assert.match(page, /<p class="muted conn-note">3 finished tasks are hidden: select a task to show those on its path, or <a href="\/p\/shop\/tasks\?links=1&amp;done=all">show all tasks<\/a>\.<\/p>/);
   for (const id of ['DH-1', 'DH-2']) {
     const c = card(page, id);
     assert.ok(c, `${id} is a card`);
@@ -606,6 +612,59 @@ test('DH-1394: the open-work view carries the finished tasks on open paths as hi
     const body = render(HISTORY, query).body;
     assert.ok(!body.includes('ended') && !body.includes('finished task'), `${JSON.stringify(query)}: no finished cards and no line`);
   }
+});
+
+// DH-1481 criterion 1: finished tasks hidden and no console started, the two notes of the old layout.
+test('DH-1481: one toolbar holds the legend, the three zoom buttons and the selection line, under at most one muted notice', () => {
+  const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };
+  const { body } = render(HISTORY, { runs });
+  assert.ok(!body.includes('<p class="lead">'), 'no lead paragraph');
+  assert.equal((body.match(/class="conn-toolbar"/g) ?? []).length, 1, 'one toolbar');
+  const doc = parse(body.replace(/<script>[\s\S]*?<\/script>/, ''));
+  const [toolbar] = doc.querySelectorAll('.conn-toolbar');
+  assert.equal(toolbar.querySelectorAll('.conn-legend').length, 1, 'the legend is in the toolbar');
+  assert.deepEqual(toolbar.querySelectorAll('.conn-zoom').map((b) => b.getAttribute('data-zoom')), ['in', 'out', 'fit'], 'Zoom in, Zoom out and Fit are in it');
+  assert.equal(toolbar.querySelectorAll('.conn-selection').length, 1, 'and the selection line');
+  for (const cls of ['.conn-legend', '.conn-zoom', '.conn-selection']) assert.equal(doc.querySelectorAll(cls).length, toolbar.querySelectorAll(cls).length, `no ${cls} outside it`);
+  const above = body.slice(0, body.indexOf('<div class="conn-scroll">'));
+  const notices = above.match(/<p class="muted[^"]*">[\s\S]*?<\/p>/g) ?? [];
+  assert.equal(notices.length, 1, 'one muted notice above the diagram');
+  assert.match(notices[0], /3 finished tasks are hidden/, 'naming the hidden finished tasks');
+  assert.match(notices[0], /No console is running[\s\S]*href="\/p\/shop\/open\/console"/, 'and the console, with its link');
+  assert.ok(above.indexOf('conn-note') < above.indexOf('conn-toolbar'), 'the notice is over the toolbar');
+  assert.ok(!render(HISTORY.filter((t) => t.stage !== 'DONE')).body.includes('<p class="muted'), 'nothing hidden and a console: no notice');
+});
+
+// DH-1481 criterion 3: Fit with a task selected frames its lit path again, not the first view.
+test('DH-1481: Fit with a task selected frames that task\'s lit path, not the first view', () => {
+  const { svg, scroll, node, box, button, first } = live();
+  fire(node('DH-6'), 'click');
+  const framed = box();
+  assert.notEqual(svg.getAttribute('viewBox'), first, 'the selection framed its path');
+  fire(button('in'), 'click');
+  fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
+  fire(scroll, 'pointermove', { clientX: 160, clientY: 140 });
+  fire(scroll, 'pointerup', { clientX: 160, clientY: 140 });
+  assert.notDeepEqual(box(), framed, 'zoomed and panned away');
+  fire(button('fit'), 'click');
+  nearAll(box(), framed, 'Fit frames the lit path of DH-6');
+  assert.ok(node('DH-6').classList.contains('selected') && svg.classList.contains('has-selection'), 'and keeps the selection');
+  const preset = live(HISTORY_8, { selected: 'DH-3' });
+  const start = preset.box();
+  fire(preset.button('out'), 'click');
+  fire(preset.button('fit'), 'click');
+  nearAll(preset.box(), start, 'a chosen task: Fit frames its path as the first view did');
+});
+
+// DH-1481: the box fills the window under its top edge, at least 320 pixels, and follows a resize.
+test('DH-1481: the diagram box fills the window\'s remaining height, and the page does not scroll sideways', () => {
+  const { scroll, win } = live();
+  assert.equal(scroll.style.height, `${900 - RECT.top - 16}px`, 'the window height less the box top and a 16-pixel margin');
+  win.innerHeight = 200;
+  win.listeners.resize();
+  assert.equal(scroll.style.height, '320px', 'never under 320 pixels');
+  assert.match(STYLE, /\.links-view\{[^}]*min-width:0[^}]*overflow-x:clip/, 'the layout clips sideways, so a wide diagram never widens the page');
+  assert.match(TASKS_VIEW.style, /\.tasks-view,\.tasks-view\.on-board\{grid-template-columns:minmax\(0,1fr\)\}/, 'and the one-column Tasks view lets it shrink');
 });
 
 test('DH-1394: selecting a task shows the finished cards and links on its path and leaves the others hidden; again clears it', () => {

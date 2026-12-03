@@ -77,7 +77,7 @@ const receiptFile = (dir, name, data) => { const file = path.join(dir, name); fs
 // ACCEPTANCE task and one detail task with a description, criteria, an open material finding, code-review advice and
 // receipt history.
 // DH-1440: the inner HTML of one stage column of the Tasks board.
-const column = (body, stage) => new RegExp(`<section class="stage-col" data-stage="${stage}">([\\s\\S]*?)<\\/section>`).exec(body)?.[1] ?? '';
+const column = (body, stage) => new RegExp(`<section class="stage-col(?: shown)?" data-stage="${stage}">([\\s\\S]*?)<\\/section>`).exec(body)?.[1] ?? '';
 
 const backlogFixture = () => snapshot('ui-backlog', () => {
   const p = setup(4);

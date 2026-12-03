@@ -228,7 +228,7 @@ export const reloadScript = (boot) => `(function(){var B=${JSON.stringify(String
 setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(!done&&j&&j.boot&&j.boot!==B){done=true;location.reload()}},function(){})},10000);})();`;
 
 // DH-1430: the newer-release banner, when the active release is no longer the one the page started on.
-const releaseBanner = ({ running, active, command }) => `<p class="release-banner" id="release-banner" role="status">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart it to use the newer release: <code>${escape(command)}</code></p>`;
+const releaseBanner = ({ running, active, command }) => `<p class="release-banner" id="release-banner" role="status">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code></p>`;
 
 const UNREAD = 'Active runs are not counted: the Archon console gave no readable answer. The next page load asks again';
 

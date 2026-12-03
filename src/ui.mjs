@@ -176,6 +176,12 @@ function handler(state) {
         const keep = [q.get('done') === 'all' && 'done=all', parts[2] === 'backlog' && q.has('task') && `task=${encodeURIComponent(q.get('task'))}`].filter(Boolean);
         return redirect(`/p/${encodeURIComponent(project.key)}/tasks${keep.length ? `?${keep.join('&')}` : ''}`);
       }
+      // DH-1442: Connections folded into the Tasks Links layout; `?show=all` is the Done choice and `?focus=` the chosen task.
+      if (parts[2] === 'connections' && parts.length === 3) {
+        const q = url.searchParams;
+        const keep = ['links=1', q.get('show') === 'all' && 'done=all', q.get('focus') && `task=${encodeURIComponent(q.get('focus'))}`].filter(Boolean);
+        return redirect(`/p/${encodeURIComponent(project.key)}/tasks?${keep.join('&')}`);
+      }
       const running = runningCount(state);
       const found = await answer(state, project, parts, url.searchParams);
       if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all }), method);

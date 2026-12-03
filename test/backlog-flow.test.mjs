@@ -30,7 +30,7 @@ describe('backlog flow', () => {
     assert.match(child.actionable.next_action, /hb task resume DH-2 --channel "<channel>" --as <actor>/);
     const pause = child.actionable.blockers.find((b) => /paused.*hold/.test(b.message));
     assert.match(pause.references[0].value, new RegExp(`^${child.ledger}:receipts/DH-2/`));
-    // DH-1234: a list row names the recorded parent id, which the Connections view draws or names when it is missing.
+    // DH-1234: a list row names the recorded parent id, which the Tasks Links layout draws or names when it is missing.
     assert.deepEqual(read(project, ['list', '--json']).tasks.map((t) => [t.id, t.parent_task_id]), [['DH-1', null], ['DH-2', 'DH-1']]);
     const parent = read(project, ['status', 'DH-1', '--json']);
     assert.match(parent.actionable.next_action, /children DH-2/);

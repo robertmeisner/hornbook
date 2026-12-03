@@ -1,7 +1,7 @@
-// DH-1234: the read-only Connections view of hb ui. Node state, link kinds, filters and a failing run source are asserted
-// on the pure connectionsView with a fake pinned task read and stub run states; the Workflows run read is checked against
-// a stub Archon console on loopback; the route, the node links, the task detail's link back and the focused view are
-// checked on one fixture project served over loopback.
+// DH-1234: the links diagram of hb ui, the Tasks page's Links layout since DH-1442. Node state, link kinds, the Done
+// choice and a failing run source are asserted on the Tasks view's tasksBoard with a fake pinned task read and stub run
+// states; the Workflows run read is checked against a stub Archon console on loopback; the route, the node links, the task
+// detail's link back and the chosen task are checked on one fixture project served over loopback.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -13,19 +13,25 @@ import { TEST_TMP } from './temp-root.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { STAGES } from '../src/ui-components.mjs';
-import { CONNECTIONS_VIEW, connectionsView } from '../src/ui-connections.mjs';
+import { LINKS_STYLE, connections } from '../src/ui-connections.mjs';
+import { TASKS_VIEW, tasksBoard, tasksHref } from '../src/ui-tasks.mjs';
 import { taskRunStates } from '../src/ui-workflows.mjs';
 
 const NINE = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'];
 const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890' };
 const LIVE = (states = {}) => ({ states: new Map(Object.entries(states)), unavailable: [] });
 
-// The view over `tasks`, with the reads it made.
-function render(tasks, { runs = LIVE(), show = null, focus = null } = {}) {
+// The Tasks page's Links layout over `tasks`, with the reads it made; `allDone` is `?done=all` and `selected` the chosen
+// task, whose pane reads find nothing.
+function render(tasks, { runs = LIVE(), allDone = false, selected = null } = {}) {
   const reads = [];
-  const body = connectionsView(project, { read: (args) => { reads.push(args); return { tasks }; }, runs, show, focus });
+  const read = (args) => { reads.push(args); return args[0] === 'list' ? { tasks } : args[0] === 'show' ? { id: args[1], meta: { title: 'Shown' } } : {}; };
+  const href = (over) => tasksHref(project.key, { task: selected, links: '1', allDone, ...over });
+  const body = tasksBoard(project, { read, runs, allDone, selected, href, ctx: { now: 0 } });
   return { body, reads };
 }
+// The diagram's style, which the Tasks page carries.
+const STYLE = LINKS_STYLE;
 
 const text = (inner, cls) => { const m = new RegExp(`<text class="${cls}"[^>]*>([^<]*)</text>`).exec(inner); return m ? m[1] : null; };
 const nodes = (body) => [...body.matchAll(/<a class="node" href="([^"]+)" data-id="([^"]+)" data-stage="([^"]+)" aria-label="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)]
@@ -42,7 +48,7 @@ test('each node shows its id, cut title, stage label and colour hook, condition 
   Object.assign(tasks[1], { condition: 'PAUSED' });
   Object.assign(tasks[2], { claimant: 'codex:w1' });
   Object.assign(tasks[3], { condition: 'PAUSED', claimant: 'claude:<w2>' });
-  const { body, reads } = render(tasks, { runs: LIVE({ 'DH-4': 'running', 'DH-5': 'waiting' }), show: 'all' });
+  const { body, reads } = render(tasks, { runs: LIVE({ 'DH-4': 'running', 'DH-5': 'waiting' }), allDone: true });
   assert.deepEqual(reads, [['list', '--all', '--ref', project.ledger, '--no-fetch']], 'one pinned list read of every task');
   assert.deepEqual(columns(body), NINE, 'one stage column per stage, CLOSED included');
   const at = byId(body);
@@ -51,7 +57,7 @@ test('each node shows its id, cut title, stage label and colour hook, condition 
     assert.equal(n.stage, stage, `${n.id}: the node carries its stage, which the shared stage colours key on`);
     assert.equal(n.label, stage, `${n.id}: the stage label`);
     assert.equal(n.shownId, n.id, `${n.id}: the id`);
-    assert.equal(n.href, `/p/shop/task/${n.id}`, `${n.id}: the node links its stable task detail`);
+    assert.equal(n.href, `/p/shop/tasks?task=${n.id}&amp;links=1&amp;done=all`, `${n.id}: the node links its task on the Links layout, keeping the Done choice`);
   }
   assert.equal(at['DH-2'].condition, 'paused');
   assert.equal(at['DH-3'].condition, 'claimed by codex:w1');
@@ -64,7 +70,7 @@ test('each node shows its id, cut title, stage label and colour hook, condition 
   assert.equal(at['DH-1'].title, 'Make &lt;b&gt;the&lt;/b&gt; page a little fas…', 'cut to 34 characters, escaped');
   assert.equal(at['DH-1'].name, `DH-1: ${long.replace(/</g, '&lt;').replace(/>/g, '&gt;')}`);
   assert.ok(!body.includes('<b>the</b>'), 'no ledger markup reaches the page');
-  assert.match(CONNECTIONS_VIEW.style, /\.node-mark,\.node-stage\{fill:var\(--dot\)\}/, 'the stage colour fills the node mark and label');
+  assert.match(STYLE, /\.node-mark,\.node-stage\{fill:var\(--dot\)\}/, 'the stage colour fills the node mark and label');
 });
 
 test('parent-child, dependency and related edges are drawn and told apart, and a missing target is named, not drawn', () => {
@@ -86,7 +92,7 @@ test('parent-child, dependency and related edges are drawn and told apart, and a
   assert.match(body, /<g class="edge edge-dependency" data-from="DH-4" data-to="DH-2"><title>DH-4 depends on DH-2; DH-2 blocks DH-4<\/title>/);
   const legend = /<ul class="conn-legend"[^>]*>([\s\S]*?)<\/ul>/.exec(body)[1];
   assert.deepEqual([...legend.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1]), ['parent', 'dependency', 'related'], 'a legend for the three kinds');
-  for (const kind of ['parent', 'dependency', 'related']) assert.match(CONNECTIONS_VIEW.style, new RegExp(`\\.edge-${kind} path,line\\.edge-${kind}\\{stroke:`), `${kind} has its own stroke`);
+  for (const kind of ['parent', 'dependency', 'related']) assert.match(STYLE, new RegExp(`\\.edge-${kind} path,line\\.edge-${kind}\\{stroke:`), `${kind} has its own stroke`);
   assert.deepEqual(notDrawn(body), ['DH-6 names parent DH-406, which is not on the ledger', 'DH-6 depends on DH-405, which is not on the ledger', 'DH-6 references DH-&lt;404&gt;, which is not on the ledger']);
   assert.ok(!/data-to="DH-40/.test(body) && !body.includes('DH-<404>'), 'a missing target is not drawn, and its name is escaped');
 });
@@ -102,7 +108,7 @@ const FOCUS_TASKS = [
   { id: 'DH-7', title: 'Alone', stage: 'IDEA' },
 ];
 
-test('the default shows open work without DONE and CLOSED and their edges, ?show=all adds them, ?focus keeps one task and its neighbours', () => {
+test('the default shows open work without DONE and CLOSED and their edges, ?done=all adds them; connections() still focuses one task and its neighbours', () => {
   const tasks = FOCUS_TASKS;
   const ids = (body) => nodes(body).map((n) => n.id).sort();
   const pairs = (body) => edges(body).map((e) => `${e.from}>${e.to}`).sort();
@@ -111,18 +117,18 @@ test('the default shows open work without DONE and CLOSED and their edges, ?show
   assert.ok(!/data-stage="(?:DONE|CLOSED)"/.test(open), 'no DONE or CLOSED node or column');
   assert.deepEqual(pairs(open), ['DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5'], 'and their edges');
   assert.deepEqual(columns(open), ['IDEA', 'REFINING', 'READY']);
-  assert.match(open, /<a class="conn-filter on" href="\/p\/shop\/connections" aria-current="page">Open work<\/a><a class="conn-filter" href="\/p\/shop\/connections\?show=all">All tasks<\/a>/, 'the filters are stable links, and the view offers ?show=all');
-  const all = render(tasks, { show: 'all' }).body;
-  assert.deepEqual(ids(all), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], '?show=all renders DONE and CLOSED');
+  assert.match(open, /or <a href="\/p\/shop\/tasks\?links=1&amp;done=all">show all tasks<\/a>/, 'the page offers ?done=all on the Links layout');
+  const all = render(tasks, { allDone: true }).body;
+  assert.deepEqual(ids(all), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], '?done=all renders DONE and CLOSED');
   assert.deepEqual(pairs(all), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']);
-  assert.match(all, /<a class="conn-filter" href="\/p\/shop\/connections">Open work<\/a><a class="conn-filter on" href="\/p\/shop\/connections\?show=all" aria-current="page">All tasks<\/a>/);
-  const focused = render(tasks, { focus: 'DH-3' }).body;
-  assert.deepEqual(ids(focused), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5'], 'the task, its dependency, child and references either way');
-  assert.deepEqual(pairs(focused), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4'], 'the edges among them, none to DH-6');
-  assert.match(focused, /<span class="conn-filter on">Around DH-3<\/span>/);
-  const unknown = render(tasks, { focus: 'DH-99' }).body;
-  assert.match(unknown, /<strong>Focus:<\/strong> DH-99 is not on the ledger, so every task is shown/);
-  assert.equal(nodes(unknown).length, 7);
+  assert.deepEqual(columns(all), ['IDEA', 'REFINING', 'READY', 'DONE', 'CLOSED'], 'DONE and CLOSED get their columns');
+  const pairsOf = (graph) => graph.edges.map((e) => `${e.from}>${e.to}`).sort();
+  const focused = connections(tasks, { focus: 'DH-3' });
+  assert.deepEqual(focused.nodes.map((n) => n.id).sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5'], 'the task, its dependency, child and references either way');
+  assert.deepEqual(pairsOf(focused), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4'], 'the edges among them, none to DH-6');
+  const unknown = connections(tasks, { focus: 'DH-99' });
+  assert.deepEqual(unknown.problem, ['DH-99 is not on the ledger, so every task is shown']);
+  assert.equal(unknown.nodes.length, 7);
 });
 
 test('the lead is one plain line with no read-when-started text, and the ledger revision only inside a details element', () => {
@@ -189,7 +195,7 @@ const pageFixture = () => snapshot('ui-connections', () => {
   return p;
 });
 
-test('every node links its task detail, the detail links the focused diagram, and the page writes nothing', async (t) => {
+test('every node links its task on the Links layout, the detail links the diagram with the task chosen, and the page writes nothing', async (t) => {
   const box = boxFor('connections');
   const dir = install(pageFixture(), { name: 'shop' });
   const ledger = () => git(dir, 'rev-parse', 'origin/hb/backlog');
@@ -199,10 +205,11 @@ test('every node links its task detail, the detail links the focused diagram, an
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
   const at = (route) => readAt(new URL(route, url).toString());
-  const all = await at('/p/shop/connections');
-  assert.deepEqual(nodes(all).map((n) => [n.id, n.href]).sort(), [['DH-1', '/p/shop/task/DH-1'], ['DH-2', '/p/shop/task/DH-2'], ['DH-3', '/p/shop/task/DH-3']]);
+  const all = await at('/p/shop/tasks?links=1');
+  assert.deepEqual(nodes(all).map((n) => [n.id, n.href]).sort(), [['DH-1', '/p/shop/tasks?task=DH-1&amp;links=1'], ['DH-2', '/p/shop/tasks?task=DH-2&amp;links=1'], ['DH-3', '/p/shop/tasks?task=DH-3&amp;links=1']]);
   assert.deepEqual(edges(all).map((e) => [e.kind, e.from, e.to]), [['parent', 'DH-2', 'DH-1']], 'the recorded parent link from the real list read');
-  assert.match(all, /<a class="section-link on" href="\/p\/shop\/connections"><svg[\s\S]*?<\/svg> Connections<\/a>/, 'the nav links Connections, current');
+  assert.match(all, /<a class="section-link on" href="\/p\/shop\/tasks"><svg[\s\S]*?<\/svg> Tasks<\/a>/, 'the nav marks Tasks current');
+  assert.ok(!/<\/svg> Connections</.test(all), 'and has no Connections entry');
   // The fixture's console is a 0.14.0 console, which the run read does not read: named once, nothing invented.
   assert.equal((all.match(/the run source is unavailable/g) ?? []).length, 1);
   assert.ok(nodes(all).every((n) => n.run === 'run state unavailable'));
@@ -211,11 +218,14 @@ test('every node links its task detail, the detail links the focused diagram, an
   const detail = await at('/p/shop/task/DH-2');
   const back = /<a class="connections-link" href="([^"]+)">/.exec(detail);
   assert.ok(back, 'the task detail links the diagram');
-  assert.equal(back[1], '/p/shop/connections?focus=DH-2');
-  const focused = await at(back[1]);
-  assert.deepEqual(nodes(focused).map((n) => n.id).sort(), ['DH-1', 'DH-2'], 'the link returns the focused view, without DH-3');
+  assert.equal(back[1], '/p/shop/tasks?task=DH-2&amp;links=1');
+  const chosen = await at('/p/shop/tasks?task=DH-2&links=1');
+  assert.deepEqual(nodes(chosen).map((n) => n.id).sort(), ['DH-1', 'DH-2', 'DH-3'], 'the link returns the whole diagram');
+  assert.match(chosen, /<svg class="conn-graph"[^>]* data-selected="DH-2"/, 'with DH-2 chosen');
+  assert.match(chosen, /<article class="task-pane"><h1>DH-2 /, 'beside its pane');
   const help = await at('/p/shop/help');
-  assert.match(help, /<strong>Connections<\/strong> draws each task in its stage column/, 'Help names the view');
+  assert.match(help, /<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/, 'Help names the Links layout in the Tasks sentence');
+  assert.ok(!help.includes('<strong>Connections</strong>'), 'and no Connections view');
   assert.equal(ledger(), before, 'no ledger commit is written');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -266,8 +276,8 @@ function fire(target, type, props = {}) {
 }
 
 // The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
-// every task (?show=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them, unless `query` says otherwise.
-function live(tasks = FOCUS_TASKS, query = { show: 'all' }) {
+// every task (?done=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them, unless `query` says otherwise.
+function live(tasks = FOCUS_TASKS, query = { allDone: true }) {
   const { body } = render(tasks, query);
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
@@ -301,7 +311,7 @@ test('the Connections body carries one inline script, keyboard buttons for Zoom 
   const page = live();
   assert.equal(page.bar.hidden, false, 'the script shows the bar');
   assert.ok(page.scroll.classList.contains('pannable'), 'and makes the scroll box pannable');
-  assert.match(CONNECTIONS_VIEW.style, /\.conn-scroll\.pannable\{[^}]*overflow:hidden;[^}]*touch-action:none;[^}]*cursor:grab/);
+  assert.match(STYLE, /\.conn-scroll\.pannable\{[^}]*overflow:hidden;[^}]*touch-action:none;[^}]*cursor:grab/);
 });
 
 test('a drag of more than 4 pixels pans the viewBox by the distance in diagram units; a press without it does not', () => {
@@ -361,8 +371,8 @@ test('a large project starts at full size and zooms to 4 times it: the SVG keeps
   const [, , w, h] = first.split(' ').map(Number);
   assert.ok(h > 80000, `a column of 800 tasks is ${h} units tall`);
   assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], [String(w), String(h)], 'the SVG keeps its own size, one unit per pixel');
-  assert.doesNotMatch(CONNECTIONS_VIEW.style, /\.conn-graph\{[^}]*(?:width|height):/, 'no style stretches or shrinks the SVG to the box');
-  assert.match(CONNECTIONS_VIEW.style, /\.conn-scroll\.pannable\{[^}]*max-height:70vh/, 'the box clips it');
+  assert.doesNotMatch(STYLE, /\.conn-graph\{[^}]*(?:width|height):/, 'no style stretches or shrinks the SVG to the box');
+  assert.match(STYLE, /\.conn-scroll\.pannable\{[^}]*max-height:70vh/, 'the box clips it');
   const pixelsPerUnit = () => svg.getBoundingClientRect().width / box()[2];
   assert.equal(pixelsPerUnit(), 1, 'the first view draws every node at full size');
   for (let i = 0; i < 20; i++) fire(button('in'), 'click');
@@ -391,7 +401,7 @@ test('seven columns stop at half size, and the note says the diagram continues t
   const more = doc.querySelector('.conn-more') ?? {};
   assert.equal(more.hidden, false, 'the note is shown');
   assert.match(body, /<p class="conn-more" hidden>The diagram continues to the right: drag to pan\.<\/p>/, 'hidden without scripting');
-  assert.match(CONNECTIONS_VIEW.style, /\.conn-more\[hidden\]\{display:none\}/);
+  assert.match(STYLE, /\.conn-more\[hidden\]\{display:none\}/);
 });
 
 test('one column narrower than the box keeps its natural size, at the first view and after Fit', () => {
@@ -418,7 +428,7 @@ test('clicking a task highlights its whole path up and down and its own related 
   for (const pair of ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} stays`);
   assert.ok(svg.classList.contains('has-selection') && node('DH-3').classList.contains('selected'));
   assert.equal(selection.hidden, false);
-  const opacity = /\.conn-graph\.has-selection \.faded\{opacity:([\d.]+)\}/.exec(CONNECTIONS_VIEW.style);
+  const opacity = /\.conn-graph\.has-selection \.faded\{opacity:([\d.]+)\}/.exec(STYLE);
   assert.ok(opacity && Number(opacity[1]) <= 0.15, 'a faded part is almost transparent');
   fire(node('DH-3'), 'click');
   assert.deepEqual(faded(), [], 'clicking it again clears every fade');
@@ -498,7 +508,7 @@ test('a chain too tall for the box at a quarter of full size is drawn at a quart
 });
 
 test('the depends on and blocks labels are hidden without a selection and shown only on lit links with one', () => {
-  const style = CONNECTIONS_VIEW.style;
+  const style = STYLE;
   assert.match(style, /\.conn-graph \.edge-end\{[^}]*display:none[^}]*\}/, 'hidden by default');
   const shows = [...style.matchAll(/([^}]*)\{[^}]*display:inline[^}]*\}/g)].map((m) => m[1].trim());
   // DH-1394 adds the second rule, which shows a lit finished card or link.
@@ -511,7 +521,7 @@ test('the depends on and blocks labels are hidden without a selection and shown 
   assert.deepEqual(shown(), ['DH-3>DH-1', 'DH-5>DH-4'], 'the lit dependency links show theirs');
   fire(node('DH-2'), 'click');
   assert.deepEqual(shown(), [], 'DH-2 lights only its related link, so both dependency links fade with their labels');
-  assert.match(render(FOCUS_TASKS, { show: 'all' }).body, /<title>DH-3 depends on DH-1; DH-1 blocks DH-3<\/title>/, 'the title keeps the direction in words');
+  assert.match(render(FOCUS_TASKS, { allDone: true }).body, /<title>DH-3 depends on DH-1; DH-1 blocks DH-3<\/title>/, 'the title keeps the direction in words');
 });
 
 test('the link ends on one side of a card take distinct heights at least 11 units apart, stepping down in drawing order', () => {
@@ -537,18 +547,19 @@ test('a plain click on a task is prevented and names it in the bar with its Open
     assert.ok(!svg.classList.contains('has-selection') && !node('DH-3').classList.contains('selected'), `${JSON.stringify(mod)} selects nothing`);
   }
   assert.equal(fire(node('DH-3'), 'click'), true, 'a plain click selects instead of following the link');
-  assert.equal(open.getAttribute('href'), '/p/shop/task/DH-3');
+  assert.equal(open.getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;links=1&amp;done=all', 'Open keeps the Links layout and the Done choice');
   assert.equal(open.textContent, 'Open DH-3');
   assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
 });
 
-test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Connections diagram', () => {
-  assert.match(CONNECTIONS_VIEW.help, /^<strong>Connections<\/strong> draws each task in its stage column/);
-  for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
-  for (const file of ['docs/guide/ui-connections.md', 'README.md']) {
+test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
+  assert.ok(TASKS_VIEW.style.includes(LINKS_STYLE), 'the Tasks page carries the diagram style');
+  assert.match(TASKS_VIEW.help, /^<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/);
+  for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path']) assert.ok(TASKS_VIEW.help.includes(word), `Help names ${word}`);
+  for (const file of ['docs/guide/ui-tasks.md', 'README.md']) {
     const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
     assert.equal(lines.length, 1, `${file} says once that a click highlights the whole path`);
-    assert.ok(lines[0].includes('Connections'), `${file}: on the Connections line`);
+    assert.ok(lines[0].includes('Links'), `${file}: on the Tasks Links line`);
     assert.ok(lines[0].includes('finished tasks on its path'), `${file}: names the finished tasks shown on a selected path`);
   }
 });
@@ -572,7 +583,7 @@ function card(body, id) {
 test('DH-1394: the open-work view carries the finished tasks on open paths as hidden cards and counts every finished task, its size unchanged', () => {
   const page = render(HISTORY).body;
   const openOnly = render(HISTORY.filter((t) => t.stage !== 'DONE')).body;
-  assert.match(page, /<p class="muted conn-hidden">3 finished tasks are hidden: select a task to show those on its path, or <a href="\/p\/shop\/connections\?show=all">show all tasks<\/a>\.<\/p>/);
+  assert.match(page, /<p class="muted conn-hidden">3 finished tasks are hidden: select a task to show those on its path, or <a href="\/p\/shop\/tasks\?links=1&amp;done=all">show all tasks<\/a>\.<\/p>/);
   for (const id of ['DH-1', 'DH-2']) {
     const c = card(page, id);
     assert.ok(c, `${id} is a card`);
@@ -590,7 +601,7 @@ test('DH-1394: the open-work view carries the finished tasks on open paths as hi
   assert.ok(page.lastIndexOf('<g class="edge edge-parent" data-from') < page.indexOf(' ended" data-from'), 'after every other link');
   assert.ok(!openOnly.includes('finished task'), 'no finished task: no line');
   assert.match(render(HISTORY.slice(1, 4)).body, /1 finished task is hidden:/, 'one: singular');
-  for (const query of [{ show: 'all' }, { focus: 'DH-3' }, { show: 'open', focus: 'DH-3' }]) {
+  for (const query of [{ allDone: true }, { allDone: true, selected: 'DH-3' }]) {
     const body = render(HISTORY, query).body;
     assert.ok(!body.includes('ended') && !body.includes('finished task'), `${JSON.stringify(query)}: no finished cards and no line`);
   }
@@ -609,8 +620,8 @@ test('DH-1394: selecting a task shows the finished cards and links on its path a
   fire(node('DH-3'), 'click');
   assert.ok(!svg.classList.contains('has-selection'));
   assert.deepEqual(fadedOf(svg), [], 'cleared');
-  assert.match(CONNECTIONS_VIEW.style, /\.conn-graph \.ended\{display:none\}/, 'a finished card or link is hidden');
-  assert.match(CONNECTIONS_VIEW.style, /\.conn-graph\.has-selection \.ended:not\(\.faded\)\{display:inline\}/, 'and shown when lit by a selection');
+  assert.match(STYLE, /\.conn-graph \.ended\{display:none\}/, 'a finished card or link is hidden');
+  assert.match(STYLE, /\.conn-graph\.has-selection \.ended:not\(\.faded\)\{display:inline\}/, 'and shown when lit by a selection');
 });
 
 test('DH-1394: the finished cards stand right of the last stage column, lower than open cards, apart, each beside the card it links to', () => {
@@ -640,4 +651,20 @@ test('DH-1394: selecting a task fits the view to its lit tasks, finished ones in
       assert.ok(cx >= RECT.left && cx <= RECT.left + RECT.width && cy >= RECT.top && cy <= RECT.top + RECT.height, `${id} corner ${px},${py} is drawn at ${cx},${cy}, outside the scroll box`);
     }
   }
+});
+
+// DH-1442 criterion 2: a chosen task (`?links=1&task=<id>` or `/task/<id>?links=1`) starts selected, its whole path lit.
+test('DH-1442: the chosen task starts selected with its path lit, finished tasks on it included', () => {
+  const { svg, node, edge, selection, open } = live(HISTORY_8, { selected: 'DH-3' });
+  assert.ok(svg.classList.contains('has-selection'), 'a selection from the start');
+  assert.ok(node('DH-3').classList.contains('selected'), 'DH-3 is the selected card');
+  assert.deepEqual(fadedOf(svg), ['DH-8', 'DH-8>DH-1'], 'only DH-8, off the path, and its link fade');
+  for (const id of ['DH-1', 'DH-2', 'DH-4']) assert.ok(!node(id).classList.contains('faded'), `${id} is lit`);
+  for (const pair of ['DH-3>DH-1', 'DH-1>DH-2']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} is lit`);
+  assert.equal(selection.hidden, false, 'the bar names it');
+  assert.equal(open.textContent, 'Open DH-3');
+  const none = live(HISTORY_8, {});
+  assert.ok(!none.svg.classList.contains('has-selection') && none.svg.getAttribute('data-selected') === null, 'no chosen task: no selection');
+  const gone = render(HISTORY_8, { selected: 'DH-9' }).body;
+  assert.ok(!/data-selected=/.test(gone), 'a chosen task the diagram does not draw selects nothing');
 });

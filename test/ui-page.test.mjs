@@ -1052,6 +1052,38 @@ test('DH-1285: a failed read is not kept, so the next request reads again, and a
   assert.deepEqual(await read(project, ['list']), { runs: 2 }, 'the good read is kept');
 });
 
+// DH-1399: the local ledger tip of a fixture project, the ref the page's default tip read follows.
+const localTip = (dir) => git(dir, 'rev-parse', 'refs/remotes/origin/hb/backlog');
+const NEW_REVISION = /^hb: ui: shop now reads ledger revision /;
+
+test('DH-1399: a task newer than the page\'s ledger revision answers a notice that reloads itself, never a blank 404', async (t) => {
+  const box = boxFor('newer');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const pinned = localTip(dir);
+  let tipNow = pinned;
+  const out = output();
+  const signals = new EventEmitter();
+  // No tick runs during the test: only the task route reads the tip, on demand.
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { ledgerTip: () => tipNow, refreshMs: 3600000 } }));
+  const url = await pageUrl(out);
+  const same = await fetch(new URL('/p/shop/task/DH-2', url));
+  assert.equal(same.status, 404, 'with the tip at the pinned revision a missing task stays 404');
+  assert.match(await same.text(), /no task/);
+  task(dir, ['new', 'Newer-Task-Marker'], { as: 'claude:coord' });
+  tipNow = localTip(dir);
+  assert.notEqual(tipNow, pinned, 'the new task moved the local ledger tip');
+  const newer = await fetch(new URL('/p/shop/task/DH-2', url));
+  assert.equal(newer.status, 200, 'a task newer than the page is not a 404');
+  const body = await newer.text();
+  assert.match(body, /DH-2 is newer than the page's ledger revision/);
+  assert.ok(body.includes('<meta http-equiv="refresh" content="5">'), 'the notice reloads itself');
+  assert.ok(body.includes('/p/shop/task/DH-1'), 'the task list is still shown');
+  await until(() => out.said.some((l) => NEW_REVISION.test(l)), 'the refresh the task route started', 30000);
+  assert.ok((await readAt(new URL('/p/shop/task/DH-2', url).toString())).includes('Newer-Task-Marker'), 'the reload shows the new task');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
 // DH-1271: the counter's read outlasts a slow console, is never reused when it failed, and says so when it cannot read.
 async function counterPage(t, name, stubState) {
   const box = boxFor(name);

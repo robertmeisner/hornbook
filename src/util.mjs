@@ -104,3 +104,20 @@ export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
 });
 
 export const git = (cwd, ...args) => run('git', args, { cwd, allowFail: true });
+
+// A temporary folder holding a worktree records the process that made it, so hb clean keeps that worktree while the
+// process lives and removes it once a kill left it behind (DH-1499). Returns dir.
+export function markTempOwner(dir) {
+  fs.writeFileSync(path.join(dir, 'owner.json'), `${JSON.stringify({ pid: process.pid, host: os.hostname() })}\n`);
+  return dir;
+}
+
+// The pid of dir's owner while it lives on this host; null when the record names an exited pid or another host,
+// undefined when dir has no readable record (an older release made it).
+export function tempOwnerLive(dir) {
+  let o;
+  try { o = JSON.parse(fs.readFileSync(path.join(dir, 'owner.json'), 'utf8')); } catch { return undefined; }
+  if (!Number.isInteger(o?.pid) || o.pid <= 0 || typeof o.host !== 'string') return undefined;
+  if (o.host !== os.hostname()) return null;
+  try { process.kill(o.pid, 0); return o.pid; } catch (e) { return e.code === 'ESRCH' ? null : o.pid; }
+}

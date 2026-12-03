@@ -15,7 +15,7 @@ These rules apply to code and tests; text or data work gives an observable resul
 - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
 - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
 - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-- Wait on an event instead of polling with new processes.
+- Wait on an event instead of polling with new processes. A test that reuses a lock or ref waits for the earlier case's holder to end and fails naming it; one that parses a child's output shows the child's status, stdout and stderr when parsing fails.
 - Split test files by concern. Share no state between files.
 - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
 - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.

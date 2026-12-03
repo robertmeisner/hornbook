@@ -696,3 +696,20 @@ test('DH-1466: a finished card at the fractional mean height of its open cards i
   assert.ok(Math.abs(a.y - rows.reduce((s, y) => s + y, 0) / 3) < 1, `DH-11 at ${a.y} is at the mean of ${rows}`);
   for (const [p, q] of [[a, b], [b, c], [a, c]]) assert.ok(p.x !== q.x || Math.abs(p.y - q.y) >= p.h, `cards at ${p.x},${p.y} and ${q.x},${q.y} do not overlap`);
 });
+
+// DH-1466 criterion 1: 30 open tasks and 1,500 finished ones, each depending on the one before it and every tenth on an
+// open task, are drawn: every finished task once, no two cards of a column overlapping.
+test('thousands of finished cards', { timeout: 20_000 }, async (t) => {
+  const open = Array.from({ length: 30 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Open ${i + 1}`, stage: STAGES[i % 7] }));
+  const done = Array.from({ length: 1500 }, (_, i) => ({ id: `DH-${31 + i}`, title: `Done ${i + 1}`, stage: 'DONE',
+    dependencies: [...(i ? [`DH-${30 + i}`] : []), ...((i + 1) % 10 ? [] : [`DH-${((i + 1) / 10) % 30 + 1}`])] }));
+  const body = await linksInWorker(t, [...open, ...done]);
+  const cards = [...body.matchAll(/<a class="node ended" [^>]*data-id="([^"]+)"[^>]*transform="translate\(([-\d.]+) ([-\d.]+)\)"/g)]
+    .map(([, id, x, y]) => ({ id, x: Number(x), y: Number(y) }));
+  assert.deepEqual(cards.map((c) => c.id).sort(), done.map((d) => d.id).sort(), 'every finished task is one card');
+  const columns = Map.groupBy(cards, (c) => c.x);
+  for (const [x, list] of columns) {
+    const ys = list.map((c) => c.y).sort((a, b) => a - b);
+    for (let i = 1; i < ys.length; i += 1) assert.ok(ys[i] - ys[i - 1] >= 48, `cards at x ${x} overlap at ${ys[i - 1]} and ${ys[i]}`);
+  }
+});

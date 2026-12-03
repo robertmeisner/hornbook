@@ -9,6 +9,7 @@ import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceK
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, PROFILES_FILE, PROVIDER_SELECTION, applyModels, compileProfiles, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
+import { modelClassOf } from './model-classes.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
@@ -496,6 +497,41 @@ export function inlinePolicyCore(text, file, core) {
   }).join('\n');
 }
 
+// DH-1429: {{full-only}} ... {{end-full-only}} and {{lean-only}} ... {{end-lean-only}} each stand alone on their line. A node
+// in `lean` keeps its lean blocks, every other node its full ones, and every marker line is dropped. Unmatched or nested is refused.
+export function renderLeanBlocks(text, file, lean = new Set()) {
+  const { lines, owner } = parseNodes(text);
+  const out = [];
+  let open = null;
+  lines.forEach((line, i) => {
+    const m = line.match(/^[ \t]*\{\{(end-)?(full|lean)-only\}\}[ \t]*$/);
+    const where = `${file}: ${owner[i]?.id ?? 'top level'}: line ${i + 1}`;
+    if (!m) {
+      if (/\{\{(end-)?(full|lean)-only\}\}/.test(line)) throw new Error(`${where}: a {{full-only}} or {{lean-only}} marker must stand alone on its line`);
+      if (!open || (open.kind === 'lean') === lean.has(open.node)) out.push(line);
+    } else if (!m[1]) {
+      if (open) throw new Error(`${where}: {{${m[2]}-only}} opens inside the {{${open.kind}-only}} block of line ${open.line}; markers do not nest`);
+      open = { kind: m[2], node: owner[i]?.id, line: i + 1 };
+    } else {
+      if (open?.kind !== m[2]) throw new Error(`${where}: {{end-${m[2]}-only}} has no open {{${m[2]}-only}}`);
+      open = null;
+    }
+  });
+  if (open) throw new Error(`${file}: line ${open.line}: {{${open.kind}-only}} has no {{end-${open.kind}-only}}`);
+  return out.join('\n');
+}
+
+// The node IDs of one workflow that render lean: listed in `leanPrompts` and resolved to a frontier-class model. No mapping, none.
+function leanNodes(manifest, models, workflow) {
+  const lean = new Set();
+  for (const id of manifest.leanPrompts ?? []) {
+    const node = id.startsWith(`${workflow}.`) && id.slice(workflow.length + 1);
+    const pick = node && models?.[workflow]?.[node];
+    if (pick && modelClassOf(pick.model, manifest.modelClasses) === 'frontier') lean.add(node);
+  }
+  return lean;
+}
+
 // DH-1351: one appended policy line names the project's design reference folders, so every step that takes the policy or its
 // node core finds the mockups. The video command is named only when the release ships it (read-guard built for Claude).
 const FRAMES_BUILT = 'claude/hb-read-guard/skills/hb-frames/frames.mjs';
@@ -716,13 +752,17 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
     : Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')]));
   const models = mapping && resolveModels(mapping, Object.fromEntries(files.map((f) => [name(f), sources[f]])), manifest.archon, agents);
   const jev = manifest.jev === true;
+  const aiNodes = new Set(files.flatMap((f) => parseNodes(sources[f]).nodes.filter((n) => n.ai).map((n) => `${name(f)}.${n.id}`)));
+  const unknown = (manifest.leanPrompts ?? []).find((id) => !aiNodes.has(id));
+  if (unknown !== undefined) throw new Error(`leanPrompts: ${unknown} names no AI node of a workflow in this release`);
   for (const f of files) {
     for (const m of sources[f].matchAll(/\{\{skill:([\w-]+)\}\}/g)) {
       if (!workflowSkills.includes(m[1])) throw new Error(`${f}: skill ${m[1]} is not in archon.workflowSkills`);
     }
     // A marker sits where its line's own indentation belongs: keep the jev variant or the nojev one,
     // then strip the marker so no rendered workflow contains one.
-    let source = inlinePolicyCore(inlineSkillRules(sources[f], f, { allowed: workflowSkills, releaseDir }), f, nodeCore).split('\n')
+    const lean = renderLeanBlocks(sources[f], f, leanNodes(manifest, models, name(f)));
+    let source = inlinePolicyCore(inlineSkillRules(lean, f, { allowed: workflowSkills, releaseDir }), f, nodeCore).split('\n')
       .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
       .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1'))
       .join('\n');

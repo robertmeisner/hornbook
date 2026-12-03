@@ -31,6 +31,10 @@ Decline and close are different: decline refuses this version; close ends the ta
 - Accept or reject a result as product owner: that is the owner's decision, a person's or that of a delegate the owner recorded. Whoever built a change never reviews it, and a task text is grilled by someone other than its drafter, whatever roles you hold.
 - Edit a task's Description, Scope or criteria after READY to fit new text yourself: use `scope-change`, which sends it back for grooming.
 
+## Central files
+
+Treat a card that appends whole paragraphs or functions to a central file many tasks edit (a README, one long guide page, a command table) as a sizing finding: ask for the feature's own file, with at most a one-line link or registration in the central file.
+
 ## Where the detail lives
 
 The `hb-delivery` skill covers stages, gates and backlog detail. `hb task next-step <id> --as <you>` prints your next step for one task.

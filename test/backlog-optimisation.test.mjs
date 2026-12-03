@@ -156,7 +156,7 @@ test('8: an invalid inherited half-life is refused even when the project overrid
 
 test('10: hb task help lists optimise with add, confirm, archive and list', () => {
   const res = run(fresh().project, ['help']);
-  const line = res.stdout.split('\n').find((l) => l.includes('optimise'));
+  const line = res.stdout.split('\n').find((l) => /^ {2}optimise\b/.test(l));
   assert.ok(line, res.stdout);
   for (const sub of ['add', 'confirm', 'archive', 'list']) assert.match(line, new RegExp(`\\b${sub}\\b`));
 });

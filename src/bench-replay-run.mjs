@@ -51,7 +51,7 @@ function attemptHarness({ project, dir, instance, text, env, choice, effort }) {
   if (arm.ok) run('git', ['worktree', 'add', '--quiet', '--detach', headDir, head], { cwd: armDir });
   const reviewRounds = runRecords(armDir, runIds).flatMap((r) => (r.tokens?.nodes ?? [])
     .filter((n) => typeof n?.node === 'string' && !n.includedIn && harnessStep(r.workflow, n.node) === 'review')).length;
-  // shortcut: the integrated head is graded with the throwaway setup (manifest model, workflow mapping) in it; it keeps the checks.
+  // shortcut: the integrated head is graded with the throwaway setup (manifest model, workflow mapping) in it, keeping the checks; grade baseline plus the task's diff once a check reads those files.
   return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? headDir : null, wallSeconds, costUsd: arm.usd, reviewRounds };
 }
 

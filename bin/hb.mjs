@@ -32,6 +32,8 @@ import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
+import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
+import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
 import { formatMetrics, iso, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
 import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
@@ -135,8 +137,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
     what is ready and the numbers; read only
-  report --flow [--since <iso>] [--json]
-    each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture
+  report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]
+    each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
+    --per-task gives each task's minutes in each stage and its person wait instead
   clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
     them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
@@ -442,7 +445,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--since <iso>] [--json]',
+  report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
   sync: 'hb sync',
@@ -534,7 +537,7 @@ try {
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
-    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
+    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
@@ -551,6 +554,7 @@ try {
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
+  if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1154,12 +1158,18 @@ const commands = {
   },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
   async report() {
+    if (opts['per-task'] && !opts.flow) throw new Error(`usage: ${HELP.report}`);
     const now = isoTime('--now', opts.now) ?? new Date().toISOString();
     const since = isoTime('--since', opts.since) ?? new Date(Date.parse(now) - 86400000).toISOString();
     if (!exists(statePath(project, 'bin/task.mjs'))) {
       let release;
       try { release = readActive(project)?.release; } catch { /* An unreadable record names no current release. */ }
       if (!release) throw new Error('no backlog and no active harness in this project');
+    }
+    if (opts['per-task']) {
+      // guardStagedGitContext, guardProject and guardStagedWorkflow already ran above for report, as hb profile runs them.
+      const f = flowPerTask(readLedgerHistory(project), since, now);
+      return opts.json ? show(f) : console.log(formatFlowPerTask(f));
     }
     if (opts.flow) { const f = flowOf(project, { since }); return opts.json ? show(f) : console.log(flowText(f)); }
     const data = await buildReport(project, { since, now });

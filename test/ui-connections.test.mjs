@@ -503,15 +503,32 @@ test('a selection centres its lit tasks in the scroll box at the largest scale u
   assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first view');
 });
 
-test('a chain too tall for the box at a quarter of full size is drawn at a quarter and still centred', () => {
+// DH-1481: a lit path wider or taller than the box at the 11/12 floor is drawn at the floor, centred on the selected
+// task, with the note that the diagram continues, at the first view and after Fit.
+const centredOnTask = (page, id, what) => {
+  const { svg, node, box, doc } = page, r = svg.getBoundingClientRect(), [x, y] = placeOf(node(id));
+  near(r.width / box()[2], 11 / 12, `${what}: card text is drawn at 11 px, the floor`);
+  nearAll(onScreen(box(), x + NODE_W / 2, y + NODE_H / 2, r), [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2], `${what}: ${id} is centred`);
+  assert.equal(doc.querySelector('.conn-more').hidden, false, `${what}: the note says the diagram continues`);
+};
+
+test('DH-1481: a chain too tall for the box at 11/12 is drawn at 11/12 with the selected task centred', () => {
   const tasks = Array.from({ length: 30 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Step ${i + 1}`, stage: 'IDEA', dependencies: i ? [`DH-${i}`] : [] }));
-  const { svg, node, box } = live(tasks);
-  const r = svg.getBoundingClientRect();
-  fire(node('DH-15'), 'click');
-  assert.deepEqual(fadedOf(svg), [], 'the whole chain is lit');
-  near(r.width / box()[2], 0.25, 'the lower zoom limit wins');
-  const b = litBox(svg);
-  nearAll(onScreen(box(), b[0] + b[2] / 2, b[1] + b[3] / 2, r), [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2], 'centred');
+  const page = live(tasks);
+  fire(page.node('DH-15'), 'click');
+  assert.deepEqual(fadedOf(page.svg), [], 'the whole chain is lit');
+  centredOnTask(page, 'DH-15', 'a click');
+});
+
+test('DH-1481: a chosen task whose lit path is wider than the box starts and fits at 11/12, centred on the task', () => {
+  const tasks = NINE.slice(0, 7).map((stage, i) => ({ id: `DH-${i + 1}`, title: `Step ${i + 1}`, stage, dependencies: i ? [`DH-${i}`] : [] }));
+  const page = live(tasks, { selected: 'DH-3' });
+  assert.deepEqual(fadedOf(page.svg), [], 'the whole chain is lit');
+  assert.ok(litBox(page.svg)[2] > RECT.width * 12 / 11, 'the lit path is wider than the box at the floor');
+  centredOnTask(page, 'DH-3', 'first view');
+  for (let i = 0; i < 3; i++) fire(page.button('out'), 'click');
+  fire(page.button('fit'), 'click');
+  centredOnTask(page, 'DH-3', 'after Fit');
 });
 
 test('the depends on and blocks labels are hidden without a selection and shown only on lit links with one', () => {

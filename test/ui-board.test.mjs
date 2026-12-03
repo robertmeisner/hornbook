@@ -1,4 +1,5 @@
-// DH-1261: the read-only Board view of hb ui. One fixture project is served over loopback for the route, the column order,
+// DH-1261: the stage board of hb ui, the Tasks view's default layout since DH-1440. One fixture project is served over
+// loopback for the route, the column order,
 // the real creation-date read, the Needs you column, the nav, Help and the style; card content, escaping, the Done cap and
 // the bounded reads are asserted on the pure boardView with a fake task read and a fixed clock.
 import assert from 'node:assert/strict';
@@ -8,9 +9,10 @@ import test from 'node:test';
 import { makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { age } from '../src/ui-backlog.mjs';
-import { BOARD_STYLE, BOARD_VIEW, boardView } from '../src/ui-board.mjs';
+import { BOARD_STYLE, boardView } from '../src/ui-board.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
+import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // DH-1314: the brand logo and page icon are the only embedded image; the asset checks read the page without them.
@@ -40,7 +42,7 @@ const boardFixture = () => snapshot('ui-board', () => {
 const columns = (body) => [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)"><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
   .map(([, stage, label, count, cards]) => ({ stage, label, count: Number(count), cards, ids: [...cards.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]) }));
 
-test('GET /p/<key>/board shows the stage columns in order, each task in its stage, Needs you first, ages from the pinned ledger', async (t) => {
+test('GET /p/<key>/tasks shows the stage columns in order, each task in its stage, Needs you first, ages from the pinned ledger', async (t) => {
   const box = boxFor('board');
   const p = boardFixture();
   const dir = install(p, { name: 'shop' });
@@ -51,7 +53,7 @@ test('GET /p/<key>/board shows the stage columns in order, each task in its stag
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(now) } }));
   const url = await pageUrl(out);
-  const body = await readAt(new URL('/p/shop/board', url).toString());
+  const body = await readAt(new URL('/p/shop/tasks', url).toString());
   const cols = columns(body);
   assert.deepEqual(cols.map((c) => c.stage), ORDER, 'one column per stage, Needs you first');
   assert.deepEqual(cols.map((c) => c.label), ['Needs you', 'With agents', ...ORDER.slice(2)]);
@@ -71,7 +73,7 @@ test('GET /p/<key>/board shows the stage columns in order, each task in its stag
   assert.equal(await run, 0);
 });
 
-test('the nav links Board, Help lists it, the Backlog keeps its address, and the page style lays the Board out compactly', async (t) => {
+test('the nav links Tasks and no Board or Backlog, Help describes the board, and the page style lays the board out compactly', async (t) => {
   const box = boxFor('board-shell');
   const dir = install(boardFixture(), { name: 'shop' });
   const out = output();
@@ -80,14 +82,12 @@ test('the nav links Board, Help lists it, the Backlog keeps its address, and the
   const url = await pageUrl(out);
   const first = await fetch(url, { redirect: 'manual' });
   assert.equal(first.headers.get('location'), '/p/shop/overview', 'the page opens on the Overview (DH-1284)');
-  const backlog = await readAt(new URL('/p/shop/backlog', url).toString());
-  assert.match(backlog, /<div class="board">/, 'the Backlog keeps its stage groups');
-  const board = await readAt(new URL('/p/shop/board', url).toString());
+  const board = await readAt(new URL('/p/shop/tasks', url).toString());
   const nav = /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(board)[1];
-  assert.match(nav, /<a class="section-link on" href="\/p\/shop\/board"><svg[\s\S]*?<\/svg> Board<\/a>/, 'the nav links Board, current');
-  assert.match(nav, /href="\/p\/shop\/backlog"><svg[\s\S]*?<\/svg> Backlog<\/a>/, 'the Backlog keeps its link');
+  assert.match(nav, /<a class="section-link on" href="\/p\/shop\/tasks"><svg[\s\S]*?<\/svg> Tasks<\/a>/, 'the nav links Tasks, current');
+  assert.ok(!/<\/svg> (?:Board|Backlog)<\/a>/.test(nav), 'the nav has no Board or Backlog entry');
   const help = await readAt(new URL('/p/shop/help', url).toString());
-  assert.match(help, /<strong>Board<\/strong> shows every task as a compact card in a column for its stage/, 'Help lists the Board');
+  assert.match(help, /<strong>Tasks<\/strong> opens as the stage board: every task as a compact card in a column for its stage/, 'Help describes the board');
   // One self-contained document: every address is local, and nothing is loaded from outside.
   for (const page of [board, help].map(withoutBrand)) {
     assert.equal((page.match(/<html/g) ?? []).length, 1);
@@ -98,8 +98,7 @@ test('the nav links Board, Help lists it, the Backlog keeps its address, and the
   assert.match(css, /\.stage-board\{display:flex;flex-wrap:nowrap;[^}]*overflow-x:auto/, 'the columns sit in one horizontally scrolling row');
   assert.match(css, /\.stage-col\{flex:0 0 250px;width:250px;/, 'each column is 250 pixels wide');
   assert.match(css, /\.stage-card \.card-title\{[^}]*-webkit-line-clamp:2;line-clamp:2;overflow:hidden\}/, 'a card title shows at most two lines');
-  assert.match(css, /\.board\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(290px,1fr\)\);gap:16px;align-items:start\}/, 'the Backlog rule is unchanged');
-  assert.ok(!/\.(?:board|stage|card)\{/.test(BOARD_STYLE), 'the Board style does not restyle the Backlog classes');
+  assert.ok(!/\.(?:board|stage|card)\{/.test(BOARD_STYLE), 'the board style does not restyle the shared card classes');
   const cards = columns(board).flatMap((c) => c.cards.split('</li>')).join('');
   assert.ok(!cards.includes('Do DH-1.'), 'a card carries no description text');
   signals.emit('SIGINT');
@@ -176,7 +175,7 @@ test('Done shows its newest 8 cards and links the rest with ?done=all; an open-w
   assert.deepEqual(col.ids, ['DH-13', 'DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6'], 'only the newest 8 DONE cards are in the page');
   assert.equal(col.count, 14, 'the badge counts every DONE task');
   assert.ok(!col.cards.includes('<details'), 'no folded DONE cards in the HTML');
-  assert.match(col.cards, /<a class="stage-all" href="\/p\/shop\/board\?done=all">Show all 14 done tasks \(6 not shown\)<\/a>/, 'a link opens the full Done list and names the 6 not shown');
+  assert.match(col.cards, /<a class="stage-all" href="\/p\/shop\/tasks\?done=all">Show all 14 done tasks \(6 not shown\)<\/a>/, 'a link opens the full Done list and names the 6 not shown');
   const all = columns(fake([...done, ...ready]).body({ allDone: true })).find((c) => c.stage === 'DONE');
   assert.deepEqual(shown(all), ['DH-13', 'DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6']);
   assert.deepEqual(all.ids, ['DH-13', 'DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6', 'DH-5', 'DH-4', 'DH-3', 'DH-2', 'DH-1', 'DH-99'], 'with ?done=all every DONE card, newest first');
@@ -189,11 +188,11 @@ test('Done shows its newest 8 cards and links the rest with ?done=all; an open-w
   assert.ok(!open.cards.includes('done=all'));
 });
 
-test('the Board route reads ?done=all from the query: the plain address shows 8 DONE cards, ?done=all all 14', async () => {
+test('the Tasks route reads ?done=all from the query for the board: the plain address shows 8 DONE cards, ?done=all all 14', async () => {
   const tasks = Array.from({ length: 14 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Done ${i + 1}`, stage: 'DONE', ordinal: i + 1 }));
   // No checkout: the date read fails and the cards show without ages.
   const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
-  const route = async (q) => BOARD_VIEW.route({ project, parts: ['p', 'shop', 'board'], query: new URLSearchParams(q), ctx: { now: NOW }, read: async () => ({ tasks }) });
+  const route = async (q) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx: { now: NOW }, read: async () => ({ tasks }) });
   assert.equal(columns(await route('')).find((c) => c.stage === 'DONE').ids.length, 8);
   assert.equal(columns(await route('done=all')).find((c) => c.stage === 'DONE').ids.length, 14);
 });

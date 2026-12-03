@@ -382,12 +382,12 @@ test('waits for host integration and returns the packet the acting delegate asse
 });
 
 // DH-1348: the packet names the criteria's test files and one command each, so acceptance runs only those files.
-function criteriaFixture(acceptance, singleTest) {
+function criteriaFixture(acceptance, singleTest, dod) {
   const f = fixture();
   const task = f.deps.task;
   f.deps.task = (...args) => {
     const result = task(...args);
-    return args[1][0] === 'show' ? { ...result, sections: { acceptance } } : result;
+    return args[1][0] === 'show' ? { ...result, sections: { acceptance, ...(dod !== undefined && { dod }) } } : result;
   };
   if (singleTest !== undefined) {
     writeJson(statePath(f.project, 'active.json'), { release: 'r1' });
@@ -417,6 +417,20 @@ test('criteria naming no test file give no files and a note that the lane ran th
   assert.match(result.packet.acceptanceChecks.note, /lane ran the whole suite/);
   assert.match(result.packet.acceptanceChecks.note, /quick and changed tiers/);
   assert.match(result.nextAction, /acceptanceChecks/);
+});
+
+// DH-1406: a criterion or Definition of Done line starting with after-landing: is listed as an open check, not a blocker.
+test('the acceptance packet lists a Definition of Done after-landing: line as an open check', async () => {
+  const walk = 'after-landing: a person walks the settings screen on staging.';
+  const dod = [{ checked: false, text: 'The named test files pass.' }, { checked: false, text: walk }];
+  const result = await completeDelivery(criteriaFixture(NAMED, undefined, dod));
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(result.packet.openChecks, [walk]);
+});
+
+test('a task with no after-landing: line gives an empty openChecks list', async () => {
+  const result = await completeDelivery(criteriaFixture(NAMED, undefined, [{ checked: false, text: 'The named test files pass.' }]));
+  assert.deepEqual(result.packet.openChecks, []);
 });
 
 test('the packet names the verify the ledger counts, not a receipt it ignored', async () => {

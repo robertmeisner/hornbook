@@ -174,7 +174,7 @@ test('the inventory lists exactly the committed in-scope Markdown and each docum
   const unreadable = await page.get('/p/lab/docs');
   assert.equal(unreadable.status, 200);
   assert.match(unreadable.body, /<h2>Documents unavailable<\/h2>[\s\S]*cannot be read/, 'a project with no readable commit says so');
-  assert.match((await page.get('/p/lab/backlog')).body, /<h1>lab /, 'its Backlog stays served');
+  assert.match((await page.get('/p/lab/tasks')).body, /<h1>Tasks<\/h1>/, 'its Tasks view stays served');
 
   // A committed document whose object disappears after the start reads as unavailable, not as another page.
   const sha = git(dir, 'rev-parse', 'HEAD:docs/guide/runs.md');

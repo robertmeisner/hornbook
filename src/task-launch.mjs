@@ -91,6 +91,8 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       const reason = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with ${run ? checkRunLine(run, actor) : status}`;
       if (legacy) return { blocked: manual(reason) };
       // A matching identity is the delivery itself, still running: wait for it rather than escalate.
+      // A launch of another task holds the lock only until Archon names its run (DH-938), so hb deliver may wait for it (DH-1419).
+      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
       if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
     }
     // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
@@ -123,12 +125,12 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
   return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
 }
 
-export function lockRecord(lock, task, actor, readProcess = lockProcess) {
+export function lockRecord(lock, task, actor, readProcess = lockProcess, kind = null) {
   let current;
   try { current = readProcess(process.pid); } catch { current = null; }
   if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace)))
     return { blocked: inspectLock(lock, task, actor, 'this delivery cannot establish its own process identity and namespaces') };
-  const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(),
+  const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(), ...(kind ? { kind } : {}),
     ...(current.platform === 'linux' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   const release = (file) => {
     try {
@@ -168,12 +170,22 @@ const ended = (row) => ['completed', 'failed', 'cancelled'].includes(row.status)
 const checkRunLine = (run, actor) => `hb run --check ${run} --as ${actor ?? '<you>'}`;
 export const deferredLaunch = (reason) => Object.assign(new Error(reason), { launchDeferred: true });
 
-export function takeTaskLaunchLock(project, id, actor) {
+// Repeats acquire while another task's launch holds the lock, up to waitMs, and returns the last result.
+export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause }) {
+  let result = acquire();
+  for (let waited = 0; result.busy === 'launch' && waited < waitMs; waited += pollMs) {
+    await pause(pollMs);
+    result = acquire();
+  }
+  return result;
+}
+
+export function takeTaskLaunchLock(project, id, actor, kind = null) {
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const record = lockRecord(lock, id, actor);
+  const record = lockRecord(lock, id, actor, lockProcess, kind);
   if (record.blocked) throw deferredLaunch(record.blocked.reason);
   const acquired = acquireDeliveryLock(lock, id, actor, record.body, { current: record.current, readProcess: lockProcess });
   if (acquired.blocked) throw deferredLaunch(acquired.blocked.reason);

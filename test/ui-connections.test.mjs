@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { Worker } from 'node:worker_threads';
 import { git, link, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
@@ -667,4 +668,48 @@ test('DH-1442: the chosen task starts selected with its path lit, finished tasks
   assert.ok(!none.svg.classList.contains('has-selection') && none.svg.getAttribute('data-selected') === null, 'no chosen task: no selection');
   const gone = render(HISTORY_8, { selected: 'DH-9' }).body;
   assert.ok(!/data-selected=/.test(gone), 'a chosen task the diagram does not draw selects nothing');
+});
+
+// DH-1466: the Links diagram of `tasks` drawn in a worker, so a placement that never ends fails at the test's timeout
+// instead of blocking the file; the worker ends with the test.
+async function linksInWorker(t, tasks) {
+  const src = new URL('../src/ui-connections.mjs', import.meta.url).href;
+  const worker = new Worker(`const { parentPort, workerData: w } = require('node:worker_threads');
+import(w.src).then(({ linksDiagram }) => parentPort.postMessage(linksDiagram({ key: 'shop', name: 'shop' },
+  { tasks: w.tasks, runs: { states: new Map(), unavailable: [] }, href: (over) => '/p/shop/tasks?task=' + over.task })));`,
+  { eval: true, workerData: { src, tasks } });
+  worker.unref();
+  t.signal.addEventListener('abort', () => worker.terminate());
+  try {
+    return await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); });
+  } finally { await worker.terminate(); }
+}
+
+// DH-1466: DONE DH-11 links open cards at rows 0, 1 and 3, whose mean height is not whole; DH-12 and DH-13 stack under it.
+test('DH-1466: a finished card at the fractional mean height of its open cards is placed, and the cards it reaches stack under it', { timeout: 20_000 }, async (t) => {
+  const open = [1, 2, 3, 4].map((n) => ({ id: `DH-${n}`, title: `Open ${n}`, stage: 'READY' }));
+  const done = [{ id: 'DH-11', title: 'A', stage: 'DONE', dependencies: ['DH-1', 'DH-2', 'DH-4'] },
+    { id: 'DH-12', title: 'B', stage: 'DONE', dependencies: ['DH-11'] }, { id: 'DH-13', title: 'C', stage: 'DONE', dependencies: ['DH-12'] }];
+  const body = await linksInWorker(t, [...open, ...done]);
+  const [a, b, c] = ['DH-11', 'DH-12', 'DH-13'].map((id) => card(body, id));
+  const rows = [0, 1, 3].map((r) => card(body, `DH-${r + 1}`).y);
+  assert.ok(Math.abs(a.y - rows.reduce((s, y) => s + y, 0) / 3) < 1, `DH-11 at ${a.y} is at the mean of ${rows}`);
+  for (const [p, q] of [[a, b], [b, c], [a, c]]) assert.ok(p.x !== q.x || Math.abs(p.y - q.y) >= p.h, `cards at ${p.x},${p.y} and ${q.x},${q.y} do not overlap`);
+});
+
+// DH-1466 criterion 1: 30 open tasks and 1,500 finished ones, each depending on the one before it and every tenth on an
+// open task, are drawn: every finished task once, no two cards of a column overlapping.
+test('thousands of finished cards', { timeout: 20_000 }, async (t) => {
+  const open = Array.from({ length: 30 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Open ${i + 1}`, stage: STAGES[i % 7] }));
+  const done = Array.from({ length: 1500 }, (_, i) => ({ id: `DH-${31 + i}`, title: `Done ${i + 1}`, stage: 'DONE',
+    dependencies: [...(i ? [`DH-${30 + i}`] : []), ...((i + 1) % 10 ? [] : [`DH-${((i + 1) / 10) % 30 + 1}`])] }));
+  const body = await linksInWorker(t, [...open, ...done]);
+  const cards = [...body.matchAll(/<a class="node ended" [^>]*data-id="([^"]+)"[^>]*transform="translate\(([-\d.]+) ([-\d.]+)\)"/g)]
+    .map(([, id, x, y]) => ({ id, x: Number(x), y: Number(y) }));
+  assert.deepEqual(cards.map((c) => c.id).sort(), done.map((d) => d.id).sort(), 'every finished task is one card');
+  const columns = Map.groupBy(cards, (c) => c.x);
+  for (const [x, list] of columns) {
+    const ys = list.map((c) => c.y).sort((a, b) => a - b);
+    for (let i = 1; i < ys.length; i += 1) assert.ok(ys[i] - ys[i - 1] >= 48, `cards at x ${x} overlap at ${ys[i - 1]} and ${ys[i]}`);
+  }
 });

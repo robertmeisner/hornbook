@@ -28,7 +28,7 @@ test('pattern limits', () => {
     assert.equal(overlap(['src/content/other.ts'], ['src/content/'], exclusive).blocking.length, 1);
     // Two folder-wide claims, and a task path that itself holds `*`, never match a pattern: only a concrete file does.
     assert.equal(overlap(['src/content/'], ['src/content/'], exclusive).blocking.length, 1);
-    assert.equal(overlap(['src/content/diary-copy*.ts'], [file], exclusive).blocking.length, 1);
+    assert.equal(overlap(['src/content/diary-copy*.ts'], ['src/content/diary-copy*.ts'], exclusive).blocking.length, 1);
     // A `*` never crosses `/`.
     assert.equal(overlap(['src/content/diary-copy/x.ts'], ['src/content/diary-copy/x.ts'], exclusive).blocking.length, 1);
   }

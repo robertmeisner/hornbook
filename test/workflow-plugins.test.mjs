@@ -23,7 +23,7 @@ process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 // own, HB_TEST_REAL_HOME (test/run-suite.mjs), which the fresh-clone reproduction points at its empty home.
 const HOME = process.env.HB_TEST_REAL_HOME || os.userInfo().homedir;
 const WORKFLOWS = ['hornbook-groom', 'hornbook-task', 'hornbook-adjudicate'];
-const ARCHON = { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] };
+const ARCHON = { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] };
 const local = (p) => ({ kind: 'plugin', source: { type: 'local', path: p } });
 
 // A project that builds the three real workflows with the real read-guard and core plugins and a second fixture plugin.

@@ -12,11 +12,12 @@ import { writeFile, writeJson } from '../src/util.mjs';
 // needed. The checks read the skill bodies from the release that was built, the text the agents get.
 const REPO = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(REPO, 'components', c);
-const SKILLS = ['hb-engineering', 'ponytail', 'hb-testing'];
+const SKILLS = ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'];
 const PINNED = {
   'hb-engineering': 'components/delivery/skills/hb-engineering/SKILL.md',
   ponytail: '.claude/skills/hb-ponytail/skills/ponytail/SKILL.md',
   'hb-testing': 'components/delivery/skills/hb-testing/SKILL.md',
+  'hb-project-shape': 'components/delivery/skills/hb-project-shape/SKILL.md',
 };
 const pinnedText = (name) => fs.readFileSync(path.join(REPO, PINNED[name]), 'utf8');
 
@@ -38,7 +39,7 @@ function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
       core: { kind: 'plugin', source: local(components('core')) },
       policy: { kind: 'policy', source: local(components('policy')) },
       backlog: { kind: 'backlog', source: local(components('backlog')) },
-      delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing', 'hb-engineering'] },
+      delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing', 'hb-engineering', 'hb-project-shape'] },
       ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
       workflows: { kind: 'workflows', source: local(flows), include: ['.shared', 'hornbook-adjudicate', 'hornbook-groom', 'hornbook-recheck', 'hornbook-selftest', 'hornbook-task'] },
     },

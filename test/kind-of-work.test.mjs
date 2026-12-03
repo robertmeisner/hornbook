@@ -12,7 +12,7 @@ import { writeFile, writeJson } from '../src/util.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
-const SKILLS = ['hb-engineering', 'ponytail', 'hb-testing'];
+const SKILLS = ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'];
 
 // A project whose components are the repository's own; ponytail ships from its pinned copy, so no network is needed.
 function project() {
@@ -28,7 +28,7 @@ function project() {
       core: { kind: 'plugin', source: local('core') },
       policy: { kind: 'policy', source: local('policy') },
       backlog: { kind: 'backlog', source: local('backlog') },
-      delivery: { kind: 'plugin', source: local('delivery'), codexSkills: ['hb-testing', 'hb-engineering'] },
+      delivery: { kind: 'plugin', source: local('delivery'), codexSkills: ['hb-testing', 'hb-engineering', 'hb-project-shape'] },
       ponytail: { kind: 'plugin', source: { type: 'local', path: ponytail }, codexSkills: ['ponytail'] },
       workflows: { kind: 'workflows', source: local('workflows'), include: ['.shared', 'hornbook-task'] },
     },

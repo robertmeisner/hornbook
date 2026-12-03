@@ -13,7 +13,7 @@ import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
-const SKILLS = ['hb-testing', 'hb-engineering', 'ponytail'];
+const SKILLS = ['hb-testing', 'hb-engineering', 'ponytail', 'hb-project-shape'];
 const SURFACES = ['.claude', '.agents'];
 let project;
 let installed;

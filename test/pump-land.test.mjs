@@ -122,13 +122,16 @@ test('a paused task at VERIFY is left out of the lane; the other task at VERIFY 
 });
 
 test('failed check: no land, the lane is dropped, one NEEDS COORDINATOR line, and the next cycle preps only the task not held', async () => {
-  const failing = { ok: false, suspects: ['DH-2'], lines: ['test: exit 1 in 3 s; output x.log', '  not ok 1 - src/dh-2/DH-2.txt', 'repair: DH-2: its claimant codex:w2 repairs it with hb run hornbook-task --task DH-2 (printed only; nothing is started)'] };
+  const failing = { ok: false, suspects: ['DH-2'], lines: ['test: exit 1 in 3 s; output x.log', '  not ok 1 - src/dh-2/DH-2.txt', 'repair: DH-2: rejecting finished work is the owner\'s or the coordinator\'s decision; if they send it back, hb task reject DH-2 --to IMPLEMENTING --reason "<the failure>" --channel "<where and when the owner said it>" --as <owner>, then its claimant codex:w2 runs hb task claim DH-2 --as codex:w2, hb task refresh DH-2 --as codex:w2 and hb run hornbook-task --task DH-2 --as codex:w2 (printed only; nothing is started)'] };
   const p = project({ verify: ['DH-1', 'DH-2'], checks: [failing] });
   await p.cycle(true);
   assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop']);
   assert.equal(p.needs().length, 1, p.lines.join('\n'));
   assert.match(p.needs()[0], /DH-2/);
   assert.ok(p.lines.some((l) => l.includes('hb run hornbook-task --task DH-2')), p.lines.join('\n'));
+  // DH-1444: the NEEDS line repeats the lane's repair route as it is, in order.
+  const at = ['hb task reject DH-2 --to IMPLEMENTING', 'hb task claim DH-2', 'hb task refresh DH-2', 'hb run hornbook-task --task DH-2'].map((c) => p.needs()[0].indexOf(c));
+  assert.ok(at[0] >= 0 && at.every((n, i) => i === 0 || n > at[i - 1]), `the route is out of order or missing (${at}): ${p.needs()[0]}`);
   p.calls.length = 0;
   await p.cycle(true);
   assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);

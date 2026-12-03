@@ -119,33 +119,38 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   // each takes the free height nearest that in the column where the move plus one card step per column further right is
   // least, so a crowded height spreads into a next column instead of stacking far below.
   const ex = columns.length * (W + GAP_X), byId = new Map(ended.map((t) => [t.id, t])), queue = nodes.map((t) => t.id);
-  const reached = new Map(), stacks = [], cards = [], step = EH + GAP_Y;
-  // The free top nearest `y` in a column of tops, never above the column heads.
-  const nearest = (tops, y) => {
-    const hit = (at) => tops.filter((top) => Math.abs(top - at) < step);
+  const reached = new Map(), stacks = [], cards = [], step = EH + GAP_Y, empty = new Map();
+  // DH-1466: each card's linked tasks in link order, read once, and each extra column's tops keyed by slot (top / step),
+  // so the placement probes slots instead of scanning every link and placed card. The tops are whole: a fractional mean
+  // made stepping past a card measure just under one step, and the search below never ended.
+  const links = new Map(), add = (id, other) => (links.get(id) ?? links.set(id, []).get(id)).push(other);
+  for (const e of endedEdges) { add(e.from, e.to); if (e.to !== e.from) add(e.to, e.from); }
+  // The tops less than a step from `at`: whole tops a step apart hold one slot each, so three slots cover them.
+  const hit = (col, at) => [-1, 0, 1].map((d) => col.get(Math.floor(at / step) + d)).filter((top) => top !== undefined && Math.abs(top - at) < step);
+  // The free top nearest `y` in a column, never above the column heads; up stops once it can no longer be nearer.
+  // shortcut: a card wanting the middle of a long run of cards walks the run slot by slot; skip whole runs if a project
+  // reaches tens of thousands of finished cards (6,000 render in about 3 s).
+  const nearest = (col, y) => {
     let down = y, up = y;
-    for (let h; (h = hit(down)).length;) down = Math.max(...h) + step;
-    for (let h; up >= HEAD && (h = hit(up)).length;) up = Math.min(...h) - step;
+    for (let h; (h = hit(col, down)).length;) down = Math.max(...h) + step;
+    for (let h; up >= HEAD && y - up < down - y && (h = hit(col, up)).length;) up = Math.min(...h) - step;
     return up >= HEAD && y - up < down - y ? up : down;
   };
   for (const id of queue) { // the loop also visits the ids pushed while it runs
     if (byId.has(id)) {
-      const near = endedEdges.map((e) => (e.from === id ? e.to : e.to === id ? e.from : null)).filter((o) => o !== null && !byId.has(o));
-      const want = Math.max(HEAD, near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y);
+      const near = (links.get(id) ?? []).filter((o) => !byId.has(o));
+      const want = Math.round(Math.max(HEAD, near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y));
       let best = null;
       for (let c = 0; c <= stacks.length && (!best || c * step < best.cost); c += 1) {
-        const y = nearest(stacks[c] ?? [], want), cost = Math.abs(y - want) + c * step;
+        const y = nearest(stacks[c] ?? empty, want), cost = Math.abs(y - want) + c * step;
         if (!best || cost < best.cost) best = { c, y, cost };
       }
-      (stacks[best.c] ??= []).push(best.y);
+      (stacks[best.c] ??= new Map()).set(Math.floor(best.y / step), best.y);
       const x = ex + best.c * (W + GAP_X);
       at.set(id, { x, y: best.y, h: EH });
       cards.push(endedCard(link, byId.get(id), x, best.y));
     }
-    for (const e of endedEdges) {
-      const other = e.from === id ? e.to : e.to === id ? e.from : null;
-      if (other !== null && byId.has(other) && !reached.has(other)) { reached.set(other, id); queue.push(other); }
-    }
+    for (const other of links.get(id) ?? []) if (byId.has(other) && !reached.has(other)) { reached.set(other, id); queue.push(other); }
   }
   const used = new Map();
   // A link end steps down the card's side, never below its last 8 units.

@@ -17,7 +17,7 @@ before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the tes
 const TOPIC_FILES = ['overview', 'getting-started', 'checks', 'tasks', 'landing', 'findings', 'runs',
   // DH-1433: one page per hb ui view, linked in this order after runs.md; DH-1462 adds the manual's page.
   ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'manual'].map((v) => `ui-${v}`),
-  'parallel', 'roles', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
+  'parallel', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
 // DH-1462: the hb ui manual's own pages, served by the page from the package and not part of the guide skill.
 const MANUAL = 'manual';
 // Anchors that dangled before the guide was split; fixing them is another task.

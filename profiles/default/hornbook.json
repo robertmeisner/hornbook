@@ -100,7 +100,7 @@
       "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer", "hb-engineering", "hb-project-shape"]
     },
     "workflows": {
-      "description": "Workflows is the set of Archon workflows the harness ships: groom, task, adjudicate, recheck, conflict, integrate and self-test.",
+      "description": "Workflows is the set of Archon workflows the harness ships: groom, task, adjudicate, recheck, conflict, integrate, retro and self-test.",
       "rationale": "The harness uses them as the fixed routes for refining, building, reviewing and landing work, each with its own checks.",
       "effect": "Without them hb run has no workflow to start, so tasks are refined and built by hand without the shipped checks and reviews.",
       "kind": "workflows",

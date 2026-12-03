@@ -1,0 +1,86 @@
+name: hornbook-retro
+# hb:about Writes a delivery retrospective of the last seven days against the seven before them: what was delivered, what was not and why, and the time and money spent, with a list of proposals. The coordinator starts it by hand with hb run hornbook-retro; it needs no task. It produces evidence.json, retro-report.md and proposals.json in the run's artifacts, and changes no file, task or remote.
+description: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: provenance # hb:gate
+    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:lane Prepare
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro retro
+
+  - id: evidence
+    # hb:about Reads the run journal and the ledger through hb runs report, hb metrics and hb task list and writes evidence.json with the counts of this period and the one before.
+    # hb:lane Prepare
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/retro-evidence.mjs gather "$ARTIFACTS_DIR" --end "$(date -u +%F)" --days 7
+
+  - id: report
+    # hb:about A fresh model reads evidence.json and writes the retrospective and its proposals; it edits nothing.
+    # hb:lane Report
+    depends_on: [evidence]
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
+    output_format:
+      type: object
+      properties:
+        report: { type: string }
+        proposals:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [optimisation, task, bug] }
+              option: { type: string }
+              evidence: { type: array, items: { type: string } }
+              title: { type: string }
+              description: { type: string }
+              rootCause: { type: string }
+              reproduction: { type: string }
+              release: { type: string }
+            required: [kind, option, evidence, title, description, rootCause, reproduction, release]
+            additionalProperties: false
+      required: [report, proposals]
+      additionalProperties: false
+    prompt: |
+      You have no earlier context. You write a delivery retrospective for the coordinator, who decides what to do with it; you change nothing. Read $ARTIFACTS_DIR/evidence.json. It holds, for the current period and the previous one of the same length, the tasks accepted, rejected, paused and stalled, the failed and repeated runs, the time tasks waited on a person and the runs the coordinator stopped, the recheck receipts, the conflict repairs, the time lost and the cost, with each workflow's runs and cost by day. Its "definitions" say what each count means, "now" lists the tasks paused or stalled today, and "sources" says which hb command was read; a null count means its source could not be read, so say so rather than guessing. You may read files in this checkout, the run artifacts of earlier runs, and the hb source, which is the folder above the bin folder of the hb.mjs file the HB_CLI variable names, to explain a cause. Run no command that changes a file, a task or a remote.
+
+      Return "report": Markdown with exactly these three second-level headings, in this order:
+      - "## Delivered": what the period delivered, against the previous period.
+      - "## Not delivered and why": what was rejected, paused, stalled, failed or repeated, and the cause the evidence supports for each; say when the cause is unknown.
+      - "## Time and money": time lost, time waiting on a person, run wall time and cost, against the previous period.
+      Cite the numbers you use. Keep it short: a reader should finish it in five minutes.
+
+      Return "proposals": what the evidence supports changing, most valuable first, and none when nothing does. Each item names its kind and fills that kind's fields; give every other field "" or [].
+      - optimisation: a change to how the work runs (efforts, models, workflow steps, pacing). "option" says the change and the measure it should move; "evidence" lists the counts and files it rests on.
+      - task: work for the backlog. "title" names the outcome; "description" says what is wrong, what done looks like and the evidence.
+      - bug: a defect in hb itself. "title" names it; "rootCause" names the file and line in the hb source and how it fails; "reproduction" gives the smallest steps that show it; "evidence" lists the runs and files that show it happening; "release" is the hb release it was seen on, from the evidence or a run's provenance.json. Propose a bug only when you found its root cause in the hb source; otherwise propose a task to find it.
+
+  - id: save-report
+    # hb:about Writes the report step's output as retro-report.md and proposals.json in the run's artifacts.
+    # hb:lane Report
+    depends_on: [report]
+    bash: |
+      set -euo pipefail
+      p=$report.output
+      printf '%s' "$p" | node .archon/workflows/hornbook/.shared/retro-evidence.mjs save "$ARTIFACTS_DIR"
+
+  - id: final-gate # hb:gate
+    # hb:about Runs even after a failure: checks the harness files, an unchanged backlog/, a report with its three headings, proposals with every field their kind needs, and a clean worktree.
+    # hb:lane Gates
+    depends_on: [save-report]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/retro-evidence.mjs check "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

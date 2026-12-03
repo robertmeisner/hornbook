@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.341",
+  "version": "0.12.343",
   "description": "Builds versioned, locally installable AI coding harnesses from remote and local components.",
   "type": "module",
   "bin": {

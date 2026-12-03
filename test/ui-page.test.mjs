@@ -387,7 +387,7 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   assert.ok(detail.includes('Open-Finding-Marker'), 'the open material finding renders');
   assert.ok(detail.includes('Code-Advice-Marker'), 'the code-review advice renders');
   assert.ok(detail.includes('grill') && detail.includes('review'), 'the receipt history renders');
-  assert.match(detail, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the detail links its stable address');
+  assert.match(detail, /<a class="stable-link" href="\/p\/shop\/task\/DH-1" title="\/p\/shop\/task\/DH-1">Copy link<\/a>/, 'the detail links its stable address');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

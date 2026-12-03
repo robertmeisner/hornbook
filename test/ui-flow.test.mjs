@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FLOW_STYLE, renderFlow } from '../src/ui-flow.mjs';
+import * as flow from '../src/ui-flow.mjs';
 
 const MIN = 60_000;
 // One step of the model; its round comes from a `-r<N>` suffix, as buildGraph reads it.
@@ -117,4 +118,68 @@ test('diamonds and theme', () => {
   const linked = renderFlow(cycle(), 'run', { consoleUrl: 'http://127.0.0.1:9/', runId: 'run-1' });
   assert.match(barOf(linked, 'work-r1'), /^<a [^>]*href="http:\/\/127\.0\.0\.1:9\/console\/r\/run-1\?node=work-r1" target="_blank" rel="noopener noreferrer"/, 'a step links its transcript when the console is known');
   assert.match(renderFlow(cycle(), 'definition'), /<div class="flow definition">/, 'the definition mode marks the chart for dashed steps');
+});
+
+// DH-1457: rows packed per mode, not-needed rounds folded, names never cut.
+const pxOf = (s, name) => Number(s.match(new RegExp(`--${name}:([\\d.]+)px`))?.[1]);
+const trackOf = (html) => pxOf(html.match(/class="flow-chart" style="([^"]*)"/)[1], 'track');
+const rowOf = (bar, mode) => Number(bar.match(new RegExp(`--r${mode}:(\\d+)`))?.[1]);
+const edgeEnd = (html, from, to, mode) => Number(html.match(new RegExp(`data-from="${from}" data-to="${to}">[\\s\\S]*?class="e-${mode}" d="[^"]*V([\\d.]+)H`))?.[1]);
+
+test('packed rows', () => {
+  const nodes = [
+    step('x', [], { lane: 'Other' }),
+    step('long', ['x'], { lane: 'Pack' }),
+    step('p', ['x'], { lane: 'Pack', durationMs: null }),
+    step('q', ['p'], { lane: 'Pack', durationMs: null }),
+    step('r', ['q'], { lane: 'Pack', durationMs: null }),
+  ];
+  const html = renderFlow({ nodes }, 'run');
+  assert.match(html, /<div class="lane" data-lane="Pack" style="--rows:4">/, 'the lane is as tall as its larger row count');
+  const ids = ['long', 'p', 'q', 'r'];
+  assert.equal(Math.max(...ids.map((id) => rowOf(barOf(html, id), 'f'))), 1, 'Flow packs the lane into two rows');
+  assert.equal(Math.max(...ids.map((id) => rowOf(barOf(html, id), 't'))), 3, 'Time packs it into four');
+  // The Pack lane sits under Other's one row: an edge ends on the row of its own mode.
+  assert.equal(edgeEnd(html, 'p', 'q', 'flow'), 1 + rowOf(barOf(html, 'q'), 'f') + 0.5, 'a Flow edge uses the Flow row');
+  assert.equal(edgeEnd(html, 'p', 'q', 'time'), 1 + rowOf(barOf(html, 'q'), 't') + 0.5, 'a Time edge uses the Time row');
+});
+
+test('not-needed round', () => {
+  // A groom-shaped run with limit 3 that settled in round 1: rounds 2 and 3 skipped but for their completed checks.
+  const settled = { nodes: [
+    step('provenance', [], { kind: 'exec', bookkeeping: true }),
+    ...[1, 2, 3].flatMap((r) => {
+      const skip = r > 1 ? { state: 'skipped', durationMs: null } : {};
+      return [
+        step(`draft-r${r}`, [r === 1 ? 'provenance' : `refine-cycle-check-r${r - 1}`], skip),
+        step(`grill-r${r}`, [`draft-r${r}`], skip),
+        step(`refine-cycle-check-r${r}`, [`grill-r${r}`], { kind: 'exec', bookkeeping: true }),
+      ];
+    }),
+    step('final-gate', ['refine-cycle-check-r3'], { kind: 'exec', gate: true }),
+  ] };
+  const html = renderFlow(settled, 'run');
+  assert.deepEqual(bars(html).map((b) => b.id).filter((id) => /-r[23]$/.test(id)), [], 'no bar for a round-2 or round-3 step');
+  const skipped = [...html.matchAll(/<p class="muted round-skip" data-round="(\d+)">([^<]*)<\/p>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(skipped, [['2', 'Round 2 skipped, not needed (3 steps not drawn)'], ['3', 'Round 3 skipped, not needed (3 steps not drawn)']]);
+  const into = [...html.matchAll(/<g class="edge" data-from="([^"]+)" data-to="final-gate">/g)].map((m) => m[1]);
+  assert.deepEqual(into, ['refine-cycle-check-r1'], 'the edge into the final gate runs from the round-1 check');
+  assert.match(html, /refine-cycle · limit 3 · settled in round 1</, 'the bracket still counts every round');
+  const one = renderFlow({ nodes: [step('a'), step('fix-r1', ['a']), step('fix-r2', ['fix-r1'], { state: 'skipped', durationMs: null })] }, 'run');
+  assert.match(one, />Round 2 skipped, not needed \(1 step not drawn\)</, 'one step is `1 step`');
+});
+
+test('names in full', () => {
+  const { CHAR_WIDTH } = flow;
+  const odd = { nodes: [step('a'), step('a-step-with-a-rather-long-name-and-no-duration', ['a'], { durationMs: null }), step('z', ['a'], { durationMs: 30 * MIN })] };
+  for (const html of [renderFlow(groom(), 'run'), renderFlow(cycle(), 'run'), renderFlow(odd, 'run')]) {
+    const track = trackOf(html);
+    for (const { id } of bars(html)) {
+      const bar = barOf(html, id), min = pxOf(bar, 'min');
+      assert.ok(min >= id.length * CHAR_WIDTH, `${id}: --min ${min} holds its name`);
+      assert.ok((varOf(bar, 'fw') * track) / 100 >= min, `${id}: its Flow width is at least --min`);
+      assert.ok((varOf(bar, 'tw') * track) / 100 >= min, `${id}: its Time width is at least --min`);
+    }
+  }
+  assert.ok(!FLOW_STYLE.includes('text-overflow:ellipsis'), 'no name is cut with an ellipsis');
 });

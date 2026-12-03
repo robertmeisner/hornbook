@@ -63,7 +63,7 @@ const groups = (list) => [...list.matchAll(/<details class="stage-group" data-st
 const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span>(?:<span class="cond-chip">([^<]+)<\/span>)?(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
   .map(([, selected, href, id, title, condition, reason]) => ({ selected: Boolean(selected), href, id, title, condition: condition ?? null, reason: reason === undefined ? null : decode(reason) }));
 // DH-1440: the board layout's stage columns as { stage, html }, and the cards marked current in them as [stage, id].
-const stageCols = (body) => [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
+const stageCols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
 const cardIds = (html) => [...html.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]);
 const marked = (body) => stageCols(body).flatMap((c) => [...c.html.matchAll(/<li class="stage-card selected" aria-current="page"><div class="stage-card-head"><a class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => [c.stage, m[1]]));
 const boardOf = (body) => part(body, /<div class="stage-board[^"]*">([\s\S]*?)<\/div><\/div>(?:<\/div>)?\n?(?:<article|<\/main>|$)/, 'a stage board');

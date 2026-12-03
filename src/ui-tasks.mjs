@@ -1,6 +1,6 @@
 // DH-1262: the read-only Tasks view of hb ui. It opens as the stage board (src/ui-board.mjs, DH-1440), with a selected
 // task's detail pane beside it on a wide window and under it at 1100 px and below (DH-1441); `?layout=list` shows the
-// tasks as a compact list grouped by stage, each row with its id link, title, stage chip and why it waits, beside one
+// tasks as a compact list grouped by stage, each row with its id link, title, condition chip and why it waits, beside one
 // task's detail pane: the selected task, else the first task that needs a person. A task is selected by its stable
 // address `/p/<project>/task/<id>` or by `?task=<id>`; every link on the page goes to `/p/<project>/tasks` and keeps the
 // chosen task, the layout and the Done choice. The list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
@@ -63,10 +63,10 @@ details.question>summary{cursor:pointer}
 `;
 
 // The waiting item as one sentence naming whom it waits on when the task has one (a person's or an agent's, DH-1318),
-// else its condition, else its claimant.
+// else its claimant; the row's condition chip names a condition (DH-1480).
 function waitingReason(task, waiting) {
   const item = waiting.find((n) => n.id === task.id);
-  return item ? needsText(item) : task.condition || (task.claimant ? `claimed by ${task.claimant}` : '');
+  return item ? needsText(item) : task.claimant ? `claimed by ${task.claimant}` : '';
 }
 
 // At most `max` characters; a longer text is cut and ends in an ellipsis. The full text is only in the detail pane.
@@ -207,7 +207,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
   const row = (t) => {
     const on = t.id === id;
     const reason = cut(waitingReason(t, waiting));
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
   const rowsOf = (stage, items) => {

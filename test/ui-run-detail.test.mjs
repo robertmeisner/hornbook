@@ -11,6 +11,7 @@ let f;
 test.before(async () => {
   f = await detailFixture();
   f.detail = await page(f.url, `/p/shop/workflows/run/${ID(1)}`);
+  f.bigPage = await page(f.url, `/p/shop/workflows/run/${ID(5)}`);
 });
 test.after(() => f?.close());
 
@@ -68,6 +69,36 @@ test('log: Archon rows and the Claude transcript in one time order, tool outputs
   assert.match(found, /1 of \d+ entries match/);
   assert.ok(found.includes('Review-Message-Marker') && !found.includes('Implement-Message-Marker'));
   assert.ok(found.includes('value="review-message"'));
+});
+
+// DH-1473: the log and the artifacts are folds. `entries` lists the numbers of the big run's entries in page order.
+const entries = (html) => [...html.matchAll(/Entry-(\d{4})-End/g)].map((m) => Number(m[1]));
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+test('log fold: a 5,000-entry log is a closed fold of its newest 200 entries with a link to the full log', () => {
+  const log = section(f.bigPage, 'log');
+  assert.ok(log.includes('<form class="search"'), 'the search box stays outside the fold');
+  assert.ok(log.indexOf('<form class="search"') < log.indexOf('<details class="log-fold">'));
+  assert.match(log, /<details class="log-fold"><summary>5,000 entries<\/summary>/, 'a closed fold with the separated count');
+  assert.deepEqual(entries(log), range(4801, 5000), 'the newest 200 entries in time order');
+  assert.ok(log.includes('<a href="?log=full#log">Show the full log</a>'));
+});
+
+test('log fold: ?log=full opens the fold on the newest 2,000 entries and names the rest; a search opens it too', async () => {
+  const full = section(await page(f.url, `/p/shop/workflows/run/${ID(5)}?log=full`), 'log');
+  assert.match(full, /<details class="log-fold" open><summary>5,000 entries<\/summary>/);
+  assert.deepEqual(entries(full), range(3001, 5000), 'the newest 2,000 entries in time order');
+  assert.match(full, /the earlier 3,000 entries are not shown/);
+  assert.ok(!full.includes('Show the full log'));
+  const found = section(await page(f.url, `/p/shop/workflows/run/${ID(5)}?q=Entry-49`), 'log');
+  assert.match(found, /<details class="log-fold" open><summary>100 of 5,000 entries match<\/summary>/, 'a search result is never hidden');
+  assert.deepEqual(entries(found), range(4900, 4999));
+});
+
+test('artifacts fold: a closed fold with the file count, transcript and summary files first, then the rest in name order', () => {
+  const list = section(f.bigPage, 'artifacts');
+  assert.match(list, /<h2>Artifacts<\/h2><details class="artifacts-fold"><summary>5 files<\/summary>/);
+  assert.deepEqual([...list.matchAll(/<tr data-file="([^"]+)"/g)].map((m) => m[1]), ['claude-transcript.jsonl', 'summary.md', 'a.txt', 'run-record.json', 'z.txt']);
 });
 
 test('components: hooks with their outcome, skills and plugins in the tool list and log, and an Archon-log step names outcomes unavailable', () => {

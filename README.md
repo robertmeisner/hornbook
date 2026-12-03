@@ -25,7 +25,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - `hb ui` opens one read-only page for your named projects (each view in detail: [Seeing what is going on](docs/guide/runs.md#seeing-what-is-going-on)):
   - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects) with Needs you cards, the runs going now and the tasks landed today (8 shown, the rest folded)
   - see every task as a compact card in a column for its stage in the Tasks view at `/p/<project>/tasks`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them
-  - open a task's detail under the board from its stable link `/p/<project>/task/<id>` (or `?task=<id>`), with its card marked on the board; `?layout=list` lists the tasks by stage with why each waits
+  - open a task's detail beside the board (under it on a window 1100 pixels wide or less) from a card or its stable link `/p/<project>/task/<id>`, with its card marked on the board; a Board and List switch lists the tasks by stage with why each waits, and the address (`?task=<id>&layout=list&done=all`) keeps what you see, so a link can be shared
   - on a phone, open the sidebar with its menu button and see the Tasks board one stage at a time
   - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path
   - follow runs in the Workflows view: active and recorded runs in one paged table filtered by task, workflow and verdict, and for each run its summary, step graph, models, tools, log and artifacts

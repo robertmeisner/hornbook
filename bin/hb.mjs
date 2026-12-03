@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.mjs';
 import { bench } from '../src/bench.mjs';
+import { replaySetText, selectReplaySet } from '../src/bench-replay-select.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -132,6 +133,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     or grow a seeded sample. The report includes regressions, paired results and harness step costs.
     Set HB_CLAUDE_CONFIG_DIR for a Claude subscription login. Costs are list prices on subscriptions.
     docs/guide/benchmark.md
+  bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]
+    list this project's DONE, landed tasks whose accepted change holds test files, for a replay benchmark;
+    writes only --out, which must be outside every git work tree; read only, no model call
+    docs/guide/bench-replay.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
     what is ready and the numbers; read only
@@ -442,6 +447,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
+  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--since <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
@@ -491,6 +497,7 @@ const EXAMPLE = {
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
+  'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json',
   report: 'hb report --since 2026-11-10',
   clean: 'hb clean (lists; --yes removes)',
   tools: 'hb tools',
@@ -541,12 +548,12 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    max: { type: 'string' }, every: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
-  const benchCommand = argv.includes('bench')
-    && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
+  const benchCommand = (argv.includes('bench') || argv.includes('bench-replay'))
+    && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
@@ -1151,6 +1158,11 @@ const commands = {
       work: opts.work, model: opts.model, effort: opts.effort, hb: opts.hb, print: toStderr,
     });
     console.log(result.report);
+  },
+  'bench-replay'() {
+    if (args.length !== 1 || args[0] !== 'select') throw new Error(`usage: ${HELP['bench-replay']}`);
+    const { out, ...set } = selectReplaySet(project, { classes: opts.classes, limit: opts.limit, seed: opts.seed, out: opts.out });
+    if (opts.json) show(set); else console.log(replaySetText({ ...set, out }));
   },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
   async report() {

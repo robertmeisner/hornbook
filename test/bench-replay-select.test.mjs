@@ -82,6 +82,7 @@ test('eligible: lists exactly the landed M and L tasks with baseline, accepted c
     assert.equal(t.baseline, shown.derived.claim.baseline);
     assert.equal(t.accepted, landing.integrated);
     assert.equal(t.size, t.id === 'DH-1' ? 'M' : 'L');
+    assert.equal(t.size, shown.size.class);
     assert.equal(t.kind, 'code');
     assert.ok(t.tests.includes(`test/${t.id.toLowerCase()}/${t.id}.txt`), t.tests.join(', '));
     assert.ok(!t.tests.includes('test/late.test.mjs'), t.tests.join(', '));
@@ -97,6 +98,15 @@ test('classes and seed: --classes S,M,L adds the S task; --limit 1 --seed a pick
   assert.deepEqual(second, first);
   // Without a seed the newest accepted task comes first.
   assert.deepEqual(select(p.project, ['--classes', 'S,M,L', '--limit', '1']).tasks.map((t) => t.id), ['DH-3']);
+});
+
+test('test files are under test/, tests/ or __tests__/ or named *.test.*, *_test.* or test_*; docs work is markdown or docs/ only', async () => {
+  const { isTestFile, kindOf } = await import('../src/bench-replay-select.mjs');
+  const yes = ['test/a.mjs', 'pkg/tests/b.py', 'src/__tests__/c.js', 'src/d.test.ts', 'pkg/e_test.go', 'pkg/test_f.py'];
+  const no = ['src/testing.mjs', 'latest/x.js', 'src/contest_x.py', 'docs/test.md'];
+  assert.deepEqual([...yes, ...no].filter(isTestFile), yes);
+  assert.equal(kindOf(['docs/guide.md', 'docs/img.png', 'README.md']), 'docs');
+  assert.equal(kindOf(['docs/guide.md', 'test/a.test.mjs']), 'code');
 });
 
 const listing = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true })

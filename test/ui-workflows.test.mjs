@@ -343,7 +343,7 @@ test('bookkeeping: every step is drawn; completed and skipped script steps that 
   assert.deepEqual(diamonds(chart), ['prep', 'tidy'], 'the completed and skipped script steps that are no gate are diamonds in Gates');
   for (const id of ['check', 'work', 'publish']) assert.ok(!/\bdiamond\b/.test(barOf(chart, id).split('>')[0]), `${id} is a bar`);
   assert.ok(!chart.includes('Show all steps') && !chart.includes('bookkeeping steps hidden') && !chart.includes('steps=all'), 'no toggle and no hidden-steps line');
-  assert.ok(!/<script\b/.test(chart), 'the chart needs no script');
+  assert.ok(!/<script\b/.test(chart.replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the chart needs no script');
   const old = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
   assert.deepEqual(drawnIds(old).sort(), drawnIds(chart).sort(), 'the old ?steps=all address draws the same chart');
   assert.ok(!old.includes('Hide bookkeeping steps'));

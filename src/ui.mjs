@@ -8,6 +8,7 @@
 // a newer one in the background (DH-1399). Archon's console and the Backlog.md board are links, not frames, and start only when their
 // link is opened (DH-1335, DH-1336). Every URL stays on 127.0.0.1
 // (DH-1012, DH-1037).
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -83,8 +84,8 @@ const HEADERS = {
   'cache-control': 'no-store',
 };
 
-const send = (res, status, body, method) => {
-  res.writeHead(status, { ...HEADERS, 'content-length': Buffer.byteLength(body) });
+const send = (res, status, body, method, type = HEADERS['content-type']) => {
+  res.writeHead(status, { ...HEADERS, 'content-type': type, 'content-length': Buffer.byteLength(body) });
   res.end(method === 'HEAD' ? undefined : body);
 };
 
@@ -109,6 +110,22 @@ function runningCount(state) {
   state.running = entry;
   value.then((n) => { if (n === null && state.running === entry) state.running = null; });
   return value;
+}
+
+// DH-1430: the first named project's active release id, read again at most every 5 seconds; null when unreadable.
+const RELEASE_REUSE_MS = 5000;
+function activeRelease(state) {
+  const now = state.now().getTime();
+  if (!(now - state.release.at < RELEASE_REUSE_MS)) state.release = { at: now, id: activeFacts(state.projects[0].dir).release };
+  return state.release.id;
+}
+
+// The newer-release banner's facts, or null when the start release is unknown or is still the active one.
+function releaseNotice(state) {
+  const active = activeRelease(state);
+  if (!state.startRelease || !active || active === state.startRelease) return null;
+  const arg = (dir) => (/^[\w@%+=:,./-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, "'\\''")}'`);
+  return { running: state.startRelease, active, command: ['hb ui', ...state.named.map((dir) => `--project ${arg(dir)}`)].join(' ') };
 }
 
 // The views whose reads the page starts in the background right after it listens (DH-1285). Setup's warm answer waits
@@ -158,6 +175,7 @@ function handler(state) {
       const host = String(req.headers.host ?? '').toLowerCase();
       if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return send(res, 403, '<!doctype html><p>Unrecognized Host.</p>', method);
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
+      if (url.pathname === '/hb-ui/release') return send(res, 200, JSON.stringify({ boot: state.boot, release: activeRelease(state) }), method, 'application/json; charset=utf-8');
       const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
       if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
@@ -184,7 +202,7 @@ function handler(state) {
       }
       const running = runningCount(state);
       const found = await answer(state, project, parts, url.searchParams);
-      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all }), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
       const status = /task: no task|no task |no decision |^No such run\.$/.test(String(e.message)) ? 404 : 500;
@@ -240,7 +258,10 @@ export async function openUi(named = [], options = {}) {
     throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   }
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
+  // DH-1430: the release this page started on and its own boot id; an open page reloads when the boot id changes.
+  const startRelease = activeFacts(projects[0].dir).release;
+  const release = { at: now().getTime(), id: startRelease };
+  const state = { boot: randomUUID(), startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
   const started = [];
   const pageRecords = [];
   let page = null;

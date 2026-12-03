@@ -5,7 +5,7 @@ description: Practical design and debugging guidance for scoped engineering work
 
 # Engineering guidance
 
-Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
+These rules apply to code and tests; the last paragraph applies to any work. Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
 When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 

@@ -118,8 +118,19 @@ const WARM = ['tasks', 'improvements', 'decisions'];
 const warmViews = (state, project) => Promise.all(WARM.map((id) => answer(state, project, ['p', project.key, id], new URLSearchParams()).catch(() => null)));
 
 // DH-1399: resolves once no request is in flight, so a newer ledger revision replaces the old one between requests.
+// DH-1439: or after state.idleMs, so one request that never ends cannot hold the old revision and every later refresh.
 async function idle(state) {
-  while (state.requests) await new Promise((resolve) => state.idlers.push(resolve));
+  const end = performance.now() + state.idleMs;
+  while (state.requests) {
+    const left = end - performance.now();
+    if (left <= 0) return;
+    let resolve;
+    let timer;
+    await new Promise((done) => { resolve = done; state.idlers.push(done); timer = setTimeout(done, left); timer.unref(); });
+    clearTimeout(timer);
+    const at = state.idlers.indexOf(resolve);
+    if (at >= 0) state.idlers.splice(at, 1);
+  }
 }
 
 // The first view whose route returns a body for the path: { view, body }, or null.
@@ -186,7 +197,7 @@ export async function openUi(named = [], options = {}) {
     consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
-    countMs = 3000, refreshMs = 60000, ledgerTip: tipOf = ledgerTip,
+    countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -222,7 +233,7 @@ export async function openUi(named = [], options = {}) {
     throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   }
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read, requests: 0, idlers: [], ledgerTip: tipOf };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
   const started = [];
   const pageRecords = [];
   let page = null;

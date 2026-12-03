@@ -388,7 +388,7 @@ test('built workflow retains completion and repair instructions', async () => {
   const local = (name) => ({ kind: name === 'workflows' ? 'workflows' : 'policy', source: { type: 'local', path: path.resolve('components', name) } });
   fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({
     name: 'fixture', version: '1.0.0', agents: ['claude'],
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] },
     components: { policy: local('policy'), workflows: local('workflows'), skills: skillsComponent(path.join(project, 'skills')) },
   }));
   const release = await buildRelease(project, { outDir: path.join(project, 'out') });

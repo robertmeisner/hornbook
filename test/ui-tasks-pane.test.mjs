@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { needsText } from '../src/ui-backlog.mjs';
-import { tasksHref, tasksView } from '../src/ui-tasks.mjs';
+import { TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
 
 const WAITING = { id: 'DH-5', outcome: 'PO approval', result: 'Pane title', waitsOn: 'human:robert' };
 const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890', needsYou: [WAITING], agentQueue: [] };
@@ -102,4 +102,49 @@ test('empty sections: no findings or advice is one muted line; one finding shows
   assert.deepEqual(sections, ['Open findings'], 'the Open findings section alone');
   assert.match(one, /<section><h2>Open findings<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#open-findings">How this works<\/a><ul class="findings"><li class="finding">[^]*?Finding-Marker/);
   assert.ok(!/<p class="muted empty-sections">[^<]*open findings/.test(one), 'the muted line no longer names open findings');
+});
+
+// DH-1497: the body of the `@media (max-width:1100px)` block, where the Tasks view stacks into one column.
+function singleColumn(css) {
+  const at = css.indexOf('@media (max-width:1100px){');
+  assert.ok(at >= 0, 'the style has a max-width:1100px rule');
+  let depth = 0;
+  for (let i = css.indexOf('{', at); i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}' && (depth -= 1) === 0) return css.slice(css.indexOf('{', at) + 1, i);
+  }
+  return '';
+}
+// The `order` a flat block gives a direct child with `child` class of a container with `classes`; 0 when no rule does.
+function orderOf(block, classes, child) {
+  let order = 0;
+  for (const [, sels, body] of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const value = /(?:^|;)order:(-?\d+)/.exec(body)?.[1];
+    if (value === undefined) continue;
+    const hits = sels.split(',').map((s) => /^((?:\.[\w-]+)+)>\.([\w-]+)$/.exec(s.trim())).filter(Boolean)
+      .some(([, parent, kid]) => kid === child && parent.split('.').filter(Boolean).every((c) => classes.split(/\s+/).includes(c)));
+    if (hits) order = Number(value);
+  }
+  return order;
+}
+
+test('narrow pane first', () => {
+  const tasks = [{ id: 'DH-5', title: 'Pane title', stage: 'IMPLEMENTING' }, { id: 'DH-6', title: 'Other', stage: 'READY' }];
+  const read = (args) => (args[0] === 'list' ? { tasks } : args[0] === 'show' ? showOf() : args[0] === 'findings' ? { advice: [] } : { history: [] });
+  const ctx = { now: 0 };
+  const layouts = {
+    Board: tasksBoard(project, { read, selected: 'DH-5', ctx, dates: () => new Map(), href: (over) => tasksHref('shop', { task: 'DH-5', ...over }) }),
+    List: tasksView(project, { read, selected: 'DH-5', ctx, href: (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over }) }),
+    Links: tasksBoard(project, { read, selected: 'DH-5', ctx, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', links: '1', ...over }) }),
+  };
+  const narrow = singleColumn(TASKS_VIEW.style);
+  for (const [name, body] of Object.entries(layouts)) {
+    // The view's first child: the board column or the list, which the pane follows in the markup.
+    const view = /<div class="(tasks-view[^"]*)">\s*<(?:div|nav) class="([\w-]+)"/.exec(body);
+    assert.ok(view, `${name}: a tasks view with the pane's sibling`);
+    const [, classes, sibling] = view;
+    assert.match(body, /<article class="task-pane">/, `${name}: the selected task's pane`);
+    assert.ok(orderOf(narrow, classes, 'task-pane') < orderOf(narrow, classes, sibling),
+      `${name}: at 1100px or less the pane (.task-pane) comes before .${sibling}`);
+  }
 });

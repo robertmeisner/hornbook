@@ -1,6 +1,6 @@
 // DH-1262: the read-only Tasks view of hb ui. It opens as the stage board (src/ui-board.mjs, DH-1440), with a selected
 // task's detail pane beside it on a wide window and under it at 1100 px and below (DH-1441); `?layout=list` shows the
-// tasks as a compact list grouped by stage, each row with its id link, title, stage chip and why it waits, beside one
+// tasks as a compact list grouped by stage, each row with its id link, title, condition chip and why it waits, beside one
 // task's detail pane: the selected task, else the first task that needs a person. A task is selected by its stable
 // address `/p/<project>/task/<id>` or by `?task=<id>`; every link on the page goes to `/p/<project>/tasks` and keeps the
 // chosen task, the layout and the Done choice. The list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
@@ -63,10 +63,10 @@ details.question>summary{cursor:pointer}
 `;
 
 // The waiting item as one sentence naming whom it waits on when the task has one (a person's or an agent's, DH-1318),
-// else its condition, else its claimant.
+// else its claimant; the row's condition chip names a condition (DH-1480).
 function waitingReason(task, waiting) {
   const item = waiting.find((n) => n.id === task.id);
-  return item ? needsText(item) : task.condition || (task.claimant ? `claimed by ${task.claimant}` : '');
+  return item ? needsText(item) : task.claimant ? `claimed by ${task.claimant}` : '';
 }
 
 // At most `max` characters; a longer text is cut and ends in an ellipsis. The full text is only in the detail pane.
@@ -207,7 +207,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
   const row = (t) => {
     const on = t.id === id;
     const reason = cut(waitingReason(t, waiting));
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
   const rowsOf = (stage, items) => {
@@ -250,7 +250,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions; under it the description's first paragraph with the rest folded, the criteria, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; the pane sits beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board, List and Links switch above shows the tasks as a list by stage instead, each with why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a wide window the stages scroll sideways in their own box; on a narrow screen it shows one stage at a time, opening on the chosen task's stage, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions; under it the description's first paragraph with the rest folded, the criteria, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; the pane sits beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null

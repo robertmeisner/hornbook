@@ -1,6 +1,7 @@
 // DH-1261: the stage board of hb ui, which the Tasks view shows as its default layout (DH-1440). Every task of the
 // selected project is a compact card in a column for its stage, after a first "Needs you" column and a "With agents"
-// column (DH-1318), all in one horizontally scrolling row (below 760 px one stage at a time, DH-1371).
+// column (DH-1318), all in one row that scrolls sideways in its own bordered box (DH-1480; below 760 px one stage at a
+// time, DH-1371).
 // It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
 // `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
 // without ages and names why.
@@ -8,13 +9,16 @@ import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
 
-// DH-1371: below 760 px one stage at a time: the stage buttons mark the picked column `shown` and the board `picked`;
-// before a pick the first column, Needs you, shows.
-const PICK = "const b=event.target.closest('button');if(!b)return;for(const t of this.querySelectorAll('button'))t.setAttribute('aria-pressed',t===b);const s=this.nextElementSibling;s.classList.add('picked');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===b.dataset.stage)";
+// DH-1371: below 760 px one stage at a time: the stage buttons press one button and mark its column `shown`. DH-1480: the
+// board, marked `picked`, opens with its start stage so marked (boardView).
+const PICK = "const b=event.target.closest('button');if(!b)return;for(const t of this.querySelectorAll('button'))t.setAttribute('aria-pressed',t===b);const s=this.nextElementSibling.querySelector('.stage-board');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===b.dataset.stage)";
 
 // The board's own class names, apart from the shared `.card` rules.
 export const BOARD_STYLE = `
-.stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:8px}
+.stage-scroll{min-width:0;overflow-x:auto;padding:8px 10px 10px;border:1px solid var(--line);border-radius:var(--radius)}
+.stage-hint{position:sticky;left:0;margin:0 0 8px;color:var(--muted);font-size:12px}
+.stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content}
+.stage-board::after{content:"";position:sticky;right:0;flex:0 0 32px;align-self:stretch;margin-left:-12px;background:linear-gradient(90deg,transparent,var(--bg));pointer-events:none}
 .stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
 .stage-col h2{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
 .stage-col h2 .badge{margin-left:auto;background:var(--panel);color:var(--muted);border:1px solid var(--line)}
@@ -32,7 +36,7 @@ export const BOARD_STYLE = `
 .stage-col .fold>summary{padding:4px 2px;font-size:12px}
 .stage-all{display:block;padding:4px 2px;font-size:12px}
 .stage-tabs{display:none}
-@media (max-width:760px){.stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.stage-tabs button{min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.stage-tabs [aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-board:not(.picked)>.stage-col:first-child,.stage-col.shown{display:block}}
+@media (max-width:760px){.stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.stage-tabs button{min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.stage-tabs [aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-scroll{padding:0;border:0}.stage-hint,.stage-board::after{display:none}.stage-board{width:auto}}
 `;
 
 // Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The
@@ -78,16 +82,21 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     const on = t.id === selected;
     return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
+  // DH-1480: a narrow window starts on the selected task's stage, else Needs you when it holds a task, else the first
+  // stage that does; With agents repeats tasks of the stages, so it is never the start.
+  const groups = byStage(tasks);
+  const start = tasks.find((t) => t.id === selected)?.stage ?? (project.needsYou?.length ? 'needs-you'
+    : [...groups].find(([, list]) => list.length)?.[0] ?? 'needs-you');
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
   const tabs = [];
   const column = (stage, label, items, total = 0) => {
-    tabs.push(`<button type="button" data-stage="${esc(stage)}" aria-pressed="${!tabs.length}">${esc(label)} ${total || items.length}</button>`);
+    const on = stage === start;
+    tabs.push(`<button type="button" data-stage="${esc(stage)}" aria-pressed="${on}">${esc(label)} ${total || items.length}</button>`);
     const more = total > FOLD_AT ? allDoneLink(allHref, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
-    return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
+    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
-  const groups = byStage(tasks);
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
   const waiting = (n) => {
     const when = age(n.since, now);
@@ -104,5 +113,5 @@ export function boardView(project, { read, now, dates, allDone = false, selected
 ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 <nav class="stage-tabs" aria-label="Stages" onclick="${PICK}">${tabs.join('')}</nav>
-<div class="stage-board">${columns.join('')}</div>`;
+<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><p class="stage-hint">Scroll sideways for more stages</p><div class="stage-board picked">${columns.join('')}</div></div>`;
 }

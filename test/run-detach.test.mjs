@@ -22,6 +22,7 @@ import { hashFile, walk } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+import { clearRecordLocks, parseJsonOutput } from './run-detach-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 // DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
@@ -129,6 +130,9 @@ const cleanup = async () => {
   for (const sock of sockets) sock.destroy();
   peers.length = 0;
   await sleep(100);
+  // A process an earlier case started may still be recording the same run id; the next hb run --check would wait 60 s
+  // for its record lock and refuse (DH-1445), so wait here, and fail naming the holder if it never lets go.
+  await clearRecordLocks(p);
   fs.rmSync(path.join(root, 'arch'), { recursive: true, force: true });
   resetStandInDirectory(fs, STATE);
   publishStandInState(fs, STATE, { runs: [] });
@@ -551,7 +555,7 @@ process.stdin.resume();`;
   await until(() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed'; } catch { return false; } }, 'the run to complete');
   const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
   assert.equal(check.status, 1, check.stderr);
-  const summary = JSON.parse(check.stdout);
+  const summary = parseJsonOutput(check, 'hb run --check');
   assert.equal(summary.run, UUID);
   assert.equal(summary.status, 'completed');
   assert.notEqual(summary.verdict, 'running');
@@ -664,7 +668,7 @@ test('a run whose supervisor was killed is recorded by hb run --check with no ex
   assert.ok(!fs.existsSync(runRecordOf(detail.transcript_path)), 'nothing recorded it before the check');
   const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
   assert.equal(check.status, 1, check.stderr);
-  const summary = JSON.parse(check.stdout);
+  const summary = parseJsonOutput(check, 'hb run --check');
   assert.equal(summary.status, 'completed');
   assert.notEqual(summary.verdict, 'running');
   assert.ok(fs.existsSync(runRecordOf(detail.transcript_path)));

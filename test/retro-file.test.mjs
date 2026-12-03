@@ -86,7 +86,7 @@ test('bug: --file files one idea task labelled hb-bug with the whole draft, and 
   const bin = tmp(), log = path.join(bin, 'gh.log');
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`, { mode: 0o755 });
   const PATH = `${bin}${path.delimiter}${process.env.PATH}`;
-  assert.equal(spawnSync('gh', ['probe'], { env: { ...process.env, PATH } }).status, 1);
+  assert.equal(spawnSync('gh', ['probe'], { env: { ...process.env, PATH }, windowsHide: true }).status, 1);
   assert.equal(fs.readFileSync(log, 'utf8'), 'probe\n');
   fs.rmSync(log);
   const saved = process.env.PATH;
@@ -114,4 +114,10 @@ test('refusals: an optimisation proposal names hb task optimise, and HB_READONLY
   }
   assert.equal(ledgerTip(remote), before);
   assert.deepEqual(ids(project), tasks);
+});
+
+test('fields: the fields filing needs are the ones the hornbook-retro evidence check requires', async () => {
+  const { FIELDS } = await retro();
+  const { KINDS } = await import('../components/workflows/.shared/retro-evidence.mjs');
+  assert.deepEqual(FIELDS, { task: KINDS.task, bug: KINDS.bug });
 });

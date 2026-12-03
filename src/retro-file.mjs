@@ -3,11 +3,13 @@
 // person's approval in chat (the hb-coordinator skill).
 import fs from 'node:fs';
 import path from 'node:path';
-import { KINDS } from '../components/workflows/.shared/retro-evidence.mjs';
 import { appendNote } from '../components/backlog/lib/format.mjs';
 import { taskScript } from './archon.mjs';
 import { statePath } from './names.mjs';
 
+// The fields a filed proposal needs, as hornbook-retro's evidence check (components/workflows/.shared/retro-evidence.mjs
+// KINDS) requires them; kept here because an hb host carries only bin, src and components/backlog/lib.
+export const FIELDS = { task: ['title', 'description'], bug: ['title', 'rootCause', 'reproduction', 'evidence', 'release'] };
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const USAGE = 'hb retro <run-id> [--file <n> --as host:name] [--json]';
 // Proposal text is a model's: a comment opener gets a space, so it cannot form a ledger section marker.
@@ -72,8 +74,8 @@ export function retroFile(project, run, n, { actor, env = process.env, task = ta
   if (!/^[1-9]\d*$/.test(String(n)) || Number(n) > proposals.length) throw new Error(`retro: --file takes a proposal number from 1 to ${proposals.length}, not ${JSON.stringify(n)}; nothing was written`);
   const p = proposals[Number(n) - 1];
   if (p?.kind === 'optimisation') throw new Error(`retro: proposal ${n} is an optimisation; record it in the optimisation log yourself with hb task optimise (hb help task optimise); nothing was written`);
-  if (!KINDS[p?.kind]) throw new Error(`retro: proposal ${n} has kind ${JSON.stringify(p?.kind)}, not task or bug; nothing was written`);
-  const missing = KINDS[p.kind].filter((f) => !filled(p[f]));
+  if (!Object.hasOwn(FIELDS, String(p?.kind))) throw new Error(`retro: proposal ${n} has kind ${JSON.stringify(p?.kind)}, not task or bug; nothing was written`);
+  const missing = FIELDS[p.kind].filter((f) => !filled(p[f]));
   if (missing.length) throw new Error(`retro: proposal ${n} (${p.kind}) has no ${missing.join(', ')}; nothing was written`);
   const title = oneLine(p.title);
   const line = marker(run, Number(n));

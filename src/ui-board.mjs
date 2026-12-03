@@ -59,14 +59,15 @@ export function readCreated(project) {
 // The newest-created first (the highest ordinal), a task with no ordinal last.
 export const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infinity);
 
-// DH-1342: a link to the whole list of `total` done tasks, after the FOLD_AT shown, as a list's last item.
-export const allDoneLink = (href, total) => `<li class="stage-more"><a class="stage-all" href="${esc(href)}?done=all">Show all ${total} done tasks (${total - FOLD_AT} not shown)</a></li>`;
+// DH-1342: a link to `href`, the whole list of `total` done tasks, after the FOLD_AT shown, as a list's last item.
+export const allDoneLink = (href, total) => `<li class="stage-more"><a class="stage-all" href="${esc(href)}">Show all ${total} done tasks (${total - FOLD_AT} not shown)</a></li>`;
 
 // project: { key, name, ledger, needsYou, agentQueue }; read: the pinned task read; now: ms; dates: () => Map of id ->
 // created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link
-// on `here`, the page's path; selected: the task whose stage-column card is marked current.
-export function boardView(project, { read, now, dates, allDone = false, selected = null, here = `/p/${encodeURIComponent(project.key)}/tasks` }) {
-  const link = (id) => taskLink(project.key, id);
+// to `allHref`; selected: the task whose stage-column card is marked current; href: a card's address for a task id, by
+// default its stable address (DH-1441).
+export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null }) {
+  const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id));
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
   let problem = '';
@@ -82,7 +83,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   const tabs = [];
   const column = (stage, label, items, total = 0) => {
     tabs.push(`<button type="button" data-stage="${esc(stage)}" aria-pressed="${!tabs.length}">${esc(label)} ${total || items.length}</button>`);
-    const more = total > FOLD_AT ? allDoneLink(here, total)
+    const more = total > FOLD_AT ? allDoneLink(allHref, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
     return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };

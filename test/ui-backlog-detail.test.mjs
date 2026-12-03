@@ -1,6 +1,6 @@
-// DH-1393, DH-1440: a selected task's detail pane under the Tasks board. `?task=<id>` or the stable address
+// DH-1393, DH-1440, DH-1441: a selected task's detail pane beside the Tasks board. `?task=<id>` or the stable address
 // `/p/<project>/task/<id>` shows the same board with the task's stage-column card marked current and its detail pane
-// under it. One fixture project is served once over loopback: DH-1 claimed with a Markdown description holding raw HTML
+// beside it, in one on-board tasks view. One fixture project is served once over loopback: DH-1 claimed with a Markdown description holding raw HTML
 // and two open criteria, DH-2 READY and DH-3 REFINING. The ledger checks a criterion only at acceptance, so the checked
 // mark is asserted on the route in-process over a fake pinned read.
 import assert from 'node:assert/strict';
@@ -31,7 +31,7 @@ const cardsOf = (body) => cols(body).filter((c) => !['needs-you', 'with-agents']
 })));
 const paneOf = (body) => /<article class="task-pane">([\s\S]*?)<\/article>/.exec(body)?.[1] ?? null;
 
-test('the Tasks detail pane under the board', async (t) => {
+test('the Tasks detail pane beside the board', async (t) => {
   const box = boxFor('backlog-detail');
   const dir = install(fixture(), { name: 'shop' });
   const out = output();
@@ -46,7 +46,7 @@ test('the Tasks detail pane under the board', async (t) => {
   await t.test('cards link their detail', () => {
     const cards = cardsOf(plain);
     assert.deepEqual(cards.map((c) => c.id).sort(), ['DH-1', 'DH-2', 'DH-3'], 'every task has its card');
-    for (const c of cards) assert.equal(c.idHref, `/p/shop/task/${c.id}`, `${c.id}: the id links the task's address, which selects it`);
+    for (const c of cards) assert.equal(c.idHref, `/p/shop/tasks?task=${c.id}`, `${c.id}: the id selects the task on the Tasks address`);
     assert.equal(paneOf(plain), null, 'no task is selected, so no pane');
     assert.ok(!cards.some((c) => c.whole.includes('aria-current')), 'no card is marked current');
   });
@@ -60,7 +60,7 @@ test('the Tasks detail pane under the board', async (t) => {
       assert.ok(current[0].whole.includes('claimed by codex:w1'), `${name}: the card names the claimant`);
       const pane = paneOf(body);
       assert.ok(pane, `${name}: the page holds a pane`);
-      assert.ok(body.indexOf('<div class="stage-board">') < body.indexOf('<article class="task-pane">'), `${name}: under the board`);
+      assert.match(body, /<div class="tasks-view on-board"><div class="board-col">[\s\S]*?<div class="stage-board">[\s\S]*?<\/div><\/div>\n<article class="task-pane">/, `${name}: beside the board, in one on-board tasks view`);
       assert.match(pane, /<p class="lead">IMPLEMENTING/, `${name}: the pane names the stage`);
       assert.ok(pane.includes('Pane-Description-Marker') && pane.includes('<code>pane-code-marker</code>'), `${name}: the description renders its Markdown`);
       assert.match(pane, /<ul class="criteria"><li class="">&#9744; First-Criterion-Marker<\/li><li class="">&#9744; Open-Criterion-Marker<\/li><\/ul>/, `${name}: each criterion shows its open mark`);

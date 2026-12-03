@@ -122,7 +122,7 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
   assert.match(body, /<h1>Tasks<\/h1>\n<p class="lead">Every task of shop /, 'the project Tasks board has its address');
   assert.equal((body.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project has its Project switcher');
-  assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
+  assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the task card selects the task (DH-1441)');
   // DH-1259: the nav reads Tasks, Documents and Metrics; Help moved to the sidebar footer.
   assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/tasks"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Tasks, Documents and Metrics, and Help follows it');
   const shopBody = await readAt(new URL('/p/shop/tasks', url).toString());
@@ -507,7 +507,7 @@ test('the page serves when the console never answers, reports an unreadable ledg
   assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console (opens in a new tab)"'), 'the console link is the open route, opened in a new tab');
   assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
-  assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');
+  assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the healthy project is served');
   const unreadable = await readAt(new URL('/p/lab/tasks', url).toString());
   assert.ok(unreadable.includes('lab cannot be read'), 'the unreadable project is named with its reason');
   signals.emit('SIGINT');
@@ -597,7 +597,7 @@ test('no --project carries the current folder', async (t) => {
   assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
   const body = await readAt(new URL('/p/cwd-project/tasks', url).toString());
   assert.ok(body.includes('<h1>Tasks</h1>\n<p class="lead">Every task of cwd-project '), 'the current folder is the project');
-  assert.ok(body.includes('/p/cwd-project/task/DH-1'));
+  assert.ok(body.includes('/p/cwd-project/tasks?task=DH-1'));
   assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -1033,7 +1033,7 @@ test('DH-1285: a request during a pending start read waits for that read and nev
   held[0]();
   const res = await page;
   assert.equal(res.status, 200);
-  assert.ok((await res.text()).includes('/p/shop/task/DH-1'), 'the waiting request answers from the read it waited for');
+  assert.ok((await res.text()).includes('/p/shop/tasks?task=DH-1'), 'the waiting request answers from the read it waited for');
   const list = reader.calls.filter((c) => c.startsWith('list --ref '));
   assert.equal(list.length, 1, 'the list read was made once');
   assert.equal(held.length, 1, 'the request started no second read');
@@ -1097,7 +1097,7 @@ test('DH-1399: a task newer than the page\'s ledger revision answers a notice th
   const body = await newer.text();
   assert.match(body, /DH-2 is newer than the page's ledger revision/);
   assert.ok(body.includes('<meta http-equiv="refresh" content="5">'), 'the notice reloads itself');
-  assert.ok(body.includes('/p/shop/task/DH-1'), 'the task list is still shown');
+  assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the task list is still shown');
   await until(() => out.said.some((l) => NEW_REVISION.test(l)), 'the refresh the task route started', 30000);
   assert.ok((await readAt(new URL('/p/shop/task/DH-2', url).toString())).includes('Newer-Task-Marker'), 'the reload shows the new task');
   signals.emit('SIGINT');

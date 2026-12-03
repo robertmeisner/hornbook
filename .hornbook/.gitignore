@@ -2,6 +2,7 @@ build/
 releases/
 ui.json
 ui-page.json
+ui-doctor.json
 quota.json
 providers.json
 pending.json

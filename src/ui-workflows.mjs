@@ -404,14 +404,17 @@ function runsTable(project, rows, selected) {
 function runPanel(project, { title, row, summary }) {
   const nodes = summary?.graph.nodes ?? [];
   const most = Math.max(0, ...nodes.map((n) => n.durationMs ?? 0));
-  const bars = nodes.map((n) => {
+  // DH-1473: the steps that ran get a bar; the skipped ones are one fold of their names.
+  const skipped = nodes.filter((n) => n.state === 'skipped');
+  const bars = nodes.filter((n) => n.state !== 'skipped').map((n) => {
     const width = most > 0 && n.durationMs !== null ? (100 * n.durationMs) / most : 0;
-    return `<li data-step="${esc(n.id)}"><span class="t-name">${esc(n.id)}</span>${bar(width, `st-${n.state}`)}<span class="t-time">${n.state === 'skipped' ? 'skipped' : n.durationMs === null ? dash('the step reported no duration') : esc(duration(n.durationMs))}</span></li>`;
+    return `<li data-step="${esc(n.id)}"><span class="t-name">${esc(n.id)}</span>${bar(width, `st-${n.state}`)}<span class="t-time">${n.durationMs === null ? dash('the step reported no duration') : esc(duration(n.durationMs))}</span></li>`;
   }).join('');
+  const fold = skipped.length ? `<details class="t-skipped"><summary>${skipped.length} skipped</summary><ul>${skipped.map((n) => `<li>${esc(n.id)}</li>`).join('')}</ul></details>` : '';
   const facts = [['Workflow', row?.workflow ? esc(row.workflow) : dash('no workflow name recorded')], ['Current step', esc(summary ? summary.step : 'not read')],
     ['Elapsed', row?.elapsed ? esc(row.elapsed) : dash(row?.elapsedWhy ?? 'no start or end time recorded')], ['Verdict', verdictChip(row?.verdict)], ['Task', taskLink(project, row?.task)]];
   return `<aside class="run-panel" data-panel="${esc(row?.run ?? '')}"><h2>${esc(title)}</h2><dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-<h3>Step timings</h3>${bars ? `<ul class="timings">${bars}</ul>` : '<p class="muted">No step timings: the step graph was not read.</p>'}</aside>`;
+<h3>Step timings</h3>${nodes.length ? `${bars ? `<ul class="timings">${bars}</ul>` : ''}${fold}` : '<p class="muted">No step timings: the step graph was not read.</p>'}</aside>`;
 }
 
 // DH-1423: the project's installed definition is canonical; the console's is drawn only when that file cannot be read,
@@ -453,8 +456,8 @@ function liveNote(project, ctx, live) {
 function split(table, panel, graph) {
   return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
 }
-// A run page: the run's step graph with its panel beside it first, then the runs table with the run selected.
-const runSplit = (table, panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div><section class="runs-section"><h2>Runs</h2>${table}</section>`;
+// A run page: the run's step graph with its panel beside it; no list of other runs (DH-1473).
+const runSplit = (panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div>`;
 // The run's step graph as the lane chart (DH-1424); every step is drawn, bookkeeping steps as diamonds. On a run page
 // (`page`, DH-1425) the run header and time block lead it, a bar opens its step's card and the selected step's card sits beside it.
 function graphSection(drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
@@ -586,7 +589,7 @@ function runSummary({ workflow, task, verdict, summary }) {
 
 async function runView(project, ctx, id, q, query) {
   if (!ID.test(id)) return null;
-  const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
+  const { journal, readRecord, live, active, cache, drawnById, liveById } = await readRuns(project, ctx, () => []);
   const settled = journal.verdicts.filter((v) => v.run === id).map((v) => recordedRow(v, journal, readRecord));
   const found = live.runs.find((x) => x.id === id);
   if (!settled.length && !found && !journal.launched.has(id)) return null;
@@ -600,9 +603,8 @@ async function runView(project, ctx, id, q, query) {
   const drawn = listed ?? withDefinition(project, { run: { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors: sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : [] }, workflow);
   const summary = summarize(drawn, ctx, record);
-  const rows = [...activeRows(project, ctx, active, drawnById, journal), ...settledRows(recorded, liveById, ctx)];
-  if (!rows.some((r) => r.run === id)) rows.push(...settledRows(settled, liveById, ctx));
-  const row = rows.find((r) => r.run === id);
+  // The run's own row: its active row, else its newest verdict row.
+  const row = [...activeRows(project, ctx, active.filter((x) => x.id === id), drawnById, journal), ...settledRows(settled, liveById, ctx)][0];
   if (row && summary && row.roundStep === 'not read' && ACTIVE.has(found?.status)) Object.assign(row, { roundStep: summary.roundStep, tokens: summary.tokens, usd: summary.usd });
   // A run with no verdict that the console does not draw shows its defined steps as pending, and says why.
   const note = first || listed ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
@@ -622,8 +624,8 @@ ${aboutLine(drawn.definition?.about, usual)}
 <p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
 <p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
-${notes(live)}${runSplit(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}
-${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, now: ctx.now })}`;
+${notes(live)}${runSplit(runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}
+${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now })}`;
 }
 
 // The run's newest verdict row, with the Claude configuration its launch row names when the verdict row has none.
@@ -684,11 +686,11 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .panel-facts{display:grid;gap:4px;margin:0;font-size:14px}.panel-facts div{display:grid;grid-template-columns:110px 1fr}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
 .timings{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px}
 .timings li{display:grid;grid-template-columns:1fr auto;gap:0 10px}.t-name{grid-column:1/-1}.t-time{color:var(--muted);font-size:12px}
+.t-skipped{margin:8px 0 0;font-size:13px}.t-skipped summary{cursor:pointer;color:var(--muted)}.t-skipped ul{margin:4px 0 0;padding-left:18px;overflow-wrap:anywhere}
 .bar{height:8px;border-radius:999px;background:var(--panel-2);overflow:hidden;align-self:center}.bar .fill{display:block;height:100%;border-radius:999px;background:var(--accent)}
 .bar .fill.st-completed{background:#60a5fa}.bar .fill.st-failed{background:#ef4444}
 .graph-section{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .graph-section h2{margin:0 0 12px;font-size:17px}
-.runs-section h2{margin:0 0 10px;font-size:17px}
 .run-summary{margin:0 0 8px;font-size:16px;font-weight:600}
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
 .run-filter{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 10px;font-size:14px}.run-filter label{display:flex;gap:6px;align-items:center}

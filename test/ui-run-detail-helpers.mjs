@@ -93,8 +93,20 @@ function mainRun(f) {
   return { id, art };
 }
 
+// A run with a 5,000-entry Archon log (one exec output per second, `Entry-0001-End` to `Entry-5000-End`) and artifacts
+// whose transcript and summary files sort after others by name (DH-1473).
+function bigRun(f) {
+  const id = ID(5);
+  const art = path.join(f.ws, 'artifacts', 'runs', id);
+  writeJson(path.join(art, 'run-record.json'), { run: id, workflow: 'hornbook-task' });
+  for (const name of ['a.txt', 'claude-transcript.jsonl', 'summary.md', 'z.txt']) fs.writeFileSync(path.join(art, name), `${name}\n`);
+  const entries = Array.from({ length: 5000 }, (_, i) => ({ type: 'exec_output', step: 'verify', ts: at(i + 1), exit_code: 0, stdout_tail: `Entry-${String(i + 1).padStart(4, '0')}-End` }));
+  writeJsonl(path.join(f.ws, 'logs', `${id}.jsonl`), [{ type: 'workflow_start', workflow_id: id, workflow_name: 'hornbook-task' }, ...entries]);
+  return { id, art };
+}
+
 // The page and its runs: 1 the main run, 2 an unreadable Archon log and a missing session, 3 artifacts outside the Archon
-// home, 4 a workspace of another checkout.
+// home, 4 a workspace of another checkout, 5 a 5,000-entry log.
 export async function detailFixture() {
   const b = box('detail');
   const dir = install(snapshot('ui-detail-shop', () => setup(1)), {});
@@ -102,6 +114,7 @@ export async function detailFixture() {
   const claudeDir = path.join(b.root, 'claude');
   const f = { b, dir, checkout, claudeDir, root: b.root, ws: workspace('shop', checkout), claudeFolder: (wp) => path.join(claudeDir, 'projects', wp.replace(/[^A-Za-z0-9]/g, '-')) };
   f.main = mainRun(f);
+  f.big = bigRun(f);
   // A run whose Archon log is unreadable (a folder) and whose Claude session file is missing.
   const art2 = path.join(f.ws, 'artifacts', 'runs', ID(2));
   writeJson(path.join(art2, 'run-record.json'), { run: ID(2), workflow: 'hornbook-task', workingPath: path.join(f.ws, 'worktrees', ID(2)), claudeConfig: { dir: claudeDir },
@@ -115,7 +128,7 @@ export async function detailFixture() {
   const art4 = path.join(other, 'artifacts', 'runs', ID(4));
   writeJson(path.join(art4, 'run-record.json'), { run: ID(4) });
   fs.writeFileSync(path.join(art4, 'other.txt'), 'Other-Checkout-Marker');
-  const journal = [[ID(1), f.main.art], [ID(2), art2], [ID(3), outside], [ID(4), art4]].flatMap(([run, artifacts], i) => [
+  const journal = [[ID(1), f.main.art], [ID(2), art2], [ID(3), outside], [ID(4), art4], [ID(5), f.big.art]].flatMap(([run, artifacts], i) => [
     { launch: `l${i}`, run, workflow: 'hornbook-task', task: 'DH-1' },
     { run, workflow: 'hornbook-task', verdict: 'passed', artifacts, at: at(700 + i), claudeConfig: { dir: claudeDir } },
   ]);

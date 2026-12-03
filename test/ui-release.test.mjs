@@ -138,7 +138,7 @@ test('reload: the page reloads once on a new boot id, never on the same one, and
   const project = { key: 'shop', name: 'Shop' };
   const views = [{ id: 'backlog', label: 'Backlog', icon: '' }];
   const plain = uiShell.shell([project], project, 'backlog', '<p>body</p>', { views, pagePort: 4000, running: 0 });
-  assert.doesNotMatch(plain, /release-reload|release-banner/, 'without notice and boot the shell renders neither');
+  assert.doesNotMatch(plain, /id="release-(reload|banner)"/, 'without notice and boot the shell renders neither');
   const served = uiShell.shell([project], project, 'backlog', '<p>body</p>', { views, pagePort: 4000, running: 0, boot: 'boot-1' });
   assert.ok(served.includes(uiShell.reloadScript('boot-1')), 'with a boot id the shell embeds the reload script');
 });

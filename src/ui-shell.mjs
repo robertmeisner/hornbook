@@ -109,6 +109,8 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 details.more{margin:0 0 14px}
 details.more>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content}
 details.more[open]>summary{margin-bottom:6px}
+.release-banner{margin:0;padding:10px clamp(20px,3vw,32px);background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--line);font-weight:600}
+.release-banner code{font:13px var(--font-mono)}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
 th{overflow-wrap:normal}
@@ -220,12 +222,21 @@ function nav(views, view, key, all) {
   return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}</a>`).join('\n');
 }
 
+// DH-1430: polls the page's release route every 10 seconds and reloads once when the server has restarted (another boot
+// id); a failed poll is ignored, as the server is down while it restarts.
+export const reloadScript = (boot) => `(function(){var B=${JSON.stringify(String(boot)).replace(/</g, '\\u003c')},done=false;
+setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(!done&&j&&j.boot&&j.boot!==B){done=true;location.reload()}},function(){})},10000);})();`;
+
+// DH-1430: the newer-release banner, when the active release is no longer the one the page started on.
+const releaseBanner = ({ running, active, command }) => `<p class="release-banner" id="release-banner" role="status">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart it to use the newer release: <code>${escape(command)}</code></p>`;
+
 const UNREAD = 'Active runs are not counted: the Archon console gave no readable answer. The next page load asks again';
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before.
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
-export function shell(projects, current, view, content, { views, pagePort, running, all = false }) {
+// `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given.
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs.
@@ -265,8 +276,8 @@ ${boardLink}
 </aside>
 <div class="content">
 <header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="topbar-end"><div class="counters">${counters}</div>${THEME_SWITCH}</div></header>
-<main class="main">${content}</main>
+${notice ? releaseBanner(notice) : ''}<main class="main">${content}</main>
 </div>
 </div>
-</body></html>`;
+${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;
 }

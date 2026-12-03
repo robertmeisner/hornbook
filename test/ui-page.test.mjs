@@ -235,6 +235,16 @@ test('the Help view keeps its named sections, rerun command and checkout command
   assert.ok(!/<strong>(?:Board|Backlog)<\/strong>/.test(pane), 'Help names no Board or Backlog view');
   assert.match(pane, /<strong>Tasks<\/strong> opens as the stage board/, 'Help describes the Tasks board');
   assert.match(pane, /<strong>Backlog board<\/strong>/, 'Help still names the Backlog board link');
+  // DH-1462: Help leads to the manual and names it among the views; the manual sits in the footer beside Help, not in the nav.
+  assert.ok(pane.includes('href="/p/shop/manual"'), 'the Help pane links the manual');
+  assert.match(pane, /<strong>Manual<\/strong> explains what each part of this page means/, "Help's What each view shows has the manual's sentence");
+  const manual = await readAt(new URL('/p/shop/manual', url).toString());
+  const nav = /<nav class="sections"[\s\S]*?<\/nav>/.exec(manual)?.[0] ?? '';
+  assert.ok(nav && !nav.includes('/manual') && !nav.includes('Manual'), 'the main nav lists no Manual entry');
+  const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(manual)?.[1] ?? '';
+  assert.match(foot, /<a class="foot-link" href="\/p\/shop\/help">[\s\S]*?Help<\/a>\n<a class="foot-link on" href="\/p\/shop\/manual">[\s\S]*?Manual<\/a>/, 'the footer has a Manual link beside Help, marked current on a manual page');
+  assert.match(manual, /<span aria-current="page">Manual<\/span>/, 'the breadcrumb names the manual');
+  assert.match(body, /<a class="foot-link on" href="\/p\/shop\/help">[\s\S]*?<a class="foot-link" href="\/p\/shop\/manual">/, 'on Help, Help is current and Manual is not');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

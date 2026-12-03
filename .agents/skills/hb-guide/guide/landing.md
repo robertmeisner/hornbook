@@ -1,5 +1,9 @@
 # Hornbook guide: landing
 
+### Acceptance packet
+
+When `hb deliver` stops at `acceptance-required`, its packet's `acceptanceChecks` lists the test files the Acceptance Criteria name with one `singleTest` command each (`files`, `commands`) and, in `results`, one entry per criterion: its command (the first backticked text containing a space, or none), and its status `pass`, `fail` or `not run` with the reason, exit status, `timedOut` and the last 20 lines (at most 2000 bytes) of output. Only `node --test <one test/ file>` and the release's `singleTest` command for one relative `test/` file with no `..`, flag or shell character run, at most 5 per packet, one at a time, as argument lists in a throwaway detached worktree at the verify receipt's integrated commit, each limited to the smaller of the release's check limit and 600 s; the worktree is removed afterwards. Every other command, the whole suite (the lane already ran it) and Definition of Done items are not run; so is everything when the integrated commit is not in the local repository, the worktree cannot be made or the release configures a check setup. Each `hb deliver` at acceptance runs them again. A result changes no stage: the owner still decides.
+
 ### Correcting a task's integration target
 
 When run preflight confirms that origin lacks the task's integration branch, it names the branch and the recovery steps. Branch names and fetch refspecs are printed as literal JSON data; pass the decoded values as Git arguments. Push an available local branch only under existing push authority. The in-workflow commit gate checks a local `origin/<integration>` ref: when the branch exists remotely, fetch the supplied exact `refs/heads/<integration>:refs/remotes/origin/<integration>` refspec from origin before retrying. This creates the tracking ref even in a single-branch clone. A missing local ref alone does not prove the remote branch is absent.

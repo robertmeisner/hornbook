@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
@@ -734,18 +734,6 @@ function newIdea(model, { title, description = '', labels = [], ordinal, sourceT
   const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
     ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '' };
   return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
-}
-
-// One line added to a task's Implementation Notes; the notes are not normative, so the version stays.
-function appendNote(raw, line) {
-  const text = raw.replace(/\r\n?/g, '\n');
-  const begin = '<!-- SECTION:NOTES:BEGIN -->';
-  const end = '<!-- SECTION:NOTES:END -->';
-  const a = text.indexOf(begin);
-  const b = a < 0 ? -1 : text.indexOf(end, a);
-  if (b < 0) return `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n${begin}\n${line}\n${end}\n`;
-  const before = text.slice(0, b);
-  return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
 // An improvement idea with the same `Cause:` line or title, or undefined. The check is exact and covers every open task,
@@ -2000,7 +1988,7 @@ const commands = {
       const parentInForce = withOwner(model, t);
       const defaults = model.defaults ?? {};
       const children = drafts.map((raw, i) => {
-        const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) };
+        const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids, parentRaw: t.raw }) };
         child.reviewedVersion = child.version;
         for (const role of ['po', 'owner', 'coordinator']) {
           const original = parentInForce.meta[role] ?? '';
@@ -2157,6 +2145,42 @@ const commands = {
         newReceipt('answer', id, { receipt: open.receipt, finding: open.finding, taskVersion: t.version, text }, actor, 'po')] };
     });
     print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
+  },
+
+  // An owner question answered in one write: the n-th checklist line of Open Questions (ticked or not, counted from 1) is
+  // ticked with its decision. Open Questions is not normative, so the version, the grill and the READY approval stay, and
+  // no receipt is written, so a release without this command reads the file as before.
+  answer(opts) {
+    const [id] = opts._;
+    const n = /^[1-9]\d*$/.test(String(opts.question ?? '')) ? Number(opts.question) : null;
+    const flat = (v) => scrub(String(v ?? '')).replace(/\s+/g, ' ').trim();
+    const decision = flat(opts.decision);
+    if (!id || !n || !decision) throw new Error('usage: answer <id> --question <n> --decision <text> [--person human:<name> --words "<their words>" --source "<where and when>"] --as <po, owner or coordinator>');
+    const actor = makeActor(opts, call.env);
+    const said = chatWords(opts);
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const d = model.derived(id);
+      if (d.stage === CLOSED) throw refuse(`${id} is closed; its questions are answered only after hb task reopen ${id} --channel "<words>" --as <po>; nothing written`);
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; its questions are answered only after its PO resumes it; nothing written`);
+      if (!['po', 'owner', 'coordinator'].some((role) => roleFor(model, t, role, actor.id))) {
+        throw refuse(`${actor.id} may not answer ${id}'s questions; only its PO (${t.meta.po || 'unset'}), owner (${ownerHolder(model, t) || 'unset'}), coordinator (${t.meta.coordinator || 'unset'}) or a delegate recorded for those roles may; nothing written`);
+      }
+      chatLimits(model, id, actor, said);
+      const text = t.raw.replace(/\r\n?/g, '\n');
+      const begin = text.indexOf('<!-- SECTION:HB_QUESTIONS:BEGIN -->');
+      const end = begin < 0 ? -1 : text.indexOf('<!-- SECTION:HB_QUESTIONS:END -->', begin);
+      const lines = end < 0 ? [] : text.slice(begin, end).split('\n');
+      const items = lines.flatMap((l, i) => (CHECKLIST.test(l) ? [i] : []));
+      const at = items[n - 1];
+      if (at === undefined) throw refuse(`${id} has no question ${n}; Open Questions holds ${items.length}; nothing written`);
+      if (!/^- \[ \]/.test(lines[at])) throw refuse(`question ${n} of ${id} is already answered; nothing written`);
+      const words = said ? `; ${said.person} said "${flat(said.words)}" (${flat(said.source)})` : '';
+      lines[at] = `${lines[at].replace(/^- \[ \]/, '- [x]')} - decision (${actor.id}, ${date}): ${decision}${words}`;
+      return { message: `Answer to question ${n} of ${id}`, result: t.version, changes: [[t.file, `${text.slice(0, begin)}${lines.join('\n')}${text.slice(end)}`]] };
+    });
+    print(opts, { id, question: n, version: res.result, ledger: res.commit }, `answered question ${n} of ${id}`);
   },
 
   // Whether a task fits the project's goals, by its coordinator: one dated line in its Implementation Notes, written
@@ -4349,6 +4373,8 @@ const HELP = `usage: task.mjs <command> [args]
   lesson <text> --task ID --answers <finding ref> --as <po>
                                        the PO's (or a delegate's) answer to an open task finding: a "PO answer to <ref>:" line
                                        and an answer receipt that settles the finding; the builder reads it as binding guidance
+  answer <id> --question <n> --decision <text> [--person human:<name> --words W --source S] --as <po, owner or coordinator>
+                                       tick the n-th Open Questions line with its decision (version, grill and READY stay)
   goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes
                                        (version and stage stay); ready warns about a task without one
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]

@@ -64,6 +64,7 @@ test('on a READY task the version, stage and READY approval stay, and the file p
   const before = status();
   const approved = approvals();
   assert.equal(before.stage, 'READY');
+  assert.ok(approved.length);
   const res = answer(p.project, 1, 'claude:coord');
   assert.equal(res.status, 0, res.stderr);
   const after = status();

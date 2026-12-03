@@ -945,6 +945,10 @@ export async function deliver(project, id, actor, {
         note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
       };
     };
+    // DH-1406: criteria and Definition of Done lines marked after-landing: are checks only a person can do after the merge;
+    // the packet lists them as open checks, not blockers.
+    const openChecks = (...sections) => sections.flatMap((s) => (Array.isArray(s) ? s.map((c) => c?.text ?? '') : String(s ?? '').split('\n')))
+      .map((t) => t.trim()).filter((t) => t.startsWith('after-landing:'));
     // The concrete packet the acting owner or delegate assesses. It names the evidence a bound decision must match.
     const packet = () => {
       const h = history();
@@ -979,6 +983,7 @@ export async function deliver(project, id, actor, {
         findings: { task: state.status.open?.task ?? [], code: state.status.open?.code ?? [] },
         criteria: show.sections?.acceptance ?? '',
         acceptanceChecks: checks,
+        openChecks: openChecks(show.sections?.acceptance, show.sections?.dod),
         interpretations: (() => {
           const review = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).filter((r) => (r.type === 'review' || r.subject === 'code') && r.head === verify.reviewedHead).at(-1);
           const source = rows.filter((r) => r.type === 'run' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).find((r) => r.run === review?.run);

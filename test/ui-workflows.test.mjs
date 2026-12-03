@@ -261,7 +261,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   assert.ok(!/Pass \d/.test(body) && !body.includes('pass-row'), 'no per-pass rows');
   assert.ok(!body.includes('<details class="round'), 'no round groups');
   assert.deepEqual(bandRounds(chart), [1, 2], 'review rounds 1 and 2 ran and each has its band');
-  assert.match(chart, /<p class="muted round-skip" data-round="3">Round 3 skipped, not needed<\/p>/, 'round 3, all skipped, is one line with no band');
+  assert.match(chart, /<p class="muted round-skip" data-round="3">Round 3 skipped, not needed \(2 steps not drawn\)<\/p>/, 'round 3, all skipped, is one line with no band');
   assert.match(chart, /<div class="cycle pos w" data-cycle="rounds"[^>]*>rounds · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
   assert.match(barOf(chart, 'verify'), /class="shield"/, 'a gate has the shield icon');
   assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0s · cost $0.4321 · AI step, sonnet-resolved');
@@ -388,12 +388,11 @@ test('skipped round: a round whose steps were skipped but for its completed chec
   writeJournal(s.dir, s.b, [{ run: ID(9), workflow: 'hornbook-groom', verdict: 'passed', at: iso(10 * MIN), startedAt: iso(0), completedAt: iso(10 * MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(9)}`);
   const skip = [...body.matchAll(/<p class="muted round-skip" data-round="(\d+)">([^<]*)<\/p>/g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(skip, [['3', 'Round 3 skipped, not needed']], 'round 3 is one line');
+  assert.deepEqual(skip, [['3', 'Round 3 skipped, not needed (3 steps not drawn)']], 'round 3 is one line');
   assert.deepEqual(bandRounds(body), [1, 2], 'with no band; the rounds that ran have theirs');
   assert.ok(!body.includes('<details class="round'), 'no round groups');
-  assert.ok(body.includes('data-node="draft-r3"'), 'its steps stay drawn');
-  // DH-1424: the round check is a bookkeeping script step, drawn as a diamond in the Gates lane.
-  assert.match(barOf(body, 'refine-cycle-check-r3'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'the round check is a diamond in Gates');
+  // DH-1457: a not-needed round draws no step, its round check included.
+  assert.ok(!body.includes('data-node="draft-r3"') && !body.includes('data-node="refine-cycle-check-r3"'), 'its steps and its check are not drawn');
   assert.match(body, /<div class="cycle pos w" data-cycle="refine-cycle"[^>]*>refine-cycle · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
 });
 
@@ -649,9 +648,11 @@ test('recorded build, no console', async (t) => {
     installDefinition(s.dir, 'hornbook-task', BUILD_ROWS);
     journalOf(s.dir, recordedRun(s, ID(90), { steps: BUILD_STEPS, gates: BUILD_GATES }));
     const body = await page(s.url, `/p/shop/workflows/run/${ID(90)}`);
-    assert.deepEqual(drawnIds(body).sort(), NODE_IDS.slice().sort(), `every defined step is drawn (console ${consoleUp ? 'up' : 'down'})`);
+    // DH-1457: round 3 (review-r3, fix-r3) was not needed, so its steps are folded into one line.
+    const shown = NODE_IDS.filter((n) => !n.endsWith('-r3'));
+    assert.deepEqual(drawnIds(body).sort(), shown.slice().sort(), `every defined step of a round that ran is drawn (console ${consoleUp ? 'up' : 'down'})`);
     assert.match(barOf(body, 'provenance'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'the bookkeeping step is a diamond in Gates');
-    for (const n of NODE_IDS) {
+    for (const n of shown) {
       const x = BUILD_STEPS[n];
       const bar = barOf(body, n);
       assert.match(bar, new RegExp(`data-state="${x.state}"`), `${n} has its recorded status`);

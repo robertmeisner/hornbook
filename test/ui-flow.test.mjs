@@ -2,8 +2,7 @@
 // returns them. No server, console or browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FLOW_STYLE, renderFlow } from '../src/ui-flow.mjs';
-import * as flow from '../src/ui-flow.mjs';
+import { CHAR_WIDTH, FLOW_STYLE, renderFlow } from '../src/ui-flow.mjs';
 
 const MIN = 60_000;
 // One step of the model; its round comes from a `-r<N>` suffix, as buildGraph reads it.
@@ -14,6 +13,8 @@ const step = (id, deps = [], x = {}) => ({
 const bars = (html) => [...html.matchAll(/<(?:a|div) class="flow-bar [^"]*" data-node="([^"]+)" data-state="[^"]*" data-lane="([^"]+)"/g)].map((m) => ({ id: m[1], lane: m[2] }));
 const barOf = (html, id) => html.slice(html.lastIndexOf('<', html.indexOf(`data-node="${id}"`))).split(/<\/(?:a|div)>/)[0];
 const varOf = (bar, name) => Number(bar.match(new RegExp(`--${name}:([\\d.]+)%`))?.[1]);
+const pxOf = (s, name) => Number(s.match(new RegExp(`--${name}:([\\d.]+)px`))?.[1]);
+const trackOf = (html) => pxOf(html.match(/class="flow-chart" style="([^"]*)"/)[1], 'track');
 
 // A groom-shaped run: prepare, a drafter, two reviewers in parallel lanes, a synthesizer, a gate check.
 const groom = () => ({
@@ -71,7 +72,7 @@ test('flow and time', () => {
   assert.ok(varOf(build, 'tw') < 80, 'its Time width is shorter than its share of the wall time');
   assert.ok(varOf(barOf(html, 'finish'), 'tx') >= varOf(build, 'tx') + varOf(build, 'tw') - 0.01, 'a step starts at the end of the step it waited for');
   assert.match(barOf(html, 'note'), /data-duration="none"/, 'a step with no duration is marked');
-  assert.equal(varOf(barOf(html, 'note'), 'tw'), 1.5, 'and is a minimum-width bar');
+  assert.ok(varOf(barOf(html, 'note'), 'tw') >= (pxOf(barOf(html, 'note'), 'min') * 100) / trackOf(html), 'and is as wide as its name needs');
   assert.equal(varOf(barOf(html, 'note'), 'tx'), varOf(build, 'tx'), 'at its start, the end of its dependency');
   assert.ok(!barOf(html, 'finish').includes('data-compressed'), 'other steps are not compressed');
   assert.match(html, /wall time 10m 00s/, 'the wall time is the latest end in the schedule');
@@ -97,7 +98,7 @@ test('rounds', () => {
   const brackets = [...html.matchAll(/<div class="cycle pos w" data-cycle="[^"]*"[^>]*>([^<]*)<\/div>/g)].map((m) => m[1]);
   assert.deepEqual(brackets, ['refine-cycle · limit 3 · settled in round 2'], 'one bracket naming the cycle, its limit and the round it settled in');
   const skipped = [...html.matchAll(/<p class="muted round-skip" data-round="(\d+)">([^<]*)<\/p>/g)];
-  assert.deepEqual(skipped.map((m) => [m[1], m[2]]), [['3', 'Round 3 skipped, not needed']], 'one line says round 3 was not needed');
+  assert.deepEqual(skipped.map((m) => [m[1], m[2]]), [['3', 'Round 3 skipped, not needed (2 steps not drawn)']], 'one line says round 3 was not needed');
   const plain = renderFlow({ nodes: [step('a'), step('fix-r1', ['a']), step('fix-r2', ['fix-r1'])] }, 'run');
   assert.match(plain, /data-cycle="rounds"[^>]*>rounds · limit 2 · settled in round 2</, 'with no round check the cycle is `rounds`');
   assert.ok(!html.includes('<details class="round'), 'no old round groups');
@@ -105,11 +106,11 @@ test('rounds', () => {
 
 test('diamonds and theme', () => {
   const html = renderFlow(cycle(), 'run');
-  const books = cycle().nodes.filter((n) => n.bookkeeping).map((n) => n.id);
+  const books = cycle().nodes.filter((n) => n.bookkeeping && n.round < 3).map((n) => n.id);
   for (const id of books) {
     assert.match(barOf(html, id), /^<div class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, `${id} is a diamond in Gates`);
   }
-  assert.deepEqual(bars(html).map((b) => b.id).sort(), cycle().nodes.map((n) => n.id).sort(), 'no step is hidden');
+  assert.deepEqual(bars(html).map((b) => b.id).sort(), cycle().nodes.filter((n) => n.round !== 3).map((n) => n.id).sort(), 'only the not-needed round 3 is hidden');
   assert.ok(!html.includes('Show all steps'));
   // The style uses the shell's tokens only: no colour literal outside a var(--...) reference.
   const bare = FLOW_STYLE.replace(/var\(--[\w-]+\)/g, '');
@@ -121,8 +122,6 @@ test('diamonds and theme', () => {
 });
 
 // DH-1457: rows packed per mode, not-needed rounds folded, names never cut.
-const pxOf = (s, name) => Number(s.match(new RegExp(`--${name}:([\\d.]+)px`))?.[1]);
-const trackOf = (html) => pxOf(html.match(/class="flow-chart" style="([^"]*)"/)[1], 'track');
 const rowOf = (bar, mode) => Number(bar.match(new RegExp(`--r${mode}:(\\d+)`))?.[1]);
 const edgeEnd = (html, from, to, mode) => Number(html.match(new RegExp(`data-from="${from}" data-to="${to}">[\\s\\S]*?class="e-${mode}" d="[^"]*V([\\d.]+)H`))?.[1]);
 
@@ -170,7 +169,6 @@ test('not-needed round', () => {
 });
 
 test('names in full', () => {
-  const { CHAR_WIDTH } = flow;
   const odd = { nodes: [step('a'), step('a-step-with-a-rather-long-name-and-no-duration', ['a'], { durationMs: null }), step('z', ['a'], { durationMs: 30 * MIN })] };
   for (const html of [renderFlow(groom(), 'run'), renderFlow(cycle(), 'run'), renderFlow(odd, 'run')]) {
     const track = trackOf(html);

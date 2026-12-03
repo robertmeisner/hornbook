@@ -92,8 +92,10 @@ else if (cmd === 'run') {
   const dir = path.join(cwd, 'runs', run);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'run-record.json'), JSON.stringify(record));
-  fs.mkdirSync(path.join(cwd, '.hornbook'), { recursive: true });
-  fs.appendFileSync(path.join(cwd, '.hornbook', 'runs.jsonl'), JSON.stringify({ run, artifacts: dir }) + '\\n');
+  // The project's own state folder: the fixture project keeps the old name.
+  const stateDir = path.join(cwd, fs.existsSync(path.join(cwd, '.harness')) ? '.harness' : '.hornbook');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.appendFileSync(path.join(stateDir, 'runs.jsonl'), JSON.stringify({ run, artifacts: dir }) + '\\n');
   out({ run });
 } else { process.stderr.write('fixture hb: unknown ' + argv.join(' ') + '\\n'); process.exit(1); }
 `;

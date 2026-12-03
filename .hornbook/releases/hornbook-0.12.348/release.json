@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.347",
+  "id": "hornbook-0.12.348",
   "name": "hornbook",
-  "version": "0.12.347",
-  "content": "4d8d7e14f598cdfb4bcc802cb566be69fa760e9fdb6014cb0b875594ac2dc824",
+  "version": "0.12.348",
+  "content": "5e8a80bf9e970b062be3e334137638b985c261169b7837ccb1e9942c256d4362",
   "lockFingerprint": "b2c698a8624d3af1091107ecdb4b620e86596c11b7db24f6e7a22e00f10a8400",
   "builder": {
-    "version": "0.12.347",
-    "fingerprint": "ff0c83053bf9a1ed121405201e62f26c13d3355e1ef7236a87eb64c212d4400e",
-    "hostFingerprint": "2c6d3b7a6afcb922b7b1890bb2d10a6f3503ee887083a1311aff0ca0cf30b326",
+    "version": "0.12.348",
+    "fingerprint": "646063015970e33a955a59e76553a7640e54d8cbfd29cb38c8e25ac093cf9011",
+    "hostFingerprint": "eaaaf5c98b982f5af1b5881925239c19292b9d8d1c09bdf2f6ce849b1a3c01b3",
     "revision": null,
-    "sourceContent": "d905927b0c92cdf08e15db247fb44dbfac82fe5a483de94ecc21efcd827e07ed",
-    "source": "files:d905927b0c92cdf08e15db247fb44dbfac82fe5a483de94ecc21efcd827e07ed"
+    "sourceContent": "17edf9691fde1b23ae5189e74afa0202c71df105059bfa1a8d28a6daf2f26b22",
+    "source": "files:17edf9691fde1b23ae5189e74afa0202c71df105059bfa1a8d28a6daf2f26b22"
   },
   "components": {
     "archon": {
@@ -442,8 +442,8 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 961,
-        "seconds": 1930,
+        "runs": 964,
+        "seconds": 1929,
         "usd": null
       },
       "hornbook-groom": {
@@ -462,7 +462,7 @@
         "usd": null
       },
       "hornbook-recheck": {
-        "runs": 304,
+        "runs": 305,
         "seconds": 340,
         "usd": null
       },
@@ -489,14 +489,14 @@
     },
     "classes": {
       "S": {
-        "tasks": 224,
-        "seconds": 2040,
-        "usd": 5.98
+        "tasks": 227,
+        "seconds": 2100,
+        "usd": 5.93
       },
       "M": {
-        "tasks": 424,
+        "tasks": 426,
         "seconds": 3120,
-        "usd": 10.34
+        "usd": 10.3
       },
       "L": {
         "tasks": 219,

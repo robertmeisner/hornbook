@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.347 b7894bf21390ef1dc6b94f5a8732c034b238932179bae19b3e79fa64da26a8ce
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.348 75445593ec260c940a82e5670f713622ee5c06809b2d9f9c6f3bc5ec2ce6c893
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro retro
 
   - id: evidence
@@ -22,11 +22,11 @@ nodes:
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs gather "$ARTIFACTS_DIR" --end "$(date -u +%F)" --days 7
 
   - id: report
+    # hb:about A fresh model reads evidence.json and writes the retrospective and its proposals; it edits nothing.
+    # hb:lane Report
     provider: claude
     model: "sonnet"
     effort: high
-    # hb:about A fresh model reads evidence.json and writes the retrospective and its proposals; it edits nothing.
-    # hb:lane Report
     depends_on: [evidence]
     context: fresh
     mutates_checkout: false
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.347 b7894bf21390ef1dc6b94f5a8732c034b238932179bae19b3e79fa64da26a8ce
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.348 75445593ec260c940a82e5670f713622ee5c06809b2d9f9c6f3bc5ec2ce6c893
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

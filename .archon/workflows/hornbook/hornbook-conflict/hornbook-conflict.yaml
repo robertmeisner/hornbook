@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.347 b7894bf21390ef1dc6b94f5a8732c034b238932179bae19b3e79fa64da26a8ce
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.348 75445593ec260c940a82e5670f713622ee5c06809b2d9f9c6f3bc5ec2ce6c893
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head and the conflicted files.
@@ -24,11 +24,11 @@ nodes:
 
   # One fresh agent, only when git left a conflict. It edits the conflicted files; the finish gate judges and commits.
   - id: resolve
+    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted files so each keeps both sides' intent, without committing.
+    # hb:lane Resolver
     provider: claude
     model: "sonnet"
     effort: high
-    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted files so each keeps both sides' intent, without committing.
-    # hb:lane Resolver
     depends_on: [prepare]
     when: "$prepare.output == 'conflict'"
     context: fresh

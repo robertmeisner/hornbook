@@ -87,8 +87,14 @@ function fixture(files) {
 
 // The wrapper's environment: its own test root, and no inherited test context or options, so the nested run reports normally.
 // The heavy-check limit is fixed and its slot store is the run's own, so the cap is the same wherever the file runs (DH-1241).
+// The slot release scans an empty process list with its default stop wait, so a busy machine's churning /proc adds no
+// 'slot N kept' line to the stderr the cases count (DH-1418).
 function wrapperEnv(root, extra = {}) {
-  const env = { ...process.env, HB_TEST_TMP: root, HB_HOME: path.join(root, 'hb-home'), HB_HEAVY_CHECKS: '2', ...extra };
+  const procRoot = path.join(root, 'proc');
+  fs.mkdirSync(procRoot, { recursive: true });
+  const env = { ...process.env, HB_TEST_TMP: root, HB_HOME: path.join(root, 'hb-home'), HB_HEAVY_CHECKS: '2', HB_TEST_PROC_ROOT: procRoot };
+  delete env.HB_TEST_HEAVY_CHECK_STOP_WAIT_MS;
+  Object.assign(env, extra);
   delete env.HB_HEAVY_ADMITTED;
   delete env.HB_HEAVY_CUSTODY;
   delete env.NODE_TEST_CONTEXT;

@@ -4,7 +4,7 @@ description: Merges a reviewed task branch into the pinned integration target in
 provider: {{provider}}
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records provenance, with the pinned target as baseline.
+    # hb:about Checks that the harness files match the release this workflow was built from and writes provenance.json, with the pinned target as baseline.
     # hb:lane Prepare
     bash: |
       set -euo pipefail

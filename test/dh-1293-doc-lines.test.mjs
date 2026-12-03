@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-// DH-1293: the hb ui text is one short line per view, so tasks about different views merge without a conflict.
+// DH-1293: the hb ui text is one short line per view, so tasks about different views merge without a conflict. DH-1440
+// folded Board and Backlog into Tasks, so neither has a line of its own.
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
@@ -11,7 +12,7 @@ const DOCS = {
   'docs/guide/runs.md': {
     lead: '`hb ui [--project <dir>]...',
     limit: 2500,
-    views: ['Backlog', 'Board', 'Tasks', 'Connections', 'Documents', 'Improvements', 'Metrics', 'Decisions'],
+    views: ['Tasks', 'Connections', 'Documents', 'Improvements', 'Metrics', 'Decisions'],
     phrases: ['--legacy-console', '`/p/<project>/decisions`', '`ui-page.json`', '`keepOnSwitch`', '`X-Frame-Options: DENY`',
       '`src/ui-views.mjs`', 'one `git grep` of the page\'s ledger revision', '`?focus=<id>`', '`/p/<project>/docs/<path>`',
       '`No lesson recorded yet`', '`/p/<project>/metrics/effort-ladder`', '`ui.menu`', '`/api/health`', '`N need you`',
@@ -22,8 +23,8 @@ const DOCS = {
     limit: 200,
     // The README cuts one sentence at its clauses, which open with a verb, so a view is named in its bullet's lead clause.
     leadClause: true,
-    views: ['Overview', 'Tasks', 'Board', 'Connections', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
-    phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/board`', '`/p/<project>/connections`',
+    views: ['Overview', 'Tasks', 'Connections', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
+    phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`/p/<project>/connections`',
       '`/p/<project>/docs`', '`/p/<project>/setup`', 'decisions are still made in the chat',
       "one link to Archon's console for controls", 'It never changes a task, claim or ledger.'],
   },

@@ -10,7 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { EventEmitter, MIN, T0, box, definition, eventsFor, install, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
-import { noMetrics, outsideDetails } from './ui-page-helpers.mjs';
+import { noMetrics, noRuns, outsideDetails } from './ui-page-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const DAY = 86400000;
@@ -41,7 +41,7 @@ const acceptedAt = (dir, id) => Date.parse(task(dir, ['history', '--task', id, '
 
 // A page over `projects` ([{ dir, name }]) with a stub console registering each checkout; `up: false` leaves the
 // console silent. `runs` are added to the stub before the page starts.
-async function start(t, projects, { now = T0, up = true, runs = [], definitions = [], metrics = noMetrics } = {}) {
+async function start(t, projects, { now = T0, up = true, runs = [], definitions = [], metrics = noMetrics, list = noRuns } = {}) {
   const b = box('overview');
   const dirs = projects.map(({ dir, name }) => install(dir, { name }));
   const stub = await stubArchon({ codebases: dirs.map((d, i) => ({ id: `cb${i + 1}`, name: `o/p${i + 1}`, default_cwd: fs.realpathSync(d) })), definitions });
@@ -49,7 +49,7 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
   for (const r of runs) stub.runs.set(r.run.id, r);
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now), metrics } }));
+  const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now), metrics, runList: list } }));
   promise.catch(() => {});
   // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
@@ -133,17 +133,49 @@ test('Running now lists the active runs of this checkout with task, workflow, st
   ], 'the two runs of this checkout, newest start first, with the fixed clock');
   assert.ok(running.includes('href="/p/shop/task/DH-4"'), 'the task links its page');
   assert.ok(!body.includes('elsewhere-flow') && !body.includes('DH-9'), 'the run of another checkout is not listed');
-  // DH-1373: with no console started, Running now says so in one quiet line with the link that starts it, not a warning.
+  // DH-1469: with no console started and an empty run list, the counter reads 0 and Running now is one line, not a warning.
   const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
-  const idle = section(quiet, 'ov-running');
-  assert.match(idle, /<p class="muted idle">No console is running, so active runs are not shown\. The <a href="\/p\/shop\/open\/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console \(opens in a new tab\)">Archon console<\/a> link in the sidebar starts it\.<\/p>/, idle);
-  assert.ok(!idle.includes('source-problem') && !idle.includes('is unavailable'), 'no warning box names the console unavailable');
-  const allIdle = section(await read(silent.url, '/overview'), 'ov-running');
-  assert.equal((allIdle.match(/No console is running/g) ?? []).length, 1, 'one quiet line serves All projects');
-  assert.ok(!allIdle.includes('source-problem'), 'All projects shows no warning box either');
+  assert.ok(quiet.includes('<span class="counter running">0 running</span>'), 'an empty run list counts 0');
+  assert.equal(section(quiet, 'ov-running'), '<h2>Running now</h2><p class="empty">Nothing running.</p>');
+  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<h2>Running now</h2><p class="empty">Nothing running.</p>', 'one line serves All projects');
+  assert.ok(!quiet.includes('No console is running'), 'no console notice');
   assert.equal(cards(quiet).length, 3, 'Needs you still serves');
   section(quiet, 'ov-landed');
+});
+
+// DH-1469: Running now and the header counter read Archon's run list (as hb report does), so they need no console.
+test('with no console, the counter and Running now list the runs in progress from the run list: task, workflow link, step and elapsed time, newest first', async (t) => {
+  const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const dir = fixture();
+  const checkout = fs.realpathSync(dir);
+  const cb = { id: 'cb1' };
+  const listed = (step, o) => ({ ...runObject({ codebase: cb, origin: checkout, ...o }), current_step_name: step });
+  const runs = [
+    listed('implement', { id: ID(1), workflow: 'hornbook-task', status: 'running', startedAt: 0, message: 'Backlog task DH-4 (version x): Task 4' }),
+    listed('grill-risk', { id: ID(2), workflow: 'hornbook-groom', status: 'running', startedAt: 2 * MIN, message: 'Backlog task DH-3 (version x): Task 3' }),
+    listed('verify', { id: ID(3), workflow: 'hornbook-task', status: 'completed', startedAt: 3 * MIN, message: 'Backlog task DH-5 (version x): Task 5' }),
+    listed('far', { id: ID(4), workflow: 'elsewhere-flow', status: 'running', startedAt: 4 * MIN, origin: path.join(TEST_TMP, 'elsewhere-checkout'), message: 'Backlog task DH-9 (version x): Other' }),
+  ];
+  const s = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs }) });
+  const body = await read(s.url, '/p/shop/overview');
+  assert.ok(body.includes('<span class="counter running">2 running</span>'), 'the counter counts the two runs in progress of this checkout');
+  const running = section(body, 'ov-running');
+  assert.deepEqual(rows(running).map((r) => r.map(text)), [
+    ['DH-3', 'hornbook-groom', 'grill-risk', '10m 00s'],
+    ['DH-4', 'hornbook-task', 'implement', '12m 00s'],
+  ], 'the two runs, newest start first, with the fixed clock');
+  for (const n of [1, 2]) assert.ok(running.includes(`href="/p/shop/workflows/run/${ID(n)}"`), `the workflow links run ${n}'s page`);
+  assert.ok(!running.includes('No console is running') && !body.includes('elsewhere-flow') && !body.includes('DH-9'), 'no console notice; another checkout is left out');
+  assert.match(await read(s.url, `/p/shop/workflows/run/${ID(2)}`), /hornbook-groom/, 'the run page answers for a run only the list holds');
+  // A paused run is still in progress: it is counted and marked paused.
+  const paused = listed('approve', { id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, message: 'Backlog task DH-2 (version x): Task 2' });
+  const p2 = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs: [...runs, paused] }) });
+  const withPaused = await read(p2.url, '/p/shop/overview');
+  assert.ok(withPaused.includes('<span class="counter running">3 running</span>'), 'the paused run is counted');
+  const first = rows(section(withPaused, 'ov-running'))[0];
+  assert.deepEqual(first.map(text), ['DH-2', 'hornbook-task Paused', 'approve', '8m 00s']);
+  assert.match(first[1], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
 });
 
 test('Landed today lists the tasks accepted in the report window as id and title, with a count badge', async (t) => {

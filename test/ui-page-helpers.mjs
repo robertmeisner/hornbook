@@ -66,12 +66,15 @@ export const noMetrics = async () => { throw new Error('no metrics reader in thi
 const unread = (what) => async () => { throw new Error(`no ${what} reader in this test`); };
 export const noSetup = { doctor: unread('doctor'), task: unread('task script'), settings: unread('settings') };
 
+// DH-1469: the page's Archon run-list reader for a test that injects none: an empty list, so no Archon child starts.
+export const noRuns = async () => ({ runs: [] });
+
 export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
   const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
   return {
     port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
     consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, ...extra,
+    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, ...extra,
   };
 }
 

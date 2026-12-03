@@ -7,7 +7,7 @@ import cp from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { improvementsView } from '../src/ui-improvements.mjs';
 
@@ -105,16 +105,26 @@ const files = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) =
   return `${f} ${st.size} ${st.mtimeMs}`;
 });
 
-test('read-only: rendering writes no file and starts no process in the fixture project', (t) => {
+test('read-only: rendering writes no file and starts no process in the fixture project', () => {
   const p = project('read-only');
   const before = files(p.dir);
   const started = [];
-  for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
-    mock.method(cp, name, (...args) => { started.push([name, args[0]]); throw new Error(`no process may start: ${name}`); });
-  }
+  const refuse = (name) => (command) => { started.push([name, command]); throw new Error(`no process may start: ${name}`); };
+  const spawn = cp.spawn;
+  const spawnSync = cp.spawnSync;
+  const exec = cp.exec;
+  const execSync = cp.execSync;
+  const execFile = cp.execFile;
+  const execFileSync = cp.execFileSync;
+  const fork = cp.fork;
+  cp.spawn = refuse('spawn'); cp.spawnSync = refuse('spawnSync'); cp.exec = refuse('exec'); cp.execSync = refuse('execSync');
+  cp.execFile = refuse('execFile'); cp.execFileSync = refuse('execFileSync'); cp.fork = refuse('fork');
   syncBuiltinESMExports();
-  t.after(() => { mock.restoreAll(); syncBuiltinESMExports(); });
-  retroSection(p);
+  try { retroSection(p); } finally {
+    cp.spawn = spawn; cp.spawnSync = spawnSync; cp.exec = exec; cp.execSync = execSync;
+    cp.execFile = execFile; cp.execFileSync = execFileSync; cp.fork = fork;
+    syncBuiltinESMExports();
+  }
   assert.deepEqual(started, []);
   assert.deepEqual(files(p.dir), before);
 });

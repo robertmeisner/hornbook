@@ -487,6 +487,17 @@ test('dashboard charts: a line chart with both periods and the five newest relea
   });
 });
 
+// DH-1483: text inside a viewBox scales with the chart's box (about 22 px wide, 5 px on a phone), so every chart label is HTML.
+test('chart text size: no <text> element sits inside an <svg> that has a viewBox', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const scaled = [...top.matchAll(/<svg\b[^>]*\bviewBox="[^"]*"[^>]*>([\s\S]*?)<\/svg>/g)];
+    assert.ok(scaled.length >= 1, 'the dashboard draws at least one viewBox svg');
+    for (const cls of ['line-chart', 'bar-chart', 'cohort-chart']) assert.ok(top.includes(`class="${cls}`), `the ${cls} is drawn`);
+    assert.deepEqual(scaled.filter((m) => m[1].includes('<text')).map((m) => m[0].slice(0, 60)), [], 'no svg with a viewBox holds <text>');
+  });
+});
+
 // The dashboard with its report changed by `edit` before it is served.
 const editedReader = (edit) => fakeReader((args) => (args.includes('--view') ? providerReport(args) : edit(dashReport())));
 const svgOf = (body, cls) => body.slice(body.indexOf(`<svg class="${cls}"`), body.indexOf('</svg>', body.indexOf(`<svg class="${cls}"`)));

@@ -5,6 +5,8 @@ description: Write and design fast, focused automated tests that prove the chang
 
 # Writing tests
 
+These rules apply to code and tests. Text or data work needs no test: it gives an observable result for each criterion, such as a rendered page, a source list or a count.
+
 - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
 - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
 - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.

@@ -311,7 +311,7 @@ function modelsPart(project, { release, doctor }) {
       ? `<p>Allowed: ${list(profiles.allowed).map((id) => `<span class="state">${esc(plain(id))}${id === profiles.default ? ' (default)' : ''}</span>`).join(' ') || 'none'}${profiles.selectable ? '; a run may select one' : ''}.</p>`
       : `<p class="source-problem">Provider profiles unavailable: ${esc(plain(profiles.reason))}</p>`;
   }
-  return part(project, { id: 'models', title: 'Models', sources: [release, doctor], body, wide: true });
+  return part(project, { id: 'models', title: 'Models', sources: [release, doctor], body });
 }
 
 function settingsPart(project, { manifest, settings, brief }) {
@@ -343,7 +343,8 @@ function settingsPart(project, { manifest, settings, brief }) {
     rows.push([name, `${value || 'unknown'} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`, from(brief)]);
   }
   const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src]) => [`<strong>${esc(k)}</strong>`, esc(v), src]), 'tall') : '<p class="empty">No settings source could be read.</p>';
-  return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body, wide: true });
+  // DH-1475: Models and Settings sit side by side on a wide screen, so the page stays short.
+  return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body });
 }
 
 function rolesPart(project, { start, brief }) {
@@ -406,7 +407,7 @@ const SETUP_STYLE = `
 .setup h3 .badge{margin-left:2px}
 .setup .facts{margin:0}
 .setup-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
-.setup-table-wrap.tall{max-height:420px;overflow-y:auto}
+.setup-table-wrap.tall{max-height:340px;overflow-y:auto}
 table.setup-table{width:100%;border-collapse:collapse;font-size:13px}
 table.setup-table th,table.setup-table td{padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:break-word;word-break:normal}
 table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}

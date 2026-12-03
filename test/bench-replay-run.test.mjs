@@ -31,7 +31,7 @@ const { execFileSync } = require('node:child_process');
 const OUT = process.env.HB_REPLAY_FIXTURE_OUT;
 const argv = process.argv.slice(2);
 fs.appendFileSync(path.join(OUT, 'calls.jsonl'), JSON.stringify({ prog: PROG, cwd: process.cwd(), argv }) + '\\n');
-const git = (...args) => execFileSync('git', args, { cwd: process.cwd(), encoding: 'utf8' }).trim();
+const git = (...args) => execFileSync('git', args, { cwd: process.cwd(), encoding: 'utf8', windowsHide: true }).trim();
 const fix = () => JSON.parse(process.env.HB_REPLAY_FIXTURE_FIX ?? '{}')[PROG === 'claude' ? 'direct' : 'harness'] ?? {};
 const start = () => fs.writeFileSync(path.join(OUT, PROG + '-start.json'), JSON.stringify({ head: git('rev-parse', 'HEAD'),
   files: Object.fromEntries(JSON.parse(process.env.HB_REPLAY_FIXTURE_HELD).map((f) => [f, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null])) }));
@@ -55,7 +55,7 @@ const [cmd, sub] = argv;
 if (cmd === 'init') {
   start();
   const bare = cwd + '-origin.git';
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { windowsHide: true });
   git('remote', 'add', 'origin', bare);
   git('push', '-q', '-u', 'origin', 'main');
   fs.writeFileSync(path.join(cwd, '.git', 'info', 'exclude'), '.fixture-hb.json\\nbacklog/\\nruns/\\n');
@@ -168,7 +168,7 @@ test('start state: each arm starts at the baseline without the held-back changes
   const { out, calls } = firstRun();
   const { project, baseline } = fixture();
   const atBaseline = Object.fromEntries(HELD.map((f) => {
-    const shown = spawnSync('git', ['show', `${baseline}:${f}`], { cwd: project, encoding: 'utf8' });
+    const shown = spawnSync('git', ['show', `${baseline}:${f}`], { cwd: project, encoding: 'utf8', windowsHide: true });
     return [f, shown.status === 0 ? shown.stdout : null];
   }));
   for (const prog of ['claude', 'hb']) {

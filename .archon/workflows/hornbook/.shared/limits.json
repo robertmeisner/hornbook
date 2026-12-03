@@ -15,7 +15,7 @@
     "hornbook-conflict": {
       "resolve": {
         "usd": 0.42,
-        "samples": 7
+        "samples": 8
       }
     },
     "hornbook-groom": {
@@ -112,7 +112,7 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 1.73,
+        "usd": 1.49,
         "samples": 20
       },
       "fix-r1": {

@@ -152,20 +152,20 @@ test('release case: each project names only its own release, builder and compone
     assert.match(release, /Built by hb 0\.12\.300/);
     assert.match(release, /Previous release rel-shop-6/);
     const comps = partOf(shopPage, 'components');
-    assert.deepEqual(text(rowOf(comps, '>rtk<')).split(' '), ['rtk', ...ABOUT_RTK.split(' '), 'tool', '1.3.0', 'true', 'claude:', 'hook', 'current', '1.3.0,', 'codex:', 'hook', 'installed', '—'], 'the Claude and Codex hook states sit on the rtk row');
+    assert.deepEqual(text(rowOf(comps, '>rtk<')).split(' '), ['rtk', 'About', ...ABOUT_RTK.split(' '), 'tool', '1.3.0', 'true', 'claude:', 'hook', 'current', '1.3.0,', 'codex:', 'hook', 'installed', '—'], 'the Claude and Codex hook states sit on the rtk row');
     assert.ok(rowOf(comps, '>rtk<').includes('<dt>What it is</dt><dd>A CLI proxy that shortens command output.</dd>'), 'each text sits under its label');
     assert.ok(rowOf(comps, '>rtk<').includes('steps read full output &amp; cost more'), 'the texts are escaped');
-    assert.equal(text(rowOf(comps, '>policy<')), `policy ${NONE} policy local-po11 — claude: session hook, codex: instructions file —`, 'a component without texts says so');
-    assert.match(text(rowOf(comps, '>archon<')), /^archon no description in this release tool 0\.14\.0 true — codex false, claude true \(\/home\/x\/\.claude\)$/);
+    assert.equal(text(rowOf(comps, '>policy<')), `policy About ${NONE} policy local-po11 — claude: session hook, codex: instructions file —`, 'a component without texts says so');
+    assert.match(text(rowOf(comps, '>archon<')), /^archon About no description in this release tool 0\.14\.0 true — codex false, claude true \(\/home\/x\/\.claude\)$/);
     for (const name of ['ponytail', 'egm', 'read-guard', 'authoring']) rowOf(comps, `>${name}<`);
-    assert.match(text(rowOf(comps, '>egm<')), /^egm no description in this release plugin 0\.1\.1 /);
+    assert.match(text(rowOf(comps, '>egm<')), /^egm About no description in this release plugin 0\.1\.1 /);
     for (const other of ['rel-lab-2', '0.11.5', 'local-sg22', 'shell-guard', 'rel-broken-1']) assert.ok(!shopPage.includes(other), `shop's Setup names nothing of another project (${other})`);
 
     const labPage = main((await settled(at('/p/lab/setup'))).body);
     assert.match(text(partOf(labPage, 'release')), /Active release rel-lab-2 Release version 0\.9\.0 Built by hb 0\.11\.5/);
     const labComps = partOf(labPage, 'components');
-    assert.match(text(rowOf(labComps, '>rtk<')), /^rtk no description in this release tool 1\.2\.0 false claude: hook missing, codex: hook not installed —$/);
-    assert.match(text(rowOf(labComps, '>shell-guard<')), /^shell-guard disabled no description in this release plugin local-sg22 — — —$/, 'a disabled component doctor does not list has no doctor state');
+    assert.match(text(rowOf(labComps, '>rtk<')), /^rtk About no description in this release tool 1\.2\.0 false claude: hook missing, codex: hook not installed —$/);
+    assert.match(text(rowOf(labComps, '>shell-guard<')), /^shell-guard disabled About no description in this release plugin local-sg22 — — —$/, 'a disabled component doctor does not list has no doctor state');
     for (const other of ['rel-shop-7', '0.12.300', 'local-aa11', 'ponytail']) assert.ok(!labPage.includes(other), `lab's Setup names nothing of shop (${other})`);
 
     const brokenPage = main((await settled(at('/p/broken/setup'))).body);
@@ -206,14 +206,16 @@ test('accounts case: each account and key is present or missing by name with the
 test('settings case: the step mapping, efforts, profiles and each setting match the fixture and name their source', async (t) => {
   const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, modelSet: 'mixed', limits: { stepUsd: 4, dayUsd: 40 }, checks: { test: 'npm test' }, lfs: { runs: 'pointers' } } });
   await withPage(t, [shop], async ({ at }) => {
-    const models = partOf(main((await settled(at('/p/shop/setup'))).body), 'models');
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    const models = partOf(body, 'models');
+    const settings = partOf(body, 'settings');
     assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     assert.match(text(rowOf(models, '<strong>review</strong>')), /^hornbook-task review codex gpt-6\.2-sol medium$/);
     assert.match(text(models), /Model source set:mixed/);
     assert.match(text(models), /Allowed: steady \(default\) thrifty ; a run may select one\./);
     const manifest = 'harness.json';
     const ledger = /the ledger's hb\.json at [0-9a-f]{12}/;
-    const setting = (name) => text(rowOf(models, `<strong>${name}</strong>`));
+    const setting = (name) => text(rowOf(settings, `<strong>${name}</strong>`));
     assert.equal(setting('Jev mode'), `Jev mode on ${manifest}`);
     assert.equal(setting('Model set'), `Model set mixed ${manifest}`);
     assert.equal(setting('Spend limit stepUsd'), `Spend limit stepUsd 4 ${manifest}`);
@@ -266,6 +268,10 @@ test('links case: each part links to a guide heading under /p/<project>/ that ex
     const models = partOf(body, 'models');
     assert.ok(!models.includes('class="guide-link"'), 'a guide file the project lacks is never linked');
     assert.match(text(models), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/);
+    assert.ok(!/Spend limits|Jev mode/.test(text(models)), 'the models part names only its own guide link');
+    const settings = partOf(body, 'settings');
+    assert.ok(!settings.includes('class="guide-link"'));
+    for (const heading of ['Spend limits', 'Jev mode']) assert.match(text(settings), new RegExp(`Guide “${heading}”: docs/guide/models\\.md is not in this project's committed documents`));
   });
 });
 
@@ -282,6 +288,55 @@ test('table wrap case: Setup table cells and headers wrap at word boundaries, ne
     assert.ok(rules.some((r) => r.sel.includes('table.setup-table th') && r.sel.includes('table.setup-table td') && /(^|;)overflow-wrap:break-word(;|$)/.test(r.decl)),
       'one table.setup-table rule gives th and td overflow-wrap:break-word');
     assert.ok(!rules.some((r) => /overflow-wrap:anywhere/.test(r.decl)), 'no setup-table rule lets a word break anywhere');
+  });
+});
+
+// DH-1475: Setup opens with a contents bar over its six sections, each component is one row with its texts folded, and
+// the long tables scroll under a sticky header.
+const SECTIONS = ['release', 'accounts', 'components', 'models', 'settings', 'roles'];
+
+test('contents case: a contents bar links each of the six sections, and each anchor is a section of the page', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    const nav = /<nav class="setup-contents"[\s\S]*?<\/nav>/.exec(body)?.[0];
+    assert.ok(nav, 'the view has a contents bar');
+    assert.ok(body.indexOf(nav) < body.indexOf('<section'), 'the contents bar comes before the sections');
+    assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)"/g)].map((m) => m[1]), SECTIONS, 'one link to each section, in page order');
+    const ids = [...body.matchAll(/<section class="setup-part[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(ids, SECTIONS, 'each anchor is the id of a section on the page');
+  });
+});
+
+test('components case: each component is exactly one table row with its three explanations in a closed details element', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const comps = partOf(main((await settled(at('/p/shop/setup'))).body), 'components');
+    const rows = /<tbody>([\s\S]*)<\/tbody>/.exec(comps)[1].split('</tr>').filter((r) => r.includes('<tr>'));
+    assert.deepEqual(rows.map((r) => /<strong>([^<]+)<\/strong>/.exec(r)[1]), Object.keys(RELEASES.shop.components), 'one row per component of the release');
+    for (const row of rows) {
+      const fold = /<details([^>]*)>([\s\S]*?)<\/details>/.exec(row);
+      assert.ok(fold, 'the row holds a details element');
+      assert.ok(!/\bopen\b/.test(fold[1]), 'the fold is closed');
+      assert.match(fold[2], /^<summary>About<\/summary>/);
+    }
+    const fold = /<details[^>]*>([\s\S]*?)<\/details>/.exec(rowOf(comps, '>rtk<'))[1];
+    for (const [label, value] of [['What it is', RTK_INFO.description], ['Why the harness uses it', RTK_INFO.rationale], ['What it changes', RTK_INFO.effect]]) {
+      assert.ok(text(fold).includes(`${label} ${value}`), `${label} sits inside the fold`);
+    }
+  });
+});
+
+test('header case: the components and settings tables scroll in a tall wrapper under the sticky header rule', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const page = (await settled(at('/p/shop/setup'))).body;
+    const body = main(page);
+    for (const id of ['components', 'settings']) assert.match(partOf(body, id), /<div class="setup-table-wrap tall"><table class="setup-table">/, `the ${id} table sits in a tall wrapper`);
+    const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+    const sticky = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.split(',').map((x) => x.trim()).includes('table.setup-table thead th'));
+    assert.ok(sticky && /(^|;)position:sticky(;|$)/.test(sticky[2]) && /(^|;)top:0(;|$)/.test(sticky[2]), 'the stylesheet keeps the sticky header rule');
+    assert.match(css, /\.setup-table-wrap\.tall\{[^}]*max-height:[^}]*overflow-y:auto/, 'the tall wrapper scrolls');
   });
 });
 
@@ -309,14 +364,14 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
     for (const id of ['release', 'components', 'accounts', 'models']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
     assert.ok(body.includes(REFRESH_TAG), 'the pending view refreshes itself');
-    assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
+    assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
     for (const value of ['signed in', 'signed out', 'rel-shop-6', '0.12.301', 'resets', 'claude: hook current']) assert.ok(!body.includes(value), `no doctor value is shown while it is pending (${value})`);
 
     doctor.resolve(doctorOf('shop'));
     await turn();
     const done = main((await settled(at('/p/shop/setup'))).body);
     assert.match(text(partOf(done, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
-    assert.equal(text(rowOf(partOf(done, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 true claude: hook current 1.3.0, codex: hook installed —`);
+    assert.equal(text(rowOf(partOf(done, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 true claude: hook current 1.3.0, codex: hook installed —`);
     const accounts = partOf(done, 'accounts');
     assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
     assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);
@@ -373,14 +428,15 @@ test('first screen case: the Setup view answers at once from the release record,
     assert.equal(first.status, 200);
     const body = main(first.body);
     assert.match(text(partOf(body, 'release')), /^Release and builder .*Active release rel-shop-7 Release version 1\.4\.0 Built by hb 0\.12\.300 /);
-    assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
+    assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
     assert.match(text(rowOf(partOf(body, 'accounts'), 'pi (google)')), /^pi \(google\) key GEMINI_API_KEY present —$/);
     const models = partOf(body, 'models');
     assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
-    assert.equal(text(rowOf(models, '<strong>Jev mode</strong>')), 'Jev mode on harness.json');
-    assert.match(text(rowOf(models, '<strong>Parallel places</strong>')), /^Parallel places 5 the ledger's hb\.json at [0-9a-f]{12}$/);
-    assert.equal(text(rowOf(models, '<strong>Admission</strong>')), 'Admission being computed the task script brief --json');
-    assert.equal(text(rowOf(models, '<strong>Pump confirmation</strong>')), 'Pump confirmation being computed the task script brief --json');
+    const settings = partOf(body, 'settings');
+    assert.equal(text(rowOf(settings, '<strong>Jev mode</strong>')), 'Jev mode on harness.json');
+    assert.match(text(rowOf(settings, '<strong>Parallel places</strong>')), /^Parallel places 5 the ledger's hb\.json at [0-9a-f]{12}$/);
+    assert.equal(text(rowOf(settings, '<strong>Admission</strong>')), 'Admission being computed the task script brief --json');
+    assert.equal(text(rowOf(settings, '<strong>Pump confirmation</strong>')), 'Pump confirmation being computed the task script brief --json');
     const roles = partOf(body, 'roles');
     assert.match(text(roles), /being computed/, 'the roles part says it is being computed');
     assert.ok(!roles.includes('human:robert'), 'no role holder is shown before start settles');

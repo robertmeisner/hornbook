@@ -37,6 +37,8 @@ export const markdown = (key, text) => renderMarkdown(text, { docs: { files: new
 export const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexOf('<p>', 3) < 0 ? html.slice(3, -5) : html);
 // One acceptance criterion as a list item with its checked or open mark.
 export const criterionLine = (key, item) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${unwrap(markdown(key, item.text))}</li>`;
+// DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs).
+export const howLink = (key, page, anchor) => `<a class="how-link" href="/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}">How this works</a>`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
 
 // DH-1319: readability helpers. A value never recorded is a dash whose title says why, not words in the cell.

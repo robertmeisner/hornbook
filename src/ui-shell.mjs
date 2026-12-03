@@ -4,6 +4,7 @@
 import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { dash, escapeHtml as escape, newTab } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
+import { MANUAL_VIEW } from './ui-manual.mjs';
 
 // DH-1017: the page's glyphs are drawn inline in code and the logo is embedded as a data address (DH-1314), so it
 // fetches no asset and names no URL of its own. Each view's own icon is in its descriptor.
@@ -207,14 +208,14 @@ function switcher(projects, current, view, views, all) {
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
-// DH-1259: the nav reads in the mockup order; any other labelled view follows. Help sits in the footer.
+// DH-1259: the nav reads in the mockup order; any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
 // On All projects the Overview links `/overview` and every other entry the first named project.
 const NAV_ORDER = ['overview', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 function nav(views, view, key, all) {
-  const listed = views.filter((v) => v.label && v.id !== 'help');
+  const listed = views.filter((v) => v.label && v.id !== 'help' && v.id !== 'manual');
   const byId = new Map(listed.map((v) => [v.id, v]));
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
   return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}</a>`).join('\n');
@@ -267,6 +268,7 @@ ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : 
 <footer class="side-foot">
 <span class="address">127.0.0.1:${pagePort}</span>
 <a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
+<a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${consoleLink}
 ${boardLink}
 </footer>

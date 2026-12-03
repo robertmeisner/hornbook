@@ -15,9 +15,11 @@ const DOCS = path.join(ROOT, 'docs');
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); // CRLF checkouts
 before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the test root is removed at the end by temp-root.mjs
 const TOPIC_FILES = ['overview', 'getting-started', 'checks', 'tasks', 'landing', 'findings', 'runs',
-  // DH-1433: one page per hb ui view, linked in this order after runs.md.
-  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'].map((v) => `ui-${v}`),
+  // DH-1433: one page per hb ui view, linked in this order after runs.md; DH-1462 adds the manual's page.
+  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'manual'].map((v) => `ui-${v}`),
   'parallel', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
+// DH-1462: the hb ui manual's own pages, served by the page from the package and not part of the guide skill.
+const MANUAL = 'manual';
 // Anchors that dangled before the guide was split; fixing them is another task.
 const DANGLING = new Set(['#no-tests', '#what-guards-a-codex-step']);
 
@@ -77,7 +79,7 @@ test('every relative link in the README and the docs reaches an existing file an
 });
 
 test('the guide is its index and the 25 topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
-  assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).sort(), [...TOPIC_FILES].sort());
+  assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).sort(), [...TOPIC_FILES, MANUAL].sort());
   assert.doesNotThrow(() => guideText());
   const index = read(path.join(DOCS, 'guide.md'));
   assert.equal(index.split('\n').filter((l) => l.startsWith('Applies to builder')).length, 1);

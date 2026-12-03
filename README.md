@@ -24,10 +24,9 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
 - `hb ui` opens one read-only page for your named projects (each view in detail: [Seeing what is going on](docs/guide/runs.md#seeing-what-is-going-on)):
   - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects) with Needs you cards, the runs going now and the tasks landed today (8 shown, the rest folded)
-  - open the selected project's backlog, with a Needs you section and the agents' queue apart; a card's title opens the task beside the board (`?task=<id>`)
-  - list every task by stage with why it waits in the Tasks view at `/p/<project>/tasks`; a task's stable link `/p/<project>/task/<id>` opens its detail beside the list; `?done=all` lists all Done
-  - see every task as a compact card in a column for its stage on the Board at `/p/<project>/board`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them
-  - on a phone, open the sidebar with its menu button and see the Board one stage at a time
+  - see every task as a compact card in a column for its stage in the Tasks view at `/p/<project>/tasks`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them
+  - open a task's detail under the board from its stable link `/p/<project>/task/<id>` (or `?task=<id>`), with its card marked on the board; `?layout=list` lists the tasks by stage with why each waits
+  - on a phone, open the sidebar with its menu button and see the Tasks board one stage at a time
   - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path
   - follow runs in the Workflows view: active and recorded runs in one paged table filtered by task, workflow and verdict, and for each run its summary, step graph, models, tools, log and artifacts
   - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs`

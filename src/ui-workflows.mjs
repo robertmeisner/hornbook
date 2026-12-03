@@ -16,7 +16,7 @@ import { readStepTiming } from './metrics-timing.mjs';
 import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources } from './ui-run-detail.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { readDefinition } from './workflow-definitions.mjs';
-import { FLOW_STYLE, SCRIPT, duration, money, renderFlow } from './ui-flow.mjs';
+import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderRunHeader, renderStepCard, renderTimeBlock } from './ui-flow.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100 };
@@ -270,7 +270,7 @@ export function buildGraph({ definition, events, run, record, now }) {
       provider: d.binding?.provider ?? d.provider ?? f.provider ?? null,
       model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model ?? null,
       effort: d.binding?.effort ?? d.effort ?? f.effort ?? null, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
-      cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null,
+      cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started,
       about: def.about ?? null, lane: def.lane ?? null,
     };
   });
@@ -431,9 +431,14 @@ function split(table, panel, graph) {
 }
 // A run page: the run's step graph with its panel beside it first, then the runs table with the run selected.
 const runSplit = (table, panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div><section class="runs-section"><h2>Runs</h2>${table}</section>`;
-// The run's step graph as the lane chart (DH-1424); every step is drawn, bookkeeping steps as diamonds.
-const graphSection = (drawn, summary, ctx, id, { chips, note = '' } = {}) => `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}${renderFlow(summary.graph, 'run', { consoleUrl: ctx.consoleUrl, runId: id, chips })}
+// The run's step graph as the lane chart (DH-1424); every step is drawn, bookkeeping steps as diamonds. On a run page
+// (`page`, DH-1425) the run header and time block lead it, a bar opens its step's card and the selected step's card sits beside it.
+function graphSection(drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
+  const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
+  const card = page?.step ? renderStepCard(summary.graph, page.step, links) : '';
+  return `<section class="graph-section"><h2>Step graph</h2>${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}${card}</div>
 ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
+}
 
 // DH-1400: the list page pages and filters the journal's verdict rows by the journal's own fields (its launch row's task,
 // its workflow, its verdict), so only the shown page's run records are read. An invalid value is ignored.
@@ -521,7 +526,7 @@ function runSummary({ workflow, task, verdict, summary }) {
   return `${head}${round ? ` · round ${round}` : ''} · ${nodes.filter((n) => n.state === 'completed').length} of ${nodes.length} steps done${where}`;
 }
 
-async function runView(project, ctx, id, q) {
+async function runView(project, ctx, id, q, query) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
   const settled = journal.verdicts.filter((v) => v.run === id).map((v) => recordedRow(v, journal, readRecord));
@@ -544,7 +549,11 @@ async function runView(project, ctx, id, q) {
   // A run with no verdict that the console does not draw shows its defined steps as pending, and says why.
   const note = first || listed ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
     : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
-  const graph = graphSection(drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note });
+  // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
+  const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
+  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `${runHref(project, id)}?step=${encodeURIComponent(s)}`,
+    wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
+  const graph = graphSection(drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
   const status = first?.verdict ?? found?.status;
@@ -638,7 +647,7 @@ export const WORKFLOWS_VIEW = {
     if (project.error) return errorView(project, project.error);
     const q = String(query?.get('q') ?? '').slice(0, 200);
     const body = parts.length === 3 ? await workflowsView(project, ctx, query)
-      : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q);
+      : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q, query);
     if (body === null) throw new Error('No such run.');
     return body;
   },

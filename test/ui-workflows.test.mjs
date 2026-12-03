@@ -231,7 +231,10 @@ test('groom: the lane chart draws every step, grills side by side, skipped and g
   const grill = barOf(chart, 'grill-structure-r2');
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
   assert.match(grill, /<span class="dur">1m 00s<\/span>/, 'the bar shows its duration');
-  assert.ok(grill.startsWith('<a ') && grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'a step links its transcript in Archon, in a new tab');
+  // DH-1425: on the run page a bar opens the step's card, and the card links its transcript in Archon, in a new tab.
+  assert.ok(grill.startsWith('<a ') && grill.includes(`href="/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2"`), 'a step opens its card');
+  const card = (await page(s.url, `/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2`)).split('<aside class="step-card"')[1]?.split('</aside>')[0] ?? '';
+  assert.ok(card.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'the card links its transcript in Archon, in a new tab');
   assert.match(hover(barOf(chart, 'load')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
   const wait = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
   assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-waiting hot"/);
@@ -355,6 +358,28 @@ test('bookkeeping: every step is drawn; completed and skipped script steps that 
   assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w st-running"/, 'and the running one as a bar');
   assert.ok(barOf(graph, 'tidy').includes(`console/r/${ID(71)}?node=tidy`), 'linked to its transcript');
   assert.ok(!graph.includes('Show all steps'));
+});
+
+// DH-1425: the run header leads the graph section, a bar opens its step's card, and the selected bar is marked.
+test('run page cards', async (t) => {
+  const s = await start(t);
+  s.add(runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS }), buildEvents(), buildDef);
+  writeJournal(s.dir, s.b, [buildRow()]);
+  const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
+  const [section, header, chart] = ['<section class="graph-section">', '<div class="run-header">', '<div class="flow">'].map((m) => body.indexOf(m));
+  assert.ok(section >= 0 && section < header && header < chart, 'the header sits in the graph section, before the chart');
+  assert.ok(visible(body.slice(header)).trim().startsWith('settled in round 2'), 'it leads with the outcome');
+  assert.match(visible(body.slice(header, chart)).replace(/\s+/g, ' '), /Wall time 20m 00s/, 'with the recorded wall time');
+  assert.ok(body.slice(section, chart).includes('Where the time went'), 'the time block is in the graph section');
+  const href = `/p/shop/workflows/run/${ID(7)}?step=review-r1`;
+  assert.ok(barOf(body, 'review-r1').includes(`href="${href}"`), 'a step bar links its card');
+  assert.ok(!body.includes('<aside class="step-card"') && !body.includes('aria-current="step"'), 'no card and no selected bar without ?step');
+  const open = await page(s.url, href);
+  const card = open.split('<aside class="step-card"')[1]?.split('</aside>')[0] ?? '';
+  assert.match(card, /^ data-card="review-r1"/, "the step's card is shown");
+  assert.ok(card.includes('href="#step-review-r1"'), 'it links the step on the run detail');
+  assert.match(barOf(open, 'review-r1'), /aria-current="step"/, 'the selected bar is marked');
+  assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
 test('run page order: the panel and step graph come before the runs table; the list page keeps the table first', async (t) => {

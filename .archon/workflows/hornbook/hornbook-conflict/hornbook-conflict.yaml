@@ -1,17 +1,22 @@
 name: hornbook-conflict
+# hb:about Merges the integration branch into a task branch that no longer merges cleanly, and has one fresh agent resolve only the files git left conflicted. The coordinator starts it with hb run hornbook-conflict, or hb pump --land starts it for a lane that ended in a conflict. It produces one checked merge commit on the task branch; a recheck of that head is a separate run.
 description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted; only on a conflict does one fresh agent resolve those files. The finish gate refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: codex
 model: gpt-6.2-sol
 effort: high
 nodes:
   - id: provenance # hb:gate
+    # hb:about Checks that the harness files match the release the run started on and records it in provenance.json, so the run can be traced.
+    # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.332 de05eb3361301f42e032777ecbd87b7bd4586c78e4485a890a079d8574e4c3c3
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.333 69833f8ca868d8e70c1444ccf2043d0601a95e09fdbab934aa22649769794f95
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head and the conflicted files.
   - id: prepare
+    # hb:about Fetches the integration branch, refuses a dirty worktree or a branch that already holds it, starts the merge and lists the conflicted files.
+    # hb:lane Prepare
     depends_on: [provenance]
     bash: |
       set -euo pipefail
@@ -22,6 +27,8 @@ nodes:
     provider: claude
     model: "sonnet"
     effort: high
+    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted files so each keeps both sides' intent, without committing.
+    # hb:lane Resolver
     depends_on: [prepare]
     when: "$prepare.output == 'conflict'"
     context: fresh
@@ -44,6 +51,8 @@ nodes:
   # run starts this workflow on a task branch one release behind when the branch's own copy carries the line below.
   # hb:conflict-merged-release-check
   - id: final-gate # hb:gate
+    # hb:about Stages the resolution, refuses edits outside the conflicted files or leftover conflict markers, and commits the merge.
+    # hb:lane Gates
     depends_on: [prepare, resolve]
     trigger_rule: all_done
     bash: |

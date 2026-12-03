@@ -67,6 +67,8 @@ A task's file starts with front matter, the lines between the two `---` lines at
 
 READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `baseline`, `integration`, `environment`, `permissions` and `paths`, and the six sections Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with text in them. `title`, `labels` and `dependencies` are not required.
 
+A check that can only be made after the work is merged, such as a person walking a screen on staging, is marked by starting its Acceptance Criteria or Definition of Done line with `after-landing:`, for example `after-landing: walk the export page on staging`. The build reports such a line as a `verify:` item, never a `coordinator:` or `run:` item, so it does not pause the run, and the acceptance packet that `hb deliver` returns at acceptance-required lists every such line, in task order, under `packet.openChecks` (an empty list when there is none) for the owner to make before accepting. The marker must open the line; other wording is not recognised.
+
 An owner may record an existing coordinator appointment without changing task contracts: `hb task appoint-coordinator '<id|*>' --delegate <actor> --channel "<explicit appointment and where>" --as human:<owner>`. An agent may record only its own explicit appointment, using the same command under its own name, when a human owner delegation to that actor covers the requested scope. A task-scoped delegation cannot authorize `*`; a ledger-wide appointment applies only to tasks owned by that human. The receipt records the appointment channel and the owner delegation it relies on. It authorizes later coordinator decisions, not earlier ones. `hb task delegate` reports its effect on the line it prints (and in `--json` as `effective` and `tasks`): whether the recorded delegation grants authority now and for which tasks (judged for the role it is recorded with; a missing `--role` records `coordinator`), so a delegation by an agent, or by someone who does not hold the role, is recorded but reported as granting no authority, with the supported route (the role holder, as a person, delegates; or an owner appointment). For `*` it names only the tasks where the delegating person holds the role. A coordinator delegation made by the person who is a task's coordinator counts for delivery: `hb task show` lists the delegate in `coordinators`, with the owner-backed appointments. Landing still requires the separate `integration.allow` entry; `hb deliver` still requires its actor to hold the claim.
 
 ### Handing existing tasks to another agent
@@ -335,6 +337,16 @@ hb task reopen APP-7 --channel "chat: 'we need it after all'" --as human:pat
 
 `hb task ready <id> --decline` stays what it was: the PO's decision on one version of a task, which stays listed for another draft. Closing is how a declined idea leaves the list.
 
+### Answering an owner question
+
+A question a task asks of its owner is a checklist line under Open Questions. Its PO, owner or coordinator, or a delegate recorded for one of those roles, answers it with one command:
+
+```bash
+hb task answer APP-1 --question 2 --decision "Use PostgreSQL" --as <po, owner or coordinator>
+```
+
+The number counts every checklist line of Open Questions from 1, ticked or not. In one ledger write the command ticks that line and appends the decision: `- [x] <question> - decision (<actor>, <date>): <decision>`. Open Questions is not a normative section, so the task's version, its grill and its READY approval stay as they are, and no receipt is written. When a person decided, the task's coordinator records their words with `--person human:<name> --words "<their exact words>" --source "<where and when>"`, which adds `; <person> said "<words>" (<source>)` to the line; as for every person's decision recorded from the chat, only an agent holding the coordinator role on the task may do so. The command refuses, writing nothing, a question number the task does not have, a question already answered, a paused or closed task, and an actor outside those roles. A finding is still answered with `hb task lesson <text> --task <id> --answers <ref>` (see [Answering a finding with a dated note](findings.md#answering-a-finding-with-a-dated-note)).
+
 ### Splitting a task
 
 `hb task save` refuses a newly effective parent link to an accepted task, or one that would invalidate an accepted ancestor. Use a dependency or a separate follow-up task instead. This also applies when unlinking breaks a cycle and makes another link effective.
@@ -348,6 +360,8 @@ hb task split APP-1 --run <exact run id> --as <the parent's PO or coordinator>
 ```
 
 In one ledger write it creates one task per draft with the ledger's next ids and ordinals (from `config.yml`'s `task_prefix`), the draft's sections and fields, `parent_task_id: APP-1`, and prints the new ids. Every `<parent>.<k>` placeholder becomes the child's real id in the parent, the children and their `dependencies`, longest placeholder first with a numeric boundary, so `<parent>.10` is not taken as `<parent>.1` followed by `0`. Each child gets that round's `draft` and both reviewers' `grill` receipts, with the run's node actors and sessions, bound to the child's final version: it is REFINING and its READY gate names only the PO's approval, plus any gap the draft itself left, such as an empty section or a material question. No PO decision is written and the children are not groomed again; the PO or a recorded delegate decides `hb task ready` for each.
+
+Each child also carries the parent's answered questions: for every ticked line of the parent's Open Questions, `split` appends `- Answered on parent <parent id>: <question> - decision ...` to the child's Implementation Notes, so a decision made on the parent is not asked again. A parent with no answered question leaves the children's notes as the drafts wrote them.
 
 The command refuses, writing nothing, when the run is not a completed, passed `hornbook-groom` run with no problems; when its artifacts no longer match the hashes in `run-record.json.outputs`; when its `task.json` names another task; when its last saved round holds no drafts; when the parent is not at `rounds/<last>/round.json.version` (record the run with `hb run --check` and do not change the task before splitting); when the parent already has children; and when the actor is not the parent's PO, the coordinator or a delegate they recorded. Only the last round's drafts count.
 

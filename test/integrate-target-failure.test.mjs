@@ -98,5 +98,9 @@ test('the target worktree cannot run it', async () => {
   assert.equal(record.targetFailure, undefined);
   assert.equal(j.hostSetup.exitCode, 0, 'the candidate setup stays the recorded one');
   assert.equal(alone().length, 1, 'the target never ran the file');
+  // The setup did run at the target and failed there.
+  const folder = path.join(p.project, '.harness/integration/host-checks', j.run);
+  const setups = fs.readdirSync(folder).filter((f) => f.endsWith('.json') && !f.startsWith('results-')).map((f) => JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8'))).filter((x) => 'cleanupConfirmed' in x);
+  assert.deepEqual(setups.map((x) => [x.candidate === j.target, x.exitCode]).sort(), [[false, 0], [true, 5]]);
   assert.deepEqual(tmpWorktrees(p), []);
 });

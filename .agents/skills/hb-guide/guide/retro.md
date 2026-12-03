@@ -52,6 +52,18 @@ A command that fails is named in the file's `sources` with its error, and the co
 
 The final gate refuses a run whose report lacks one of the three sections or whose proposal lacks a field its kind needs, and names the missing part, for example `retro: proposals.json item 2 (bug) has no reproduction`.
 
+## Filing
+
+Filing a proposal is the coordinator's own step, after a `hornbook-retro` run has passed its check. `hb retro <run-id>` lists the run's proposals, numbered from 1, with each one's kind and title (an optimisation's option stands for its title); it only reads. `hb retro <run-id> --file <n> --as <you>` files one of them on the backlog:
+
+- a `task` proposal becomes an idea task with the proposal's title and description;
+- a `bug` proposal becomes an idea task labelled `hb-bug` holding the title, root cause, reproduction, evidence and hb release;
+- an `optimisation` proposal is refused: the coordinator records it in the optimisation log with `hb task optimise`.
+
+Each filed task gets one dated line in its Implementation Notes, `Filed by hb retro from run <run-id>, proposal <n>.`, and filing the same proposal again is refused, naming that task. A workflow step cannot file: `--file` refuses while `HB_READONLY` is set. The run must be in the project's run journal as a passed `hornbook-retro` run.
+
+`hb retro` never publishes. A bug in hb reaches hb's GitHub repository only when a person approves it in the chat: the coordinator offers the bug, files the issue by hand on approval and records the link and the person's words in the task, as the hb-coordinator skill says. Without approval the idea task stays; in the hb repository itself a bug stays a task.
+
 ## What it never does
 
-It writes no task, receipt or note on the ledger, files nothing upstream and pushes nothing; filing a proposal is the coordinator's own step. It does not replay tasks or start other runs.
+The workflow writes no task, receipt or note on the ledger, files nothing upstream and pushes nothing; filing a proposal is the coordinator's own step, with `hb retro` (see Filing). It does not replay tasks or start other runs.

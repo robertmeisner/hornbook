@@ -156,7 +156,11 @@ describe('gate fetch race', () => {
     const reset = { HB_TEST_GIT_FAIL_ONCE: 'fetch', HB_TEST_GIT_FAIL_ERR: "fatal: unable to access 'https://github.com/o/r.git/': Recv failure: Connection reset by peer" };
     for (const res of await startGates(p.project, null, null, reset)) {
       assert.equal(res.status, 0, res.stderr);
-      assert.deepEqual(fetchesOf(res.log).map((l) => l.status), [128, 0]);
+      // Both gates fetch again after the same wait, so one may also lose a lock race to the other and retry that.
+      const statuses = fetchesOf(res.log).map((l) => l.status);
+      assert.equal(statuses[0], 128, JSON.stringify(statuses));
+      assert.equal(statuses.filter((s) => s === 128).length, 1, JSON.stringify(statuses));
+      assert.equal(statuses.at(-1), 0, JSON.stringify(statuses));
       if (res.cmd === 'load-task') assert.equal(out(res, res.cmd).id, 'DH-1');
       else assert.ok(out(res, res.cmd).findings.some((f) => f.finding === 'F1'), JSON.stringify(out(res, res.cmd)));
     }

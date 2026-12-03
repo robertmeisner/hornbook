@@ -361,29 +361,39 @@ function entryBody(e) {
   }
 }
 
-function logSection(detail, q) {
+// DH-1473: the entries sit in a fold that is closed unless a search or the full log was asked for. Folded it holds the
+// newest FOLDED entries; the full log the newest DETAIL_LIMITS.entries, and it names the earlier ones it leaves out.
+const FOLDED = 200;
+const many = (n) => n.toLocaleString('en-US');
+function logSection(detail, q, full) {
   const needle = q.toLowerCase();
   const hits = needle ? detail.entries.filter((e) => entryText(e).toLowerCase().includes(needle)) : detail.entries;
-  const shown = hits.slice(0, DETAIL_LIMITS.entries);
-  const count = needle ? `${hits.length} of ${detail.entries.length} entries match` : `${detail.entries.length} entries`;
-  const cut = hits.length > shown.length ? ` · first ${shown.length} shown, search to narrow` : '';
+  const shown = hits.slice(-(full ? DETAIL_LIMITS.entries : FOLDED));
+  const count = needle ? `${many(hits.length)} of ${many(detail.entries.length)} entries match` : `${many(detail.entries.length)} entries`;
+  const left = hits.length - shown.length;
+  const href = `?${needle ? `q=${encodeURIComponent(q)}&` : ''}log=full#log`;
+  const cut = !left ? '' : full ? `<p class="muted">The newest ${many(shown.length)} entries are shown; the earlier ${many(left)} entries are not shown.</p>`
+    : `<p class="muted">The newest ${many(shown.length)} entries are shown. <a href="${esc(href)}">Show the full log</a></p>`;
   const sources = detail.reads.map((r) => `<li class="${r.coverage === 'complete' ? 'ok' : 'unavailable'}">${esc(r.source)}: ${esc(r.status)}${r.skipped ? `, ${r.skipped} unreadable lines` : ''}${r.missing ? `, ${r.missing} sessions missing` : ''}</li>`).join('');
   return `<section class="run-detail" id="log"><h2>Log</h2><ul class="sources">${sources}</ul>
 <form class="search" method="get" action="#log"><input type="search" name="q" value="${esc(q)}" placeholder="Search the log" aria-label="Search the log"><button type="submit">Search</button></form>
-<p class="muted">${esc(count + cut)}</p><ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></section>`;
+<details class="log-fold"${needle || full ? ' open' : ''}><summary>${esc(count)}</summary>${cut}<ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></details></section>`;
 }
 
+// DH-1473: the files sit in a closed fold; transcript and summary files lead, the rest keep their name order.
+const lead = (f) => (/transcript|summary/i.test(path.basename(f.rel)) ? 0 : 1);
 function artifactsSection(project, id, listing, named, now) {
-  const rows = [...listing.files.values()].map((f) => {
+  const rows = [...listing.files.values()].sort((a, b) => lead(a) - lead(b)).map((f) => {
     const step = named.get(f.rel);
     return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now)}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
   });
   for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
-  return `<section class="run-detail" id="artifacts"><h2>Artifacts</h2>${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}${rows.length ? table('detail-artifacts', ['File', 'Size', 'Modified', 'Step'], rows.join('')) : '<p class="muted">The artifacts folder is empty.</p>'}</section>`;
+  const list = rows.length ? `<details class="artifacts-fold"><summary>${many(rows.length)} file${rows.length === 1 ? '' : 's'}</summary>${table('detail-artifacts', ['File', 'Size', 'Modified', 'Step'], rows.join(''))}</details>` : '<p class="muted">The artifacts folder is empty.</p>';
+  return `<section class="run-detail" id="artifacts"><h2>Artifacts</h2>${list}${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}</section>`;
 }
 
-// The detail sections under a run's page. `row` is the run's verdict row; `q` the log search.
-export function runDetail(project, id, { row, readRecord, q = '', now = Date.now() }) {
+// The detail sections under a run's page. `row` is the run's verdict row; `q` the log search; `full` asks for the full log.
+export function runDetail(project, id, { row, readRecord, q = '', full = false, now = Date.now() }) {
   const sources = runSources(project, id, row, readRecord);
   if (sources.refused) return `<section class="run-detail"><h2>Run detail</h2><p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p></section>`;
   const detail = readDetail(sources, id);
@@ -392,7 +402,7 @@ export function runDetail(project, id, { row, readRecord, q = '', now = Date.now
   const attached = [...named].filter(([rel]) => listing.files.has(rel));
   const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: it holds no steps, bindings or tool totals.</p>`;
   return `<section class="run-detail" id="steps"><h2>Steps</h2>${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
-${logSection(detail, q)}${artifactsSection(project, id, listing, named, now)}`;
+${logSection(detail, q, full)}${artifactsSection(project, id, listing, named, now)}`;
 }
 
 // ---- the artifact viewer ----
@@ -502,5 +512,6 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .json ul{list-style:none;margin:0;padding-left:18px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}.j-key{color:var(--accent)}.j-string{color:#15803d}.j-number,.j-boolean{color:#b45309}.j-null{color:var(--muted)}
 .md{max-width:860px;line-height:1.55}.md code{padding:1px 5px;border-radius:5px;background:var(--panel-2);font-size:12.5px}
 tr.missing td{color:var(--warn)}
+.log-fold>summary,.artifacts-fold>summary{cursor:pointer;font-weight:650;font-size:14px;margin:0 0 8px}
 @media (max-width:760px){.log .e{grid-template-columns:auto 1fr}.log .e-body{grid-column:1/-1}.run-detail{overflow-x:auto}.run-detail table{min-width:640px}.run-detail td,.run-detail th{overflow-wrap:normal}}
 `;

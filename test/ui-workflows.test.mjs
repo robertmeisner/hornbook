@@ -399,17 +399,16 @@ test('run page cards', async (t) => {
   assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
-test('run page order: the panel and step graph come before the runs table; the list page keeps the table first', async (t) => {
+test('run page order: the step graph and panel lead and no runs table follows (DH-1473); the list page keeps the table first', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
   s.add(run, eventsFor({ provenance: { state: 'completed', ms: 1000 }, implement: { state: 'running', ms: 0, ...claude } }), buildDef);
   writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }, ...[62, 63, 64].map((n, i) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }))]);
   const where = (body, ...marks) => marks.map((m) => { const at = body.indexOf(m); assert.ok(at >= 0, `the page has ${m}`); return at; });
   const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}`);
-  assert.ok((body.match(/<tr data-run=/g) ?? []).length >= 3, 'the runs table has at least three rows');
-  const [graph, panel, table] = where(body, '<section class="graph-section">', '<aside class="run-panel"', '<table class="runs"');
-  assert.ok(graph < table, 'the step graph comes before the runs table');
-  assert.ok(panel < table, 'the run panel comes before the runs table');
+  const [graph, panel] = where(body, '<section class="graph-section">', '<aside class="run-panel"');
+  assert.ok(graph < panel, 'the step graph comes first, its panel beside it');
+  assert.ok(!body.includes('<table class="runs"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
   const list = await page(s.url, '/p/shop/workflows');
   const [listTable, listGraph, listPanel] = where(list, '<table class="runs"', '<section class="graph-section">', '<aside class="run-panel"');
   assert.ok(listTable < listGraph && listTable < listPanel, 'the Workflows list page keeps the table first');
@@ -817,6 +816,14 @@ test('glance: plain status words, empty token, duration and cost cells as dashes
     const text = visible(body);
     assert.ok(!text.includes('not recorded'), `${where}: no "not recorded" is shown`);
     assert.ok(!/Archon: (running|completed|not listed)/.test(text), `${where}: no "Archon: <status>" line is shown`);
+    const shown = visible(outsideDetails(body));
+    for (const id of [ID(1), ID(2), ID(3)]) assert.ok(!shown.includes(id.slice(0, 8)), `${where}: run ${id.slice(0, 8)} shows no run id outside a details element`);
+    // DH-1473: the run page holds no runs table; its own verdict is a plain word in its heading.
+    if (where === 'run page') {
+      assert.ok(!body.includes('<tr data-run='), 'run page: no runs table');
+      assert.match(body, /<h1>hornbook-task <span class="badge[^"]*">Passed<\/span><\/h1>/, 'run page: the status is a plain word');
+      continue;
+    }
     const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
     const cells = (id) => [...row(id).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
     assert.match(row(ID(1)), /class="chip v-running">Running</, `${where}: the status is a plain word`);
@@ -824,11 +831,7 @@ test('glance: plain status words, empty token, duration and cost cells as dashes
     assert.match(cells(ID(2))[5], dash, `${where}: an empty token cell is a dash with its reason`);
     assert.match(cells(ID(2))[6], dash, `${where}: an empty cost cell is a dash with its reason`);
     assert.match(cells(ID(3))[3], dash, `${where}: an empty duration cell is a dash with its reason`);
-    const shown = visible(outsideDetails(body));
-    for (const id of [ID(1), ID(2), ID(3)]) {
-      assert.ok(!shown.includes(id.slice(0, 8)), `${where}: run ${id.slice(0, 8)} shows no run id outside a details element`);
-      assert.ok(visible(row(id)).includes(id), `${where}: the full run id is in its row's toggle`);
-    }
+    for (const id of [ID(1), ID(2), ID(3)]) assert.ok(visible(row(id)).includes(id), `${where}: the full run id is in its row's toggle`);
   }
 });
 
@@ -841,8 +844,7 @@ test('glance: a list of 30 runs shows 8 rows and folds the rest under "Show N mo
   assert.equal((outsideDetails(body).match(/<tr data-run=/g) ?? []).length, 8, 'at most 8 rows outside a details element');
   assert.match(body, /<details class="fold"><summary>Show 17 more<\/summary>/, 'the rest fold under one toggle');
   const late = await page(s.url, `/p/shop/workflows/run/${ID(120)}`);
-  assert.equal((outsideDetails(late).match(/<tr data-run=/g) ?? []).length, 8, 'the run page folds its list too');
-  assert.match(late, /<details class="fold" open><summary>Show 17 more<\/summary>/, 'the fold holding the selected run is open');
+  assert.ok(!late.includes('<tr data-run=') && !late.includes('Show 17 more'), 'the run page lists no runs (DH-1473)');
 });
 
 // DH-1372: on a narrow screen the wide runs table scrolls sideways in its own box, so the page itself never does.

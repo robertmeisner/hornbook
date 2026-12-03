@@ -115,19 +115,33 @@ function diagram(key, name, nodes, edges, run, ended = [], endedEdges = []) {
   });
   const width = columns.length * (W + GAP_X) - GAP_X + 70;
   const height = HEAD + Math.max(...columns.map(([, list]) => list.length)) * (H + GAP_Y);
-  // DH-1394: the finished cards, in one column right of the last and outside the width and height, are placed breadth-first
-  // from the open cards: at the mean height of their open neighbours, else of the card that reached them, then pushed down
-  // past every card placed before.
+  // DH-1394: the finished cards, in columns right of the last and outside the width and height, are placed breadth-first
+  // from the open cards, wanting the mean height of their open neighbours, else of the card that reached them. DH-1442:
+  // each takes the free height nearest that in the column where the move plus one card step per column further right is
+  // least, so a crowded height spreads into a next column instead of stacking far below.
   const ex = columns.length * (W + GAP_X), byId = new Map(ended.map((t) => [t.id, t])), queue = nodes.map((t) => t.id);
-  const reached = new Map(), tops = [], cards = [];
+  const reached = new Map(), stacks = [], cards = [], step = EH + GAP_Y;
+  // The free top nearest `y` in a column of tops, never above the column heads.
+  const nearest = (tops, y) => {
+    const hit = (at) => tops.filter((top) => Math.abs(top - at) < step);
+    let down = y, up = y;
+    for (let h; (h = hit(down)).length;) down = Math.max(...h) + step;
+    for (let h; up >= HEAD && (h = hit(up)).length;) up = Math.min(...h) - step;
+    return up >= HEAD && y - up < down - y ? up : down;
+  };
   for (const id of queue) { // the loop also visits the ids pushed while it runs
     if (byId.has(id)) {
       const near = endedEdges.map((e) => (e.from === id ? e.to : e.to === id ? e.from : null)).filter((o) => o !== null && !byId.has(o));
-      let y = near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y;
-      for (let hit; (hit = tops.find((top) => Math.abs(top - y) < EH + GAP_Y)) !== undefined;) y = hit + EH + GAP_Y;
-      tops.push(y);
-      at.set(id, { x: ex, y, h: EH });
-      cards.push(endedCard(key, byId.get(id), ex, y));
+      const want = Math.max(HEAD, near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y);
+      let best = null;
+      for (let c = 0; c <= stacks.length && (!best || c * step < best.cost); c += 1) {
+        const y = nearest(stacks[c] ?? [], want), cost = Math.abs(y - want) + c * step;
+        if (!best || cost < best.cost) best = { c, y, cost };
+      }
+      (stacks[best.c] ??= []).push(best.y);
+      const x = ex + best.c * (W + GAP_X);
+      at.set(id, { x, y: best.y, h: EH });
+      cards.push(endedCard(key, byId.get(id), x, best.y));
     }
     for (const e of endedEdges) {
       const other = e.from === id ? e.to : e.to === id ? e.from : null;

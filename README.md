@@ -35,7 +35,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see the read-only Metrics view of `hb metrics`: five questions for one model cohort, each tile with a six-week trend line and release ticks, a dated build-time chart, tables folded ([Metrics guide page](docs/guide/ui-metrics.md))
   - see the read-only Setup view at `/p/<project>/setup`: the release, component pins with each one's purpose and effect, provider keys as present or missing, step models, settings and roles ([Setup guide page](docs/guide/ui-setup.md))
   - read the project's recorded decisions on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat) ([Decisions guide page](docs/guide/ui-decisions.md))
-  - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb and starts with a glossary of the words the page uses ([Manual guide page](docs/guide/ui-manual.md))
+  - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](docs/guide/ui-manual.md))
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way
   - The backlog follows the ledger within a minute and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
   - A running page shows a newer-release banner with the restart command when a newer release is active, and open pages reload by themselves after the restart.

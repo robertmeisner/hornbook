@@ -6,7 +6,7 @@
 // without ages and names why.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
+import { badge, byStage, escapeHtml as esc, howLink, problems, taskLink } from './ui-components.mjs';
 
 // DH-1371: below 760 px one stage at a time: the stage buttons mark the picked column `shown` and the board `picked`;
 // before a pick the first column, Needs you, shows.
@@ -99,7 +99,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     const done = [...list].sort(byOrdinalDesc);
     columns.push(allDone ? column(stage, stage, done.map(card)) : column(stage, stage, done.slice(0, FOLD_AT).map(card), done.length));
   }
-  return `<h1>Tasks</h1>
+  return `<h1>Tasks</h1>${howLink(project.key, 'tasks', 'stage-columns')}
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, newest Done first; decisions happen in chat.</p>
 ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}

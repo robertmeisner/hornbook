@@ -9,7 +9,7 @@
 // of the board, from the kept `list --all` read and the Workflows run states.
 import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, chip, criterionLine, details, escapeHtml as esc, markdown, stageChip, unwrap } from './ui-components.mjs';
+import { badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { historyCard } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -134,28 +134,30 @@ function taskPane(project, id, read, ctx, href) {
   const [first = '', ...rest] = paragraphs(show.sections?.description);
   const notes = paragraphs(show.sections?.notes);
   const criteria = (show.sections?.acceptance ?? []).map((item) => criterionLine(key, item)).join('');
+  const how = (anchor) => howLink(key, 'tasks', anchor);
+  // [heading, its name on the empty line, its HTML, its manual section]
   const optional = [
-    ['Acceptance criteria', 'acceptance criteria', criteria && `<ul class="criteria">${criteria}</ul>`],
-    ['Open questions', 'open questions', show.sections?.questions && questionsHtml(key, show.sections.questions)],
+    ['Acceptance criteria', 'acceptance criteria', criteria && `<ul class="criteria">${criteria}</ul>`, 'acceptance-criteria'],
+    ['Open questions', 'open questions', show.sections?.questions && questionsHtml(key, show.sections.questions), 'open-questions'],
     ['Implementation notes', 'implementation notes', notes.length && details(`Show ${notes.length} ${notes.length === 1 ? 'paragraph' : 'paragraphs'} of notes`, text(notes.join('\n\n')))],
-    ['Open findings', 'open findings', open.length && `<ul class="findings">${open.map((f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`],
-    ['Review advice', 'review advice', advice.length && `<ul class="advice">${advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`],
-    ['Code-review advice', 'code-review advice', codeAdvice.length && `<ul class="advice">${codeAdvice.map((f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`],
+    ['Open findings', 'open findings', open.length && `<ul class="findings">${open.map((f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`, 'open-findings'],
+    ['Review advice', 'review advice', advice.length && `<ul class="advice">${advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`, 'review-advice'],
+    ['Code-review advice', 'code-review advice', codeAdvice.length && `<ul class="advice">${codeAdvice.map((f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`, 'review-advice'],
   ];
   const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
   const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
   // shortcut: a description whose first block opens an unclosed code fence is not split; it shows whole.
   const whole = (first.match(/```/g) ?? []).length % 2 === 1;
   const description = whole || !rest.length ? text(show.sections?.description ?? '') : `${text(first)}${details('Show full description', text(rest.join('\n\n')))}`;
-  return `<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>
+  return `<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${show.derived?.condition ? chip(show.derived.condition, 'cond-chip') : ''}</div>
 ${factsRow(project, show, href)}
 <p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(tasksHref(key, { task: show.id, links: '1' }))}">Links</a></p></header>
 <div class="detail">
-<section><h2>Description</h2>${description}</section>
-${optional.filter(([, , html]) => html).map(([heading, , html]) => `<section><h2>${heading}</h2>${html}</section>`).join('\n')}
+<section><h2>Description</h2>${how('description')}${description}</section>
+${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
-<section><h2>History</h2>${historyCard(history.history, ctx?.now ?? Date.now())}</section>
+<section><h2>History</h2>${how('history')}${historyCard(history.history, ctx?.now ?? Date.now())}</section>
 ${taskRuns(project, show.id, ctx)}
 </div>`;
 }
@@ -248,7 +250,7 @@ function movedOn(project, ledgerTip) {
 
 // DH-1262: Tasks shows every task by stage with one task's detail; `/task/<id>` is that task's stable address.
 export const TASKS_VIEW = {
-  id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
+  id: 'tasks', label: 'Tasks', manual: 'tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
   help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions; under it the description's first paragraph with the rest folded, the criteria, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; the pane sits beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board, List and Links switch above shows the tasks as a list by stage instead, each with why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {

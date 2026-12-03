@@ -261,7 +261,7 @@ test('phone', () => {
   assert.equal(levels.filter((m) => m[1].includes('fl-bracket')).length, 1, 'only that level is bracketed');
   assert.match(list, /<li class="fl-gates[^"]*">2 gates<\/li>/, 'the gates fold into one counted line');
   assert.ok(!list.includes('data-phone="provenance"'), 'a gate has no item of its own');
-  assert.match(FLOW_STYLE, /(^|\})\.flow-list\{display:none/, 'the list is hidden on a wide screen');
+  assert.match(FLOW_STYLE, /(^|[}\n])\.flow-list\{display:none/, 'the list is hidden on a wide screen');
   const phone = FLOW_STYLE.slice(FLOW_STYLE.indexOf('@media (max-width:760px){'));
   assert.ok(phone.length > 30, 'a phone rule');
   assert.match(phone, /\.flow-scroll[^{]*\{display:none\}/, 'the phone hides the chart');

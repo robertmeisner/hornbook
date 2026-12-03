@@ -61,12 +61,17 @@ export function fakeEnd(ended) {
 // The page's hb metrics reader for a test that injects none: it reads nothing, so no real `hb metrics` child starts.
 export const noMetrics = async () => { throw new Error('no metrics reader in this test'); };
 
+// DH-1415: the page's Setup readers for a test that injects none. The page starts Setup's reads when it starts, so
+// without these every page test would run a real `hb doctor --json`, the task script's `start` and `brief` and a git read.
+const unread = (what) => async () => { throw new Error(`no ${what} reader in this test`); };
+export const noSetup = { doctor: unread('doctor'), task: unread('task script'), settings: unread('settings') };
+
 export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
   const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
   return {
     port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
     consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, ...extra,
+    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, ...extra,
   };
 }
 

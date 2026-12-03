@@ -404,6 +404,22 @@ function trendLine(t, { list, marks }, key) {
   return `<figure class="trend"><svg class="trend-line" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t.label)} per week, six weeks">${ticks}<path class="trend-series" d="${series(pts)}"/>${dots}</svg><figcaption class="trend-finding">${esc(trendFinding(values))}</figcaption></figure>`;
 }
 
+// DH-1438: one project's six-week trend for the Overview, from the reads the Metrics view keeps. The cohort is the one the
+// dashboard opens on in the default report; the three weekly reads start only once that report settled with a cohort that
+// ran. Answers `{ title, figures: [{ label, html }], note }`, or `{ line, pending }` when no figure can be drawn.
+const OVERVIEW_TILES = TILES.filter((t) => t.label === 'Median lead time' || t.label === 'First-pass build rate');
+export function overviewTrend(project, read, now, signal) {
+  const entry = cached(project, read, [], signal);
+  if (!entry.done) return { pending: true, line: `${REFRESH}<p class="trend-note">The 7-day report is being read; this page refreshes itself.</p>` };
+  const got = outcome(entry);
+  const p = got.value?.projects?.[0];
+  const key = p ? dashCohort(p) : null;
+  if (!key) return { line: `<p class="trend-note"><span class="gap">missing</span> ${esc(got.problem ?? 'No model cohort ran in the last 7 days, so there is no trend to draw.')}</p>` };
+  const trend = weeks(trendReads(project, read, now, signal));
+  const figures = trend.read ? OVERVIEW_TILES.map((t) => ({ label: t.label, html: trendLine(t, trend, key) })) : [];
+  return { title: cohortLabel(key, p.cohorts?.find((c) => c.key === key)).title, figures, note: trend.note };
+}
+
 function lineChart(p, key) {
   const days = p.current?.headline?.[key]?.buildDays ?? [];
   const before = p.previous?.headline?.[key]?.buildDays ?? [];

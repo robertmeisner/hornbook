@@ -103,11 +103,11 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   writeFile(path.join(skills, 'ponytail/SKILL.md'), 'Keep the change small.\n');
   const manifest = {
     name: 'rename', version: '1.0.0', agents: ['codex'], checks: { test: 'true' },
-    archon: { provider: 'codex', model: 'test', effort: 'high', workflowSkills: ['hb-engineering', 'hb-testing', 'ponytail'] },
+    archon: { provider: 'codex', model: 'test', effort: 'high', workflowSkills: ['hb-engineering', 'hb-testing', 'ponytail', 'hb-project-shape'] },
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: path.join(ROOT, 'components/policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: path.join(ROOT, 'components/workflows') } },
-      deliverySkills: { kind: 'skills', source: { type: 'local', path: path.join(ROOT, 'components/delivery/skills') }, include: ['hb-engineering', 'hb-testing'] },
+      deliverySkills: { kind: 'skills', source: { type: 'local', path: path.join(ROOT, 'components/delivery/skills') }, include: ['hb-engineering', 'hb-testing', 'hb-project-shape'] },
       ponytail: { kind: 'skills', source: { type: 'local', path: skills } },
     },
   };

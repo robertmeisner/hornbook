@@ -298,12 +298,12 @@ async function renderedWorkflows() {
   const root = path.join(import.meta.dirname, '..');
   const project = path.join(TEST_TMP, 'project');
   const skills = path.join(project, 'skills');
-  for (const name of ['hb-engineering', 'hb-testing']) writeFile(path.join(skills, name, 'SKILL.md'), fs.readFileSync(path.join(root, 'components/delivery/skills', name, 'SKILL.md'), 'utf8'));
+  for (const name of ['hb-engineering', 'hb-testing', 'hb-project-shape']) writeFile(path.join(skills, name, 'SKILL.md'), fs.readFileSync(path.join(root, 'components/delivery/skills', name, 'SKILL.md'), 'utf8'));
   writeFile(path.join(skills, 'ponytail/SKILL.md'), '---\nname: ponytail\ndescription: stand-in\n---\n\n# Ponytail\nYou are a lazy senior developer.\n');
   const local = (dir, kind) => ({ kind, source: { type: 'local', path: dir } });
   writeJson(path.join(project, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude'],
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ponytail', 'hb-engineering', 'hb-testing'], workflowPlugins: ['read-guard'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ponytail', 'hb-engineering', 'hb-testing', 'hb-project-shape'], workflowPlugins: ['read-guard'] },
     components: {
       skills: local(skills, 'skills'), 'read-guard': local(path.join(root, 'components/hb-read-guard'), 'plugin'),
       policy: local(path.join(root, 'components/policy'), 'policy'), workflows: local(path.join(root, 'components/workflows'), 'workflows'),

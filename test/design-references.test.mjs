@@ -23,7 +23,7 @@ function project() {
 function write(dir, { refs, guard = true, agents = ['claude', 'codex'], workflows = true } = {}) {
   writeJson(path.join(dir, 'harness.json'), {
     name: 'design', version: '1.0.0', agents,
-    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] },
     ...(refs !== undefined && { designReferences: refs }),
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },

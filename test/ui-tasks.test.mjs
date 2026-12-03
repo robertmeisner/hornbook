@@ -69,7 +69,7 @@ const marked = (body) => stageCols(body).flatMap((c) => [...c.html.matchAll(/<li
 const boardOf = (body) => part(body, /<div class="stage-board">([\s\S]*?)<\/div>(?:<\/div>)?\n?(?:<article|<\/main>|$)/, 'a stage board');
 // DH-1441: a link's address as the browser reads it, and the Board and List switch as { label: [href, current] }.
 const hrefs = (html) => [...html.matchAll(/class="task-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
-const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="layout-switch" aria-label="Layout">([\s\S]*?)<\/nav>/, 'a Board and List switch')
+const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="layout-switch" aria-label="Layout">([\s\S]*?)<\/nav>/, 'a Board, List and Links switch')
   .matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]+)<\/a>/g)].map(([, href, on, label]) => [label, [decode(href), Boolean(on)]]));
 const BOARD_ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 const navEntry = (body, label) => part(body, new RegExp(`(<(?:a|span) class="section-link[^"]*"[^>]*>(?:(?!<\\/?(?:a|span) class="section-link)[\\s\\S])*?${label}<\\/(?:a|span)>)`), `a ${label} nav entry`);
@@ -111,7 +111,7 @@ test('the Tasks list layout lists tasks by stage with links, chips and cut waiti
   assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
   assert.match(paneOf(tasks), /<h1>DH-1 Task 1<\/h1>/, 'its pane opens beside the list');
   // DH-1441: the Needs you default selection is not added to any address.
-  assert.deepEqual(switchOf(tasks), { Board: ['/p/shop/tasks', false], List: ['/p/shop/tasks?layout=list', true] }, 'the switch names no task when none was chosen');
+  assert.deepEqual(switchOf(tasks), { Board: ['/p/shop/tasks', false], List: ['/p/shop/tasks?layout=list', true], Links: ['/p/shop/tasks?links=1', false] }, 'the switch names no task when none was chosen');
   const quiet = await at('/p/calm/tasks?layout=list');
   assert.equal(rows(listOf(quiet)).filter((r) => r.selected).length, 0, 'nothing is selected when nobody is needed');
   assert.match(paneOf(quiet), /No task needs a person/, 'the empty pane says so');
@@ -183,7 +183,7 @@ test('the Tasks list layout lists tasks by stage with links, chips and cut waiti
     assert.ok(pane.includes('Do DH-4.') && pane.includes('It works'), `${address}: the pane shows the description and criteria`);
     assert.match(pane, /<section><h2>History<\/h2><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading">[A-Z]+<\/h3><ul class="tl-entries"><li class="tl-entry/, `${address}: the pane shows its History timeline with events`);
     assert.ok(!/<script\b/i.test(view), `${address}: the Tasks body holds no script element`);
-    assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4', true], List: ['/p/shop/tasks?task=DH-4&layout=list', false] }, `${address}: the switch keeps the chosen task`);
+    assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4', true], List: ['/p/shop/tasks?task=DH-4&layout=list', false], Links: ['/p/shop/tasks?task=DH-4&links=1', false] }, `${address}: the switch keeps the chosen task`);
   }
 
   signals.emit('SIGINT');
@@ -260,12 +260,13 @@ test('the list layout and its Board and List switch keep task, layout and done i
   const all = rows(listOf(body));
   assert.deepEqual(all.map((r) => r.id).sort(), ['DH-2', 'DH-4']);
   for (const r of all) assert.equal(decode(r.href), `/p/shop/tasks?task=${r.id}&layout=list&done=all`, `${r.id}: the row link`);
-  assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4&done=all', false], List: ['/p/shop/tasks?task=DH-4&layout=list&done=all', true] });
+  assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4&done=all', false], List: ['/p/shop/tasks?task=DH-4&layout=list&done=all', true], Links: ['/p/shop/tasks?task=DH-4&links=1&done=all', false] });
   assert.ok(!/<script\b/i.test(body), 'the Tasks body holds no script element');
   // A `links` value, when present, stays in every address after the layout.
   const linked = await route(tasks, ['task', 'DH-2'], 'links=on');
   assert.deepEqual(hrefs(stageCols(linked).map((c) => c.html).join('')).map(([, href]) => href).sort(), ['/p/shop/tasks?task=DH-2&links=on', '/p/shop/tasks?task=DH-4&links=on']);
-  assert.deepEqual(switchOf(linked), { Board: ['/p/shop/tasks?task=DH-2&links=on', true], List: ['/p/shop/tasks?task=DH-2&layout=list&links=on', false] });
+  // DH-1442: Board and List leave the Links layout, so the switch alone drops the value.
+  assert.deepEqual(switchOf(linked), { Board: ['/p/shop/tasks?task=DH-2', true], List: ['/p/shop/tasks?task=DH-2&layout=list', false], Links: ['/p/shop/tasks?task=DH-2&links=1', false] });
   assert.match(paneOf(linked), /<a class="stable-link" href="\/p\/shop\/task\/DH-2">/, "the pane's stable link stays");
 });
 
@@ -295,4 +296,70 @@ test('the Tasks page of a 1,300-task ledger with 1,000 DONE stays at or under 30
   const body = tasksView(SHOP, { read: () => ({ tasks: bigLedger() }), selected: null, ctx: {} });
   const bytes = Buffer.byteLength(body);
   assert.ok(bytes <= 300000, `the Tasks page is ${bytes} bytes`);
+});
+
+// DH-1442 criterion 3: a ledger shaped like the real one: 51 open tasks over seven stages, 104 finished (90 DONE, 14
+// CLOSED), and 122 links that touch a finished task: each finished task blocks an open one, and 18 finished tasks
+// depend on the one before.
+const OPEN_STAGES = [['IDEA', 20], ['REFINING', 12], ['READY', 8], ['IMPLEMENTING', 5], ['REVIEW', 3], ['VERIFY', 2], ['ACCEPTANCE', 1]];
+function realShaped() {
+  const open = OPEN_STAGES.flatMap(([stage, n]) => Array.from({ length: n }, () => stage))
+    .map((stage, i) => ({ id: `DH-${i + 1}`, title: `Open ${i + 1}`, stage, dependencies: [] }));
+  const finished = Array.from({ length: 104 }, (_, k) => ({ id: `DH-${k + 52}`, title: `Finished ${k + 52}`, stage: k < 90 ? 'DONE' : 'CLOSED',
+    dependencies: k >= 1 && k <= 18 ? [`DH-${k + 51}`] : [] }));
+  finished.forEach((f, k) => open[(k * 7) % 51].dependencies.push(f.id));
+  return [...open, ...finished];
+}
+// Every card's box, and the vertical gap between the two ends of each finished link, from a rendered diagram.
+const placed = (body) => [...body.matchAll(/<a class="node(?: ended)?" [^>]*data-id="([^"]+)"[^>]*transform="translate\(([-\d.]+) ([-\d.]+)\)"[^>]*>[\s\S]*?<rect class="node-box" width="(\d+)" height="(\d+)"/g)]
+  .map(([, id, x, y, w, h]) => ({ id, x: Number(x), y: Number(y), w: Number(w), h: Number(h) }));
+const endedGaps = (body) => [...body.matchAll(/<g class="edge edge-\w+ ended" [^>]*>[\s\S]*?<path d="M[-\d.]+ ([-\d.]+) C[^"]* ([-\d.]+)"/g)]
+  .map(([, y1, y2]) => Math.abs(Number(y1) - Number(y2))).sort((a, b) => a - b);
+
+test('DH-1442: on a real-shaped ledger no two cards overlap and a finished link spans a median of at most 150 units', async () => {
+  const body = await route(realShaped(), ['tasks'], 'links=1');
+  const cards = placed(body);
+  assert.equal(cards.length, 155, 'every task is a card: 51 open and 104 finished');
+  for (const [i, a] of cards.entries()) for (const b of cards.slice(i + 1)) {
+    assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.id} and ${b.id} overlap`);
+  }
+  const gaps = endedGaps(body);
+  assert.equal(gaps.length, 122, 'every finished link is drawn');
+  const median = (gaps[60] + gaps[61]) / 2;
+  assert.ok(median <= 150, `the median vertical gap of a finished link is ${median} units`);
+});
+
+// DH-1442 criterion 1: the 4-card fixture: DH-1 the parent of DH-2, DH-3 depends on DH-2 and DH-4 references DH-1.
+const FOUR = [
+  { id: 'DH-1', title: 'Parent', stage: 'REFINING' },
+  { id: 'DH-2', title: 'Child', stage: 'READY', parent_task_id: 'DH-1' },
+  { id: 'DH-3', title: 'Dependent', stage: 'IDEA', dependencies: ['DH-2'] },
+  { id: 'DH-4', title: 'Referrer', stage: 'IDEA', references: ['DH-1'] },
+];
+const diagramNodes = (body) => [...body.matchAll(/<a class="node" href="([^"]+)" data-id="([^"]+)" data-stage="([^"]+)"/g)].map(([, href, id, stage]) => ({ href: decode(href), id, stage }));
+const diagramEdges = (body) => [...body.matchAll(/<g class="edge edge-(\w+)" data-from="([^"]+)" data-to="([^"]+)">/g)].map(([, kind, from, to]) => `${kind} ${from}>${to}`);
+const diagramColumns = (body) => [...body.matchAll(/<g class="stage-column" data-stage="([^"]+)">/g)].map((m) => m[1]);
+
+test('DH-1442: ?links=1 draws the tasks and their links in stage columns in place of the board, beside the detail pane', async () => {
+  const body = await route(FOUR, ['tasks'], 'links=1');
+  assert.deepEqual(diagramNodes(body).map((n) => [n.id, n.stage, n.href]), [['DH-3', 'IDEA', '/p/shop/tasks?task=DH-3&links=1'], ['DH-4', 'IDEA', '/p/shop/tasks?task=DH-4&links=1'],
+    ['DH-1', 'REFINING', '/p/shop/tasks?task=DH-1&links=1'], ['DH-2', 'READY', '/p/shop/tasks?task=DH-2&links=1']], 'one node per task, in its stage column, linking its task on the Links layout');
+  assert.deepEqual(diagramColumns(body), ['IDEA', 'REFINING', 'READY'], 'one column per stage, in the board order');
+  assert.deepEqual(diagramEdges(body), ['parent DH-2>DH-1', 'dependency DH-3>DH-2', 'related DH-4>DH-1'], 'the parent, dependency and related links');
+  assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks', false], List: ['/p/shop/tasks?layout=list', false], Links: ['/p/shop/tasks?links=1', true] }, 'Links is marked current beside Board and List');
+  assert.ok(!body.includes('class="stage-board"') && !body.includes('class="task-list"'), 'the diagram is swapped in for the board, not laid over it');
+  assert.match(body, /<h1>Tasks<\/h1>/);
+  assert.equal((body.match(/<script>/g) ?? []).length, 1, 'one inline script');
+  assert.match(TASKS_VIEW.style, /\.conn-graph \.ended\{display:none\}/, 'the Tasks style carries the diagram style');
+  // A chosen task: the diagram column, then the pane, in one on-board tasks view.
+  const chosen = await route(FOUR, ['tasks'], 'links=1&task=DH-2');
+  const view = part(chosen, /<div class="tasks-view on-board">([\s\S]*?<\/article>)\n<\/div>/, 'one on-board tasks view');
+  assert.match(view, /^<div class="board-col">[\s\S]*<svg class="conn-graph"[^>]* data-selected="DH-2"[\s\S]*<\/div>\n<article class="task-pane">/, 'the diagram, then the pane');
+  assert.match(paneOf(chosen), /<h1>DH-2 Shown DH-2<\/h1>/, "the pane is DH-2's");
+  assert.deepEqual(switchOf(chosen), { Board: ['/p/shop/tasks?task=DH-2', false], List: ['/p/shop/tasks?task=DH-2&layout=list', false], Links: ['/p/shop/tasks?task=DH-2&links=1', true] }, 'the switch keeps the task');
+  // The list has no links: layout=list with links=1 is the board with links.
+  const listed = await route(FOUR, ['tasks'], 'layout=list&links=1');
+  assert.equal(diagramNodes(listed).length, 4, 'layout=list&links=1 draws the diagram');
+  assert.ok(!listed.includes('class="task-list"'), 'and no list');
+  for (const q of ['', 'layout=list', 'links=on']) assert.ok(!(await route(FOUR, ['tasks'], q)).includes('conn-graph'), `?${q}: no diagram`);
 });

@@ -23,8 +23,8 @@ const DOCS = {
     limit: 260,
     // The README cuts one sentence at its clauses, which open with a verb, so a view is named in its bullet's lead clause.
     leadClause: true,
-    views: ['Overview', 'Tasks', 'Connections', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
-    phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`/p/<project>/connections`',
+    views: ['Overview', 'Tasks', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
+    phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?links=1`',
       '`/p/<project>/docs`', '`/p/<project>/setup`', 'decisions are still made in the chat',
       "one link to Archon's console for controls", 'It never changes a task, claim or ledger.'],
   },
@@ -33,8 +33,9 @@ const DOCS = {
 // DH-1433: each view's own guide page, with phrases from its text in the old runs.md list.
 const PAGES = {
   overview: ['Overview shows Needs you cards', 'a Running now table', 'the tasks landed in the last 24 hours'],
-  tasks: ['`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?layout=list`', 'one `git grep` of the page\'s ledger revision'],
-  connections: ['`?focus=<id>`', 'highlights the whole path'],
+  // DH-1442: the Connections page folded into the Tasks page's Links layout.
+  tasks: ['`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?layout=list`', 'one `git grep` of the page\'s ledger revision',
+    '`?links=1`', '`/p/<project>/connections`', '`?focus=<id>`', 'highlights the whole path'],
   documents: ['`/p/<project>/docs/<path>`', '`hb task docs refresh`'],
   decisions: ['`/p/<project>/decisions`', 'decisions are still made in the chat'],
   workflows: ['The Workflows view shows one table', '\n## The Workflows view in hb ui\n', '\n## The run detail in hb ui\n', '**Artifacts**'],

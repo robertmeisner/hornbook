@@ -16,7 +16,7 @@ const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); // 
 before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the test root is removed at the end by temp-root.mjs
 const TOPIC_FILES = ['overview', 'getting-started', 'checks', 'tasks', 'landing', 'findings', 'runs',
   // DH-1433: one page per hb ui view, linked in this order after runs.md.
-  ...['overview', 'tasks', 'connections', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'].map((v) => `ui-${v}`),
+  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'].map((v) => `ui-${v}`),
   'parallel', 'roles', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
 // Anchors that dangled before the guide was split; fixing them is another task.
 const DANGLING = new Set(['#no-tests', '#what-guards-a-codex-step']);
@@ -76,7 +76,7 @@ test('every relative link in the README and the docs reaches an existing file an
   assert.deepEqual(problems, []);
 });
 
-test('the guide is its index and the 25 topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
+test('the guide is its index and the 24 topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
   assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).sort(), [...TOPIC_FILES].sort());
   assert.doesNotThrow(() => guideText());
   const index = read(path.join(DOCS, 'guide.md'));
@@ -111,7 +111,7 @@ test('the agent guide says the guide is an index with its topic files under guid
   assert.match(entry, /full user guide, an index with topic files under `guide\/`/);
 });
 
-test('an offline build ships guide.md and the 25 topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
+test('an offline build ships guide.md and the 24 topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
   const project = path.join(TEST_TMP, 'project');
   writeJson(path.join(project, 'harness.json'), { name: 'fixture', version: '1.0.0', agents: ['claude'], components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(ROOT, 'components/policy') } } } });
   const release = await buildRelease(project);

@@ -233,17 +233,16 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   const url = await pageUrl(out);
   const body = await readPage(url);
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  // DH-1259: the Backlog.md-like light tokens: light-grey background, white panel, grey border, blue accent.
+  // DH-1328: the green design system: white ground, ink text, deep green accent; lime-white brand word on the band.
   // DH-1381: the theme switch sets `data-theme` on the root; with none the page follows the system setting.
-  assert.match(css, /:root\{color-scheme:light dark;[^}]*--bg:#f5f6f8;--panel:#fff;[^}]*--line:#e5e7eb;[^}]*--text:#111827;[^}]*--accent:#2563eb;/, 'the base palette is light and follows the system setting');
-  assert.match(css, /:root\[data-theme=light\]\{color-scheme:light;[^}]*--bg:#f5f6f8;--panel:#fff;[^}]*--text:#111827;[^}]*--accent:#2563eb;/, 'Light keeps the light tokens against a dark system');
-  assert.match(css, /:root\[data-theme=dark\]\{color-scheme:dark;[^}]*--bg:#0d1117[^}]*--text:#eef1f5/, 'Dark sets the dark tokens');
-  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--bg:#0d1117[^}]*--text:#eef1f5/, 'with no choice a dark system gets the same dark tokens');
-  // DH-1314: the brand block alone takes the DH-117 palette, ink navy on light and antique brass on dark.
-  assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#1b2a41[;}]/, 'the light brand colour is ink navy');
-  assert.match(css, /:root\[data-theme=light\]\{[^}]*--brand:#1b2a41[;}]/, 'Light keeps ink navy');
-  assert.match(css, /:root\[data-theme=dark\]\{[^}]*--brand:#b08d57[;}]/, 'Dark takes brass');
-  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--brand:#b08d57[;}]/, 'the dark system brand colour is brass');
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--bg:#ffffff;--panel:#ffffff;[^}]*--line:#dfe6e3;--text:#0d1f1b;[^}]*--accent:#00463c;/, 'the base palette is light and follows the system setting');
+  assert.match(css, /:root\[data-theme=light\]\{color-scheme:light;[^}]*--bg:#ffffff;--panel:#ffffff;[^}]*--text:#0d1f1b;[^}]*--accent:#00463c;/, 'Light keeps the light tokens against a dark system');
+  assert.match(css, /:root\[data-theme=dark\]\{color-scheme:dark;[^}]*--bg:#0b1714[^}]*--text:#e9f1ee/, 'Dark sets the dark tokens');
+  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--bg:#0b1714[^}]*--text:#e9f1ee/, 'with no choice a dark system gets the same dark tokens');
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#e6f5c8[;}]/, 'the light brand colour is lime-white');
+  assert.match(css, /:root\[data-theme=light\]\{[^}]*--brand:#e6f5c8[;}]/, 'Light keeps lime-white');
+  assert.match(css, /:root\[data-theme=dark\]\{[^}]*--brand:#c9ec9a[;}]/, 'Dark takes lime');
+  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--brand:#c9ec9a[;}]/, 'the dark system brand colour is lime');
   assert.match(css, /\.brand\{[^}]*color:var\(--brand\)/, 'the brand word takes the brand colour');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
   assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr[;}]/, 'a narrow window lays the shell out as one column');

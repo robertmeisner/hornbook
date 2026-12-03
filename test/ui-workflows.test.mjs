@@ -551,13 +551,13 @@ test('many active runs: every run is a row, five are read, each with its own det
   assert.equal(s.stub.requests.filter((r) => r.path === '/api/workflows').length, 1, 'the definition is read once for the page');
 });
 
-// DH-1373: no console started is not a fault, so the list page says it in one quiet line with the link that starts it.
-// DH-1423: a run page draws its step graph from the definition and the record, so it has no console line at all.
-test('no console running: one quiet line with the console link, the recorded history stays, no warning', async (t) => {
+// DH-1373: no console started is not a fault. DH-1469: the list page then needs no console line, as its runs in progress
+// come from Archon's run list. DH-1423: a run page draws its step graph from the definition and the record.
+test('no console running: no console line, the recorded history stays, no warning', async (t) => {
   const s = await start(t, { up: false });
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
-  assert.match(body, /<p class="muted idle">No console is running, so live runs are not shown; recorded history is\. The <a href="\/p\/shop\/open\/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console \(opens in a new tab\)">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  assert.ok(!body.includes('live runs are not shown') && !body.includes('class="muted idle"'), 'no console line');
   assert.ok(!body.includes('class="unavailable"'), 'no warning box');
   assert.ok(!body.includes('Live runs are unavailable'));
   assert.ok(body.includes(`data-run="${ID(1)}"`), 'the journal run row is listed');
@@ -571,6 +571,30 @@ test('no console running: one quiet line with the console link, the recorded his
   assert.match(graph, /Run record is unavailable: its artifacts folder is not this run&#39;s\./);
   assert.ok(!run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
   assert.equal(s.stub.requests.length, 0);
+});
+
+// DH-1469: the runs in progress come from Archon's run list, so with no console they still head the list, marked running.
+test('no console running: the runs in progress from the run list come first with a running mark, newest first', async (t) => {
+  let checkout;
+  const listed = (step, o) => ({ ...runObject({ codebase: { id: 'cb1' }, origin: checkout, ...o }), current_step_name: step });
+  const list = async () => ({ runs: [
+    listed('implement', { id: ID(1), workflow: 'hornbook-task', status: 'running', startedAt: 0, message: 'Backlog task DH-4 (version x): Task 4' }),
+    listed('grill-risk', { id: ID(2), workflow: 'hornbook-groom', status: 'running', startedAt: 2 * MIN, message: 'Backlog task DH-3 (version x): Task 3' }),
+    listed('verify', { id: ID(3), workflow: 'hornbook-task', status: 'completed', startedAt: 3 * MIN }),
+  ] });
+  const s = await start(t, { up: false, extra: { runList: list } });
+  checkout = s.checkout;
+  writeJournal(s.dir, s.b, [{ run: ID(9), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
+  const body = await page(s.url, '/p/shop/workflows');
+  assert.deepEqual([...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]), [ID(2), ID(1), ID(9)], 'the two runs in progress first, newest first, then the recorded run');
+  const row = (n) => body.slice(body.indexOf(`data-run="${ID(n)}"`)).split('</tr>')[0];
+  for (const [n, step] of [[1, 'implement'], [2, 'grill-risk']]) {
+    assert.match(row(n), /<span class="chip v-running">Running<\/span>/, `run ${n} has a running mark`);
+    assert.match(row(n), new RegExp(`<td>${step}</td>`), `run ${n} shows the step the list names`);
+  }
+  assert.ok(!body.includes('live runs are not shown'), 'no "live runs are not shown" line');
+  assert.ok(body.includes('<span class="counter running">2 running</span>'));
+  assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
 
 for (const [name, opts, reads] of [

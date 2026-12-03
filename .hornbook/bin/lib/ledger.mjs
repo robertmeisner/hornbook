@@ -5,7 +5,7 @@ import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask } from './format.mjs';
 import { originRoute, pushWorkflowRefs } from './remotes.mjs';
-import { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
+import { connectionLost, fetchFailure, isLockRace, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
@@ -72,7 +72,7 @@ export function fetchLedger(repo, route = originRoute) {
   // A glob refspec with no matches succeeds and --prune drops stale refs, so any failure is a real one.
   const before = tip(repo, route);
   const branches = route.key ? '*' : 'hb/*';
-  const res = lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune'], [`+refs/heads/${branches}:${route.ref(branches)}`]));
+  const res = netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune'], [`+refs/heads/${branches}:${route.ref(branches)}`])), starter.sleep);
   if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err, route));
   staleRefs(repo);
   recordFetch(commonDir(repo), route.key);
@@ -403,16 +403,16 @@ export function addedOrder(repo, commit) {
 
 // Whether git printed a rejection of the ledger ref, in whatever words (a non-fast-forward, a lost ref lock, a
 // hook): the caller retries only when the ledger has also moved since the push was built, so a refusal that left
-// the ledger as it was is reported as it is. Output that holds no rejection line (a lost connection) is never retried.
+// the ledger as it was is reported as it is. A lost connection holds no rejection line; pushFault answers it.
 const rejectedLedger = (output) => output.split('\n').some((line) => line.includes(`:refs/heads/${BRANCH}\t`) && /\[(remote )?rejected\] /.test(line));
 
-// Whether a failed push met a server fault (GitHub's `Internal Server Error`, an HTTP 5xx as git prints it) and nothing
-// else: a rejection of the ledger or a refused credential wins, so those are reported as today (DH-1120).
-const serverError = (output) => /Internal Server Error|\bHTTP 5\d\d\b|returned error: 5\d\d\b/.test(output)
+// Whether a failed push met a server fault (GitHub's `Internal Server Error`, an HTTP 5xx as git prints it, DH-1120) or
+// lost its connection (DH-1495) and nothing else: a rejection of the ledger or a refused credential wins, so those are
+// reported as today.
+const serverError = (output) => /Internal Server Error|\bHTTP 5\d\d\b|returned error: 5\d\d\b/.test(output);
+const pushFault = (output) => (serverError(output) || connectionLost(output))
   && !output.split('\n').some((line) => line.includes(`:refs/heads/${BRANCH}\t`) && line.includes('[rejected] '))
   && !/\bHTTP 40[13]\b|returned error: 40[13]\b|Authentication failed|Permission denied|Permission to \S+ denied/.test(output);
-// The waits before each push sent again after a server fault: three retries per write.
-const SERVER_RETRY_MS = [1000, 2000, 4000];
 
 // An atomic claim can also lose its explicitly leased task branch; prepare must read it again.
 function leasedRefMoved(repo, output, plan, route) {
@@ -484,15 +484,16 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, ro
     const send = () => { pushes++; return pushWorkflowRefs(repo, git, flags, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])], { route, env: callEnv }); };
     let res = send();
     let landed = false;
-    // A push answered with a server fault may still have landed, so the ledger is read before the same push is sent again.
-    while (!res.ok && Number.isInteger(res.status) && serverError(`${res.err}\n${res.out}`)) {
+    // A push answered with a server fault or a lost connection may still have landed, so the ledger is read before the
+    // same push is sent again. A lost connection still refused keeps the message it had before it was retried.
+    while (!res.ok && Number.isInteger(res.status) && pushFault(`${res.err}\n${res.out}`)) {
       lastErr = `${res.err}\n${res.out}`;
-      const wait = SERVER_RETRY_MS[faults++];
+      const wait = NET_RETRY_MS[faults++];
       if (wait) starter.sleep(wait);
       const now = fetchLedger(repo, route);
       landed = Boolean(now) && (now === commit || git(repo, ['merge-base', '--is-ancestor', commit, now], { allowFail: true }).ok);
       if (landed) break;
-      if (!wait) throw new Error(`push failed after ${pushes} attempts: ${route.detail(lastErr)}`);
+      if (!wait) throw new Error(`push failed${serverError(lastErr) ? ` after ${pushes} attempts` : ''}: ${route.detail(lastErr)}`);
       if (now !== base) { fetched = now; break; }
       res = send();
     }

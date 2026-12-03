@@ -1,13 +1,13 @@
 // The hb ui Overview (DH-1284), the page's landing view for one project (`/p/<key>/overview`) or All projects
 // (`/overview`): what needs a person, what runs now and what landed today. Needs you and Landed today come from the
-// `hb task report` read the page makes at start; Running now from the bounded console read and the run journal the
-// Workflows view uses. It shows no question text and offers no action: decisions are made in chat. DH-1438: each
+// `hb task report` read the page makes at start; Running now from Archon's run list (DH-1469, no console needed) with a
+// console's live step detail, as the Workflows view reads them. It shows no question text and offers no action: decisions are made in chat. DH-1438: each
 // readable project's six-week trend of Median lead time and First-pass build rate, from the Metrics view's kept reads.
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, howLink, problems, table, taskLink } from './ui-components.mjs';
 import { overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
-import { NO_CODEBASE, activeRows, idleLine, isIdle, readActive, readJournal } from './ui-workflows.mjs';
+import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
 
 // The report's Needs you kinds as one short action line.
 const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
@@ -17,15 +17,17 @@ const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
 
 const needsCard = (p, item) => `<li class="ov-card">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
 
-// One project's active runs as rows, or the reason the console could not say; no registered codebase means none run, and
-// `idle` means no console was started (DH-1373), which is not a fault.
+// One project's runs in progress as rows (a paused one marked), or the reason a source could not say. DH-1469: the rows
+// come from Archon's run list, so no console started (DH-1373) is no note; a console adds its live step detail.
 async function running(p, ctx) {
   const journal = readJournal(p.dir);
-  const { live, active, drawnById } = await readActive(p, ctx, journal);
-  const notes = live.legacy ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`]
-    : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`);
-  const rows = activeRows(p, ctx, active, drawnById, journal).map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td>${esc(r.workflow ?? 'not recorded')}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
-  return { rows, notes, idle: isIdle(live) };
+  const { live, own, active, drawnById } = await readActive(p, ctx, journal);
+  const notes = [...(own.error ? [`${p.name}: Archon's run list is unavailable (${own.error})`] : []),
+    ...(live.legacy ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`]
+      : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`))];
+  const paused = (r) => (r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : '');
+  const rows = activeRows(p, ctx, active, drawnById, journal).map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td><a class="run-link" href="${runHref(p, r.run)}">${esc(r.workflow ?? 'unnamed workflow')}</a>${paused(r)}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
+  return { rows, notes };
 }
 
 // The report's accepted tasks, titled from the page's kept task list (the Backlog's start read); the list is read
@@ -59,7 +61,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal) {
 <p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>
 ${problems(unread)}<section class="ov-panel ov-needs"><h2>Needs you</h2>${how('needs-you')}${needs.length ? `<ul class="ov-cards">${needs.join('')}</ul>` : '<p class="empty">Nothing needs you.</p>'}</section>
 <section class="ov-panel ov-running"><h2>Running now</h2>${how('running-now')}${problems(runs.flatMap((r) => r.notes))}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join('')))
-    : runs.some((r) => r.idle) ? idleLine(projects[0].key, 'active runs are not shown') : '<p class="empty">Nothing running.</p>'}</section>
+    : runs.some((r) => r.notes.length) ? '' : '<p class="empty">Nothing running.</p>'}</section>
 <section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${how('landed-today')}${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing landed today.</p>'}</section>
 <section class="ov-panel ov-trends"><h2>Trend, last six weeks</h2>${how('trend-last-six-weeks')}${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
 }
@@ -94,7 +96,7 @@ table.ov-table .task-link{font-weight:650;text-decoration:none}
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', manual: 'overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> shows waiting decisions, active runs and tasks landed today, the first 8 shown and the rest folded, and in <strong>Trend, last six weeks</strong> each project\'s weekly Median lead time and First-pass build rate for the cohort its Metrics dashboard opens on.',
+  help: '<strong>Overview</strong> shows waiting decisions, the runs in progress (from Archon\'s run list, with or without a console) and tasks landed today, the first 8 shown and the rest folded, and in <strong>Trend, last six weeks</strong> each project\'s weekly Median lead time and First-pass build rate for the cohort its Metrics dashboard opens on.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
   route: ({ project, parts, ctx, projects, read, metrics, signal }) => {
     if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal);

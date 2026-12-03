@@ -945,8 +945,9 @@ test('the sidebar brand reads Hornbook with the embedded logo, and the labelled 
   assert.equal(await run2, 0);
 });
 
-// DH-1319: an unread running count is a dash whose title says why, not the words "running unknown".
-const UNREAD = '<span class="counter running unread"><span class="dash" title="Active runs are not counted: the Archon console gave no readable answer. The next page load asks again">—</span> running</span>';
+// DH-1319: an unread running count is a dash whose title says why, not the words "running unknown". DH-1469: the count
+// reads Archon's run list, so the reason names that list.
+const unread = (why) => `<span class="counter running unread"><span class="dash" title="Active runs are not counted: Archon&#39;s run list cannot be read (${why}). The next page load asks again">—</span> running</span>`;
 test('the top bar shows the breadcrumb and the need-you and running counters summed over the named projects', async (t) => {
   const box = boxFor('topbar');
   const a = install(backlogFixture(), { name: 'shop', pin: '0.17.1' });
@@ -955,15 +956,20 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: ra }, { id: 'cb2', name: 'o/lab', default_cwd: rb }] });
   t.after(() => stub.close());
   const [cb1, cb2] = stub.codebases;
+  const listed = [];
   for (const [id, status, origin, codebase] of [['run-0001-shop', 'running', ra, cb1], ['run-0002-shop', 'completed', ra, cb1], ['run-0003-lab', 'queued', rb, cb2]]) {
-    stub.runs.set(id, { run: runObject({ id, status, origin, codebase }), events: [] });
+    listed.push(runObject({ id, status, origin, codebase }));
+    stub.runs.set(id, { run: listed.at(-1), events: [] });
   }
+  // DH-1469: the counter reads Archon's run list, one read per project.
+  const lists = [];
+  const runList = async (dir) => { lists.push(dir); return { runs: listed }; };
   const needYou = readProject(a).needsYou.length + readProject(b).needsYou.length;
   assert.ok(needYou > 0, 'the fixtures hold Needs you items');
   const out = output();
   const signals = new EventEmitter();
   const live = async (port) => (port === stub.port ? { version: '0.17.1' } : null);
-  const run = startUi(t, [a, b], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live, countMs: 30000 } }));
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live, countMs: 30000, runList } }));
   const url = await pageUrl(out);
   await openConsole(url);
   const board = await readAt(new URL('/p/shop/tasks', url).toString());
@@ -971,9 +977,9 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Tasks');
   assert.ok(bar.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you counts every named project, in amber');
   assert.ok(bar.includes('<span class="counter running">2 running</span>'), 'running counts the active runs of every named project');
-  const seen = stub.requests.length;
+  assert.equal(lists.length, 2, 'one run-list read per project');
   await readAt(new URL('/p/lab/tasks', url).toString());
-  assert.equal(stub.requests.length, seen, 'the counter read is reused by the next page load');
+  assert.equal(lists.length, 2, 'the counter read is reused by the next page load');
   const workflows = await readAt(new URL('/p/lab/workflows', url).toString());
   assert.equal(textOf(section(workflows, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'lab / Workflows');
   assert.ok(workflows.includes('<span class="counter running">2 running</span>'), 'the counter is the same on every view');
@@ -981,13 +987,13 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   assert.equal(await run, 0);
   const outDown = output();
   const signalsDown = new EventEmitter();
-  const runDown = startUi(t, [a, b], optionsFor(box, outDown, { signals: signalsDown, consolePort: async () => stub.port, extra: { health: async () => null } }));
+  const runDown = startUi(t, [a, b], optionsFor(box, outDown, { signals: signalsDown, consolePort: async () => stub.port, extra: { health: async () => null, runList } }));
   const downUrl = await pageUrl(outDown);
   // DH-1335: the console is started from its route and never answers.
   assert.match(await readAt(new URL('/p/shop/open/console', downUrl).toString()), /Starting the Archon console/);
   const down = await readPage(downUrl);
   assert.match(down, /<header class="topbar">/, 'the page still serves');
-  assert.ok(down.includes(UNREAD), 'a console that does not answer gives a muted dash whose title says why');
+  assert.ok(down.includes('<span class="counter running">2 running</span>'), 'a console that does not answer leaves the count from the run list');
   assert.ok(down.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you stays');
   signalsDown.emit('SIGINT');
   assert.equal(await runDown, 0);
@@ -1283,39 +1289,40 @@ test('DH-1399: the default ledger tip read lists the refs afresh, so a ref anoth
   assert.equal(ledgerTip({ dir }), parent, 'the second read returns the moved ref, not the cached first tip');
 });
 
-// DH-1271: the counter's read outlasts a slow console, is never reused when it failed, and says so when it cannot read.
-async function counterPage(t, name, stubState) {
+// DH-1271: the counter's read is never reused when it failed, and says so when it cannot read. DH-1469: it reads Archon's
+// run list, bounded by countMs; a late answer is kept for the next page load.
+async function counterPage(t, name, { list, countMs = 3000 }) {
   const box = boxFor(name);
   const dir = install(shopFixture(), { name: 'shop', pin: '0.17.1' });
   const checkout = fs.realpathSync(dir);
-  const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }], ...stubState });
-  t.after(() => stub.close());
-  stub.runs.set('run-0001-shop', { run: runObject({ id: 'run-0001-shop', status: 'running', origin: checkout, codebase: stub.codebases[0] }), events: [] });
   const out = output();
   const signals = new EventEmitter();
-  const live = async (port) => (port === stub.port ? { version: '0.17.1' } : null);
-  const run = startUi(t, [dir], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live } }));
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { countMs, runList: () => list(runObject({ id: 'run-0001-shop', status: 'running', origin: checkout, codebase: { id: 'cb1' } })) } }));
   const url = await pageUrl(out);
-  await openConsole(url);
   const bar = async () => section(await readAt(new URL('/p/shop/tasks', url).toString()), /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
   const stop = async () => { signals.emit('SIGINT'); assert.equal(await run, 0); };
-  return { stub, bar, stop };
+  return { bar, stop };
 }
 
-test('a slow console still gives the running counter: each read answers after 400 ms, past the old 500 ms budget', async (t) => {
-  const { stub, bar, stop } = await counterPage(t, 'slow-count', { delayMs: 400 });
-  const top = await bar();
-  assert.ok(top.includes('<span class="counter running">1 running</span>'), `the active run is counted: ${top}`);
-  assert.ok(stub.requests.length >= 3, 'the count took three sequential reads');
+test('a run list slower than the bound gives a dash, and its late answer counts on the next page load without a second read', async (t) => {
+  let calls = 0, answer;
+  const { bar, stop } = await counterPage(t, 'slow-count', { countMs: 50, list: (x) => { calls++; return new Promise((resolve) => { answer = () => resolve({ runs: [x] }); }); } });
+  const first = await bar();
+  assert.ok(first.includes(unread('Archon&#39;s run list gave no answer within 0.05 seconds')), first);
+  answer();
+  const second = await bar();
+  assert.ok(second.includes('<span class="counter running">1 running</span>'), `the late answer is counted: ${second}`);
+  assert.equal(calls, 1, 'the late answer was not asked for again');
   await stop();
 });
 
-test('a console that does not answer shows a running dash that says why on hover, and the next page load counts once it answers', async (t) => {
-  const { stub, bar, stop } = await counterPage(t, 'silent-count', { silent: true });
+test('a run list that cannot be read shows a running dash that says why on hover, and the next page load counts once it answers', async (t) => {
+  let fail = true;
+  const { bar, stop } = await counterPage(t, 'silent-count', { list: async (x) => { if (fail) throw new Error('archon exited 1'); return { runs: [x] }; } });
   const first = await bar();
   assert.ok(!first.replace(/<[^>]*>/g, '').includes('running unknown'), `the top bar's text has no "running unknown": ${first}`);
-  assert.ok(first.includes(UNREAD), `an unread console is a dash counter with its reason in the title: ${first}`);
-  stub.silent = false;
+  assert.ok(first.includes(unread('archon exited 1')), `an unread list is a dash counter with its reason in the title: ${first}`);
+  fail = false;
   const second = await bar();
   assert.ok(second.includes('<span class="counter running">1 running</span>'), `an unread count is not reused: ${second}`);
   await stop();

@@ -22,12 +22,12 @@ import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, ledgerTip, loadProject, refreshProject, resolveProjects } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
+import { ownRunsReader } from './ui-own-runs.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { buildViews } from './ui-views.mjs';
-import { ACTIVE, LIMITS, NO_CODEBASE, liveRuns, readJournal } from './ui-workflows.mjs';
 import { readJson, writeJson } from './util.mjs';
 
 // Archon binds all interfaces, so its free port is found by listening on all interfaces.
@@ -92,24 +92,13 @@ const send = (res, status, body, method, type = HEADERS['content-type']) => {
 // The path ids a view answers besides its own: a task page belongs to Tasks, a decision page to Decisions.
 const PAGE_IDS = ['task', 'decision'];
 
-// DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
-// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter is a muted dash saying why, when
-// the console cannot be read, and that null is never reused (DH-1271); a project with no registered codebase counts none.
-const COUNT_REUSE_MS = 15000;
-function runningCount(state) {
-  const now = state.now().getTime();
-  if (state.running && now - state.running.at < COUNT_REUSE_MS) return state.running.value;
-  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, fetchImpl: state.fetchImpl, limits: { ...(state.limits ?? LIMITS), timeoutMs: state.countMs } };
-  const unread = (live) => live.legacy || live.unavailable.some((u) => u.reason !== NO_CODEBASE);
-  const count = Promise.all(state.projects.map((p) => liveRuns(p, ctx, readJournal(p.dir))))
-    .then((lives) => (lives.some(unread) ? null : lives.reduce((n, live) => n + live.runs.filter((x) => ACTIVE.has(x.status)).length, 0)))
-    .catch(() => null);
-  const late = new Promise((resolve) => { setTimeout(resolve, state.countMs, null).unref(); });
-  const value = Promise.race([count, late]);
-  const entry = { at: now, value };
-  state.running = entry;
-  value.then((n) => { if (n === null && state.running === entry) state.running = null; });
-  return value;
+// DH-1259: the top bar's running counter: the runs in progress of every named project. DH-1469: from Archon's run list
+// (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds), so it needs no console; `{ error }` when a list
+// cannot be read, and the counter is then a muted dash saying why (DH-1271).
+async function runningCount(state) {
+  const lists = await Promise.all(state.projects.map((p) => state.ownRuns(p)));
+  const failed = lists.find((l) => l.error);
+  return failed ? { error: failed.error } : lists.reduce((n, l) => n + l.runs.length, 0);
 }
 
 // DH-1430: the first named project's active release id, read again at most every 5 seconds; null when unreadable.
@@ -153,7 +142,7 @@ async function idle(state) {
 
 // The first view whose route returns a body for the path: { view, body }, or null.
 async function answer(state, project, parts, query) {
-  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
+  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string') return { view, body };
@@ -223,7 +212,7 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
-    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript,
+    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, runList,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -261,7 +250,7 @@ export async function openUi(named = [], options = {}) {
   // DH-1430: the release this page started on and its own boot id; an open page reloads when the boot id changes.
   const startRelease = activeFacts(projects[0].dir).release;
   const release = { at: now().getTime(), id: startRelease };
-  const state = { boot: randomUUID(), startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
+  const state = { boot: randomUUID(), startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
   const started = [];
   const pageRecords = [];
   let page = null;

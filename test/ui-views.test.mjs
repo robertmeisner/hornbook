@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setup, refine, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { noMetrics, noSetup } from './ui-page-helpers.mjs';
+import { noMetrics, noRuns, noSetup } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -45,7 +45,7 @@ function options(root, said, signals, views) {
     port: 0, cwd: root, health: async () => ({ version: '0.14.0' }), consoleSpawn: child, signals, views,
     endImpl: (c) => { c.emit('exit', null); c.emit('close', 0); return Promise.resolve(); },
     consoleEnv: {}, archonHome: path.join(root, 'archon-home'), consolePort: async () => 6600,
-    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup,
+    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns,
   };
 }
 

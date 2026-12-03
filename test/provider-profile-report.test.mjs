@@ -77,7 +77,8 @@ const PROFILES = [
 ];
 const IDS = PROFILES.map(([id]) => id);
 const FAST = { skip: ['slow'] }; // a hanging probe costs its whole timeout, so the output tests leave that profile out
-const FAST_LIST = IDS.filter((id) => id !== 'slow').map((id, i) => (i === 0 ? `${id} (default)` : id)).join(', ');
+const FAST_IDS = IDS.filter((id) => id !== 'slow');
+const FAST_LIST = FAST_IDS.map((id, i) => (i === 0 ? `${id} (default)` : id)).join(', ');
 
 let count = 0;
 // A project with one active release: the roster, its rendered variants, and a content hash that covers them.
@@ -104,7 +105,9 @@ function project({ profiled = true, skip = [] } = {}) {
 const env = (extra = {}) => ({ ...process.env, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '',
   ANTHROPIC_API_KEY: SECRET, DEEPSEEK_API_KEY: '', WORK_CLAUDE_KEY: SECRET, WORK_OPENAI_KEY: SECRET, UNSET_CLAUDE_KEY: '', ...extra });
 delete process.env.CLAUDE_CONFIG_DIR;
-const STATUS = (dir, extra) => profileStatus(dir, { env: env(extra), timeoutMs: 600 });
+// Without the hanging profile no probe costs its timeout, so a generous one keeps a busy machine from turning ready into unknown (DH-1491).
+// Only the hang test and the missing-binary test give a short timeout.
+const FAST_STATUS = (dir, extra) => profileStatus(dir, { env: env(extra), timeoutMs: 10000 });
 const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
 const briefOf = (dir, extra) => brief(dir, { fetch: false, now: NOW, archon, env: env(extra) });
 const probeFor = (dir, e) => ({ ...doctorProbe(dir, e, { home: HOME, versionOf: () => '1.1.0' }), toolInstalled: () => true, jevLauncher: () => '/j', codexTrusted: () => true, cli: () => ({ state: 'same' }), auth: () => ({ claude: true, codex: true }), plugins: () => [] });
@@ -125,21 +128,20 @@ const journal = (dir, ...rows) => writeFile(statePath(dir, 'runs.jsonl'), `${row
 
 describe('profile readiness', () => {
   test('a verified roster shows its ordered ids, the first as default, and three-state route status', () => {
-    const dir = project();
-    const status = STATUS(dir);
+    const dir = project(FAST);
+    const status = FAST_STATUS(dir);
     assert.equal(status.status, 'ok');
     assert.equal(status.release, 'r1');
-    assert.deepEqual(status.allowed, IDS);
+    assert.deepEqual(status.allowed, FAST_IDS);
     assert.equal(status.default, 'sub');
-    assert.deepEqual(status.profiles.map((p) => p.default), IDS.map((id) => id === 'sub'));
+    assert.deepEqual(status.profiles.map((p) => p.default), FAST_IDS.map((id) => id === 'sub'));
     assert.deepEqual(Object.fromEntries(status.profiles.map((p) => [p.id, stateOf(status, p.id)])), {
-      sub: ['ready'], out: ['unavailable'], gone: ['unavailable'], slow: ['unknown'], odd: ['unknown'], work: ['ready'], unkeyed: ['unavailable'],
+      sub: ['ready'], out: ['unavailable'], gone: ['unavailable'], odd: ['unknown'], work: ['ready'], unkeyed: ['unavailable'],
       cx: ['ready'], pi: ['ready'], local: ['ready'], ds: ['unavailable'],
     });
     assert.deepEqual(routeOf(status, 'sub'), [{ provider: 'claude', mode: 'config-dir', reference: SUB, state: 'ready', detail: 'signed in', reset: null }]);
     assert.equal(routeOf(status, 'out')[0].detail, 'signed out');
     assert.equal(routeOf(status, 'gone')[0].detail, 'the account folder is missing or not a folder');
-    assert.match(routeOf(status, 'slow')[0].detail, /did not answer/);
     assert.match(routeOf(status, 'odd')[0].detail, /no readable status/);
     assert.deepEqual(routeOf(status, 'unkeyed')[0], { provider: 'claude', mode: 'api-key', reference: 'UNSET_CLAUDE_KEY', state: 'unavailable', detail: 'UNSET_CLAUDE_KEY is not set', reset: null });
     assert.deepEqual(routeOf(status, 'local').map((r) => [r.provider, r.mode, r.reference]), [['pi', 'keyless', 'ollama']]);
@@ -157,7 +159,7 @@ describe('profile readiness', () => {
 
   test('hb brief and hb doctor show the same roster in text and JSON', () => {
     const dir = project(FAST);
-    const expected = STATUS(dir);
+    const expected = FAST_STATUS(dir);
     const result = briefOf(dir);
     assert.deepEqual(result.profiles, expected);
     const text = briefText(result);
@@ -177,10 +179,10 @@ describe('profile readiness', () => {
       (rel) => fs.writeFileSync(path.join(rel, 'provider-profiles.json'), '{}'),
       (rel) => fs.rmSync(path.join(rel, 'provider-profiles.json')),
     ]) {
-      const dir = project();
+      const dir = project(FAST);
       tamper(statePath(dir, 'releases/r1'));
       reset();
-      const status = STATUS(dir);
+      const status = FAST_STATUS(dir);
       assert.equal(status.status, 'unavailable');
       assert.match(status.reason, /\w/);
       assert.ok(!('profiles' in status));
@@ -197,7 +199,7 @@ describe('profile readiness', () => {
     fs.mkdirSync(none, { recursive: true });
     reset();
     for (const dir of [legacy, none]) {
-      assert.equal(profileStatus(dir, { env: env() }), null);
+      assert.equal(FAST_STATUS(dir), null);
       assert.ok(!('profiles' in briefOf(dir)));
       assert.ok(!briefText(briefOf(dir)).includes('Provider profiles'));
       assert.ok(!('profiles' in doctorOf(dir)));
@@ -222,7 +224,7 @@ describe('profile quota resets', () => {
       stop('run-5', 'pause:5', '2026-12-01T11:30:00.000Z', [step('claude', 'api-key', 'WORK_CLAUDE_KEY', 'tomorrow')]),
       { run: 'run-6', quotaStop: { schema: 1, run: 'other', occurrence: 'pause:6', complete: true, observedAt: '2026-12-01T11:59:00.000Z', steps: [step('claude', 'config-dir', OUT, B)] } },
       'not json {');
-    const status = STATUS(dir);
+    const status = FAST_STATUS(dir);
     assert.equal(routeOf(status, 'sub')[0].reset, A);
     assert.equal(routeOf(status, 'cx')[0].reset, B);
     for (const id of ['out', 'work', 'pi']) assert.equal(routeOf(status, id)[0].reset, null, id);
@@ -237,9 +239,9 @@ describe('profile quota resets', () => {
   });
 
   test('an unreadable journal leaves every reset unknown', () => {
-    const dir = project();
+    const dir = project(FAST);
     fs.mkdirSync(statePath(dir, 'runs.jsonl'), { recursive: true });
-    const status = STATUS(dir);
+    const status = FAST_STATUS(dir);
     assert.equal(status.status, 'ok');
     assert.ok(status.profiles.every((p) => p.routes.every((r) => r.reset === null)));
   });
@@ -268,6 +270,7 @@ describe('profile probe boundary', () => {
     const started = Date.now();
     const status = profileStatus(dir, { env: env(), timeoutMs: 300 });
     assert.equal(routeOf(status, 'slow')[0].state, 'unknown');
+    assert.match(routeOf(status, 'slow')[0].detail, /did not answer/);
     assert.ok(Date.now() - started < 15000, 'the 20 second stand-in was not waited for');
   });
 });

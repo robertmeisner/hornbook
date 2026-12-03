@@ -362,3 +362,39 @@ export function computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, 
 
   return rows;
 }
+
+// DH-1411: hb report --flow --per-task. One row per task with a stay overlapping [since, now): each column sums the task's
+// whole stays in that stage, and person wait its human-decision wait intervals, in whole minutes rounded half up.
+// No recorded stay or wait is null (`unknown`), never zero. An open stay or wait ends at `now`; one starting at or after it is left out.
+export const PER_TASK_STAGES = ['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
+const NS_PER_MINUTE = 60_000_000_000n;
+
+export function flowPerTask(ledger, since, now) {
+  if (ledger.coverage.status !== 'readable') throw new Error(`the ledger history is ${ledger.coverage.status}; nothing to report`);
+  const from = BigInt(Date.parse(since)) * 1_000_000n, to = BigInt(Date.parse(now)) * 1_000_000n;
+  const sums = new Map(), picked = new Set();
+  const add = (task, key, start, end) => {
+    if (start >= to) return false;
+    const t = sums.get(task) ?? sums.set(task, {}).get(task);
+    t[key] = (t[key] ?? 0n) + ((end ?? to) - start);
+    return (end ?? to) > from;
+  };
+  for (const s of ledger.stageIntervals) {
+    if (PER_TASK_STAGES.includes(s.stage) && add(s.task, s.stage, s.start, s.end)) picked.add(s.task);
+  }
+  for (const w of ledger.waitIntervals) add(w.task, 'personWait', w.start, w.end);
+  const minutes = (n) => (n === undefined ? null : Number((n + NS_PER_MINUTE / 2n) / NS_PER_MINUTE));
+  const rows = [...picked].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((task) => ({
+    task, ...Object.fromEntries([...PER_TASK_STAGES, 'personWait'].map((k) => [k, minutes(sums.get(task)[k])])),
+  }));
+  return { since, now, rows };
+}
+
+export function formatFlowPerTask(f) {
+  const cell = (v) => (v === null ? 'unknown' : String(v));
+  return [
+    `Minutes per stage for ${f.rows.length} tasks with a stay from ${f.since} to ${f.now} (read only; "unknown" is no recorded stay)`,
+    ['task', ...PER_TASK_STAGES, 'person wait'].join(' | '),
+    ...f.rows.map((r) => [r.task, ...[...PER_TASK_STAGES, 'personWait'].map((k) => cell(r[k]))].join(' | ')),
+  ].join('\n');
+}

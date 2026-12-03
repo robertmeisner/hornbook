@@ -157,12 +157,12 @@ function shippedProject(agents, modelSet, models) {
   const component = (p) => local(path.join(REPO, 'components', p));
   writeJson(path.join(dir, 'harness.json'), {
     name: 'shipped-models', version: '1.0.0', agents, ...(modelSet && { modelSet }),
-    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] },
     components: {
       core: { kind: 'plugin', source: component('core') },
       policy: { kind: 'policy', source: component('policy') },
       backlog: { kind: 'backlog', source: component('backlog') },
-      delivery: { kind: 'plugin', source: component('delivery'), codexSkills: ['hb-testing', 'hb-engineering'] },
+      delivery: { kind: 'plugin', source: component('delivery'), codexSkills: ['hb-testing', 'hb-engineering', 'hb-project-shape'] },
       ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
       workflows: { kind: 'workflows', source: component('workflows') },
     },

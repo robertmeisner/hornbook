@@ -21,9 +21,9 @@ function helpPane({ named, views }) {
 <h2>What each view shows</h2>
 <p>${views.map((view) => view.help).join(' ')} The <strong>Archon console</strong> and <strong>Backlog board</strong> (on a copy of the ledger) links start on the first click; neither is embedded.</p>
 <h2>Project selection and links</h2>
-<p>The page opens on the first named project's Backlog. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
+<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>
-<p>Each stage group is a step; a task moves from left to right as it is prepared, built and checked:</p>
+<p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>
 <ul>
 <li><strong>IDEA</strong> — a wish, not yet shaped or agreed.</li>
 <li><strong>REFINING</strong> — being turned into a clear, testable task.</li>
@@ -37,7 +37,7 @@ function helpPane({ named, views }) {
 <h2>Who decides what</h2>
 <p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it. Decisions happen in chat, not on this page.</p>
 <h2>When something looks wrong or stale</h2>
-<p>The page is read-only: it pins each project's ledger revision at start, reads each view once, in the background, and answers from memory; long lists continue on further pages. To refresh, stop the command with Ctrl+C and run it again:</p>
+<p>The page is read-only: it reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages. Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself. Metrics and Setup keep what they first read. To read everything again, stop the command with Ctrl+C and run it again:</p>
 <p><code>${escape(command)}</code></p>
 <p>If a project cannot be read, its views name the reason while healthy projects stay served. Until a console runs, the running counter reads running unknown. <code>hb doctor</code> checks the harness and project setup, <code>hb report</code> sums up the current state, and <code>hb task show &lt;id&gt;</code> shows one task in full.</p>
 <h2>Commands for a project checkout</h2>

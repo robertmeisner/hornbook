@@ -405,6 +405,13 @@ export function validate(m, MANIFEST = 'the manifest') {
     const problem = modelClassesProblem(m.modelClasses);
     if (problem) fail(problem);
   }
+  // DH-1429: the steps that render their lean prompt variant on a frontier-class model; the build refuses an unknown step.
+  if (m.leanPrompts !== undefined) {
+    if (!Array.isArray(m.leanPrompts)) fail('leanPrompts must be an array of <workflow>.<step> IDs');
+    m.leanPrompts.forEach((id, i) => {
+      if (!(typeof id === 'string' && id.trim())) fail(`leanPrompts[${i}] must be a nonblank <workflow>.<step> ID`);
+    });
+  }
   if (m.providerProfiles !== undefined) {
     checkProviderProfiles(m.providerProfiles, MANIFEST, { ...PROVIDER_TABLE.pi.keys, ...(m.providers?.pi?.keys ?? {}) });
   }

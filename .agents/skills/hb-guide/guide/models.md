@@ -51,7 +51,7 @@ Every AI step of a run started by `hb run` gets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
 
 ### Model classes
 
-A run's page in `hb ui` shows each step's provider, model and effort as bound and as reported, naming a value not recorded and labelling a difference ([run detail](runs.md#the-run-detail-in-hb-ui)).
+A run's page in `hb ui` shows each step's provider, model and effort as bound and as reported, naming a value not recorded and labelling a difference ([run detail](ui-workflows.md#the-run-detail-in-hb-ui)).
 
 `hb metrics` groups results by model cohort and compares only models of the same class (see [model cohorts](runs.md#model-cohorts-and-cross-cohort-views)). A model's class is `frontier`, `mid` or `light`; any model the table does not name is `unknown`. The shipped table:
 
@@ -60,6 +60,14 @@ A run's page in `hb ui` shows each step's provider, model and effort as bound an
 - `light`: `claude-haiku-5-5`, `haiku`, `gpt-6.1-terra`, `openai/gpt-6.1-terra` and `deepseek-flash`.
 
 A project can set its own classes with `"modelClasses": {"<model ID>": "frontier|mid|light"}` in its manifest (`hornbook.json`). Its entries take precedence over the shipped table, for example `"modelClasses": {"gpt-6.1-terra": "mid"}` reports Terra as `mid` in the metrics cohorts. An entry with any other class, or a `modelClasses` that is not an object, is refused by `hb metrics` and by the manifest check, naming the entry. The key is not inherited through `extends`: the project's own manifest is read.
+
+### Lean prompts for the strongest class
+
+Strong models often do as well or better with less prompt text, so a step can carry a shorter variant to try on real runs. The manifest key `leanPrompts` lists the steps that try it, as `<workflow>.<step>` IDs of the logical node, for example `"leanPrompts": ["hornbook-task.review"]`, which also covers every review round. It is off by default: with no key, every step renders its full text, so a default release is unchanged.
+
+A listed step renders its lean variant only when its resolved model in that render is of class `frontier`, read from the merged manifest's `modelClasses` over the shipped table above. Every other case renders the full text: a step not listed, a model of another class or of no known class, and a release built without a model mapping (no `workflow-models.yaml` or model set). Each provider profile is rendered with its own choice. The manifest check refuses a `leanPrompts` that is not an array of nonblank strings, naming the entry, and the build refuses an ID that names no AI node of a workflow in the release.
+
+A workflow source marks the two variants with four lines, each alone on its line: `{{full-only}}` ... `{{end-full-only}}` around text only the full variant keeps, and `{{lean-only}}` ... `{{end-lean-only}}` around text only the lean variant keeps. The build keeps one of the two and drops every marker line; a marker that is unmatched, nested or shares its line with other text fails the build. The shipped `hornbook-task.review` step carries a lean variant: it adds `Tool-call budget: 40` with a stop rule, a line the reviewer follows and hb does not count for task steps, and shortens explanatory paragraphs while keeping every gating instruction. Whether the lean variant stays is decided from `hb metrics`, comparing runs of the same model cohort and effort.
 
 ### Choosing the model for each step
 

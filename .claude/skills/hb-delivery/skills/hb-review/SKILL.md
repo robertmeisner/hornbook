@@ -33,7 +33,7 @@ In 21 independent reviews of this harness's own changes, 17 found a real defect,
   - [ ] What proceeds that must be refused?
 - **Anything published** (a push, an issue, a message, a page)
   - [ ] Every place the private text can reach: files, history, commit messages, the ledger, logs.
-- **Tests**
+- **Tests** (these questions apply to code and tests)
   - [ ] Would this test fail if the rule it covers were removed? The hb-testing skill has the rest.
 
 ## Recording it

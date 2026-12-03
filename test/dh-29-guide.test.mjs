@@ -51,7 +51,7 @@ function guideProject({ include = ['.shared', 'hornbook-selftest'], workflowsPat
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] },
     checks,
     components: {
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },

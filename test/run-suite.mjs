@@ -166,6 +166,8 @@ const TEXT_READERS = [
   ['docs/guide/models.md', 'dh-965-personal-instructions step-cap'],
   ['docs/guide/parallel.md', 'dh-1293-doc-lines'],
   ['docs/guide/runs.md', 'dh-1293-doc-lines step-cap'],
+  [/^docs\/guide\/ui-[^/]+\.md$/, 'dh-1293-doc-lines'],
+  ['docs/guide/ui-connections.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],

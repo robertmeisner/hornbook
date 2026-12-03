@@ -160,8 +160,18 @@ test('current groom authoring example matches the admitted workflow', () => {
   const examples = fs.readFileSync(path.join(source, 'examples.md'), 'utf8');
   const section = examples.split('## hb_rounds with hb_resume\n')[1].split('\n## ')[0];
   const excerpt = section.match(/```yaml\n([\s\S]*?)\n```/)[1];
-  const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
+  // The example leaves out the # hb:about and # hb:lane description comments (DH-1422).
+  const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/^[ \t]*(?:#hb-(?:no)?jev[ \t]+)?# hb:(?:about|lane) .*\n/gm, '');
   assert.match(section, /current/i);
   assert.ok(groom.includes(excerpt), 'groom excerpt matches source');
   assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[hb-guide\]/);
+});
+
+test('DH-1421: the skill tells authors to describe each step and the workflow with # hb:about and names the optional # hb:lane', () => {
+  const text = fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8');
+  const rule = text.split('\n').find((l) => l.includes('# hb:about'));
+  assert.ok(rule, 'a line names # hb:about');
+  assert.match(rule, /# hb:lane/);
+  assert.match(rule, /every step/);
+  assert.match(rule, /top of the file/);
 });

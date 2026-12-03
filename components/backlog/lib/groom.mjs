@@ -155,16 +155,23 @@ export function parallelSettings(hb = {}) {
   const { max = PARALLEL_DEFAULTS.max, exclusive = PARALLEL_DEFAULTS.exclusive, additive = [] } = p;
   if (!Number.isInteger(max) || max < 1) throw new Error(`hb.json parallel.max must be a positive integer, not ${JSON.stringify(max)}`);
   if (!Array.isArray(exclusive) || exclusive.some((x) => typeof x !== 'string')) throw new Error(`hb.json parallel.exclusive must be an array of strings, not ${JSON.stringify(exclusive)}`);
-  // An additive entry is one exact file, or a folder written with a trailing `/`. A `*`, `?` or bracket is refused, so an
-  // entry never widens to the folder that holds it. An absolute path or a `..` segment is not below the repository root.
-  const bad = Array.isArray(additive) ? additive.find((x) => typeof x !== 'string' || /[*?\[\]]/.test(x) || /^([\\/]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)/.test(x) || !entry(x).key || !(x.endsWith('/') || entry(x).file)) : additive;
-  if (bad !== undefined) throw new Error(`hb.json parallel.additive must be an array of exact file paths, or folder paths ending in /, below the repository root, with no * ? [ or ]; not ${JSON.stringify(bad)}`);
+  // An additive entry is one exact file, a folder written with a trailing `/`, or a name pattern with `*` in its last
+  // segment only, a literal extension and a folder part (DH-1404), so an entry never widens to the folder that holds it.
+  // A `?` or bracket is refused. An absolute path or a `..` segment is not below the repository root.
+  const bad = Array.isArray(additive) ? additive.find((x) => typeof x !== 'string' || /[?\[\]]/.test(x) || /^([\\/]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)/.test(x)
+    || (x.includes('*') ? !NAME_PATTERN.test(entry(x).s) : !entry(x).key || !(x.endsWith('/') || entry(x).file))) : additive;
+  if (bad !== undefined) throw new Error(`hb.json parallel.additive must be an array of exact file paths, or folder paths ending in /, below the repository root, or name patterns with * in the last segment and a literal extension (src/locales/*.json), with no ? [ or ]; not ${JSON.stringify(bad)}`);
   return { max, exclusive: withAdditive([...exclusive], additive) };
 }
 
 // The additive shared files (DH-657) travel with the exclusive list as a property that is not listed among its items, so
 // every overlap check that is handed the exclusive list applies both lists and no caller passes a second one.
 export const withAdditive = (exclusive, additive) => Object.defineProperty(exclusive, 'additive', { value: additive });
+
+// An additive name pattern: a folder part without `*`, then a last segment with `*` that ends in a literal extension.
+const NAME_PATTERN = /^[^*]*[^*/]\/[^/]*\*[^/]*\.[^./*]+$/;
+// A name pattern as an anchored regex over a file key; its `*` matches within one segment and never crosses `/`.
+const patternRegex = (s) => new RegExp(`^${s.split('*').map((part) => part.replace(/[.+^${}()|\\]/g, '\\$&')).join('[^/]*')}$`);
 
 // One paths entry, on the string alone. key: the normalised path, '' for the repository root; an entry with `*` stands
 // for the folder holding its first `*`. file: the entry names one file (no `*`, no trailing `/`, and a `.` after the
@@ -186,19 +193,23 @@ const isDocumentation = (key) => /\.(md|mdx|txt)$/i.test(key);
 // source file blocks, so tasks that change it run one after another instead of colliding at integration (DH-1356);
 // the same documentation file (.md, .mdx, .txt) elsewhere is shared, because integration lands them one at a time and merges it.
 // An overlap that lies wholly inside an additive entry of hb.json parallel.additive (a file many tasks add lines to, or
-// a folder of such files) is shared too, whatever shape the two entries have; the exclusive list wins over it.
+// a folder of such files) is shared too, whatever shape the two entries have; the exclusive list wins over it. A name
+// pattern entry (DH-1404) shares only an overlap whose narrower side is one concrete file that the pattern matches.
 // Returns { blocking: [[x, y]...], shared: [x...] } with the entries as `a` writes them.
 export function pathOverlap(a = [], b = [], exclusive = PARALLEL_DEFAULTS.exclusive) {
   const only = new Set(exclusive.map((x) => entry(x).key));
-  const additive = (exclusive.additive ?? []).map((x) => entry(x).key);
+  const listed = (exclusive.additive ?? []).map(entry);
+  const additive = listed.filter((e) => !e.star).map((e) => e.key);
+  const patterns = listed.filter((e) => e.star).map((e) => patternRegex(e.s));
   const blocking = [], shared = [];
   for (const x of a) for (const y of b) {
     const [p, q] = [entry(x), entry(y)];
     if (p.key && q.key && p.key !== q.key && !p.key.startsWith(`${q.key}/`) && !q.key.startsWith(`${p.key}/`)) continue;
     // Two overlapping entries overlap in the narrower one: the longer key.
     const common = p.key.length >= q.key.length ? p.key : q.key;
+    const narrow = p.key.length > q.key.length ? p.file : q.key.length > p.key.length ? q.file : p.file && q.file;
     if (p.key && p.key === q.key && p.file && q.file && !only.has(p.key) && isDocumentation(p.key)) shared.push(x);
-    else if (!only.has(common) && additive.some((k) => common === k || common.startsWith(`${k}/`))) shared.push(x);
+    else if (!only.has(common) && (additive.some((k) => common === k || common.startsWith(`${k}/`)) || (narrow && patterns.some((r) => r.test(common))))) shared.push(x);
     else blocking.push([x, y]);
   }
   return { blocking, shared };
@@ -250,15 +261,17 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const current = d.claim;
   if (current && current.actor.id !== actor?.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
   if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
-  const shared = [], blocked = [];
+  const shared = [], blocked = [], held = [];
   for (const h of holders) {
     if (h.id === id) continue;
     const o = pathOverlap(t.meta.paths ?? [], h.paths, exclusive);
+    held.push(...o.blocking.map(([own]) => own));
     if (o.blocking.length) blocked.push(`${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
     for (const p of o.shared) shared.push({ path: p, with: h.id });
   }
   // Every overlapping holder is named at once, so releasing one does not just uncover the next refusal.
-  if (blocked.length) throw refuse(`${id} paths overlap ${blocked.join('; also ')}`);
+  // held: this task's own entries that block, so next --parallel can name what held it back (DH-1405).
+  if (blocked.length) throw Object.assign(refuse(`${id} paths overlap ${blocked.join('; also ')}`), { held });
   const who = actor?.id ?? 'a pool agent';
   const implementer = effectiveRoles(model, t).implementer.holder;
   if (!current && implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
@@ -450,12 +463,23 @@ export function buildPlaces(model, records) {
   return { inFlight, noRun };
 }
 
+// How many READY tasks, unclaimed and not parents, name each path entry, as written: Map entry -> count (DH-1405).
+export function readyPathCounts(model) {
+  const counts = new Map();
+  for (const t of model.tasks.values()) {
+    const d = model.derived(t.id);
+    if (d.claim || d.stage !== 'READY' || model.children.has(t.id)) continue;
+    for (const p of new Set(t.meta.paths ?? [])) counts.set(p, (counts.get(p) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export function proposeSet(model, actor, n, { max, exclusive, running }) {
   const claims = pathHolders(model);
   const { inFlight, noRun } = buildPlaces(model, running);
   const free = Math.max(0, max - inFlight.length);
   const limit = Math.min(n, free);
-  const tasks = [], skipped = [];
+  const tasks = [], skipped = [], held = new Set();
   for (const { task: t, unblocks, priority, chars } of proposalOrder(model)) {
     const d = model.derived(t.id);
     if (d.claim || d.stage !== 'READY') continue;
@@ -466,12 +490,17 @@ export function proposeSet(model, actor, n, { max, exclusive, running }) {
       else tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared, unblocks, priority, chars });
     } catch (e) {
       if (!e.refusal) throw e;
+      for (const p of e.held ?? []) held.add(p);
       skipped.push({ id: t.id, reason: e.message });
     }
   }
+  // An entry held back counts only when READY tasks share it; one held by a claim alone is named in skipped already.
+  const counts = tasks.length < n && held.size ? readyPathCounts(model) : new Map();
+  const heldBack = [...held].map((p) => ({ path: p, tasks: counts.get(p) ?? 0 })).filter((h) => h.tasks >= 2);
   const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
   // With nothing proposed, every unfinished task says why it was passed over; a proposal keeps its own skipped list.
-  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
+  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }),
+    ...(heldBack.length && { heldBack }) };
 }
 
 // A refusal names its task: claim and the reason lines print it with the id first; skipped in a proposal keeps its own text.

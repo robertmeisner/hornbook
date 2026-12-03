@@ -294,3 +294,70 @@ for (const [workflow, status] of [['hornbook-groom', {}], ['hornbook-adjudicate'
     assert.deepEqual(locks(), []);
   });
 }
+
+// DH-1419 (issue 114): a launch of another task holds the project lock only until Archon names its run, so hb deliver waits
+// for it, bounded by the naming window, instead of calling it a delivery and refusing at once.
+test('hb deliver waits for another task\'s launch to give the project lock back, then goes on', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const release = takeTaskLaunchLock(project, 'DH-2', ACTOR, 'launch');
+  const polls = [];
+  const deps = parts('DH-1', 'VERIFY', async (_workflow, at) => { at.stage = 'ACCEPTANCE'; return PASSED; });
+  deps.pause = async (ms) => { polls.push(ms); release(); };
+  const result = await deliver(project, 'DH-1', ACTOR, deps);
+  assert.doesNotMatch(String(result.reason), /^delivery lock held by process/);
+  assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
+  assert.deepEqual(polls, [2000]);
+  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
+});
+
+test('a launch of another task that keeps the project lock past the wait is refused as a launch, not a delivery', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const release = takeTaskLaunchLock(project, 'DH-2', ACTOR, 'launch');
+  const polls = [];
+  const deps = { ...parts('DH-1', 'VERIFY', () => assert.fail('nothing is launched')), launchWaitMs: 6000, pause: async (ms) => { polls.push(ms); } };
+  const result = await deliver(project, 'DH-1', ACTOR, deps);
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.match(result.reason, new RegExp(`^delivery lock held by process ${process.pid} on ${os.hostname()} for task DH-2;`));
+  assert.match(result.nextAction, /launch/);
+  assert.doesNotMatch(result.nextAction, /wait for that delivery to finish/);
+  assert.deepEqual(polls, [2000, 2000, 2000]);
+  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), ['delivery.lock'], 'the task\'s own lock is given back');
+  release();
+});
+
+test('a launch of the same task still refuses its hb deliver at once', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const release = takeTaskLaunchLock(project, 'DH-1', ACTOR, 'launch');
+  const deps = { ...parts('DH-1', 'VERIFY', () => assert.fail('nothing is launched')), pause: () => assert.fail('no wait for a launch of the same task') };
+  const result = await deliver(project, 'DH-1', ACTOR, deps);
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.match(result.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-1;`));
+  assert.match(result.nextAction, /wait for that delivery to finish/);
+  release();
+});
+
+test('under admission auto, the relock after a build waits for another task\'s launch and goes on into the integration', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const launched = [];
+  let release = null;
+  const deps = autoParts('DH-1', 'IMPLEMENTING', async (workflow, at) => {
+    launched.push(workflow);
+    if (workflow === 'hornbook-task') {
+      // The build named its run and let the project lock go; another task's launch takes it.
+      release = takeTaskLaunchLock(project, 'DH-2', ACTOR, 'launch');
+      at.stage = 'VERIFY';
+      return { verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } };
+    }
+    at.stage = 'ACCEPTANCE';
+    return PASSED;
+  });
+  deps.pause = async () => release();
+  const result = await deliver(project, 'DH-1', ACTOR, deps);
+  assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
+  assert.deepEqual(launched, ['hornbook-task', 'hornbook-integrate']);
+  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
+});

@@ -12,7 +12,8 @@ import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { acquireDeliveryLock, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { packetResults } from './packet-commands.mjs';
+import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
 
@@ -142,7 +143,11 @@ export async function deliver(project, id, actor, {
   now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
   // A host launch proof is written before Archon names its run, and the binding lands in runs.jsonl seconds later
   // (DH-1020); run evidence waits this window out. Not settings; the tests pass a zero or one-poll window.
-  bindingMs = NAMING_MS, bindingPollMs = 2000, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  bindingMs = NAMING_MS, bindingPollMs = 2000,
+  // How long a delivery waits for another task's launch to give the project lock back: the naming bound (DH-938, DH-1419).
+  launchWaitMs = NAMING_MS, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  // DH-1408: runs one allowed criterion command for the packet; the default is the bounded host supervisor.
+  acceptanceRunner,
   // hb deliver --batch (DH-1409): a task that reaches VERIFY is reported built, and its integration is left to the lane.
   buildOnly = false,
 } = {}) {
@@ -167,7 +172,8 @@ export async function deliver(project, id, actor, {
   if (own.tookOver) sayLock(`hb: took over the delivery lock of task ${id} from process ${own.tookOver.pid} on host ${own.tookOver.host} for task ${own.tookOver.task ?? 'unknown'} (started ${own.tookOver.started ?? 'unknown'})`);
   let acquired = null;
   // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
-  try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
+  const projectLock = () => acquireWaiting(() => acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }), { waitMs: launchWaitMs, pause });
+  try { acquired = await projectLock(); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
   const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
   // A build runs without the project-wide lock once the launch is visible in Archon's inventory (onNamed).
@@ -175,9 +181,9 @@ export async function deliver(project, id, actor, {
   // (and for the admission before it); otherwise the call ends by asking for an admission.
   let unlocked = false;
   const building = () => { unlocked = true; release(lock); };
-  const relock = () => {
+  const relock = async () => {
     if (!unlocked) return null;
-    const again = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover });
+    const again = await projectLock();
     if (again.blocked) return again.blocked;
     unlocked = false;
     if (again.tookOver) tookOver(again.tookOver);
@@ -898,7 +904,7 @@ export async function deliver(project, id, actor, {
     }
     // Admission auto: the integration follows the build in this call, under the project-wide lock taken again; a held lock
     // launches nothing, and the rerun finds the task at VERIFY.
-    const held = relock();
+    const held = await relock();
     if (held) return { ...held, source };
     let integration = null;
     if (state.status.stage !== 'ACCEPTANCE') {
@@ -941,7 +947,7 @@ export async function deliver(project, id, actor, {
 
     // DH-1348: the test files the criteria name and one command each; the build ran the quick and changed tiers and the lane
     // the whole suite, so acceptance runs only these files.
-    const acceptanceChecks = (criteria, release) => {
+    const acceptanceChecks = (criteria, release, integrated) => {
       const text = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '').join('\n') : String(criteria ?? '');
       const tokens = text.split(/[\s`'"()[\]{},;]+/).map((t) => t.replace(/[.:]+$/, ''));
       const files = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
@@ -950,8 +956,16 @@ export async function deliver(project, id, actor, {
         files,
         commands: argv ? files.map((file) => argv.map((x) => (x === '{test}' ? file : x)).map(shellArg).join(' ')) : [],
         note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
+        // DH-1408: each criterion's allowed command, run now on the integrated head; a result changes no stage.
+        results: (() => {
+          try { return packetResults(project, { criteria, release, integrated, singleTest: argv, runner: acceptanceRunner }); } catch (e) { return [{ criterion: null, command: null, status: 'not run', reason: `the packet run failed: ${e.message}`, exitCode: null, timedOut: false, output: '' }]; }
+        })(),
       };
     };
+    // DH-1406: criteria and Definition of Done lines marked after-landing: are checks only a person can do after the merge;
+    // the packet lists them as open checks, not blockers.
+    const openChecks = (...sections) => sections.flatMap((s) => (Array.isArray(s) ? s.map((c) => c?.text ?? '') : String(s ?? '').split('\n')))
+      .map((t) => t.trim()).filter((t) => t.startsWith('after-landing:'));
     // The concrete packet the acting owner or delegate assesses. It names the evidence a bound decision must match.
     const packet = () => {
       const h = history();
@@ -975,7 +989,7 @@ export async function deliver(project, id, actor, {
       const version = show.version;
       const command = `hb task accept ${id} --expect-version ${version} --expect-verify ${verify.receipt} --expect-integrated ${verify.integrated} --channel "<your decision>" --as ${actor}`;
       const release = (() => { try { return readActive(project).release ?? null; } catch { return null; } })();
-      const checks = acceptanceChecks(show.sections?.acceptance, release);
+      const checks = acceptanceChecks(show.sections?.acceptance, release, verify.integrated);
       return {
         task: { id, title: show.meta.title ?? null, version, stage: state.status.stage, owner },
         release,
@@ -986,6 +1000,7 @@ export async function deliver(project, id, actor, {
         findings: { task: state.status.open?.task ?? [], code: state.status.open?.code ?? [] },
         criteria: show.sections?.acceptance ?? '',
         acceptanceChecks: checks,
+        openChecks: openChecks(show.sections?.acceptance, show.sections?.dod),
         interpretations: (() => {
           const review = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).filter((r) => (r.type === 'review' || r.subject === 'code') && r.head === verify.reviewedHead).at(-1);
           const source = rows.filter((r) => r.type === 'run' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).find((r) => r.run === review?.run);

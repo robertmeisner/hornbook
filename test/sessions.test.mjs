@@ -188,7 +188,7 @@ function project(models, include = ['.shared', 'hornbook-task']) {
   const components = (c) => path.join(REPO, 'components', c);
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] },
     components: {
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },

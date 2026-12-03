@@ -1,14 +1,15 @@
-// DH-1371: hb ui on a phone. Below the 760 px breakpoint the sidebar folds behind a menu button, the Board shows one
-// stage at a time, no text is under 12 px and the main links and toggles are at least 32 px tall. The page and the Board
+// DH-1371: hb ui on a phone. Below the 760 px breakpoint the sidebar folds behind a menu button, the Tasks board shows
+// one stage at a time, no text is under 12 px and the main links and toggles are at least 32 px tall. The page and the board
 // are rendered in-process; the style rules are read from the served <style> block.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BOARD_STYLE, boardView } from '../src/ui-board.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
 const project = { key: 'shop', name: 'Shop', ledger: 'abc123', menu: [{ url: 'http://127.0.0.1:6591/', title: 'Docs' }], needsYou: [], agentQueue: [] };
-const page = (content = '') => shell([project], project, 'board', content, { views: REGISTERED, pagePort: 4000, running: 0 });
+const page = (content = '') => shell([project], project, 'tasks', content, { views: REGISTERED, pagePort: 4000, running: 0 });
 const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
 
 // The bodies of every `@media (max-width:760px){...}` block; braces are balanced, so nested rules stay inside.
@@ -29,6 +30,21 @@ const narrow = (css) => narrowBlocks(css).join('\n');
 const wideOf = (css) => narrowBlocks(css).reduce((c, b) => c.replace(`@media (max-width:760px){${b}}`, ''), css);
 // Each `selectors{declarations}` rule of a flat block, as [selector list, declarations].
 const rules = (block) => [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.split(',').map((s) => s.trim()), body]);
+// Every `@media <query>{...}` block of a style as { query, body, whole }.
+function mediaBlocks(css) {
+  const out = [];
+  for (const m of css.matchAll(/@media ([^{]+)\{/g)) {
+    let depth = 0;
+    const start = m.index + m[0].length - 1;
+    for (let i = start; i < css.length; i += 1) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}' && (depth -= 1) === 0) { out.push({ query: m[1].trim(), body: css.slice(start + 1, i), whole: css.slice(m.index, i + 1) }); break; }
+    }
+  }
+  return out;
+}
+// The values of one property in the rules naming a selector.
+const values = (block, sel, prop) => rules(block).filter(([sels]) => sels.includes(sel)).map(([, decl]) => new RegExp(`(?:^|;)${prop}:([^;]+)`).exec(decl)?.[1]).filter(Boolean);
 
 test('narrow shell: a menu button before the navigation opens the sidebar content, which a narrow window hides', () => {
   const html = page();
@@ -101,4 +117,31 @@ test('tables: a task id link in a cell stays on one line and a header word is no
   const has = (match, decl) => all.some(([sels, body]) => sels.some(match) && body.split(';').includes(decl));
   assert.ok(has((s) => /(?:^|\s|>)td(?:\s+|\s*>\s*)\.task-link$/.test(s), 'white-space:nowrap'), 'a task link inside a table cell does not wrap');
   assert.ok(has((s) => s === 'th', 'overflow-wrap:normal'), 'a table header breaks only between words');
+});
+
+// DH-1388 repair: `.dash-charts` kept a 420 px track minimum, so the Metrics chart panels stayed 420 px wide and a
+// 390 px phone (354 px of content inside `.main`'s 18 px padding) scrolled the page sideways.
+test('metrics charts: the chart grid track shrinks to a 390 px phone', () => {
+  const metrics = REGISTERED.find((v) => v.id === 'metrics');
+  const tracks = rules(metrics.style).filter(([sels]) => sels.includes('.dash-charts')).map(([, decl]) => /(?:^|;)grid-template-columns:([^;]+)/.exec(decl)?.[1]).filter(Boolean);
+  assert.ok(tracks.length > 0, 'the Metrics style sets the chart grid columns');
+  // A bare `minmax(Npx,` floor is fixed; one wrapped as `minmax(min(Npx,100%),` gives way to a narrower box.
+  const fixed = tracks.flatMap((t) => [...t.matchAll(/minmax\((\d+)px/g)].map((m) => Number(m[1]))).filter((px) => px > 354);
+  assert.deepEqual(fixed, [], 'no chart track has a fixed minimum wider than a phone');
+});
+
+// DH-1441: above 1100 px the Tasks board and the selected task's pane sit side by side, the pane sticky; at 1100 px and
+// below, the breakpoint the list layout already uses, they stack. No other breakpoint touches the pane.
+test('tasks pane: beside the board with a sticky pane, one column at 1100px, and no other pane breakpoint', () => {
+  const css = TASKS_VIEW.style;
+  const blocks = mediaBlocks(css);
+  const wide = blocks.reduce((c, b) => c.replace(b.whole, ''), css);
+  const tracks = values(wide, '.tasks-view.on-board', 'grid-template-columns');
+  assert.equal(tracks.length, 1, 'one on-board column rule');
+  assert.equal(tracks[0].replace(/\([^()]*\)/g, '()').trim().split(/\s+/).length, 2, `two tracks: ${tracks[0]}`);
+  assert.deepEqual(values(wide, '.tasks-view.on-board>.task-pane', 'position'), ['sticky'], 'the pane is sticky');
+  const pane = blocks.filter((b) => /\.task-pane|\.tasks-view/.test(b.body));
+  assert.deepEqual(pane.map((b) => b.query), ['(max-width:1100px)'], 'one pane breakpoint, at 1100px');
+  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board', 'grid-template-columns'), ['1fr'], 'one column at 1100px');
+  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board>.task-pane', 'position'), ['static'], 'a static pane at 1100px');
 });

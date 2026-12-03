@@ -9,10 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
@@ -736,18 +736,6 @@ function newIdea(model, { title, description = '', labels = [], ordinal, sourceT
   return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
 }
 
-// One line added to a task's Implementation Notes; the notes are not normative, so the version stays.
-function appendNote(raw, line) {
-  const text = raw.replace(/\r\n?/g, '\n');
-  const begin = '<!-- SECTION:NOTES:BEGIN -->';
-  const end = '<!-- SECTION:NOTES:END -->';
-  const a = text.indexOf(begin);
-  const b = a < 0 ? -1 : text.indexOf(end, a);
-  if (b < 0) return `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n${begin}\n${line}\n${end}\n`;
-  const before = text.slice(0, b);
-  return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
-}
-
 // An improvement idea with the same `Cause:` line or title, or undefined. The check is exact and covers every open task,
 // and every task the PO closed as declined, duplicate or not-a-fit, so that idea is not filed again; one closed as obsolete may come back.
 const improvementDuplicate = (model, line, title) => [...openTasks(model), ...byOrdinal(model).filter((t) => model.derived(t.id).closed && model.derived(t.id).closed.kind !== 'obsolete')]
@@ -1201,6 +1189,8 @@ function fastLaneProposalOf(model, t, d, limits, checksNone) {
   });
 }
 
+const shareLine = (h) => `${h.path}: ${h.tasks} READY tasks share it`;
+
 // The full brief of the backlog: the JSON of acceptance point #1, its text and its short form.
 export function briefOf(model) {
   const ordered = byOrdinal(model);
@@ -1227,6 +1217,9 @@ export function briefOf(model) {
   const rows = receiptsInOrder(model);
   const delegations = rows.filter(({ r }) => r.type === 'delegation')
     .map(({ r }) => ({ role: r.role ?? null, delegate: r.delegate ?? null, scope: r.scope ?? null, actor: r.actor?.id ?? null, at: r.at ?? null }));
+  // Path entries more than three READY tasks name: they keep those tasks from being built together (DH-1405).
+  const hotFiles = [...readyPathCounts(model)].filter(([, n]) => n > 3).map(([p, n]) => ({ path: p, tasks: n }))
+    .sort((a, b) => b.tasks - a.tasks || (a.path < b.path ? -1 : 1));
   const runs = rows.filter(({ r }) => r.run !== undefined)
     .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
 
@@ -1244,6 +1237,7 @@ export function briefOf(model) {
     'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage}${n.route ? ' (direct)' : ''} ${n.action}`) : ['  none']),
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
+    ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
     'delegations', ...(delegations.length ? delegations.map((d) => `  ${d.role} ${d.delegate} scope ${d.scope} by ${d.actor} at ${d.at}`) : ['  none']),
   ].join('\n');
@@ -1259,7 +1253,7 @@ export function briefOf(model) {
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
   return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
-    ...(direct.length && { direct }) };
+    ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }) };
 }
 
 // --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
@@ -1850,7 +1844,9 @@ const commands = {
     if (opts.batch !== undefined) {
       if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
       const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
-      if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions');
+      if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description', 'priority'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions and priorities');
+      const badPriority = entries.findIndex((entry) => entry.priority !== undefined && !['high', 'medium', 'low'].includes(entry.priority));
+      if (badPriority >= 0) throw new Error(`batch entry ${badPriority + 1}: priority must be high, medium or low, not ${JSON.stringify(entries[badPriority].priority)}`);
       const actor = makeActor(opts, call.env);
       const res = write(opts, actor, (model, files) => {
         const defaults = roleDefaults(files);
@@ -1863,6 +1859,7 @@ const commands = {
         assertRemoteBranch(creationBranches(model).integration);
         const changes = entries.map((entry, i) => {
           const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          if (entry.priority !== undefined) meta.priority = entry.priority;
           return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
         });
         return { message: `New ${result.join(', ')}`, result, changes };
@@ -2000,7 +1997,7 @@ const commands = {
       const parentInForce = withOwner(model, t);
       const defaults = model.defaults ?? {};
       const children = drafts.map((raw, i) => {
-        const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) };
+        const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids, parentRaw: t.raw }) };
         child.reviewedVersion = child.version;
         for (const role of ['po', 'owner', 'coordinator']) {
           const original = parentInForce.meta[role] ?? '';
@@ -2157,6 +2154,42 @@ const commands = {
         newReceipt('answer', id, { receipt: open.receipt, finding: open.finding, taskVersion: t.version, text }, actor, 'po')] };
     });
     print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
+  },
+
+  // An owner question answered in one write: the n-th checklist line of Open Questions (ticked or not, counted from 1) is
+  // ticked with its decision. Open Questions is not normative, so the version, the grill and the READY approval stay, and
+  // no receipt is written, so a release without this command reads the file as before.
+  answer(opts) {
+    const [id] = opts._;
+    const n = /^[1-9]\d*$/.test(String(opts.question ?? '')) ? Number(opts.question) : null;
+    const flat = (v) => scrub(String(v ?? '')).replace(/\s+/g, ' ').trim();
+    const decision = flat(opts.decision);
+    if (!id || !n || !decision) throw new Error('usage: answer <id> --question <n> --decision <text> [--person human:<name> --words "<their words>" --source "<where and when>"] --as <po, owner or coordinator>');
+    const actor = makeActor(opts, call.env);
+    const said = chatWords(opts);
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const d = model.derived(id);
+      if (d.stage === CLOSED) throw refuse(`${id} is closed; its questions are answered only after hb task reopen ${id} --channel "<words>" --as <po>; nothing written`);
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; its questions are answered only after its PO resumes it; nothing written`);
+      if (!['po', 'owner', 'coordinator'].some((role) => roleFor(model, t, role, actor.id))) {
+        throw refuse(`${actor.id} may not answer ${id}'s questions; only its PO (${t.meta.po || 'unset'}), owner (${ownerHolder(model, t) || 'unset'}), coordinator (${t.meta.coordinator || 'unset'}) or a delegate recorded for those roles may; nothing written`);
+      }
+      chatLimits(model, id, actor, said);
+      const text = t.raw.replace(/\r\n?/g, '\n');
+      const begin = text.indexOf('<!-- SECTION:HB_QUESTIONS:BEGIN -->');
+      const end = begin < 0 ? -1 : text.indexOf('<!-- SECTION:HB_QUESTIONS:END -->', begin);
+      const lines = end < 0 ? [] : text.slice(begin, end).split('\n');
+      const items = lines.flatMap((l, i) => (CHECKLIST.test(l) ? [i] : []));
+      const at = items[n - 1];
+      if (at === undefined) throw refuse(`${id} has no question ${n}; Open Questions holds ${items.length}; nothing written`);
+      if (!/^- \[ \]/.test(lines[at])) throw refuse(`question ${n} of ${id} is already answered; nothing written`);
+      const words = said ? `; ${said.person} said "${flat(said.words)}" (${flat(said.source)})` : '';
+      lines[at] = `${lines[at].replace(/^- \[ \]/, '- [x]')} - decision (${actor.id}, ${date}): ${decision}${words}`;
+      return { message: `Answer to question ${n} of ${id}`, result: t.version, changes: [[t.file, `${text.slice(0, begin)}${lines.join('\n')}${text.slice(end)}`]] };
+    });
+    print(opts, { id, question: n, version: res.result, ledger: res.commit }, `answered question ${n} of ${id}`);
   },
 
   // Whether a task fits the project's goals, by its coordinator: one dated line in its Implementation Notes, written
@@ -4246,16 +4279,18 @@ function proposeParallel(opts) {
   // worktree has none); never from the environment, which can be stale or forged.
   const common = commonDir(call.project);
   const running = runningTasks(common && path.basename(common) === '.git' ? path.dirname(common) : call.project);
-  const { max, inFlight, noRun, free, reason, tasks, skipped } = proposeSet(model, actor, n, { ...settings, running });
+  const { max, inFlight, noRun, free, reason, tasks, skipped, heldBack } = proposeSet(model, actor, n, { ...settings, running });
   for (const c of noRun ?? []) out('stderr', `note: ${c.id} claimed by ${c.actor}, no run, quiet for ${c.quietMinutes} min${c.holds ? '' : ' (over 6 hours, so it holds no build place; its claim and paths stay)'}: heartbeat, resume or release it\n`);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
   // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.
   const mismatches = tasks.flatMap((p) => branchMismatches(model, model.tasks.get(p.id)));
   const lines = tasks.map((p) => `${p.id} ${p.title} (unblocks ${p.unblocks}, ${p.priority ?? 'no priority'}, ${(p.chars / 1000).toFixed(1)}k)${p.shared.length ? ` (shares ${p.shared.map((s) => `${s.path} with ${s.with}`).join(', ')})` : ''}`);
   // Nothing proposed: the reason, then why each task was passed over; a task that only missed the cap reads "has no free slot".
-  const text = tasks.length ? [...lines, ...mismatches.map(mismatchText), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
-    : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason))].join('\n');
-  print(opts, { ledger: model.commit, max, inFlight, ...(noRun && { noRun }), free, reason, tasks, skipped, ...(mismatches.length && { mismatches }) }, text);
+  // Then each path entry that held a task back and that READY tasks share (DH-1405).
+  const held = (heldBack ?? []).map(shareLine);
+  const text = tasks.length ? [...lines, ...mismatches.map(mismatchText), ...held, 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
+    : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason)), ...held].join('\n');
+  print(opts, { ledger: model.commit, max, inFlight, ...(noRun && { noRun }), free, reason, tasks, skipped, ...(mismatches.length && { mismatches }), ...(heldBack && { heldBack }) }, text);
 }
 
 function claimPlan(model, id, actor, settings) {
@@ -4337,7 +4372,7 @@ const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
-  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
+  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?} (priority: high, medium or low)
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>;
                                        Open Questions and Implementation Notes are edited and saved without a new task version
@@ -4349,6 +4384,8 @@ const HELP = `usage: task.mjs <command> [args]
   lesson <text> --task ID --answers <finding ref> --as <po>
                                        the PO's (or a delegate's) answer to an open task finding: a "PO answer to <ref>:" line
                                        and an answer receipt that settles the finding; the builder reads it as binding guidance
+  answer <id> --question <n> --decision <text> [--person human:<name> --words W --source S] --as <po, owner or coordinator>
+                                       tick the n-th Open Questions line with its decision (version, grill and READY stay)
   goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes
                                        (version and stage stay); ready warns about a task without one
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]

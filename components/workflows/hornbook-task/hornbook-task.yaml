@@ -1,10 +1,13 @@
 name: hornbook-task
+# hb:about Builds a claimed READY task on its own branch and has the change reviewed: the builder implements until the project checks pass, then review and fix repeat until a reviewer approves the current commit. The claimant starts it with hb run hornbook-task, by hand or through an hb pump lane. It produces the task branch commits, the check results, the review receipts and a final gate verdict.
 description: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
 nodes:
   - id: provenance # hb:gate
+    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:lane Prepare
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
@@ -12,6 +15,8 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
+    # hb:about The builder implements the approved task, commits and reports its status on each try, until the checks pass or a coordinator item stops it.
+    # hb:lane Builder
     depends_on: [provenance]
     loop:
       fresh_context: false
@@ -38,7 +43,7 @@ nodes:
 
         Implement the source requirements and run the closest checks. Report a genuine coordinator block even without a commit.
 
-        For a defect, write its reproduction test before changing the code. At the red commit only test code differs (tests, fixtures and helpers) from the task's `Claim baseline:` (if unavailable, use the review range's merge base). Commit the test alone first. If the branch has other work, commit it in a detached scratch worktree at that baseline under a temporary `hb-` folder with configured check setup. Run at the red commit and watch the assertion that shows the defect fail before removing the scratch worktree. Reject setup errors, missing imports and typos. Fix the code and run the same test until it passes. Write $ARTIFACTS_DIR/reproduction.json with "commit" (red SHA), "tests" (paths), "command", "red" (failing line) and "green" (passing line). With no testable defect, write {"none": "<why>"}.
+        For a defect in code, in a project with automated checks, write its reproduction test before changing the code. At the red commit only test code differs (tests, fixtures and helpers) from the task's `Claim baseline:` (if unavailable, use the review range's merge base). Commit the test alone first. If the branch has other work, commit it in a detached scratch worktree at that baseline under a temporary `hb-` folder with configured check setup. Run at the red commit and watch the assertion that shows the defect fail before removing the scratch worktree. Reject setup errors, missing imports and typos. Fix the code and run the same test until it passes. Write $ARTIFACTS_DIR/reproduction.json with "commit" (red SHA), "tests" (paths), "command", "red" (failing line) and "green" (passing line). With no testable defect, write {"none": "<why>"}.
 
         A commit on this branch whose subject starts with `hb checkpoint:` holds edits an earlier run left uncommitted when it stopped; the host committed them. They are unfinished and unreviewed: read that commit, finish or correct its work, and commit your changes. The commits gate does not count that commit as work of this run.
 
@@ -56,6 +61,8 @@ nodes:
 
         When present, read `$ARTIFACTS_DIR/baseline/results.json` for unavailable baseline evidence, and `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs. Follow each item’s guidance: baseline failures, shared state for suite-only, changed behavior for regressions, missing evidence for unknown results. A check whose failing tests all pass alone or are `known` (already classified by a recorded fingerprint in `checks/fingerprints.json`) counts as passed (`loadSensitive`).
 
+        Kind of work: the lean-code, engineering and testing rules below govern changes to code and tests. A change to text or data follows these plain rules instead: make the smallest complete change to the text or data, keep each unit in its own file, and give an observable result for each criterion, such as a rendered page, a source list or a count. Such a change needs no test, no code and no reproduction record. A task with both kinds follows each set of rules for its own part.
+
         Use {{skill:ponytail}} and {{skill:hb-engineering}}. When you write or change tests, follow {{skill:hb-testing}}, and run only the checks closest to your change, one at a time: the test files covering the files you changed, and any focused check for only those files, such as a lint or type check. Do not run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument) unless the project's own instructions explicitly require it; the checks gate runs the configured checks after a complete report and records the result. Implement the task with tests. Do not edit generated harness paths or the backlog/ folder.
 
         Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead.
@@ -72,15 +79,19 @@ nodes:
 
         {{skill-rules:hb-testing}}
 
+        {{skill-rules:hb-project-shape}}
+
         Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
-        Keep working; only when you are about to end your turn, write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets the source implementation requirements; otherwise describe the remaining work in the array. Prefix every remaining item with "run:", "coordinator:", or "verify:". "verify:" marks external, historical or operator-only delivery evidence (several full-suite passes, another platform, live provider runs, a release), and when every remaining item has it, set complete true. "run:" is work this run can perform. "coordinator:" is a decision or resource needed before the source can be completed (actual blocking reservations or unavailable or unknown ownership; a criterion that contradicts behaviour this task is not meant to change. An existing test that asserts the old behaviour of something the criteria change is not a contradiction: update that test to the criteria exactly, keep its other assertions, and name it in the commit message. Code and tests that this task's own earlier commits wrote are your work: change them to meet the criteria and the recorded coordinator decisions; an approval, a child task or another resource you do not have). A doubt that the task text, its notes or a recorded coordinator decision already settles is not such an item: write it in progress.md and carry on. When such an item exists, first finish every part of the work that does not depend on it; then write the status with every open coordinator: item, each with the decision you recommend, and end the turn instead of spending more tries. Write it even if commits or checks fail.
+        Keep working; only when you are about to end your turn, write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets the source implementation requirements; otherwise describe the remaining work in the array. Prefix every remaining item with "run:", "coordinator:", or "verify:". "verify:" marks external, historical or operator-only delivery evidence (several full-suite passes, another platform, live provider runs, a release), and when every remaining item has it, set complete true. Report a task line starting with after-landing: as "verify:", never "coordinator:" or "run:". "run:" is work this run can perform. "coordinator:" is a decision or resource needed before the source can be completed (actual blocking reservations or unavailable or unknown ownership; a criterion that contradicts behaviour this task is not meant to change. An existing test that asserts the old behaviour of something the criteria change is not a contradiction: update that test to the criteria exactly, keep its other assertions, and name it in the commit message. Code and tests that this task's own earlier commits wrote are your work: change them to meet the criteria and the recorded coordinator decisions; an approval, a child task or another resource you do not have). A doubt that the task text, its notes or a recorded coordinator decision already settles is not such an item: write it in progress.md and carry on. When such an item exists, first finish every part of the work that does not depend on it; then write the status with every open coordinator: item, each with the decision you recommend, and end the turn instead of spending more tries. Write it even if commits or checks fail.
 
         Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
   # The decision output is the pending coordinator stop, or the literal `none`. The wait below pauses the run only on an
   # item and its attention text names the items; with none it is skipped and the run goes straight on.
   - id: implement-decision
+    # hb:about After the implement loop, even when it failed, prints the pending stop's coordinator items, or none, for the wait that follows.
+    # hb:lane Builder
     depends_on: [implement]
     trigger_rule: all_done
     bash: |
@@ -88,6 +99,8 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs implement-decision "$ARTIFACTS_DIR"
 
   - id: implement-decision-wait
+    # hb:about Pauses the run with the pending coordinator items until hb run --answer records an answer to each; skipped when nothing is pending.
+    # hb:lane Builder
     depends_on: [implement-decision]
     when: "$implement-decision.output != 'none'"
     wait:
@@ -97,6 +110,8 @@ nodes:
   # The coordinator answered every item in place. This step resumes the implement session and applies the answers hb
   # pinned into run-input.json, then reports like any implement try; the stop check below judges that report.
   - id: implement-continue
+    # hb:about Resumes the builder's session after the answers, applies each recorded answer, commits and reports a fresh status.
+    # hb:lane Builder
     depends_on: [implement-decision-wait]
     when: "$implement-decision.output != 'none'"
     context: { resume: implement }
@@ -114,6 +129,8 @@ nodes:
 
       The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority.
 
+      Kind of work: the lean-code, engineering and testing rules below govern changes to code and tests. A change to text or data follows these plain rules instead: make the smallest complete change to the text or data, keep each unit in its own file, and give an observable result for each criterion, such as a rendered page, a source list or a count. Such a change needs no test, no code and no reproduction record. A task with both kinds follows each set of rules for its own part.
+
       Keep the sessions and the rules of the implement step: commit as you go, run the closest checks one at a time, and never end a turn while a test or command is still running. If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks. When you write or change tests, follow {{skill:hb-testing}}.
 
       Then write a fresh $ARTIFACTS_DIR/implement-status.json in the same format the implement step uses: {"complete": boolean, "remaining": ["..."]} with every item prefixed "run:", "coordinator:" or "verify:". Set complete true only when the committed branch meets the source implementation requirements. A second coordinator item stops the run as today; it does not pause again.
@@ -130,11 +147,15 @@ nodes:
 
       {{skill-rules:hb-testing}}
 
+      {{skill-rules:hb-project-shape}}
+
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
   # The same stop check that ends the implement loop judges the continued try: it consumes the fresh report, runs the
   # commits gate and the configured checks, and leaves a second coordinator item as the stop the final node fails on.
   - id: implement-continue-check
+    # hb:about Runs the same stop check on the continued try: the commits gate and the configured checks.
+    # hb:lane Checks
     depends_on: [implement-continue]
     when: "$implement-decision.output != 'none'"
     bash: |
@@ -142,6 +163,8 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR"
 
   - id: implement-result
+    # hb:about Reports the last completion diagnostic after the implement loop, even on failure; a stop still pending fails the run here.
+    # hb:lane Checks
     depends_on: [implement, implement-continue-check]
     trigger_rule: all_done
     bash: |
@@ -152,6 +175,8 @@ nodes:
   # A conditional ancestor (the decision wait) requires all_done here, so verify also starts after a failed implement; the
   # first line keeps a failed implement from spending checks on it.
   - id: verify # hb:gate
+    # hb:about Refuses at once when implement did not pass; otherwise checks that the commits are the task's own and that the project checks pass.
+    # hb:lane Checks
     depends_on: [implement-result]
     trigger_rule: all_done
     bash: |
@@ -163,6 +188,8 @@ nodes:
   # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
   # The first review starts fresh and each re-review continues the previous one; each fix continues the implementer.
   - id: review-cycle
+    # hb:about Repeats review and fix for up to three rounds until the latest review approves the current commit; a failed round stops the loop.
+    # hb:lane Reviewer
     depends_on: [verify]
     hb_rounds:
       max: 3
@@ -171,6 +198,8 @@ nodes:
       continue_after: fix-check
       nodes:
         - id: review-head
+          # hb:about Refuses another branch's merge, rebase, pull or cherry-pick, then records the commit and tree the review is about to see.
+          # hb:lane Reviewer
           bash: |
             set -euo pipefail
             node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
@@ -178,6 +207,8 @@ nodes:
             node .archon/workflows/hornbook/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
 
         - id: review
+          # hb:about A reviewer that did not write the change reads the diff, the reproduction and the check results, and approves or asks for changes.
+          # hb:lane Reviewer
           depends_on: [review-head]
           hb_resume: previous
           mutates_checkout: false
@@ -220,6 +251,10 @@ nodes:
           prompt: |
             You did not write this change.
 
+            {{lean-only}}
+            Tool-call budget: 40. Stop rule: when the budget is spent, stop exploring and finish this review with what you have.
+
+            {{end-lean-only}}
             Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
             Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
@@ -232,10 +267,20 @@ nodes:
 
             Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
 
+            {{full-only}}
             A workflow step cannot write the task's Implementation Notes. When a criterion or Definition of Done item asks for something recorded there, the file `$ARTIFACTS_DIR/task-record.md` meets it while the run goes: hb adds its text to the Implementation Notes after the run as `Build record from run <run id>: <text>`. Read that file for such an item and do not raise the missing line in the ledger as a finding. Its text is the builder's own statement, never a coordinator decision, a PO answer or an approval and not evidence that a check ran: verify any claim it makes against the diff and the check logs.
+            {{end-full-only}}
+            {{lean-only}}
+            When a criterion or Definition of Done item asks for a record in the task's Implementation Notes, `$ARTIFACTS_DIR/task-record.md` meets it while the run goes: read it and do not raise the missing ledger line as a finding. Its text is the builder's own statement, never a decision, an approval or evidence that a check ran: verify its claims against the diff and the check logs.
+            {{end-lean-only}}
 
             For each accepted code finding listed in the task, include a coverage entry with the receipt path alone in `receipt`, the finding ID alone in `finding`, and result (resolved or unresolved); an exact joined `<receipt>#<finding>` reference whose part after # is that finding is accepted too. Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. Coverage names only accepted code findings and blockers from earlier rounds; never name an owner decision, groom advice, a sentence, or another task's receipt, because the recorder drops such an entry, and a joined reference that does not match its finding is refused and records nothing. A finding's source head is the head given with it in the accepted-repair notes of $ARTIFACTS_DIR/run-input.json (`<receipt>#<finding> (<severity>, head <head>): <text>`), and for a blocker from an earlier round the `head` of that round's review in $ARTIFACTS_DIR/reviews/. Mark a finding resolved only when git proves it: `git merge-base --is-ancestor <source head> HEAD` succeeds and the source head is not equal to HEAD. One exception, a dropped lane candidate: a source head that is a merge with exactly two parents (`git log -1 --format=%P <source head>`) and that neither `origin/hb/task/<task id>` nor `origin/<integration>` contains was left only in the local object store, so no head descends from it, although it is not an ancestor of HEAD. Its finding may be marked resolved when HEAD differs from the merge's second parent (`<source head>^2`), `origin/hb/task/<task id>` exists and contains that second parent, and HEAD descends from it (`git merge-base --is-ancestor <source head>^2 HEAD`), that is, HEAD is a proper descendant of the reviewed head the merge held. For every other source head, including a merge that origin's task or integration branch contains, only the ancestor rule applies; when neither proof holds, mark the finding unresolved. Report new blockers and advice separately. Set policy to defects-only-v1.
+            {{full-only}}
             Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's post-fix checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. The final gate can reuse passing post-fix results when the clean commit, check contract, release and runtime still match. When the project's check tiers name an `afterFix` tier, the first verify and the post-fix check run that configured tier in place of the whole suite. The check command can use the last proven whole-suite head or the claim baseline to cover earlier rounds. With this tier, the final gate accepts a matching passing result for the final commit, and the whole suite is then owed to the lane check, which runs it on the integrated head before anything lands (checks.json marks such entries `wholeSuiteOwed`): use the recorded commands and the closest checks to judge the coverage of the change.
+            {{end-full-only}}
+            {{lean-only}}
+            Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. Post-fix checks run after an approving review (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. When the project's check tiers name an `afterFix` tier, verify and the post-fix check run that tier and the whole suite is owed to the lane check (checks.json marks such entries `wholeSuiteOwed`): use the recorded commands and the closest checks to judge the coverage of the change.
+            {{end-lean-only}}
 
             If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.
 
@@ -250,30 +295,52 @@ nodes:
             On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. On a private workflow route that line names the route's tracking ref of the integration branch (`refs/hb/workflow/<key>/<integration>`, also in $HB_WORKFLOW_REFS) instead of origin/<integration>, and the task branch is `refs/hb/workflow/<key>/hb/task/<task id>`: read those refs wherever this step names origin's. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use {{skill:hb-engineering}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build, each citing file:line and how it fails.
             A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — goes in advice with a proposed follow-up title, not in blockers; data loss, security loss and a broken build still block.
             Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
+
+            Kind of work: the lean-code, engineering and testing rules below govern changes to code and tests. A change to text or data follows these plain rules instead: make the smallest complete change to the text or data, keep each unit in its own file, and give an observable result for each criterion, such as a rendered page, a source list or a count. Such a change needs no test, no code and no reproduction record. A task with both kinds follows each set of rules for its own part.
+
             {{skill-rules:hb-engineering}}
 
+            {{full-only}}
             Put leanness findings in advice only, never in blockers. Leanness means code that need not exist, a helper the project already has, or a smaller way to the same result. It never adds or removes a blocker: a leanness point that is also a defect under the blocker rule above (wrong or unrequested behaviour, a change the task excludes, a broken acceptance criterion, a weakened test, a risk to data or safety) stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
+            {{end-full-only}}
+            {{lean-only}}
+            Put leanness findings (code that need not exist, a helper the project already has, a smaller way to the same result) in advice only; a leanness point that is also a defect under the blocker rule above stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
+            {{end-lean-only}}
 
             {{skill-rules:ponytail}}
 
-            Read $ARTIFACTS_DIR/reproduction.json every round. For a defect fix, the following failures qualify as blockers. In each case cite the fixed code's file:line and the record:
+            Read $ARTIFACTS_DIR/reproduction.json every round. For a defect fix in code, in a project with automated checks, the following failures qualify as blockers. In each case cite the fixed code's file:line and the record:
             - Block if the record is missing or malformed (including `{}`). Evidence of a red run requires nonblank `commit`, `command`, `red` and `green` strings and a nonempty `tests` list of paths. Block if the record says `none` although the task text shows a test can reach the defect.
             Skip the red-run checks only for a `none` record with a nonblank reason and no other fields, when the task text supports skipping reproduction. Otherwise apply all of these checks:
             - Block if `git diff --name-only <claim baseline> <commit>` lists a file outside test code. Use the task's `Claim baseline:`, or the review range's merge base when unavailable.
             - Block if the `red` line does not show the task's defect. Setup errors, missing imports, typos and failures for other behaviour do not count as a reproduction. Use `git show <commit>:<test path>` to confirm the named test and failing assertion exist at the red commit. Block if either is absent or cannot be verified there.
             - Block if the test at HEAD asserts less than at the red commit. Read `git diff <commit> HEAD -- <tests>`, including changes to test helpers and fixtures.
-            A missing record for any other task is advice.
+            A missing record for any other task is advice. A project that declares `checks: none`, or a task that changes no code, needs no reproduction record: skip these checks.
             If only the reproduction record needs repair, include this instruction in the blocker: After correcting the record, make an empty commit naming the finding ID (`git commit --allow-empty`) so the next review can check the corrected evidence.
 
+            {{full-only}}
             When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
+            {{end-full-only}}
+            {{lean-only}}
+            When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun or time them against the baseline. A breach belongs in advice, or in blockers when a test cannot fail or was weakened. Running time is at most advice: for a test file the change adds that checks.json lists in `slowFiles`, run it alone with `node --test <file>`, and it is advice only when that run's `duration_ms` is also over the file budget.
+            {{end-lean-only}}
 
             {{skill-rules:hb-testing}}
 
+            {{skill-rules:hb-project-shape}}
+
             Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
+            {{full-only}}
             `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
+            {{end-full-only}}
+            {{lean-only}}
+            `verify` ran or confirmed the project's checks before this review and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output; rely on them as your test evidence for that commit. On a release that declares `checks: none`, $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable, which is not missing evidence: judge the code by reading it and the tests closest to the change. Do not run the full project checks. If HEAD is not that commit, read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, and name that run in the finding's text.
+            {{end-lean-only}}
 
         - id: save-review
+          # hb:about Saves the review with its commit, verdict and findings, runs a fix's post-fix checks before an approval, and routes to fix or skip.
+          # hb:lane Reviewer
           depends_on: [review]
           bash: |
             set -euo pipefail
@@ -282,6 +349,8 @@ nodes:
             node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
 
         - id: fix
+          # hb:about Runs when the review asked for changes: continues the builder's session and commits repairs for the findings.
+          # hb:lane Fixer
           depends_on: [save-review]
           when: "$save-review.output == 'fix'"
           context: { resume: implement }
@@ -321,6 +390,8 @@ nodes:
 
             Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 
+            Kind of work: the lean-code, engineering and testing rules below govern changes to code and tests. A change to text or data follows these plain rules instead: make the smallest complete change to the text or data, keep each unit in its own file, and give an observable result for each criterion, such as a rendered page, a source list or a count. Such a change needs no test, no code and no reproduction record. A task with both kinds follows each set of rules for its own part.
+
             Repair to the lean-code and engineering rules below: the smallest change that fixes the finding, keeping validation and error handling.
 
             {{skill-rules:ponytail}}
@@ -328,6 +399,8 @@ nodes:
             {{skill-rules:hb-engineering}}
 
             {{skill-rules:hb-testing}}
+
+            {{skill-rules:hb-project-shape}}
 
             Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -340,6 +413,8 @@ nodes:
             Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.blockers
 
         - id: fix-check
+          # hb:about Fails when the fix left HEAD where the review saw it; otherwise records the reviewed and the new commit for the next round.
+          # hb:lane Fixer
           depends_on: [fix]
           bash: |
             set -euo pipefail
@@ -347,6 +422,8 @@ nodes:
             node .archon/workflows/hornbook/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" {{round}} {{rounds}}
 
   - id: final-gate # hb:gate
+    # hb:about Runs even after a failure: refuses an incomplete build, then checks the harness files, the commits, the checks, the approval and a clean worktree.
+    # hb:lane Gates
     depends_on: [review-cycle]
     trigger_rule: all_done
     bash: |

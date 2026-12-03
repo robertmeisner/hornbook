@@ -10,9 +10,12 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, bar, chip, escapeHtml as esc, stableLink, table } from './ui-components.mjs';
-import { ago, artifactView, dash, DETAIL_STYLE, runDetail } from './ui-run-detail.mjs';
+import { badge, bar, chip, escapeHtml as esc, newTab, stableLink, table } from './ui-components.mjs';
+import { runUsage } from './metrics-costs.mjs';
+import { readStepTiming } from './metrics-timing.mjs';
+import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources } from './ui-run-detail.mjs';
 import { roundResults } from './ui-round-results.mjs';
+import { readDefinition } from './workflow-definitions.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100 };
@@ -160,7 +163,7 @@ export async function drawRun(live, run, cache) {
   return out;
 }
 
-// ---- the step graph, built from the definition and the events only ----
+// ---- the step graph: the definition, the recorded run's facts and the console's events ----
 
 const objectMeta = (run) => { const m = run?.metadata; if (isObject(m)) return m; try { const p = JSON.parse(m); return isObject(p) ? p : {}; } catch { return {}; } };
 const unknown = (x) => (isObject(x) && x.source === 'unavailable' ? undefined : x?.value ?? x);
@@ -175,6 +178,27 @@ function skipWhy(d) {
 // A settled or pending script step that is no gate is bookkeeping: hidden from the default graph (DH-1311).
 const SCRIPT = new Set(['exec', 'script', 'bash']);
 const QUIET = new Set(['completed', 'skipped', 'pending']);
+
+// DH-1423: each step's facts from a run record: its duration (the last timing, readStepTiming), its tokens and cost (the
+// record's accounted nodes) and its provider, model and effort (bindings, else steps). A value the record lacks stays absent.
+function recordFacts(record) {
+  const facts = new Map();
+  if (!isObject(record)) return facts;
+  const at = (id) => { if (!facts.has(id)) facts.set(id, {}); return facts.get(id); };
+  const usage = runUsage(record, []).nodes ?? [];
+  for (const t of readStepTiming(record, usage)) at(t.node).durationMs = t.durationMs;
+  for (const u of usage) {
+    if (u.input !== null || u.output !== null) at(u.node).tokens = { input: u.input ?? 0, output: u.output ?? 0, cacheRead: u.cacheRead ?? 0 };
+    if (u.usd !== null) at(u.node).cost = u.usd;
+  }
+  const steps = isObject(record.steps) ? record.steps : {};
+  const bindings = isObject(record.bindings) ? record.bindings : {};
+  for (const id of new Set([...Object.keys(steps), ...Object.keys(bindings)])) {
+    const b = isObject(bindings[id]) ? bindings[id] : {}, s = isObject(steps[id]) ? steps[id] : {};
+    Object.assign(at(id), { provider: b.provider ?? s.provider ?? null, model: b.resolvedModel ?? b.requestedModel ?? s.model ?? null, effort: b.effort ?? null });
+  }
+  return facts;
+}
 
 export function buildGraph({ definition, events, run, record, now }) {
   const meta = objectMeta(run);
@@ -209,6 +233,13 @@ export function buildGraph({ definition, events, run, record, now }) {
     const s = at(n.node_id);
     if (!s.d && ['completed', 'failed', 'skipped'].includes(n.state)) Object.assign(s, { state: n.state, d: { reason: n.reason, cause: n.cause } });
   }
+  // A step the console's events do not settle takes its state from the run record.
+  for (const [id, state] of Object.entries(isObject(record?.nodes) ? record.nodes : {})) {
+    const s = at(id);
+    if (!s.d && s.state === 'pending' && typeof state === 'string') s.state = state;
+  }
+  const facts = recordFacts(record);
+  const errors = isObject(record?.nodeErrors) ? record.nodeErrors : {};
   const settled = !ACTIVE.has(run?.status);
   const planned = Array.isArray(meta.terminal_graph?.node_ids) ? meta.terminal_graph.node_ids.filter((x) => typeof x === 'string') : null;
   const ids = [...new Set([...(planned ?? defined.map((n) => n.id)), ...steps.keys()])];
@@ -217,17 +248,18 @@ export function buildGraph({ definition, events, run, record, now }) {
     const def = byId.get(id) ?? {};
     const s = steps.get(id) ?? { state: 'pending' };
     const d = s.d ?? {};
+    const f = facts.get(id) ?? {};
     let state = s.state;
     if (state === 'running' && settled) state = 'stopped';
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
     const model = d.binding?.model;
     const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt);
-    const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : null);
+    const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : f.durationMs);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
-    const kind = d.node?.kind ?? def.kind ?? null;
+    const kind = d.node?.kind ?? def.kind ?? (f.provider ? 'agent' : null);
     const gate = gates.has(id) || def.kind === 'approval';
-    const reason = state === 'failed' ? String(d.error ?? 'failed, with no error reported')
+    const reason = state === 'failed' ? String(d.error ?? errors[id] ?? 'failed, with no error reported')
       : state === 'stopped' ? `the run ${run?.status}${cancel ? ` (${cancel})` : ''} while this step was running`
         : state === 'waiting' ? `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`
           : state === 'skipped' ? skipWhy(d) : s.prior ? 'kept from an earlier attempt of this run' : null;
@@ -236,10 +268,11 @@ export function buildGraph({ definition, events, run, record, now }) {
       round: ROUND.test(id) ? Number(id.match(ROUND)[2]) : null,
       deps: (Array.isArray(def.depends_on) ? def.depends_on : []).filter((x) => typeof x === 'string'),
       trigger: def.trigger_rule ?? null, when: def.when ?? null, kind, gate, bookkeeping: SCRIPT.has(kind) && !gate && QUIET.has(state), pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
-      provider: d.binding?.provider ?? d.provider ?? null,
-      model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? null,
-      effort: d.binding?.effort ?? d.effort ?? null, tokens: isObject(tokens) ? tokens : null,
-      cost: typeof cost === 'number' ? cost : null, durationMs: Number.isFinite(duration) ? duration : null,
+      provider: d.binding?.provider ?? d.provider ?? f.provider ?? null,
+      model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model ?? null,
+      effort: d.binding?.effort ?? d.effort ?? f.effort ?? null, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
+      cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null,
+      about: def.about ?? null, lane: def.lane ?? null,
     };
   });
   return { nodes, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };
@@ -303,7 +336,7 @@ function stepCard(n, { consoleUrl, runId }) {
   const facts = [['duration', time ? esc(time) : dash('the step reported no duration')], ['cost', usd ? esc(usd) : dash('the step reported no cost')], ['provider', esc(n.provider ?? 'none')], ['model', esc(n.model ?? 'none')], ['effort', esc(n.effort ?? 'none')], ['tokens', tok]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   const flow = [n.deps.length ? `after ${n.deps.join(', ')}` : null, n.trigger ? `trigger ${n.trigger}` : null, n.when ? `when ${n.when}` : null].filter(Boolean).join(' · ');
-  const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}">transcript</a>` : '';
+  const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}" ${newTab('transcript')}>transcript</a>` : '';
   const passes = n.pass ? `<p class="pass">pass ${n.pass}${n.max ? ` of ${n.max}` : ''}</p><div class="passes">${Array.from({ length: n.pass }, (_, i) => {
     const state = i + 1 <= (n.passDone ?? 0) ? 'completed' : n.state === 'running' ? 'running' : n.state;
     return `<span class="pass-row st-${state}">${stateIcon(state)} Pass ${i + 1}</span>`;
@@ -347,7 +380,7 @@ const runLink = (project, id, text = id.slice(0, 8)) => `<a class="run-link" hre
 
 // DH-1373: with no console started the pages say so in one quiet line, with the sidebar's link that starts it.
 export const isIdle = (live) => live.unavailable.some((u) => u.idle);
-export const idleLine = (key, what) => `<p class="muted idle">No console is running, so ${what}. The <a href="/p/${encodeURIComponent(key)}/open/console">Archon console</a> link in the sidebar starts it.</p>`;
+export const idleLine = (key, what) => `<p class="muted idle">No console is running, so ${what}. The <a href="/p/${encodeURIComponent(key)}/open/console" ${newTab('Archon console')}>Archon console</a> link in the sidebar starts it.</p>`;
 
 function notes(live) {
   const items = live.unavailable.filter((u) => !u.idle).map((u) => `<li class="unavailable">${esc(u.source)} is unavailable: ${esc(u.reason)}. Recorded history is shown.</li>`);
@@ -355,7 +388,7 @@ function notes(live) {
   return items.length ? `<ul class="notes">${items.join('')}</ul>` : '';
 }
 
-const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}">${text}</a>` : '');
+const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}" ${newTab(text)}>${text}</a>` : '');
 const verdictChip = (status) => (status ? chip(word(status), `chip v-${status}`) : dash('no verdict recorded yet'));
 // The run id, its attempt and Archon's own status, folded away: a person reads the task, workflow and verdict first.
 const idToggle = (id, attempt, status) => `<details class="run-id"><summary>Run id</summary><code>${esc(id)}</code>${attempt ? ` attempt ${esc(attempt)}` : ''} · ${status ? `Archon status: ${esc(status)}` : 'Archon does not list it'}</details>`;
@@ -449,21 +482,30 @@ function runPanel(project, { title, row, summary }) {
 <h3>Step timings</h3>${bars ? `<ul class="timings">${bars}</ul>` : '<p class="muted">No step timings: the step graph was not read.</p>'}</aside>`;
 }
 
+// DH-1423: the project's installed definition is canonical; the console's is drawn only when that file cannot be read,
+// and the missing file is named.
+function withDefinition(project, drawn, workflow) {
+  const found = readDefinition(project.dir, workflow);
+  return found.definition ? { ...drawn, definition: found.definition, errors: drawn.errors.filter((e) => e.source !== 'Archon workflow definition') }
+    : { ...drawn, errors: [...drawn.errors, { source: 'Workflow definition', reason: found.error }] };
+}
+
 // The console's list and its newest active runs drawn, bounded by LIMITS.drawn; the Overview reads only this.
 export async function readActive(project, ctx, journal) {
   const live = await liveRuns(project, ctx, journal);
   const active = live.runs.filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   const cache = new Map();
-  const drawn = live.reader ? await Promise.all(active.slice(0, limits(ctx).drawn).map((x) => drawRun(live, x, cache))) : [];
+  const drawn = live.reader ? await Promise.all(active.slice(0, limits(ctx).drawn).map(async (x) => withDefinition(project, await drawRun(live, x, cache), x.workflow_name))) : [];
   const drawnById = new Map(drawn.map((d) => [d.run.id, { ...d, summary: summarize(d, ctx) }]));
   return { live, active, cache, drawn, drawnById };
 }
 
-// The live reads both pages share: the journal rows, the console list, and the newest active runs drawn.
-async function readRuns(project, ctx) {
+// The live reads both pages share: the journal rows, the console list, and the newest active runs drawn. `pick` chooses
+// the verdict rows whose run records are read (the run page: the newest LIMITS.recent).
+async function readRuns(project, ctx, pick = (journal) => journal.verdicts.slice(0, limits(ctx).recent)) {
   const journal = readJournal(project.dir);
   const readRecord = runRecordReader(project.dir);
-  const recorded = journal.verdicts.slice(0, limits(ctx).recent).map((v) => recordedRow(v, journal, readRecord));
+  const recorded = pick(journal).map((v) => recordedRow(v, journal, readRecord));
   const { live, active, cache, drawn, drawnById } = await readActive(project, ctx, journal);
   const liveById = new Map(live.runs.map((x) => [x.id, x]));
   return { journal, readRecord, recorded, live, active, cache, drawn, drawnById, liveById };
@@ -482,28 +524,77 @@ function split(table, panel, graph) {
 // A run page: the run's step graph with its panel beside it first, then the runs table with the run selected.
 const runSplit = (table, panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div><section class="runs-section"><h2>Runs</h2>${table}</section>`;
 // `href` is the run's page; with `all` every step is drawn, else bookkeeping steps are hidden behind a link to `?steps=all`.
-const graphSection = (drawn, summary, ctx, id, { href, all = false, chips } = {}) => {
-  const shown = drawn.events.length || drawn.definition;
-  const hidden = shown ? summary.graph.nodes.filter((n) => n.bookkeeping).length : 0;
+const graphSection = (drawn, summary, ctx, id, { href, all = false, chips, note = '' } = {}) => {
+  const shown = summary.graph.nodes.length > 0;
+  const hidden = summary.graph.nodes.filter((n) => n.bookkeeping).length;
   const line = !hidden ? '' : all ? `<p class="muted steps-line">All steps shown, the ${hidden} bookkeeping ${hidden === 1 ? 'step' : 'steps'} dashed · <a href="${href}">Hide bookkeeping steps</a></p>`
     : `<p class="muted steps-line">${hidden} bookkeeping ${hidden === 1 ? 'step' : 'steps'} hidden · <a href="${href}?steps=all">Show all steps</a></p>`;
-  return `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${line}${shown ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }, chips, all) : ''}
-<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p></section>`;
+  return `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}${line}${shown ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }, chips, all) : ''}
+${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
 };
 
-async function workflowsView(project, ctx) {
-  const { journal, recorded, live, active, drawn, drawnById, liveById } = await readRuns(project, ctx);
-  const rows = [...activeRows(project, ctx, active, drawnById, journal), ...settledRows(recorded, liveById, ctx)];
+// DH-1400: the list page pages and filters the journal's verdict rows by the journal's own fields (its launch row's task,
+// its workflow, its verdict), so only the shown page's run records are read. An invalid value is ignored.
+export const VERDICTS = ['passed', 'blocked', 'failed', 'paused', 'interrupted', 'retired', 'running', 'queued', 'pending'];
+const FILTERS = ['task', 'workflow', 'verdict'];
+const journalWorkflows = (journal) => [...new Set([...journal.verdicts, ...journal.launches.values()].map((r) => r.workflow).filter((w) => typeof w === 'string' && w))].sort();
+function listQuery(query, workflows) {
+  const get = (k) => String(query?.get(k) ?? '').trim();
+  const task = get('task');
+  return {
+    page: /^[1-9]\d{0,8}$/.test(get('page')) ? Number(get('page')) : 1, task: task.length <= 64 && TASK.test(task) ? task : null,
+    workflow: workflows.includes(get('workflow')) ? get('workflow') : null, verdict: VERDICTS.includes(get('verdict')) ? get('verdict') : null,
+  };
+}
+const matches = (f, row) => FILTERS.every((k) => !f[k] || row[k] === f[k]);
+function listHref(project, f, page) {
+  const q = new URLSearchParams([...FILTERS.filter((k) => f[k]).map((k) => [k, f[k]]), ...(page ? [['page', String(page)]] : [])]).toString();
+  return esc(`/p/${encodeURIComponent(project.key)}/workflows${q ? `?${q}` : ''}`);
+}
+function listPage(journal, query, size) {
+  const workflows = journalWorkflows(journal);
+  const f = listQuery(query, workflows);
+  const filtered = journal.verdicts.filter((v) => matches(f, { task: journal.launches.get(v.run)?.task, workflow: v.workflow ?? journal.launches.get(v.run)?.workflow, verdict: v.verdict }));
+  const from = (f.page - 1) * size;
+  return { f, workflows, filtered, from, shown: filtered.slice(from, from + size), filtering: FILTERS.some((k) => f[k]) };
+}
+function filterForm(project, { f, workflows }) {
+  const opt = (v, cur, label = v) => `<option value="${esc(v)}"${v === (cur ?? '') ? ' selected' : ''}>${esc(label)}</option>`;
+  const base = listHref(project, {}, null);
+  return `<form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10"></label>
+<label>Workflow <select name="workflow">${opt('', f.workflow, 'any')}${workflows.map((w) => opt(w, f.workflow)).join('')}</select></label>
+<label>Verdict <select name="verdict">${opt('', f.verdict, 'any')}${VERDICTS.map((v) => opt(v, f.verdict, word(v))).join('')}</select></label>
+<button type="submit">Filter</button> <a href="${base}">Clear filters</a></form>`;
+}
+// The range line with Previous and Next links that keep the filters, or, past the last page, an empty line with page 1.
+function pager(project, list, total) {
+  const { f, from, shown, filtering, filtered } = list;
+  if (!shown.length && f.page > 1) return `<p class="empty">No runs on page ${f.page}: ${filtered.length} recorded run${filtered.length === 1 ? '' : 's'} match. <a href="${listHref(project, f, 1)}">Go to page 1</a></p>`;
+  const of = filtering ? `, filtered from ${total}` : '';
+  const range = shown.length ? `Runs ${from + 1}–${from + shown.length} of ${filtered.length}${of}` : filtering ? `No recorded runs match these filters${of}` : '';
+  const prev = f.page > 1 ? ` <a rel="prev" href="${listHref(project, f, f.page - 1)}">Previous</a>` : '';
+  const next = from + shown.length < filtered.length ? ` <a rel="next" href="${listHref(project, f, f.page + 1)}">Next</a>` : '';
+  return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
+}
+
+async function workflowsView(project, ctx, query) {
+  let list;
+  const { journal, recorded, live, active, drawn, drawnById, liveById } = await readRuns(project, ctx, (j) => (list = listPage(j, query, limits(ctx).recent)).shown);
+  // Active runs sit above the recorded rows on page 1 only, under the same filters (the verdict is Archon's status).
+  const shownActive = list.f.page === 1 ? active.filter((run) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status })) : [];
+  const rows = [...activeRows(project, ctx, shownActive, drawnById, journal), ...settledRows(recorded, liveById, ctx)];
   const sources = [journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null,
     journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
-  const first = drawn[0] && drawnById.get(drawn[0].run.id);
+  // The panel and graph follow the shown active rows: the newest drawn one among them, none on later pages.
+  const first = shownActive.map((x) => drawnById.get(x.id)).find(Boolean);
   const row = first && rows.find((r) => r.run === first.run.id);
-  const counts = [active.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${active.length - drawn.length} show a dash, open them in Archon.` : null,
-    journal.verdicts.length > recorded.length ? `Newest ${recorded.length} of ${journal.verdicts.length} recorded runs.` : null].filter(Boolean);
-  const table = `${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${runsTable(project, rows, first?.run.id)}`;
+  const counts = [shownActive.length && active.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${active.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
+  const outOfRange = list.f.page > 1 && !list.shown.length;
+  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, first?.run.id);
+  const table = `${filterForm(project, list)}${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length)}${outOfRange ? '' : empty}`;
   return `<h1>Workflows ${badge(project.name)}</h1>
 <p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
-${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(project, ctx, live)}${drawn.slice(1).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(project, ctx, live)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
 ${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id, { href: runHref(project, first.run.id) })) : table}`;
 }
 
@@ -534,24 +625,30 @@ async function runView(project, ctx, id, q, all) {
   const settled = journal.verdicts.filter((v) => v.run === id).map((v) => recordedRow(v, journal, readRecord));
   const found = live.runs.find((x) => x.id === id);
   if (!settled.length && !found && !journal.launched.has(id)) return null;
-  const record = settled[0]?.record ?? null;
-  const drawn = drawnById.get(id) ?? (found && !live.legacy ? await drawRun(live, found, cache) : null);
-  const summary = drawn ? summarize(drawn, ctx, record) : null;
+  const first = settled[0];
+  const workflow = first?.workflow ?? found?.workflow_name ?? journal.launches.get(id)?.workflow ?? null;
+  // DH-1423: the graph is the installed definition and the record runSources accepts, so it reads no console; a listed
+  // run adds its live state. A refused record keeps only its gates, as the journal's record gave them before.
+  const sources = first ? runSources(project, id, verdictRow(journal, id), readRecord) : null;
+  const record = sources?.record ?? (first?.record ? { gates: first.record.gates } : null);
+  const listed = drawnById.get(id) ?? (found && !live.legacy ? withDefinition(project, await drawRun(live, found, cache), workflow) : null);
+  const drawn = listed ?? withDefinition(project, { run: { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
+    definition: null, errors: sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : [] }, workflow);
+  const summary = summarize(drawn, ctx, record);
   const rows = [...activeRows(project, ctx, active, drawnById, journal), ...settledRows(recorded, liveById, ctx)];
   if (!rows.some((r) => r.run === id)) rows.push(...settledRows(settled, liveById, ctx));
   const row = rows.find((r) => r.run === id);
   if (row && summary && row.roundStep === 'not read' && ACTIVE.has(found?.status)) Object.assign(row, { roundStep: summary.roundStep, tokens: summary.tokens, usd: summary.usd });
-  const first = settled[0];
-  const graph = live.legacy ? `<section class="graph-section"><h2>Step graph</h2><p class="unavailable">The step graph is unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p></section>`
-    : !found ? `<section class="graph-section"><h2>Step graph</h2>${isIdle(live) ? idleLine(project.key, 'no step graph is drawn') : live.unavailable.length ? '<p class="unavailable">The step graph is unavailable; see the notes above.</p>'
-      : '<p class="unavailable">Archon does not list this run for this checkout, so no step graph is drawn.</p>'}</section>`
-      : graphSection(drawn, summary, ctx, id, { href: runHref(project, id), all, chips: roundChips(project, first, summary) });
-  const workflow = first?.workflow ?? found?.workflow_name ?? 'Workflow run';
-  const title = row?.task ?? first?.task ?? workflow;
+  // A run with no verdict that the console does not draw shows its defined steps as pending, and says why.
+  const note = first || listed ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
+    : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
+  const graph = graphSection(drawn, summary, ctx, id, { href: runHref(project, id), all, chips: roundChips(project, first, summary), note });
+  const heading = workflow ?? 'Workflow run';
+  const title = row?.task ?? first?.task ?? heading;
   const status = first?.verdict ?? found?.status;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
-<h1>${esc(workflow)}${status ? ` ${badge(word(status))}` : ''}</h1>
-<p class="run-summary">${esc(runSummary({ workflow, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
+<h1>${esc(heading)}${status ? ` ${badge(word(status))}` : ''}</h1>
+<p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
 <p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
 ${notes(live)}${runSplit(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}
@@ -586,7 +683,7 @@ export function taskRuns(project, taskId, ctx) {
   const key = encodeURIComponent(project.key);
   const list = rows.length ? rows.map((r) => `<li>${runLink(project, r.run, `${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)} ${esc(r.workflow ?? '')} <span class="verdict v-${esc(r.verdict)}">${esc(r.verdict)}</span> ${esc(r.at ?? '')}</li>`).join('')
     : '<li class="empty">No recorded runs for this task.</li>';
-  return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${key}/workflows">All workflow runs</a></p></section>`;
+  return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${key}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
 const WORKFLOW_STYLE = `
@@ -643,6 +740,8 @@ details.round.all-skipped{opacity:.55;border-style:dashed}details.round.all-skip
 .run-summary{margin:0 0 8px;font-size:16px;font-weight:600}.about{margin:6px 0 0;font-weight:600;overflow-wrap:anywhere}
 .reason{margin:5px 0 0;font-weight:600;overflow-wrap:anywhere}.flow,.why{margin:6px 0 0;color:var(--muted);font-size:12px}
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
+.run-filter{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 10px;font-size:14px}.run-filter label{display:flex;gap:6px;align-items:center}
+.pager{display:flex;gap:14px;align-items:baseline;margin:0 0 10px}.pager a{font-weight:600}
 `;
 
 // DH-1229's Workflows view (DH-1256): it reads the console and the journal through the page context. A run the listing
@@ -656,7 +755,7 @@ export const WORKFLOWS_VIEW = {
     if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run') || artifact)) return null;
     if (project.error) return errorView(project, project.error);
     const q = String(query?.get('q') ?? '').slice(0, 200);
-    const body = parts.length === 3 ? await workflowsView(project, ctx)
+    const body = parts.length === 3 ? await workflowsView(project, ctx, query)
       : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q, query?.get('steps') === 'all');
     if (body === null) throw new Error('No such run.');
     return body;

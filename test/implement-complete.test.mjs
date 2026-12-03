@@ -102,8 +102,8 @@ test('workflow consumes status before gates and preserves bounded repair scope',
   assert.match(gateSource, /'commits', outDir/);
   assert.match(gateSource, /'checks', outDir, 'implement'/);
   assert.match(yaml, /trigger_rule: all_done[\s\S]*implement-complete "\$ARTIFACTS_DIR" final/);
-  assert.match(yaml, /id: implement-result\s+depends_on: \[implement, implement-continue-check\]\s+trigger_rule: all_done/);
-  assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement-result\]\n    trigger_rule: all_done/);
+  assert.match(yaml, /id: implement-result\s+(?:#.*\s+)*depends_on: \[implement, implement-continue-check\]\s+trigger_rule: all_done/);
+  assert.match(yaml, /id: verify[^\n]*\n(?: *#.*\n)*    depends_on: \[implement-result\]\n    trigger_rule: all_done/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /required behaviour that review reports missing/);
 });
@@ -170,10 +170,10 @@ test('a coordinator item is a pending decision that fails the run only at the fi
   assert.equal(gateRun('implement-decision').stdout.trim(), 'none');
   assert.equal(run('final').status, 0);
   const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
-  assert.match(yaml, /- id: implement-decision\s+depends_on: \[implement\]\s+trigger_rule: all_done\s+bash: \|\s+set -euo pipefail\s+node .*implement-decision "\$ARTIFACTS_DIR"/);
-  assert.match(yaml, /- id: implement-decision-wait\s+depends_on: \[implement-decision\]\s+when: "\$implement-decision\.output != 'none'"\s+wait:\s+attention: \$implement-decision\.output\s+form: message/);
-  assert.match(yaml, /- id: implement-continue\s+depends_on: \[implement-decision-wait\]\s+when: "\$implement-decision\.output != 'none'"\s+context: \{ resume: implement \}/);
-  assert.match(yaml, /- id: implement-continue-check\s+depends_on: \[implement-continue\]\s+when: "\$implement-decision\.output != 'none'"\s+bash: \|\s+set -euo pipefail\s+node .*implement-complete "\$ARTIFACTS_DIR"\n/);
+  assert.match(yaml, /- id: implement-decision\s+(?:#.*\s+)*depends_on: \[implement\]\s+trigger_rule: all_done\s+bash: \|\s+set -euo pipefail\s+node .*implement-decision "\$ARTIFACTS_DIR"/);
+  assert.match(yaml, /- id: implement-decision-wait\s+(?:#.*\s+)*depends_on: \[implement-decision\]\s+when: "\$implement-decision\.output != 'none'"\s+wait:\s+attention: \$implement-decision\.output\s+form: message/);
+  assert.match(yaml, /- id: implement-continue\s+(?:#.*\s+)*depends_on: \[implement-decision-wait\]\s+when: "\$implement-decision\.output != 'none'"\s+context: \{ resume: implement \}/);
+  assert.match(yaml, /- id: implement-continue-check\s+(?:#.*\s+)*depends_on: \[implement-continue\]\s+when: "\$implement-decision\.output != 'none'"\s+bash: \|\s+set -euo pipefail\s+node .*implement-complete "\$ARTIFACTS_DIR"\n/);
   fs.writeFileSync(path.join(dir, 'implement-diagnostic.json'), JSON.stringify({ ok: false, blocked: true, message: 'coordinator: x' }));
   const verify = spawnSync(process.execPath, [gate, 'checks', dir, 'verify', '--reuse'], { cwd: repo, encoding: 'utf8', windowsHide: true });
   assert.equal(verify.status, 0);
@@ -388,7 +388,7 @@ test('built workflow retains completion and repair instructions', async () => {
   const local = (name) => ({ kind: name === 'workflows' ? 'workflows' : 'policy', source: { type: 'local', path: path.resolve('components', name) } });
   fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({
     name: 'fixture', version: '1.0.0', agents: ['claude'],
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] },
     components: { policy: local('policy'), workflows: local('workflows'), skills: skillsComponent(path.join(project, 'skills')) },
   }));
   const release = await buildRelease(project, { outDir: path.join(project, 'out') });
@@ -398,8 +398,8 @@ test('built workflow retains completion and repair instructions', async () => {
   assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 20/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff/);
-  assert.match(yaml, /id: implement-result\s+depends_on: \[implement, implement-continue-check\]\s+trigger_rule: all_done/);
-  assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement-result\]\n    trigger_rule: all_done/);
+  assert.match(yaml, /id: implement-result\s+(?:#.*\s+)*depends_on: \[implement, implement-continue-check\]\s+trigger_rule: all_done/);
+  assert.match(yaml, /id: verify[^\n]*\n(?: *#.*\n)*    depends_on: \[implement-result\]\n    trigger_rule: all_done/);
   const manifestFile = path.join(project, 'harness.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
   manifest.implementMaxTries = 7;
@@ -418,8 +418,8 @@ test('source completion with delivery verification pending needs no plan or mode
   assert.equal(run().status, 0);
   assert.equal(run('final').status, 0);
   const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
-  assert.match(yaml, /id: implement\s+depends_on: \[provenance\]/);
-  assert.match(yaml, /id: review-cycle\s+depends_on: \[verify\]/);
+  assert.match(yaml, /id: implement\s+(?:#.*\s+)*depends_on: \[provenance\]/);
+  assert.match(yaml, /id: review-cycle\s+(?:#.*\s+)*depends_on: \[verify\]/);
   assert.doesNotMatch(yaml, /id: (plan|design-review|design-gate)\b/);
 });
 test('a completed rerun can use its existing batch commit without an empty-try repair', () => {

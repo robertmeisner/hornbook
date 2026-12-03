@@ -185,6 +185,13 @@ test('a prose conflict that leaves a conflict marker after the word merge is lef
   untouched(p, before);
 });
 
+// DH-1444: a repair line names the reject, claim, refresh and run commands in that order, and whose decision the reject is.
+function repairRoute(line, id) {
+  const at = [`hb task reject ${id} --to IMPLEMENTING`, `hb task claim ${id}`, `hb task refresh ${id}`, `hb run hornbook-task --task ${id}`].map((c) => line.indexOf(c));
+  assert.ok(at[0] >= 0 && at.every((n, i) => i === 0 || n > at[i - 1]), `the route is out of order or missing (${at}): ${line}`);
+  assert.match(line, /rejecting finished work is the owner's or the coordinator's decision/);
+}
+
 test('failed checks name the failing test and the task whose file it names; hb lane split builds the lane again without it, or with its first half', () => {
   const p = fixture();
   const before = originMain(p);
@@ -195,9 +202,11 @@ test('failed checks name the failing test and the task whose file it names; hb l
   assert.deepEqual([failed.ok, failed.suspects], [false, ['DH-2']]);
   assert.match(failed.lines.join('\n'), /not ok 1 - src\/dh-2\/DH-2\.txt[\s\S]*next: hb lane split DH-2 /);
   // DH-1291: one line names the suspect's claimant and the build that repairs it, printed and never started.
-  const repair = failed.lines.filter((l) => l.includes('hb run hornbook-task --task DH-2'));
+  // DH-1444: the build is reached by the route hb accepts for a task at VERIFY: reject, claim, refresh, run.
+  const repair = failed.lines.filter((l) => l.startsWith('repair: DH-2:'));
   assert.equal(repair.length, 1, failed.lines.join('\n'));
   assert.match(repair[0], /codex:w2/);
+  repairRoute(repair[0], 'DH-2');
   assert.match(laneStatus(p.project).next, /^hb lane split/);
   for (const advice of [failed.lines.join('\n'), laneStatus(p.project).next]) {
     assert.match(advice, /named tasks.*excluded.*later lane/);
@@ -237,10 +246,12 @@ test('failed single-task lane advice offers valid recovery without suggesting ei
   try { failed = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
   assert.equal(failed.ok, false);
   // DH-1291: a lane of one names its claimant and the repair build too, with no split.
-  const repair = failed.lines.filter((l) => l.includes('hb run hornbook-task --task DH-1'));
+  const repair = failed.lines.filter((l) => l.startsWith('repair: DH-1:'));
   assert.equal(repair.length, 1, failed.lines.join('\n'));
   assert.match(repair[0], /codex:w1/);
+  assert.match(repair[0], /nothing is started/);
   assert.doesNotMatch(repair[0], /hb lane split/);
+  repairRoute(repair[0], 'DH-1');
   const status = laneStatus(p.project);
   assert.deepEqual(status.steps, prep.steps, 'failed advice does not run a split or change selection');
   for (const advice of [failed.lines.join('\n'), status.next]) {

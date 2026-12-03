@@ -99,7 +99,7 @@ test('a built release ships hornbook-adjudicate with its gates', async () => {
 test('built hornbook-groom and hornbook-task pass each gate call its round number, and the drafter is told not to run the scripts', async () => {
   const b = builder((dir) => ({ skills: skillsComponent(path.join(dir, 'skills')), workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-groom', 'hornbook-task'] } }));
   const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
-  m.archon.workflowSkills = ['hb-engineering', 'ponytail', 'hb-testing'];
+  m.archon.workflowSkills = ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'];
   m.testBudget = { fileSeconds: 60 };
   writeJson(path.join(b, 'harness.json'), m);
   const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
@@ -341,7 +341,7 @@ nodes:
 
 test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
   const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n(?: *#.*\\n)*    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const task = expand('hornbook-task');
   assert.equal(deps(task, 'review-head-r1'), 'verify');
   assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, fix-check-r1, verify');

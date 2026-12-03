@@ -18,7 +18,7 @@ Inside a workflow node an agent performs only that node's assignment, once. It d
 
 A claimed task, or one whose task branch already holds commits of its own, is fixed: groom tightens it and moves what does not fit to Excluded, and it is never split and needs no coordinator keep-whole decision. A fixed task's split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`; the run's `split-state.json` records the verdict.
 
-After `hb run --check` records a harness-groom run whose last round has no mismatch and whose `rounds/<last>/split/` holds drafts, the coordinator creates each child with `hb task new <draft title>`, copies every section and field of the draft except its id and status into the child, adds `parent_task_id: <parent id>`, and saves it. A `DH-34.1`-style label in a draft or repair is a placeholder, not a task (`hb task status <id>` says `task: no task`); only the ledger's assigned IDs and parent links say what exists and who can work on it. Map each placeholder to the assigned ID in the parent's acceptance criteria, notes and dependencies before it is used.
+After `hb run --check` records a harness-groom run whose last round has no mismatch and whose `rounds/<last>/split/` holds drafts, the coordinator creates the children with `hb task split <parent> --run <run> --as <coordinator>`: in one ledger write it creates one child per draft with the draft's sections and fields, links each to the parent with `parent_task_id`, and carries the draft's grill receipts into it (docs/guide/tasks.md, "split"). A `DH-34.1`-style label in a draft or repair is a placeholder, not a task (`hb task status <id>` says `task: no task`); only the ledger's assigned IDs and parent links say what exists and who can work on it. The command maps each placeholder to the assigned ID in the parent and the children, their dependencies included.
 
 A linked parent is not work: it is not claimed or assigned for implementation (`claim` refuses it, `next` skips it, `hb deliver` stops at it), and its stage follows its children. The coordinator reconciles every parent acceptance criterion with the child ID that delivers it (`groom` reports `parent-coverage`), moves each parent dependency to the children that need it (`groom` reports a parent's own dependencies as ignored), and grooms each child with `hb run harness-groom --task <child id>` before its implementation, so each child passes its own grill, READY decision, gates and dependencies. A repair that refers to placeholder child IDs, or that needs child outcomes, waits until those children exist and those outcomes are delivered.
 
@@ -116,6 +116,8 @@ In this repository only files named `*.test.mjs` under `test/` run as tests; `np
 ## Generalise harness and test-practice fixes
 
 A harness or test-practice fix found in this repository is made in the shipped components where it applies, so every project using hb gets it and not only this repository's own tests. `human:robert` set this rule in the coordinator session on 2026-11-30. Tracked by DH-1243.
+
+Shipped guidance serves projects of every kind, not only code: writing, research, design, planning and data work kept in git. A rule that holds only for code or tests says so, as the policy's Lean code line, the hb-engineering and hb-testing skills and the Kind-of-work paragraph of the hornbook-task prompts do. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-03. Tracked by DH-1436.
 
 ## Diagnosing blockers
 

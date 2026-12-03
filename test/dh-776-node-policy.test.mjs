@@ -21,7 +21,7 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 // An Archon version whose Codex provider was read to prepend systemPrompt, so the Codex-step policy cell is decided by the nodes.
 const [READ] = Object.entries(CODEX_SYSTEM_PROMPT_READ).find(([, result]) => result === 'prepends');
-const SKILLS = ['ponytail', 'hb-engineering', 'hb-testing'];
+const SKILLS = ['ponytail', 'hb-engineering', 'hb-testing', 'hb-project-shape'];
 // hb-engineering and hb-testing are the real skills of this repository. Ponytail is a git source that tests cannot reach offline, so
 // its stand-in has the size of the real body: 3,027 characters in 29 lines (ponytail 5.3.3 as release hornbook-0.12.162 inlines it).
 // shortcut: the size is recorded, not read; measure the body again when the ponytail pin moves.
@@ -33,7 +33,7 @@ const standIn = ({ chars, lines }) => {
   return rows.join('\n');
 };
 const skillsDir = path.join(tmp, 'skills');
-for (const name of ['hb-engineering', 'hb-testing']) writeFile(path.join(skillsDir, name, 'SKILL.md'), read(path.join(ROOT, 'components/delivery/skills', name, 'SKILL.md')));
+for (const name of ['hb-engineering', 'hb-testing', 'hb-project-shape']) writeFile(path.join(skillsDir, name, 'SKILL.md'), read(path.join(ROOT, 'components/delivery/skills', name, 'SKILL.md')));
 writeFile(path.join(skillsDir, 'ponytail/SKILL.md'), `---\nname: ponytail\ndescription: stand-in of the real size\n---\n\n${standIn(PONYTAIL)}\n`);
 
 const components = (name) => path.join(ROOT, 'components', name);
@@ -166,15 +166,16 @@ for (const provider of ['claude', 'codex']) {
   });
 
   // Shortening the engineering and testing guidance gave each fixture an initial reserve of at least 1,000 characters.
-  // Later instructions can use that reserve within the 26,400-character cap; DH-1243 raised it from 25,000 and DH-1358 from 26,000 for shared test-practice rules.
-  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 26,400 characters`, (t) => {
+  // Later instructions can use that reserve within the 29,000-character cap; DH-1243 raised it from 25,000 and DH-1358 from 26,000 for shared test-practice rules, DH-1436
+  // from 26,400 for the Kind-of-work paragraph that scopes the code rules to code and tests, and DH-1435 from 27,200 for the hb-project-shape rules.
+  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 29,000 characters`, (t) => {
     const yaml = builds[provider].workflows['hornbook-task'];
     const lines = yaml.split('\n');
     const start = lines.findIndex((l) => /^ {6}prompt: \|$/.test(l));
     const end = lines.findIndex((l, i) => i > start && l.trim() && !l.startsWith(' '.repeat(8)));
     const size = lines.slice(start + 1, end).join('\n').length;
-    t.diagnostic(`the implement prompt is ${size} characters of 26,400`);
-    assert.ok(size > 10000 && size <= 26400, `the implement prompt is ${size} characters`);
+    t.diagnostic(`the implement prompt is ${size} characters of 29,000`);
+    assert.ok(size > 10000 && size <= 29000, `the implement prompt is ${size} characters`);
   });
 }
 
@@ -193,7 +194,8 @@ const buildFixture = async (t, text) => {
   const yaml = read(path.join(release.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'));
   const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
   assert.ok(nodes.length >= 2);
-  return { nodes, warnings: warn.mock.calls.map((c) => c.arguments.join(' ')) };
+  // The build's warnings for workflows without # hb:about lines (DH-1421) are not this file's subject.
+  return { nodes, warnings: warn.mock.calls.map((c) => c.arguments.join(' ')).filter((w) => !w.includes('# hb:about')) };
 };
 
 test('a policy with no Further rules line is the whole core of the implement and fix prompts, with no warning', async (t) => {

@@ -298,3 +298,23 @@ test('definition mode', () => {
   const run = renderFlow(graph, 'run');
   assert.ok(!run.includes('def-model') && !run.includes('if-mark') && !run.includes('data-cycle='), 'run mode is unchanged');
 });
+
+// DH-1487: a long definition wraps onto stacked strips, each at most two 1,100 px boxes wide with its lane label.
+test('definition width', () => {
+  const ids = Array.from({ length: 28 }, (_, i) => `step-${String(i + 1).padStart(2, '0')}-review`);
+  const graph = { nodes: ids.map((id, i) => step(id, i ? [ids[i - 1]] : [], { state: 'pending', durationMs: null, model: 'claude-opus-5-5', effort: 'xhigh' })) };
+  const html = renderFlow(graph, 'definition');
+  const charts = [...html.matchAll(/class="flow-chart" style="([^"]*)"/g)].map((m) => pxOf(m[1], 'track'));
+  assert.ok(charts.length > 1, `a 28-step chain is drawn in more than one chart (${charts.length})`);
+  for (const track of charts) assert.ok(track + 120 <= 2200, `a chart is ${track + 120} px wide with its label`);
+  assert.deepEqual(bars(html).map((b) => b.id).sort(), ids.slice().sort(), 'every step is drawn once');
+  for (const id of ids) assert.match(barOf(html, id), /<span class="def-model">claude-opus-5-5 · xhigh<\/span>/, `${id} shows its model`);
+  assert.equal(html.match(/continued below/g)?.length, charts.length - 1, 'a continued below line between strips');
+  const edges = [...html.matchAll(/<g class="edge" data-from="([^"]+)" data-to="([^"]+)">/g)];
+  assert.equal(edges.length, ids.length - charts.length, 'no connector crosses from one strip to the next');
+  const levels = [...html.matchAll(/<li class="fl-level[^"]*" data-level="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(levels, ids.map((_, i) => i), 'the phone list keeps one item per level, numbered across strips');
+  assert.equal(barOf(html, ids[27]).match(/data-level="(\d+)"/)[1], '27', 'a bar keeps its level across strips');
+  assert.equal(html.match(/class="flow-mode fm-time"/g).length, 1, 'one Flow and Time switch');
+  assert.equal([...renderFlow(graph, 'run').matchAll(/class="flow-chart"/g)].length, 1, 'a run is drawn as one chart');
+});

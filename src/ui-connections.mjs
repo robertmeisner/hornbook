@@ -1,9 +1,9 @@
 // DH-1234: the read-only Connections view of hb ui. Every task of the selected project is an inline-SVG node in a column
 // for its stage, and the links the ledger records between tasks are the edges: parent-child (`parent_task_id`),
-// dependency (`dependencies`) and related (`references`). One `list --all` read at the page's pinned ledger revision
+// dependency (`dependencies`) and related (`references`). One `list --all` read at the page's ledger revision
 // gives the nodes and edges; the Workflows view's live run list gives each node's run state. Open work is the default,
 // `?show=all` adds DONE and CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
-import { errorView } from './ui-backlog.mjs';
+import { errorView, ledgerToggle } from './ui-backlog.mjs';
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { idleLine, isIdle, taskRunStates } from './ui-workflows.mjs';
@@ -308,7 +308,7 @@ export function connectionsView(project, { read, runs, show = null, focus = null
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   return `<h1>Connections</h1>
 <p class="lead">How tasks link and where each stands.</p>
-<details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${esc(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>
+${ledgerToggle(project)}
 ${filters}
 ${problems(graph.problem, 'Focus')}${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${idle ? idleLine(project.key, 'run states are not shown') : ''}
 ${hidden}${legend()}

@@ -1,7 +1,7 @@
-// The hb page's read-only Decisions view (DH-1228): the selected project's recorded decisions, read from the page's pinned
+// The hb page's read-only Decisions view (DH-1228): the selected project's recorded decisions, read from the page's
 // ledger revision. PO approvals and owner acceptances are read on each task's page and History, not here (DH-1395).
 // Nothing here writes: the decision itself stays in the chat. Every value is escaped.
-import { errorView, listArgs } from './ui-backlog.mjs';
+import { errorView, ledgerToggle, listArgs } from './ui-backlog.mjs';
 import { badge, card, chip, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
 
 const FOLD_AT = 8;
@@ -10,7 +10,7 @@ const fold = (items, wrap) => (items.length <= FOLD_AT ? wrap(items.join(''))
   : `${wrap(items.slice(0, FOLD_AT).join(''))}<details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary>${wrap(items.slice(FOLD_AT).join(''))}</details>`);
 const text = (value) => (typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value));
 
-// The selected project's decisions at the project's pinned revision (it never moves while the page runs), with its task
+// The selected project's decisions at the page's ledger revision (a newer one read in the background drops them, DH-1399), with its task
 // ids so a decision links only a known task, through the page's reads of the project's task script. A part that cannot
 // be read is named in `unavailable` and the rest still shows.
 async function collectDecisionData(project, read) {
@@ -30,7 +30,7 @@ async function collectDecisionData(project, read) {
   return data;
 }
 
-// The data is kept on the project until the page stops; data with a part that could not be read is not kept, so the
+// The data is kept on the project until the page stops or reads a newer ledger revision; data with a part that could not be read is not kept, so the
 // next request reads that part again.
 function readDecisionData(project, read) {
   if (!project.decisionData) {
@@ -65,7 +65,7 @@ function decisionsView(project, data) {
   const notes = data.unavailable.map((u) => `<li>${esc(u)}</li>`);
   return `<h1>Decisions ${badge(project.name)}</h1>
 <p class="lead">The project's recorded decisions; approvals and acceptances are on each task's page, and decisions are made in chat, not on this page.</p>
-<details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${esc(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>
+${ledgerToggle(project)}
 <div class="detail full">
 <section><h2>Project decisions</h2>${cards}</section>
 ${notes.length ? `<section class="unreadable"><h2>Not shown</h2><p>These could not be read, so nothing is shown for them:</p><ul class="findings">${notes.join('')}</ul></section>` : ''}

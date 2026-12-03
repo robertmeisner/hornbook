@@ -36,7 +36,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see the read-only Setup view at `/p/<project>/setup`: the release, component pins with each one's purpose and effect, provider keys as present or missing, step models, settings and roles
   - read the project's recorded decisions on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat)
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way
-  - The backlog refreshes when you restart it and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
+  - The backlog follows the ledger within a minute and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
 - Ready-made workflows that refine a task, build it, review it, merge a conflicting integration branch into it and land it, with checks between the steps.
 - A choice of model for each step, and spend limits per run, per step and per day.
 - Workflow steps compact their context at about 200,000 tokens, so `hb run` sets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=20` for the steps it starts; you can set your own percentage in the environment before `hb run`, and runs started outside `hb run` are not covered. See [context compaction in steps](docs/guide/models.md#context-compaction-in-steps).

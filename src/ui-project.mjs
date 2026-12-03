@@ -1,12 +1,14 @@
 // The hb ui page's project reading (DH-1278): each named project is resolved and refused by name before any server
-// starts, and its ledger is read through that project's verified task script, pinned to one ledger revision.
+// starts, and its ledger is read through that project's verified task script, pinned to one ledger revision until the
+// page reads a newer one in the background (DH-1399).
 import fs from 'node:fs';
 import path from 'node:path';
 import { runRoute } from './archon.mjs';
-import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
+import { fetchLedger, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
-import { readSync, verifyScript } from './ui-reads.mjs';
+import { dropLessons } from './ui-improvements.mjs';
+import { dropReads, readSync, verifyScript } from './ui-reads.mjs';
 import { readJson, userHome } from './util.mjs';
 
 // DH-1024: a project's manifest may add entries to the page menu, each validated here before any server starts, so
@@ -89,6 +91,36 @@ export function loadProject(project, now, fetched) {
 // no `person` flag, from an older task script, counts as one), `agentQueue` what waits on an agent.
 export function splitWaiting(items) {
   return { needsYou: items.filter((i) => i.person !== false), agentQueue: items.filter((i) => i.person === false) };
+}
+
+// DH-1399: the project's local ledger tip, with no fetch. The ref listing is read afresh, because refs() keeps one
+// listing per process and other hb commands move the ref while the page runs.
+export function ledgerTip(project) {
+  staleRefs(project.dir);
+  return tip(project.dir, runRoute(project.dir));
+}
+
+// DH-1399: when the tip `tipOf(project)` differs from the pinned revision, reads the report at the local tip and warms
+// the views on a copy of the project that carries the new revision and shares the kept reads and the reader; once no
+// request is in flight (`idle`), the new revision replaces the old one in one step and the old revision's reads are
+// dropped. Returns the new revision, or null when there is none. A failure throws and leaves the old views answering.
+export async function refreshProject(project, { tipOf, read, now, warm, idle }) {
+  const at = tipOf(project);
+  if (!at || at === project.ledger) return null;
+  const report = await read(project, ['report', ...(now ? ['--now', now] : [])]);
+  if (!report?.ledger) throw new Error('its report named no ledger revision');
+  if (report.ledger === project.ledger) return null;
+  project.reads ??= new Map();
+  const next = { ...project, ledger: report.ledger, ...splitWaiting(report.needsYou ?? []), done: report.done ?? [], decisionData: null };
+  // The copy reads through the project's own reader process, so a reader it starts is the page's and ends with it.
+  Object.defineProperty(next, 'worker', { get: () => project.worker, set: (worker) => { project.worker = worker; } });
+  await warm(next);
+  await idle();
+  const old = project.ledger;
+  Object.assign(project, { ledger: next.ledger, needsYou: next.needsYou, agentQueue: next.agentQueue, done: next.done, decisionData: null });
+  dropReads(project, old);
+  dropLessons(project, old);
+  return project.ledger;
 }
 
 // The native selected-project read: the same verified script, refresh and pinned revision the page uses.

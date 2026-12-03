@@ -253,7 +253,7 @@ function newestLesson(notes) {
   return best ? `${best[1]}: ${best[2]}` : null;
 }
 
-// A task's lesson read with `show` at the pinned ledger, kept per project and revision so a reload spawns no new reads.
+// A task's lesson read with `show` at the page's ledger revision, kept per project and revision so a reload spawns no new reads.
 const LESSONS = new Map();
 function lessonOf(project, ctx, id) {
   const key = `${project.dir}\0${project.ledger}\0${id}`;
@@ -263,6 +263,11 @@ function lessonOf(project, ctx, id) {
     LESSONS.set(key, lesson);
   }
   return LESSONS.get(key);
+}
+
+// DH-1399: drops the lessons kept for a ledger revision the project no longer reads.
+export function dropLessons(project, ledger) {
+  for (const key of LESSONS.keys()) if (key.startsWith(`${project.dir}\0${ledger}\0`)) LESSONS.delete(key);
 }
 
 // The open improvement and intake tasks whose newest lesson the card shows.

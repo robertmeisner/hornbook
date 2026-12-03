@@ -1,11 +1,11 @@
 // The hb ui Backlog view (DH-1226): the selected project's tasks in native stage groups, with a Needs you section at the
-// top, read through the project's verified task script at the page's pinned ledger revision. It also holds the error
+// top, read through the project's verified task script at the page's ledger revision. It also holds the error
 // view every ledger-reading view shows for a project that cannot be read, and the task list read the Backlog, Board,
 // Tasks and Decisions views share.
 import { badge, byStage, card, chip, escapeHtml as escape, taskLink } from './ui-components.mjs';
 import { renderMarkdown } from './ui-documents.mjs';
 
-// The pinned task list, one argument list for every view so the page reads it once.
+// The task list at the page's ledger revision, one argument list for every view so the page reads it once.
 export const listArgs = (project) => ['list', '--ref', project.ledger, '--no-fetch'];
 
 // DH-1320: the cards a list shows before the rest fold away.
@@ -16,8 +16,8 @@ export const FOLD_AT = 8;
 export const fold = (items, wrap, open = false) => (items.length <= FOLD_AT ? wrap(items.join(''))
   : `${wrap(items.slice(0, FOLD_AT).join(''))}<details class="fold"${open ? ' open' : ''}><summary>Show ${items.length - FOLD_AT} more</summary>${wrap(items.slice(FOLD_AT).join(''))}</details>`);
 
-// The ledger revision a page read, inside a toggle, so the lead stays one plain line.
-export const ledgerToggle = (project) => `<details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${escape(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>`;
+// The ledger revision a page read, inside a toggle, so the lead stays one plain line; the page follows the tip (DH-1399).
+export const ledgerToggle = (project) => `<details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${escape(String(project.ledger).slice(0, 12))}. The page checks the ledger every minute and reads a newer revision in the background.</details>`;
 
 // A waiting item as one plain sentence after its task id: whom it waits on and for what. The report's instruction
 // for agents (" — write the decision ... hb task save ...") is cut off; the report itself is unchanged. An item from

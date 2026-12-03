@@ -452,11 +452,15 @@ function lineChart(p, key) {
   const pts = (list) => days.map((_, i) => (known(list[i]?.value) ? [x(i).toFixed(1), y(list[i].value).toFixed(1)] : null));
   // A previous day is a larger ring, so a day with no neighbour (no line segment) is still seen.
   const dots = (list, cls, r) => pts(list).filter(Boolean).map(([cx, cy]) => `<circle class="${cls}" cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
+  // DH-1483: axis labels are HTML placed by percentage over the plot, so they keep their CSS size as the plot scales.
+  const pct = (v, of) => `${((100 * v) / of).toFixed(2)}%`;
   const every = Math.ceil(days.length / 8);
-  const xLabels = days.map((d, i) => (i % every ? '' : `<text class="axis" x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(dayLabel(d.day))}</text>`)).join('');
-  const yLabels = [0, max / 2, max].map((v) => `<text class="axis" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(duration(v))}</text><line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`).join('');
-  // Releases of the current window: one marker line per day of the five newest, named in a list under the chart (SVG
-  // text cannot wrap, so in-chart labels collide), the older ones counted.
+  // Every second drawn day label is `alt`, hidden on a narrow screen so the labels never overlap.
+  const xLabels = days.map((d, i) => (i % every ? '' : `<span class="axis x${(i / every) % 2 ? ' alt' : ''}" style="left:${pct(x(i), W)};top:${pct(H - B, H)}">${esc(dayLabel(d.day))}</span>`)).join('');
+  const yLabels = [0, max / 2, max].map((v) => `<span class="axis y" style="right:${pct(W - L + 6, W)};top:${pct(y(v), H)}">${esc(duration(v))}</span>`).join('');
+  const grid = [0, max / 2, max].map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`).join('');
+  // Releases of the current window: one marker line per day of the five newest, named in a list under the chart (in-chart
+  // labels collide), the older ones counted.
   const [since, until] = [Date.parse(p.current.since), Date.parse(p.current.until)];
   const releases = (p.releases ?? []).filter((r) => Date.parse(r.at) >= since && Date.parse(r.at) < until);
   const first = days.length ? Date.parse(`${days[0].day}T00:00:00Z`) : since;
@@ -465,9 +469,12 @@ function lineChart(p, key) {
     .map((i) => `<line class="release" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/>`).join('');
   const list = newest.length ? `<ul class="release-list">${newest.map((r) => `<li>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(new Date(r.at).toISOString().slice(0, 10)))}</li>`).join('')}</ul>` : '';
   const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} more in this period</p>` : '';
-  const svg = `<svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${yLabels}${xLabels}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg>`;
+  const svg = `<div class="line-plot"><svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${grid}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg><div class="axes" aria-hidden="true">${yLabels}${xLabels}</div></div>`;
   return panel('line', 'Median build time per day', `${legend}${svg}${list}${earlier}`);
 }
+
+// DH-1483: a bar is HTML whose width is its share of the row less the value's room, so its text keeps its CSS size.
+const barRow = (cls, share, value) => `<span class="bar-row"><span class="${cls}" style="--w:${share.toFixed(3)}"></span><span class="value">${value}</span></span>`;
 
 function barChart(p, key) {
   const rows = (p.current?.rows ?? []).filter((r) => r.measureId === 'timing.step.ms' && r.cohort === key && known(r.value) && r.dimensions?.workflow === 'hornbook-task'
@@ -475,14 +482,10 @@ function barChart(p, key) {
   const question = '<p class="question">Where does the time go?</p>';
   if (!rows.length) return panel('bars', 'Median wall time per workflow step', `${question}<p class="empty">No step time reported</p>`);
   // Each step name on its own line above its bar, so a long name is never cut by a fixed label column.
-  const [W, V, gap] = [560, 80, 44];
   const max = rows[0].value || 1;
-  const bars = rows.map((r, i) => {
-    const w = Math.max(1, ((W - V) * r.value) / max).toFixed(1);
-    return `<text class="axis" x="0" y="${i * gap + 14}">${esc(r.dimensions.node)}</text><rect class="bar" x="0" y="${i * gap + 20}" width="${w}" height="18" rx="3"/><text class="value" x="${(Number(w) + 6).toFixed(1)}" y="${i * gap + 33}">${esc(duration(r.value))}</text>`;
-  }).join('');
+  const bars = rows.map((r) => `<li><span class="axis">${esc(r.dimensions.node)}</span>${barRow('bar', r.value / max, esc(duration(r.value)))}</li>`).join('');
   const longest = `<p class="finding">Longest step: ${esc(rows[0].dimensions.node)}, ${esc(duration(rows[0].value))}.</p>`;
-  return panel('bars', 'Median wall time per workflow step', `${question}${longest}<svg class="bar-chart" viewBox="0 0 ${W} ${rows.length * gap + 6}" role="img" aria-label="Median wall time per workflow step">${bars}</svg>`);
+  return panel('bars', 'Median wall time per workflow step', `${question}${longest}<ol class="bar-chart" aria-label="Median wall time per workflow step">${bars}</ol>`);
 }
 
 // A cohort's name in two short lines: its models, then each setup's provider and effort (one pair per setup, joined by
@@ -501,18 +504,16 @@ function cohortChart(p) {
   const ran = ranCohorts(p);
   const entryOf = (key) => p.cohorts?.find((c) => c.key === key);
   const name = (key) => cohortLabel(key, entryOf(key)).title;
-  const [W, V, gap] = [560, 80, 62];
   const drawn = ran.slice(0, BARS), rest = ran.slice(BARS);
   const max = Math.max(1, ...drawn.map((c) => c.runs ?? 0));
-  const bars = drawn.map((c, i) => {
-    const w = Math.max(1, ((W - V) * (c.runs ?? 0)) / max).toFixed(1);
+  const bars = drawn.map((c) => {
     const [model, setup] = cohortLines(entryOf(c.key), c.key);
-    return `<text class="cohort-model" x="0" y="${i * gap + 14}">${esc(model)}</text><text class="cohort-setup muted" x="0" y="${i * gap + 30}">${esc(setup)}</text><rect class="cohort-bar" x="0" y="${i * gap + 38}" width="${w}" height="18" rx="3"/><text class="value" x="${(Number(w) + 6).toFixed(1)}" y="${i * gap + 51}">${c.runs === null ? 'missing' : esc(c.runs)}</text>`;
+    return `<li><span class="cohort-model">${esc(model)}</span><span class="cohort-setup muted">${esc(setup)}</span>${barRow('cohort-bar', (c.runs ?? 0) / max, c.runs === null ? 'missing' : esc(c.runs))}</li>`;
   }).join('');
   const top = ran[0];
   const line = known(top?.runs) ? `<p class="finding">Most runs: ${esc(name(top.key))} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
   const fold = rest.length ? `<details class="cohort-fold"><summary>${rest.length} more cohorts</summary><ul class="cohort-rest">${rest.map((c) => `<li>${esc(name(c.key))} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul></details>` : '';
-  return panel('cohorts', 'Which cohort did the work?', `${line}<svg class="cohort-chart" viewBox="0 0 ${W} ${drawn.length * gap + 6}" role="img" aria-label="Runs per cohort">${bars}</svg>${fold}`);
+  return panel('cohorts', 'Which cohort did the work?', `${line}<ol class="cohort-chart" aria-label="Runs per cohort">${bars}</ol>${fold}`);
 }
 
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
@@ -623,7 +624,19 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .dash-panel{margin:0 0 14px}
 .dash-charts .dash-panel{margin:0}
 .dash-panel h3{margin:0 0 4px;font-size:15px}
-.dash-panel svg{width:100%;height:auto;font-size:12px}
+.dash-panel svg{width:100%;height:auto}
+.line-plot{position:relative;margin:0 0 14px 1.5em}
+.line-plot svg{display:block}
+.line-plot .axis{position:absolute;font-size:12px;line-height:1.2;white-space:nowrap;color:var(--muted)}
+.line-plot .axis.x{margin-top:8px;transform:translateX(-50%)}
+.line-plot .axis.y{transform:translateY(-50%)}
+@media (max-width:600px){.line-plot .axis.alt{display:none}}
+.bar-chart,.cohort-chart{display:flex;flex-direction:column;gap:8px;margin:6px 0 0;padding:0;list-style:none}
+.bar-chart li,.cohort-chart li{display:flex;flex-direction:column;gap:2px;min-width:0}
+.bar-chart .axis{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.bar-row{display:flex;align-items:center;gap:6px}
+.bar-chart .bar,.cohort-chart .cohort-bar{flex:none;align-self:auto;overflow:visible;width:calc((100% - 6em) * var(--w));min-width:1px;height:18px;border-radius:3px;background:var(--accent)}
+.bar-row .value{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .dash-panel .subtitle{margin:4px 0 8px;font-size:13px;color:var(--muted)}
 .legend{display:flex;gap:16px;margin:0;font-size:12px;color:var(--muted)}
 .legend span::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px solid var(--accent)}
@@ -638,15 +651,12 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .line-chart .release{stroke:var(--warn)}
 .release-list{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0;padding:0;list-style:none;font-size:12px;color:var(--muted)}
 .release-list li::before{content:"";display:inline-block;width:12px;margin-right:6px;vertical-align:middle;border-top:2px dashed var(--warn)}
-.dash-panel .axis,.dash-panel .value{fill:var(--muted)}
-.bar-chart .bar{fill:var(--accent)}
 .all-measures{margin:22px 0 12px;font-size:18px}
 .measures-fold>summary{cursor:pointer;margin:0 0 12px;font-weight:600}
 .tile-question,.dash-panel .question{margin:0;font-size:14px;font-weight:650}
 .finding{margin:0;font-size:13px;color:var(--muted)}
-.cohort-chart .cohort-bar{fill:var(--accent)}
-.cohort-chart .cohort-model{fill:var(--text);font-weight:600}
-.cohort-chart .muted{fill:var(--muted)}
+.cohort-chart .cohort-model{font-size:14px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.cohort-chart .cohort-setup{font-size:12px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .cohort-fold summary{cursor:pointer;font-size:13px;color:var(--muted)}
 .cohort-rest{margin:6px 0 0;padding:0 0 0 18px;font-size:13px}
 table.metrics.compare{min-width:0;table-layout:auto}

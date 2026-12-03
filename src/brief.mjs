@@ -57,7 +57,7 @@ export const NO_START = 'the active release has no start screen; build and activ
 function taskAnswer(args, res) {
   const usage = res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs');
   if (usage && args[0] === 'start') throw new Error(NO_START);
-  if (usage && args[0] === 'goals') return null; // a task script older than goal questions
+  if (usage && (args[0] === 'goals' || args[0] === 'optimise')) return null; // a task script older than goal questions or the log
   if (res.status !== 0) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }
 }
@@ -511,6 +511,16 @@ function goalsOf(project, tasks, now, read) {
   return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null, ...(review && { review }) };
 }
 
+// The optimisation log (DH-1496): its active entries and those whose weight is below the flag, overdue for a re-test or
+// archive; null when it has no active entry or the task script is older than the log.
+const optimiseRead = (now) => ['optimise', 'list', '--json', '--no-fetch', '--now', now];
+function optimisationOf(read, now) {
+  const entries = read(optimiseRead(now))?.entries ?? [];
+  return entries.length ? { active: entries.length, overdue: entries.filter((e) => e.flagged).length } : null;
+}
+const optimisationRows = (o) => (!o ? [] : [`  optimisation: ${o.unavailable ? `unavailable: ${o.unavailable}`
+  : `${o.active} active, ${o.overdue} overdue for a re-test or archive (hb task optimise list)`}`]);
+
 const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavailable}`
   : r.days === null ? 'goal review: never' : `goal review: ${r.days === 0 ? 'today' : `${r.days} day${r.days === 1 ? '' : 's'} ago`}, ${r.weak} partly or no`);
 
@@ -577,7 +587,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   // The same inventory hb doctor's today's-spend read uses, so the brief and the doctor never count different runs.
   const client = archon ?? defaultArchon(project, 1000);
   const read = batchReader(project, [briefRead(fetch, now), LIST_ALL, LIST, ...(as === undefined ? [] : [startRead(as)]),
-    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : [])], { ...process.env, HB_ACTOR: '' });
+    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now)], { ...process.env, HB_ACTOR: '' });
   const backlog = part(() => backlogOf(project, { fetch, now, read }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {
@@ -617,6 +627,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (stages.unavailable && !changed.unavailable) changed.stagesUnavailable = `task stages: ${stages.unavailable}`;
   if (listErr && !changed.unavailable) changed.runsUnavailable = `Archon runs: ${listErr}`;
   const you = as === undefined ? null : part(() => youOf(read, as));
+  const optimisation = part(() => optimisationOf(read, now));
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   return {
@@ -630,6 +641,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     ...profilesOf(project, env),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks, now, read)),
+    ...(optimisation && { optimisation }),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
   };
@@ -804,6 +816,6 @@ export function briefText(result, now = new Date().toISOString()) {
   if (result.quota) section(lines, 'quota', quotaRows(result.quota));
   if (result.profiles) section(lines, 'profiles', profileLines(result.profiles).map((l) => (l.startsWith(' ') ? l : `  ${l}`)));
   section(lines, 'rules', rulesRows(result.rules));
-  section(lines, 'goals', goalsRows(result.goals));
+  section(lines, 'goals', [...goalsRows(result.goals), ...optimisationRows(result.optimisation)]);
   return lines.join('\n');
 }

@@ -138,7 +138,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   let release;
   try {
     // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
-    release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor);
+    release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor, 'launch');
     const guard = { id, inventory, release };
     guard.check = () => {
       const state = resolveTaskLaunch(project, id, opts.actor, inventory);

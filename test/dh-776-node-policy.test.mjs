@@ -193,7 +193,8 @@ const buildFixture = async (t, text) => {
   const yaml = read(path.join(release.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'));
   const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
   assert.ok(nodes.length >= 2);
-  return { nodes, warnings: warn.mock.calls.map((c) => c.arguments.join(' ')) };
+  // The build's warnings for workflows without # hb:about lines (DH-1421) are not this file's subject.
+  return { nodes, warnings: warn.mock.calls.map((c) => c.arguments.join(' ')).filter((w) => !w.includes('# hb:about')) };
 };
 
 test('a policy with no Further rules line is the whole core of the implement and fix prompts, with no warning', async (t) => {

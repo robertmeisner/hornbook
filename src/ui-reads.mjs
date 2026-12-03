@@ -1,6 +1,6 @@
 // DH-1285: the hb ui page's reads of a project's task script. Each read runs the project's verified script with
 // HB_PROJECT set to the selected checkout (never inherited) and returns its JSON answer. The page keeps one read per
-// project and argument list in memory until it stops, so a view answers from memory once its reads are done; a failed
+// project and argument list in memory until it stops or reads a newer ledger revision (DH-1399), so a view answers from memory once its reads are done; a failed
 // read is dropped, so the next request tries again. DH-1324: the reads go to one long-lived worker per project
 // (src/ui-reader-worker.mjs), so the ledger model of the pinned revision is built once.
 import { fork as forkProcess, spawn, spawnSync } from 'node:child_process';
@@ -111,6 +111,11 @@ export function pageReader(run = runScript, signal) {
     }
     return read;
   };
+}
+
+// DH-1399: drops the kept reads whose argument list names `ledger`, the revision a refreshed project left.
+export function dropReads(project, ledger) {
+  for (const args of project.reads?.keys() ?? []) if (args.split('\0').includes(ledger)) project.reads.delete(args);
 }
 
 // Waits for every read in `list` and returns the synchronous reader a view takes: it answers those argument lists from

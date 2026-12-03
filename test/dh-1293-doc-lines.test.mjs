@@ -33,7 +33,7 @@ const DOCS = {
 const PAGES = {
   overview: ['Overview shows Needs you cards', 'a Running now table', 'the tasks landed in the last 24 hours'],
   backlog: ['The Backlog has a Needs you section', 'Waiting on agents section'],
-  board: ['`/p/<project>/board?done=all`', 'one `git grep` of the pinned ledger revision'],
+  board: ['`/p/<project>/board?done=all`', 'one `git grep` of the page\'s ledger revision'],
   tasks: ['`/p/<project>/tasks`', '`/p/<project>/task/<id>`'],
   connections: ['`?focus=<id>`', 'highlights the whole path'],
   documents: ['`/p/<project>/docs/<path>`', '`hb task docs refresh`'],

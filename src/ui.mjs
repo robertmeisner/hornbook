@@ -4,7 +4,8 @@
 // the others right after it listens) or on its first request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
 // inside the page frame (src/ui-shell.mjs). This file holds the server, the request handler and routing, the running
 // counter and the page start-up. The page records its own start in each named project's state folder (ui-page.json) and
-// removes it when it stops; Archon's console and the Backlog.md board are links, not frames, and start only when their
+// removes it when it stops; once a minute it compares each project's local ledger tip with its pinned revision and reads
+// a newer one in the background (DH-1399). Archon's console and the Backlog.md board are links, not frames, and start only when their
 // link is opened (DH-1335, DH-1336). Every URL stays on 127.0.0.1
 // (DH-1012, DH-1037).
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-
 import { listArgs } from './ui-backlog.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
-import { assignKeys, loadProject, resolveProjects } from './ui-project.mjs';
+import { assignKeys, ledgerTip, loadProject, refreshProject, resolveProjects } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript } from './ui-reads.mjs';
@@ -113,11 +114,19 @@ function runningCount(state) {
 // The views whose reads the page starts in the background right after it listens (DH-1285).
 const WARM = ['backlog', 'board', 'tasks', 'improvements', 'decisions'];
 
+// Starts the WARM views' reads of a project and waits for them; a view whose read fails answers on its next request.
+const warmViews = (state, project) => Promise.all(WARM.map((id) => answer(state, project, ['p', project.key, id], new URLSearchParams()).catch(() => null)));
+
+// DH-1399: resolves once no request is in flight, so a newer ledger revision replaces the old one between requests.
+async function idle(state) {
+  while (state.requests) await new Promise((resolve) => state.idlers.push(resolve));
+}
+
 // The first view whose route returns a body for the path: { view, body }, or null.
 async function answer(state, project, parts, query) {
   const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
   for (const view of state.views) {
-    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects });
+    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string') return { view, body };
   }
   return null;
@@ -129,6 +138,7 @@ async function answer(state, project, parts, query) {
 function handler(state) {
   const { projects, byKey } = state;
   return async (req, res) => {
+    state.requests += 1;
     try {
       const method = req.method ?? 'GET';
       if (method !== 'GET' && method !== 'HEAD') return send(res, 405, '<!doctype html><p>Method not allowed.</p>', method);
@@ -155,6 +165,9 @@ function handler(state) {
     } catch (e) {
       const status = /task: no task|no task |no decision |^No such run\.$/.test(String(e.message)) ? 404 : 500;
       try { send(res, status, `<!doctype html><p>${escapeHtml(e.message)}</p>`, 'GET'); } catch { /* the connection is already gone */ }
+    } finally {
+      state.requests -= 1;
+      if (!state.requests) for (const resolve of state.idlers.splice(0)) resolve();
     }
   };
 }
@@ -167,7 +180,7 @@ export async function openUi(named = [], options = {}) {
     consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
-    countMs = 3000,
+    countMs = 3000, refreshMs = 60000, ledgerTip: tipOf = ledgerTip,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -203,7 +216,7 @@ export async function openUi(named = [], options = {}) {
     throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   }
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read, requests: 0, idlers: [], ledgerTip: tipOf };
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -214,9 +227,25 @@ export async function openUi(named = [], options = {}) {
   for (const signal of ['SIGINT', 'SIGTERM']) signals.on(signal, (handlers[signal] = () => { if (!stopping) { stopping = true; stopped(signal); } }));
   const off = () => { for (const [signal, handler] of Object.entries(handlers)) signals.off(signal, handler); };
   let ended = false;
+  // DH-1399: one refresh per project at a time, from the tick or a task route; a failed one keeps the old views and the
+  // next tick tries again. The new revision's list must read before it replaces the old one.
+  const refreshing = new Map();
+  state.refresh = (project) => {
+    if (project.error || ended) return null;
+    if (!refreshing.has(project)) {
+      const warm = async (next) => { await warmViews(state, next); await read(next, listArgs(next)); };
+      const run = refreshProject(project, { tipOf, read: tracked, now: now().toISOString(), warm, idle: () => idle(state) })
+        .then((ledger) => { if (ledger && !ended) say(`hb: ui: ${project.key} now reads ledger revision ${ledger.slice(0, 12)}`); }, () => {})
+        .finally(() => refreshing.delete(project));
+      refreshing.set(project, run);
+    }
+    return refreshing.get(project);
+  };
+  let ticker = null;
   const finish = async () => {
     if (ended) return;
     ended = true;
+    clearInterval(ticker);
     off();
     reads.abort();
     await Promise.allSettled([...inflight]);
@@ -240,7 +269,9 @@ export async function openUi(named = [], options = {}) {
     await bindPage(page, port);
     state.pagePort = page.address().port;
     // The start reads run in the background; a request for a view whose read is still running waits for that read.
-    const warmed = Promise.all(projects.filter((p) => !p.error).flatMap((p) => WARM.map((id) => answer(state, p, ['p', p.key, id], new URLSearchParams()).catch(() => null))));
+    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => warmViews(state, p)));
+    ticker = setInterval(() => { for (const project of projects) state.refresh(project); }, refreshMs);
+    ticker.unref();
     // One record per named project, written before the URL is announced so a session that reads the line right after
     // this start sees the page; a project whose state folder cannot be written stops the start.
     for (const project of projects) {

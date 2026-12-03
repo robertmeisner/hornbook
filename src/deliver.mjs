@@ -11,7 +11,7 @@ import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { acquireDeliveryLock, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
 
@@ -141,7 +141,9 @@ export async function deliver(project, id, actor, {
   now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
   // A host launch proof is written before Archon names its run, and the binding lands in runs.jsonl seconds later
   // (DH-1020); run evidence waits this window out. Not settings; the tests pass a zero or one-poll window.
-  bindingMs = NAMING_MS, bindingPollMs = 2000, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  bindingMs = NAMING_MS, bindingPollMs = 2000,
+  // How long a delivery waits for another task's launch to give the project lock back: the naming bound (DH-938, DH-1419).
+  launchWaitMs = NAMING_MS, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
@@ -164,7 +166,8 @@ export async function deliver(project, id, actor, {
   if (own.tookOver) sayLock(`hb: took over the delivery lock of task ${id} from process ${own.tookOver.pid} on host ${own.tookOver.host} for task ${own.tookOver.task ?? 'unknown'} (started ${own.tookOver.started ?? 'unknown'})`);
   let acquired = null;
   // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
-  try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
+  const projectLock = () => acquireWaiting(() => acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }), { waitMs: launchWaitMs, pause });
+  try { acquired = await projectLock(); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
   const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
   // A build runs without the project-wide lock once the launch is visible in Archon's inventory (onNamed).
@@ -172,9 +175,9 @@ export async function deliver(project, id, actor, {
   // (and for the admission before it); otherwise the call ends by asking for an admission.
   let unlocked = false;
   const building = () => { unlocked = true; release(lock); };
-  const relock = () => {
+  const relock = async () => {
     if (!unlocked) return null;
-    const again = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover });
+    const again = await projectLock();
     if (again.blocked) return again.blocked;
     unlocked = false;
     if (again.tookOver) tookOver(again.tookOver);
@@ -891,7 +894,7 @@ export async function deliver(project, id, actor, {
     }
     // Admission auto: the integration follows the build in this call, under the project-wide lock taken again; a held lock
     // launches nothing, and the rerun finds the task at VERIFY.
-    const held = relock();
+    const held = await relock();
     if (held) return { ...held, source };
     let integration = null;
     if (state.status.stage !== 'ACCEPTANCE') {

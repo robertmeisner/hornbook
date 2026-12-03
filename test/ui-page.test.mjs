@@ -16,7 +16,8 @@ import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, outsideDetai
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
-import { readProject, splitWaiting } from '../src/ui-project.mjs';
+import { listArgs } from '../src/ui-backlog.mjs';
+import { ledgerTip, readProject, splitWaiting } from '../src/ui-project.mjs';
 import { pageReader, runScript } from '../src/ui-reads.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
@@ -125,6 +126,12 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   assert.equal(cons.calls.length, 0, 'the page starts no Archon console by itself');
   const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(shopBody)?.[1] ?? '';
   assert.ok(foot.includes('href="/p/shop/open/console"'), 'the Archon console link is the open route');
+  // DH-1396: the console link opens in a new tab and says so; the Backlog board link stays in this tab.
+  const consoleTag = /<a [^>]*href="\/p\/shop\/open\/console"[^>]*>/.exec(foot)?.[0] ?? '';
+  assert.ok(consoleTag.includes('target="_blank"') && consoleTag.includes('rel="noopener noreferrer"'), consoleTag);
+  assert.match(consoleTag, /aria-label="[^"]*\(opens in a new tab\)"/, consoleTag);
+  const boardTag = /<a [^>]*href="\/p\/shop\/open\/board"[^>]*>/.exec(foot)?.[0] ?? '';
+  assert.ok(boardTag && !boardTag.includes('target='), `the Backlog board link opens in this tab: ${boardTag}`);
   assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
   // DH-1336: the Backlog board link sits beside the console link, on every page including Help.
   const helpFoot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(await readAt(new URL('/p/shop/help', url).toString()))?.[1] ?? '';
@@ -217,7 +224,8 @@ test('the Help view keeps its named sections, rerun command and checkout command
     assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
-  assert.match(pane, /pins each project's ledger revision at start, reads each view once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
+  assert.match(pane, /reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
+  assert.match(pane, /Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself\./, 'Help says the page follows the ledger (DH-1399)');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');
@@ -491,7 +499,7 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const url = await pageUrl(out);
   const landing = await readPage(url);
   assert.ok(!/unavailable/i.test(/<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(landing)?.[1] ?? ''), 'the footer names nothing unavailable');
-  assert.ok(landing.includes('href="/p/shop/open/console"'), 'the console link is the open route');
+  assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console (opens in a new tab)"'), 'the console link is the open route, opened in a new tab');
   assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');
@@ -1050,6 +1058,165 @@ test('DH-1285: a failed read is not kept, so the next request reads again, and a
   await assert.rejects(read(project, ['list']), /first read fails/);
   assert.deepEqual(await read(project, ['list']), { runs: 2 }, 'the failed read was dropped');
   assert.deepEqual(await read(project, ['list']), { runs: 2 }, 'the good read is kept');
+});
+
+// DH-1399: the local ledger tip of a fixture project, the ref the page's default tip read follows.
+const localTip = (dir) => git(dir, 'rev-parse', 'refs/remotes/origin/hb/backlog');
+const NEW_REVISION = /^hb: ui: shop now reads ledger revision /;
+
+test('DH-1399: a task newer than the page\'s ledger revision answers a notice that reloads itself, never a blank 404', async (t) => {
+  const box = boxFor('newer');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const pinned = localTip(dir);
+  let tipNow = pinned;
+  const out = output();
+  const signals = new EventEmitter();
+  // No tick runs during the test: only the task route reads the tip, on demand.
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { ledgerTip: () => tipNow, refreshMs: 3600000 } }));
+  const url = await pageUrl(out);
+  const same = await fetch(new URL('/p/shop/task/DH-2', url));
+  assert.equal(same.status, 404, 'with the tip at the pinned revision a missing task stays 404');
+  assert.match(await same.text(), /no task/);
+  task(dir, ['new', 'Newer-Task-Marker'], { as: 'claude:coord' });
+  tipNow = localTip(dir);
+  assert.notEqual(tipNow, pinned, 'the new task moved the local ledger tip');
+  const newer = await fetch(new URL('/p/shop/task/DH-2', url));
+  assert.equal(newer.status, 200, 'a task newer than the page is not a 404');
+  const body = await newer.text();
+  assert.match(body, /DH-2 is newer than the page's ledger revision/);
+  assert.ok(body.includes('<meta http-equiv="refresh" content="5">'), 'the notice reloads itself');
+  assert.ok(body.includes('/p/shop/task/DH-1'), 'the task list is still shown');
+  await until(() => out.said.some((l) => NEW_REVISION.test(l)), 'the refresh the task route started', 30000);
+  assert.ok((await readAt(new URL('/p/shop/task/DH-2', url).toString())).includes('Newer-Task-Marker'), 'the reload shows the new task');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1399: a page whose ledger tip the test moves. The refresh tick is a mocked interval, so each tick runs when the test
+// ticks it and none fires on its own.
+const REFRESH_MS = 50;
+const swapped = (out) => out.said.some((l) => NEW_REVISION.test(l));
+const revisionToggle = (ledger) => `Read at ledger revision ${ledger.slice(0, 12)}.`;
+async function followingPage(t, name, { taskRead = runScript, views = [] } = {}) {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const box = boxFor(name);
+  const dir = install(shopFixture(), { name: 'shop' });
+  const pinned = localTip(dir);
+  const tip = { now: pinned, calls: 0 };
+  const out = output();
+  const signals = new EventEmitter();
+  const ledgerTipRead = () => { tip.calls += 1; return tip.now; };
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead, views, refreshMs: REFRESH_MS, ledgerTip: ledgerTipRead } }));
+  const url = await pageUrl(out);
+  await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
+  return {
+    pinned, tip, out, url,
+    // A new task moves the local ledger tip past the page's revision.
+    moveOn: () => { task(dir, ['new', 'Newer-Task-Marker'], { as: 'claude:coord' }); tip.now = localTip(dir); return tip.now; },
+    tick: () => t.mock.timers.tick(REFRESH_MS),
+    page: (view) => readAt(new URL(`/p/shop/${view}`, url).toString()),
+    stop: async () => { signals.emit('SIGINT'); assert.equal(await run, 0); },
+  };
+}
+
+test('DH-1399: one tick after the ledger tip moves, the Backlog lists the task added at the new revision', async (t) => {
+  const reader = countingReader();
+  const p = await followingPage(t, 'follow', { taskRead: reader.read });
+  const before = await p.page('backlog');
+  assert.ok(!before.includes('Newer-Task-Marker') && before.includes(revisionToggle(p.pinned)), 'the page starts on the pinned revision');
+  const fresh = p.moveOn();
+  p.tick();
+  await until(() => swapped(p.out), 'the refresh of the new revision', 30000);
+  const after = await p.page('backlog');
+  assert.ok(after.includes('Newer-Task-Marker'), 'the Backlog lists the task added at the new revision');
+  assert.ok(after.includes(revisionToggle(fresh)), 'its Ledger toggle names the new revision');
+  assert.equal(count(reader.calls, `list --ref ${fresh} --no-fetch`), 1, 'the new revision\'s list was read once, in the background');
+  await p.stop();
+});
+
+test('DH-1399: while the new revision is read the old one answers at once, a request in flight ends on the old one, and the swap drops the old reads', async (t) => {
+  let fresh = null;
+  let holding = true;
+  let pendingNew = 0;
+  const held = [];
+  const taskRead = (project, args, opts) => {
+    if (!fresh || !args.includes(fresh)) return runScript(project, args, opts);
+    pendingNew += 1;
+    const start = () => runScript(project, args, opts);
+    return (holding ? new Promise((resolve) => held.push(resolve)).then(start) : start()).finally(() => { pendingNew -= 1; });
+  };
+  // A view that records the page's project and holds its request until the test opens the gate: it reads the ledger
+  // before and after the wait and answers from the task list of the revision it ends on.
+  let project = null;
+  let arrived = false;
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const probe = {
+    id: 'probe', label: 'Probe', icon: '<svg></svg>', help: 'Probe.', load: (p) => { project = p; },
+    route: async ({ project: p, parts, read }) => {
+      if (parts[2] !== 'probe') return null;
+      const before = p.ledger;
+      arrived = true;
+      await gate;
+      const list = await read(p, listArgs(p));
+      return `<p id="probe">${before} ${p.ledger} ${list.tasks.map((row) => row.id).join(',')}</p>`;
+    },
+  };
+  const p = await followingPage(t, 'swap', { taskRead, views: [probe] });
+  fresh = p.moveOn();
+  p.tick();
+  await until(() => held.length > 0, 'the held reads of the new revision', 30000);
+  const during = await p.page('backlog');
+  assert.ok(!during.includes('Newer-Task-Marker') && during.includes(revisionToggle(p.pinned)), 'the old revision answers while the new one is read');
+  const inFlight = fetch(new URL('/p/shop/probe', p.url));
+  await until(() => arrived, 'the request held in flight');
+  holding = false;
+  for (const go of held.splice(0)) go();
+  await until(() => pendingNew === 0, 'the new revision\'s reads', 30000);
+  assert.ok(!swapped(p.out), 'no swap while a request is in flight');
+  open();
+  const res = await inFlight;
+  assert.equal(res.status, 200);
+  assert.equal((await res.text()).match(/<p id="probe">([^<]*)<\/p>/)?.[1], `${p.pinned} ${p.pinned} DH-1`, 'the request in flight is answered wholly from the old revision');
+  await until(() => swapped(p.out), 'the swap after the request', 30000);
+  const after = await p.page('backlog');
+  assert.ok(after.includes('Newer-Task-Marker') && after.includes(revisionToggle(fresh)), 'the next request is answered from the new revision');
+  assert.deepEqual([...project.reads.keys()].filter((args) => args.includes(p.pinned)), [], 'no kept read names the old ledger');
+  await p.stop();
+});
+
+test('DH-1399: a refresh whose report read fails keeps the old views, the next tick swaps in the new revision, and a stopped page ticks no more', async (t) => {
+  let reports = 0;
+  const taskRead = (project, args, opts) => {
+    if (args[0] !== 'report') return runScript(project, args, opts);
+    reports += 1;
+    return reports === 1 ? Promise.reject(new Error('Report-Read-Fails')) : runScript(project, args, opts);
+  };
+  const p = await followingPage(t, 'retry', { taskRead });
+  const fresh = p.moveOn();
+  p.tick();
+  await until(() => reports === 1, 'the failing report read');
+  const kept = await p.page('backlog');
+  assert.ok(!kept.includes('Newer-Task-Marker') && kept.includes(revisionToggle(p.pinned)), 'a failed refresh keeps the old views answering');
+  assert.ok(!swapped(p.out));
+  p.tick();
+  await until(() => swapped(p.out), 'the next tick\'s refresh', 30000);
+  assert.equal(reports, 2, 'the next tick read the report again');
+  assert.ok((await p.page('backlog')).includes(revisionToggle(fresh)), 'the next tick swapped in the new revision');
+  await p.stop();
+  const calls = p.tip.calls;
+  p.tick();
+  p.tick();
+  assert.equal(p.tip.calls, calls, 'no tick fires after the page stops: its interval is cleared');
+});
+
+test('DH-1399: the default ledger tip read lists the refs afresh, so a ref another process moves is seen', () => {
+  const dir = install(shopFixture(), { name: 'shop' });
+  const first = ledgerTip({ dir });
+  assert.equal(first, localTip(dir));
+  const parent = git(dir, 'rev-parse', `${first}~1`);
+  git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', parent);
+  assert.equal(ledgerTip({ dir }), parent, 'the second read returns the moved ref, not the cached first tip');
 });
 
 // DH-1271: the counter's read outlasts a slow console, is never reused when it failed, and says so when it cannot read.

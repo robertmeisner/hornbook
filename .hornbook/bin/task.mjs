@@ -1850,7 +1850,9 @@ const commands = {
     if (opts.batch !== undefined) {
       if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
       const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
-      if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions');
+      if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description', 'priority'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions and priorities');
+      const badPriority = entries.findIndex((entry) => entry.priority !== undefined && !['high', 'medium', 'low'].includes(entry.priority));
+      if (badPriority >= 0) throw new Error(`batch entry ${badPriority + 1}: priority must be high, medium or low, not ${JSON.stringify(entries[badPriority].priority)}`);
       const actor = makeActor(opts, call.env);
       const res = write(opts, actor, (model, files) => {
         const defaults = roleDefaults(files);
@@ -1863,6 +1865,7 @@ const commands = {
         assertRemoteBranch(creationBranches(model).integration);
         const changes = entries.map((entry, i) => {
           const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          if (entry.priority !== undefined) meta.priority = entry.priority;
           return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
         });
         return { message: `New ${result.join(', ')}`, result, changes };
@@ -4337,7 +4340,7 @@ const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
-  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
+  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?} (priority: high, medium or low)
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>;
                                        Open Questions and Implementation Notes are edited and saved without a new task version

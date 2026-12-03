@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { validate } from '../src/manifest.mjs';
 import { compareReport, parseChange } from '../src/metrics-compare.mjs';
-import { readCohorts } from '../src/metrics-cohorts.mjs';
+import { cohortWindow, readCohorts } from '../src/metrics-cohorts.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { modelClassOf } from '../src/model-classes.mjs';
 import { binding, buildMapping, retainRelease, stubLedger } from './metrics-cohort-fixture.mjs';
@@ -299,4 +299,29 @@ test('refusals: a bad modelClasses entry and impossible flag combinations are re
     assert.equal(refused.stdout, '', args.join(' '));
     assert.match(refused.stderr, error, args.join(' '));
   }
+});
+
+test('DH-1428 reviewer findings: each row takes the cohort of its receipt\'s run, and a receipt with no run is unknown', () => {
+  const f = fixture('reviewer-cohorts', { releases: false });
+  retainRelease(f.state, 'rel-a', { 'hornbook-groom': { 'grill-structure': binding('claude', 'claude-opus-5-5', 'high') } });
+  retainRelease(f.state, 'rel-b', { 'hornbook-groom': { 'grill-structure': binding('codex', 'gpt-6.2-sol', 'high') } });
+  const groom = { workflow: 'hornbook-groom', nodes: { 'grill-structure-r1': 'completed' } };
+  f.run('groom-a', '2026-11-16T08:00:00Z', { ...groom, release: 'rel-a' });
+  f.run('groom-b', '2026-11-17T08:00:00Z', { ...groom, release: 'rel-b' });
+  const ledger = stubLedger([{ id: 'APP-1', criteria: 1, doneAt: ns('2026-11-20') }]);
+  const actor = { id: 'codex:review', kind: 'agent', host: 'codex', session: 's', model: 'm' };
+  const grill = (file, at, extra) => ({ file, task: 'APP-1', type: 'grill', at, actor, role: 'coordinator', harness: 'h', taskVersion: 'v1',
+    findings: [{ id: 'F1', severity: 'blocker', text: 't' }, { id: 'F2', severity: 'nit', text: 't' }], ...extra });
+  ledger.tipModel.receipts.set('APP-1', [
+    grill('receipts/APP-1/a.json', '2026-11-16T09:00:00Z', { run: 'groom-a', node: 'grill-structure-r1' }),
+    grill('receipts/APP-1/b.json', '2026-11-17T09:00:00Z', { run: 'groom-b', node: 'grill-structure-r2' }),
+    grill('receipts/APP-1/c.json', '2026-11-17T10:00:00Z', {}),
+  ]);
+  const sources = withLedger(f.project, sourcesOf(f.project), ledger);
+  const window = cohortWindow(sources, [ns('2026-11-15'), ns('2026-11-22')]);
+  const rows = window.rows.filter((r) => r.measureId === 'quality.reviewer_findings');
+  const cohortOf = (run) => sources.cohorts.ofRun(run);
+  assert.notEqual(cohortOf('groom-a'), cohortOf('groom-b'));
+  assert.deepEqual(rows.map((r) => [r.cohort, r.dimensions.reviewer, r.eligibleCount]).sort(),
+    [[cohortOf('groom-a'), 'grill-structure', 1], [cohortOf('groom-b'), 'grill-structure', 1], ['unknown', 'unknown', 1]].sort());
 });

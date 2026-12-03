@@ -9,6 +9,7 @@ import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openUi } from '../src/ui.mjs';
+import { LIMITS } from '../src/ui-workflows.mjs';
 import {
   EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
 } from './ui-workflow-helpers.mjs';
@@ -236,7 +237,7 @@ test('groom: three rounds are grouped, grills sit side by side, skipped and gate
   const grill = card('grill-structure-r2');
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
   for (const want of ['<dt>duration</dt><dd>1m 00s</dd>', '<dt>cost</dt><dd>$0.1200</dd>', '<dd>codex</dd>', '<dd>gpt-6.2-sol-resolved</dd>', '<dd>xhigh</dd>', '<dd>in 50, out 7</dd>']) assert.ok(grill.includes(want), `a step shows ${want}`);
-  assert.ok(grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2"`), 'a step links its transcript in Archon');
+  assert.ok(grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer" aria-label="transcript (opens in a new tab)">transcript</a>`), 'a step links its transcript in Archon, in a new tab');
   assert.match(card('load', all), /<dt>tokens<\/dt><dd><span class="dash" title="the step reported no token counts">—<\/span><\/dd>/);
   assert.match(card('load', all), /<dt>cost<\/dt><dd><span class="dash" title="the step reported no cost">—<\/span><\/dd>/);
   assert.match(hover(card('load', all)), /cost not recorded/, 'an unknown cost reads not recorded on hover');
@@ -525,14 +526,14 @@ test('no console running: one quiet line with the console link, the recorded his
   const s = await start(t, { up: false });
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
-  assert.match(body, /<p class="muted idle">No console is running, so live runs are not shown; recorded history is\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  assert.match(body, /<p class="muted idle">No console is running, so live runs are not shown; recorded history is\. The <a href="\/p\/shop\/open\/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console \(opens in a new tab\)">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
   assert.ok(!body.includes('class="unavailable"'), 'no warning box');
   assert.ok(!body.includes('Live runs are unavailable'));
   assert.ok(body.includes(`data-run="${ID(1)}"`), 'the journal run row is listed');
   assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
   assert.match(run, /Verdict Passed/, 'the recorded verdict stays');
-  assert.match(run, /<p class="muted idle">No console is running, so no step graph is drawn\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  assert.match(run, /<p class="muted idle">No console is running, so no step graph is drawn\. The <a href="\/p\/shop\/open\/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console \(opens in a new tab\)">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
   // The run detail below keeps its own note on the fixture's artifacts folder; only the console text is checked here.
   const graph = /<section class="graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
   assert.match(graph, /No console is running, so no step graph is drawn/, 'the quiet line is the step graph section');
@@ -558,7 +559,7 @@ for (const [name, opts, reads] of [
     s.stub.requests.length = 0;
     const body = await page(s.url, '/p/shop/workflows');
     assert.match(body, /Live runs and step graphs are unavailable: the console is a 0\.14\.0 console/);
-    if (pin !== null) assert.ok(body.includes(`href="${s.stub.url}">Open Archon</a>`), 'the page links to Archon');
+    if (pin !== null) assert.ok(body.includes(`href="${s.stub.url}" target="_blank" rel="noopener noreferrer" aria-label="Open Archon (opens in a new tab)">Open Archon</a>`), 'the page links to Archon, in a new tab');
     else assert.ok(!body.includes('Open Archon'), 'with no pin no console runs, so none is linked');
     assert.ok(body.includes(`data-run="${ID(1)}"`), 'the recorded recent list stays');
     assert.ok(!body.includes(ID(30)), 'no live run is read');
@@ -672,4 +673,102 @@ test('narrow screens: every runs table, the fold included, sits directly in a si
   assert.equal(body.split('<div class="runs-scroll"><table class="runs">').length - 1, tables, 'each runs table is the direct child of the scroll box');
   const style = [...body.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('');
   assert.match(style, /\.runs-scroll\{[^}]*overflow-x:auto/, 'the scroll box scrolls sideways');
+});
+
+// DH-1400: the list pages through every recorded run and filters by the journal's task, workflow and verdict.
+const runIds = (body) => [...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]);
+
+test('pages: 60 recorded runs page by 25 newest first, with Previous and Next, and a page past the end links page 1', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, Array.from({ length: 60 }, (_, i) => ({ run: ID(300 + i), task: 'DH-1', verdict: 'passed', at: iso((100 - i) * MIN), cost: 1, usd: 1 })));
+  const one = await page(s.url, '/p/shop/workflows');
+  assert.deepEqual(runIds(one), Array.from({ length: 25 }, (_, i) => ID(300 + i)), 'page 1 holds the newest 25');
+  assert.match(one, /Runs 1–25 of 60\./);
+  assert.match(one, /<a rel="next" href="\/p\/shop\/workflows\?page=2">Next<\/a>/);
+  assert.ok(!one.includes('rel="prev"'), 'page 1 has no Previous link');
+  const two = await page(s.url, '/p/shop/workflows?page=2');
+  assert.deepEqual(runIds(two), Array.from({ length: 25 }, (_, i) => ID(325 + i)));
+  assert.match(two, /Runs 26–50 of 60\./);
+  const three = await page(s.url, '/p/shop/workflows?page=3');
+  assert.deepEqual(runIds(three), Array.from({ length: 10 }, (_, i) => ID(350 + i)), 'the last page holds the oldest 10');
+  assert.match(three, /Runs 51–60 of 60\./);
+  assert.match(three, /<a rel="prev" href="\/p\/shop\/workflows\?page=2">Previous<\/a>/);
+  assert.ok(!three.includes('rel="next"'), 'the last page has no Next link');
+  const past = await page(s.url, '/p/shop/workflows?page=9');
+  assert.deepEqual(runIds(past), []);
+  assert.match(past, /<p class="empty">No runs on page 9: 60 recorded runs match\. <a href="\/p\/shop\/workflows\?page=1">Go to page 1<\/a><\/p>/);
+});
+
+test('filters: task, workflow and verdict each alone and together show only matching rows, active runs included on page 1, and the links keep them', async (t) => {
+  const s = await start(t, { extra: { limits: { ...LIMITS, recent: 5 } } });
+  const spec = Array.from({ length: 24 }, (_, i) => ({
+    run: ID(400 + i), task: i % 2 ? 'DH-9' : 'DH-1', workflow: i % 4 < 2 ? 'hornbook-task' : 'hornbook-groom', verdict: i % 3 ? 'passed' : 'blocked', at: iso((100 - i) * MIN), cost: 1, usd: 1,
+  }));
+  s.add(runObject({ id: ID(51), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 2 * MIN, nodeIds: ['a'] }), eventsFor({ a: { state: 'running' } }), definition('hornbook-task', [['a']]));
+  writeJournal(s.dir, s.b, [{ run: ID(51), task: 'DH-1' }, ...spec]);
+  for (const [q, keep, active] of [
+    ['task=DH-9', (r) => r.task === 'DH-9', false],
+    ['workflow=hornbook-groom', (r) => r.workflow === 'hornbook-groom', false],
+    ['verdict=blocked', (r) => r.verdict === 'blocked', false],
+    ['task=DH-1&verdict=blocked', (r) => r.task === 'DH-1' && r.verdict === 'blocked', false],
+    ['task=DH-1&workflow=hornbook-task', (r) => r.task === 'DH-1' && r.workflow === 'hornbook-task', true],
+  ]) {
+    const all = spec.filter(keep).map((r) => r.run);
+    const body = await page(s.url, `/p/shop/workflows?${q}`);
+    assert.deepEqual(runIds(body), [...(active ? [ID(51)] : []), ...all.slice(0, 5)], `${q}: only matching rows, the active run when it matches`);
+    assert.match(body, new RegExp(`Runs 1–${Math.min(5, all.length)} of ${all.length}, filtered from 24\\.`), `${q}: the filtered total`);
+    assert.equal(body.includes('<aside class="run-panel"'), active, `${q}: the panel follows the shown active run`);
+  }
+  const running = await page(s.url, '/p/shop/workflows?verdict=running');
+  assert.deepEqual(runIds(running), [ID(51)], 'an active run matches on its Archon status');
+  assert.match(running, /No recorded runs match these filters, filtered from 24\./);
+  const first = await page(s.url, '/p/shop/workflows?task=DH-9&verdict=passed');
+  assert.match(first, /Runs 1–5 of 8, filtered from 24\./);
+  assert.match(first, /<a rel="next" href="\/p\/shop\/workflows\?task=DH-9&amp;verdict=passed&amp;page=2">Next<\/a>/, 'Next keeps both filters');
+  const second = await page(s.url, '/p/shop/workflows?task=DH-9&verdict=passed&page=2');
+  assert.deepEqual(runIds(second), spec.filter((r) => r.task === 'DH-9' && r.verdict === 'passed').slice(5).map((r) => r.run));
+  assert.match(second, /Runs 6–8 of 8, filtered from 24\./);
+  assert.match(second, /<a rel="prev" href="\/p\/shop\/workflows\?task=DH-9&amp;verdict=passed&amp;page=1">Previous<\/a>/, 'Previous keeps both filters');
+  const later = await page(s.url, '/p/shop/workflows?page=2');
+  assert.ok(!later.includes(`data-run="${ID(51)}"`) && !later.includes('<aside class="run-panel"'), 'active runs and their panel are on page 1 only');
+  const none = await page(s.url, '/p/shop/workflows?task=DH-77');
+  assert.match(none, /<p class="empty">No runs match these filters\. <a href="\/p\/shop\/workflows">Show all runs<\/a><\/p>/);
+});
+
+test('filter form and bad input: a GET form prefilled with the filters; invalid values give page 1 unfiltered with nothing unescaped', async (t) => {
+  const s = await start(t);
+  const spec = Array.from({ length: 6 }, (_, i) => ({ run: ID(500 + i), task: i % 2 ? 'DH-9' : 'DH-1', workflow: i < 3 ? 'hornbook-task' : 'hornbook-groom', verdict: i % 3 ? 'passed' : 'blocked', at: iso((20 - i) * MIN), cost: 1, usd: 1 }));
+  writeJournal(s.dir, s.b, spec);
+  const body = await page(s.url, '/p/shop/workflows?task=DH-1&workflow=hornbook-groom&verdict=blocked');
+  const form = body.slice(body.indexOf('<form class="run-filter"')).split('</form>')[0];
+  assert.match(form, /^<form class="run-filter" method="get" action="\/p\/shop\/workflows">/);
+  assert.match(form, /<input type="text" name="task" value="DH-1"/);
+  const options = (name) => [...form.split(`<select name="${name}">`)[1].split('</select>')[0].matchAll(/<option value="([^"]*)"( selected)?>/g)].map((m) => `${m[1]}${m[2] ? '*' : ''}`);
+  assert.deepEqual(options('workflow'), ['', 'hornbook-groom*', 'hornbook-task'], 'the journal\'s workflows, the current one selected');
+  assert.deepEqual(options('verdict'), ['', 'passed', 'blocked*', 'failed', 'paused', 'interrupted', 'retired', 'running', 'queued', 'pending']);
+  assert.match(form, /<a href="\/p\/shop\/workflows">Clear filters<\/a>/);
+  const plain = runIds(await page(s.url, '/p/shop/workflows'));
+  assert.deepEqual(plain, spec.map((r) => r.run));
+  for (const q of ['page=abc', 'page=0', 'page=-2', 'task=%3Cscript%3Ealert(1)%3C%2Fscript%3E', 'verdict=nonsense', 'workflow=%22%3E%3Cb%3Ex']) {
+    const bad = await page(s.url, `/p/shop/workflows?${q}`);
+    assert.deepEqual(runIds(bad), plain, `${q}: page 1 unfiltered`);
+    assert.match(bad, /Runs 1–6 of 6\./, `${q}: no filter is on`);
+    assert.ok(!/alert\(1\)|<b>x|nonsense|abc/.test(bad), `${q}: the invalid value is not echoed`);
+    assert.match(bad, /<input type="text" name="task" value=""/);
+  }
+});
+
+test('links: page 2 rows link their tasks, and a task\'s "All workflow runs" opens the list filtered to it', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, Array.from({ length: 30 }, (_, i) => ({ run: ID(600 + i), task: i % 2 ? 'DH-9' : 'DH-1', verdict: 'passed', at: iso((40 - i) * MIN), cost: 1, usd: 1 })));
+  const body = await page(s.url, '/p/shop/workflows?page=2');
+  const ids = runIds(body);
+  assert.deepEqual(ids, Array.from({ length: 5 }, (_, i) => ID(625 + i)));
+  for (const [i, id] of ids.entries()) {
+    const row = body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
+    const task = (25 + i) % 2 ? 'DH-9' : 'DH-1';
+    assert.match(row, new RegExp(`<td><a href="/p/shop/task/${task}">${task}</a></td>`), `row ${id.slice(0, 8)} links its task`);
+  }
+  const task = await page(s.url, '/p/shop/task/DH-1');
+  assert.match(task, /<a href="\/p\/shop\/workflows\?task=DH-1">All workflow runs<\/a>/);
 });

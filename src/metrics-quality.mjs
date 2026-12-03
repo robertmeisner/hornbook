@@ -39,6 +39,13 @@ export const qualityCatalogue = {
     unit: 'findings',
     source: 'pinned local ledger history',
   },
+  'quality.reviewer_findings': {
+    name: 'Reviewer findings not acted on',
+    definition: 'Per reviewer step (receipt node without -r<n> and -fresh) and the cohort of the receipt run: blocker and should findings in valid grill, review and recheck receipts whose last counted adjudication before the window end is rejected or deferred, as a share of those with one; unadjudicated findings are a coverage gap, not counted; target 0.1',
+    unit: 'rate',
+    source: 'pinned local ledger history and the cohorts of retained runs',
+    target: 0.1,
+  },
   'quality.owner_rejections': {
     name: 'Owner rejections',
     definition: 'Distinct tasks with a valid recorded owner rejection, counted at the receipt date',
@@ -148,12 +155,10 @@ function hostRecordMatches(project, record) {
 }
 
 // One window's rows from a readable ledger: rechecks and findings at receipt dates, and the owner's decisions.
-function ledgerRows(ledger, [since, until], timeline, gaps, timestamp) {
+function ledgerRows(ledger, [since, until], timeline, gaps, timestamp, cohortOf) {
   const rows = [];
   const model = ledger.tipModel;
-  const unavailable = () => ['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns']
-    .map((measureId) => ({ measureId, dimensions: {}, value: null, sampleSize: 0, eligibleCount: null, sourceCoverage: 'unavailable' }));
-  if (!model) return unavailable();
+  if (!model) return unavailableLedgerRows();
   const countedCache = new Map();
   let countedGap = false;
   const countedFor = (task) => {
@@ -191,7 +196,7 @@ function ledgerRows(ledger, [since, until], timeline, gaps, timestamp) {
           const id = text(finding?.id), severity = text(finding?.severity);
           if (!id || !severity || seen.has(id)) continue;
           seen.add(id);
-          findings.push({ at, task, receipt: receipt.file, id, severity, release: releaseOf(at) });
+          findings.push({ at, task, receipt: receipt.file, id, severity, release: releaseOf(at), run: text(receipt.run), node: text(receipt.node) });
         }
       }
       if (receipt.type === 'owner-decision' && receipt.outcome === 'reject' && at !== null) {
@@ -233,8 +238,19 @@ function ledgerRows(ledger, [since, until], timeline, gaps, timestamp) {
 
   // Findings: one occurrence per source receipt and finding ID, by severity and disposition, as totals and by release.
   const findingGroups = new Map();
+  const reviewers = new Map();
   for (const finding of findings) {
     const disposition = dispositionOf(finding);
+    if (finding.severity === 'blocker' || finding.severity === 'should') {
+      const cohort = finding.run ? cohortOf(finding.run) : 'unknown';
+      const reviewer = finding.node ? finding.node.replace(/-r\d+$/, '').replace(/-fresh$/, '') : 'unknown';
+      const key = JSON.stringify([cohort, reviewer]);
+      const group = reviewers.get(key) ?? { cohort, reviewer, eligible: 0, adjudicated: 0, notActed: 0 };
+      group.eligible += 1;
+      if (disposition !== 'none') group.adjudicated += 1;
+      if (disposition === 'rejected' || disposition === 'deferred') group.notActed += 1;
+      reviewers.set(key, group);
+    }
     for (const dimensions of [{ severity: finding.severity, disposition }, { severity: finding.severity, disposition, release: finding.release }]) {
       const key = JSON.stringify(dimensions);
       findingGroups.set(key, (findingGroups.get(key) ?? 0) + 1);
@@ -242,6 +258,12 @@ function ledgerRows(ledger, [since, until], timeline, gaps, timestamp) {
   }
   const findingGap = rowGap || undatedDecisions > 0;
   for (const [key, count] of findingGroups) rows.push(countRow('quality.findings', JSON.parse(key), count, count, findingGap));
+  // Reviewer steps: the share not acted on among adjudicated findings; the unadjudicated ones show only as a coverage gap.
+  for (const { cohort, reviewer, eligible, adjudicated, notActed } of reviewers.values()) {
+    const row = countRow('quality.reviewer_findings', { reviewer }, adjudicated ? notActed / adjudicated : null, adjudicated, findingGap);
+    if (!findingGap) Object.assign(row, { eligibleCount: eligible, sourceCoverage: adjudicated < eligible ? 'partial' : 'complete' });
+    rows.push({ ...row, cohort });
+  }
 
   // Owner outcomes: distinct tasks per window and per release.
   const distinct = (events) => {
@@ -340,13 +362,17 @@ function laneRows(sources, [since, until]) {
   }));
 }
 
+// A reviewer row is tagged with its own cohort, the cohort of its receipt's run, so it has one here too.
+const unavailableLedgerRows = () => ['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns']
+  .map((measureId) => ({ measureId, dimensions: {}, value: null, sampleSize: 0, eligibleCount: null, sourceCoverage: 'unavailable',
+    ...(measureId === 'quality.reviewer_findings' && { cohort: 'unknown' }) }));
+
 export function qualityRows(sources, window, by, helpers) {
   const [since, until] = window;
   const rows = buildRows(sources, window, by, helpers);
   const ledger = sources.ledger;
   if (!ledger || ledger.coverage.status !== 'readable') {
-    rows.push(...['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns']
-      .map((measureId) => ({ measureId, dimensions: {}, value: null, sampleSize: 0, eligibleCount: null, sourceCoverage: 'unavailable' })));
+    rows.push(...unavailableLedgerRows());
   } else {
     const cov = ledger.coverage;
     const overlaps = (spans) => (spans ?? []).some(([start, end]) => start < until && (end === null || end > since));
@@ -354,7 +380,8 @@ export function qualityRows(sources, window, by, helpers) {
       || overlaps(ledger.dataGapSpans) || overlaps(ledger.branchGapSpans) || overlaps(ledger.backwardSpans);
     // A release the activation history cannot evidence is reported under the unattributed group; it is not a ledger gap.
     const timeline = releaseTimeline(sources.activations, sources.coverage?.activations, since, until);
-    rows.push(...ledgerRows(ledger, window, timeline, gaps, helpers.timestamp));
+    const cohortOf = (run) => sources.cohorts?.ofRun(run) ?? 'unknown';
+    rows.push(...ledgerRows(ledger, window, timeline, gaps, helpers.timestamp, cohortOf));
   }
   rows.push(...laneRows(sources, window));
   return rows;

@@ -338,8 +338,8 @@ export function countWindow(sources, [since, until], by) {
 }
 
 export function metricsReport(projects, windows, by) {
-  const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source }]) =>
-    [id, { name, definition, unit, source, observed: observedKind(id) }]));
+  const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source, target }]) =>
+    [id, { name, definition, unit, source, ...(target !== undefined && { target }), observed: observedKind(id) }]));
   return { schemaVersion: 2, measures, projects: projects.map(({ project, sources }) => {
     const current = cohortWindow(sources, windows.current, by), previous = cohortWindow(sources, windows.previous, by);
     // DH-1264: the dashboard's headline values, for every cohort either window holds, and the releases of both windows.
@@ -371,6 +371,7 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
       : d.since ? ['Stage / UTC bucket', `${d.stage} / ${d.since} to ${d.until}`] : ['Stage', d.stage];
     return [measureId, group, textLabel(scope), ...tail];
   }
+  if (Object.hasOwn(d, 'reviewer')) return [measureId, 'Reviewer', textLabel(`${d.reviewer}, target ${metricCatalogue[measureId].target}`), ...tail];
   if (d.severity) {
     const byRelease = Object.hasOwn(d, 'release');
     return [measureId, `Severity / Disposition${byRelease ? ' / Release' : ''}`,
@@ -388,7 +389,7 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
   if (d.cause) parts.push(['Cause', d.cause]);
   if (Object.hasOwn(d, 'release')) parts.push(['Release', d.release ?? 'unattributed']);
   if (d.since) parts.push(['UTC bucket', `${d.since} to ${d.until}`]);
-  if (!parts.length) parts.push(['Total', measureId.startsWith('flow.') || ['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns'].includes(measureId) ? 'all tasks' : 'all runs']);
+  if (!parts.length) parts.push(['Total', measureId.startsWith('flow.') || ['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns'].includes(measureId) ? 'all tasks' : 'all runs']);
   return [measureId, parts.map(([group]) => group).join(', '), parts.map(([, scope]) => textLabel(scope)).join(', '),
     value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
 }

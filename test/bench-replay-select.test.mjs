@@ -54,7 +54,7 @@ const fixture = () => (shared ??= built());
 const NO_CLAUDE = (() => {
   const bin = path.join(tmp(), 'bin');
   fs.mkdirSync(bin);
-  const gitPath = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const gitPath = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).trim();
   fs.symlinkSync(gitPath, path.join(bin, 'git'));
   return bin;
 })();
@@ -116,7 +116,7 @@ const state = (project) => ({ files: listing(project), status: git(project, 'sta
 
 test('read only: files, git status and refs stay as they were, and an --out inside the project is refused', () => {
   const p = fixture();
-  const which = spawnSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8', env: { PATH: NO_CLAUDE } });
+  const which = spawnSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8', windowsHide: true, env: { PATH: NO_CLAUDE } });
   assert.deepEqual([which.status === 0, which.stdout], [false, '']);
   const before = state(p.project);
   select(p.project, ['--classes', 'S,M,L']);

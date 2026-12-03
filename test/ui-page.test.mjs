@@ -120,7 +120,7 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   const landing = await readPage(url);
   assert.match(landing, /<h1>Overview<\/h1>/, 'the page opens on the project Overview');
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
-  assert.match(body, /<h1>Tasks<\/h1>\n<p class="lead">Every task of shop /, 'the project Tasks board has its address');
+  assert.match(body, /<h1>Tasks<\/h1><a class="how-link" href="\/p\/shop\/manual\/tasks#stage-columns">How this works<\/a>\n<p class="lead">Every task of shop /, 'the project Tasks board has its address');
   assert.equal((body.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project has its Project switcher');
   assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the task card selects the task (DH-1441)');
   // DH-1259: the nav reads Tasks, Documents and Metrics; Help moved to the sidebar footer.
@@ -606,7 +606,7 @@ test('no --project carries the current folder', async (t) => {
   const url = await pageUrl(out);
   assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
   const body = await readAt(new URL('/p/cwd-project/tasks', url).toString());
-  assert.ok(body.includes('<h1>Tasks</h1>\n<p class="lead">Every task of cwd-project '), 'the current folder is the project');
+  assert.ok(body.includes('<h1>Tasks</h1><a class="how-link" href="/p/cwd-project/manual/tasks#stage-columns">How this works</a>\n<p class="lead">Every task of cwd-project '), 'the current folder is the project');
   assert.ok(body.includes('/p/cwd-project/tasks?task=DH-1'));
   assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
   signals.emit('SIGINT');

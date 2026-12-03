@@ -241,3 +241,31 @@ test('DH-1377: the list fills the content width while the single decision keeps 
   const one = await route(many(), ['decision', 'decision-1']);
   assert.ok(one.includes('<div class="detail">') && !one.includes('detail full'), 'the single decision keeps the shared .detail');
 });
+
+// DH-1477: a card reads date, status, title (the link to the decision) and the first sentence of what was decided; the
+// id is small muted text and no longer the card's lead link.
+test('DH-1477: a decision card shows its date, status, title link and decision summary, with the id as small text', async () => {
+  const data = {
+    decisions: [
+      { id: 'decision-7', fields: { title: 'Pin the <b>ledger</b> & read', status: 'accepted', date: '2026-11-27T10:00:00.000Z' }, sections: { context: 'Context first.', decision: 'Keep the **pinned** ledger <i>read</i>. Then more follows.' } },
+      { id: 'decision-8', fields: { title: 'Undated', status: 'proposed' }, sections: {} },
+    ],
+    unavailable: [], taskIds: new Set(),
+  };
+  const html = await decisionsView(data);
+  const cards = [...html.matchAll(/<li class="card decision-card">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  assert.equal(cards.length, 2);
+  const [dated, bare] = cards;
+  const parts = ['<time class="decision-date" datetime="2026-11-27T10:00:00.000Z">2026-11-27</time>', '<span class="stage-tag">accepted</span>',
+    '<a class="decision-title" href="/p/shop/decision/decision-7">Pin the &lt;b&gt;ledger&lt;/b&gt; &amp; read</a>',
+    '<p class="decision-summary">Keep the pinned ledger &lt;i&gt;read&lt;/i&gt;.</p>', '<span class="decision-id">decision-7</span>'];
+  const at = parts.map((part) => dated.indexOf(part));
+  assert.ok(at.every((n) => n >= 0), `the card holds date, status, title, summary and id: ${dated}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'they read in that order');
+  assert.ok(!dated.startsWith('<a'), 'the id is no longer the lead link');
+  assert.ok(!dated.includes('Context first') && !dated.includes('Then more'), 'only the first sentence of the decision text shows');
+  assert.ok(!bare.includes('<time') && !bare.includes('decision-summary'), 'a missing date or decision text is left out');
+  assert.ok(bare.includes('<a class="decision-title" href="/p/shop/decision/decision-8">Undated</a>'));
+  assert.match(DECISIONS_VIEW.style, /\.decision-id\{[^}]*font-size:1[0-2]px[^}]*\}/, 'the id is small text');
+  assert.match(DECISIONS_VIEW.style, /\.decision-id\{[^}]*color:var\(--muted\)/, 'the id is muted');
+});

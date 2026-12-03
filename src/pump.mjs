@@ -28,12 +28,15 @@ import { readActive, releasePath } from './project.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
+import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 // Checking one of these records receipts and decides nothing. An integration run is finished by its check, which
 // updates the integration branch, so that check stays with the coordinator.
-const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-conflict'];
+const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-conflict', RETRO];
+// The delivery retrospective's cadence is read at most this often: its ledger read takes seconds, and its thresholds are hours.
+const RETRO_LOOK_MS = 15 * 60000;
 // shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
 // not record its whole history; make it an option when a project needs another window.
 const RECENT_MS = 24 * 60 * 60 * 1000;
@@ -140,6 +143,8 @@ export function launchOutcomes(project) {
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub) -> a promise
 //   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it
+//   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
+//   and without it no delivery retrospective starts
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, and memo.landing is the landing in flight, if any.
 export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
@@ -706,6 +711,23 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     for (const f of found) tell(`follow-up:${run}:${f.id}`, `follow-up: ${task} ${run} ${f.id} [${f.severity}]: ${String(f.text ?? '').slice(0, 300)}`);
     return true;
   };
+  // (f) The delivery retrospective (DH-1459): one hornbook-retro run, with no task, when the project's deliveryRetro cadence
+  // says it is due. It takes no build or groom place, none starts while one runs, and this pump starts a period's run once,
+  // so a run that fails is left to the coordinator. The setting is read from the project's file each time.
+  if (io.retro && !live(RETRO).length && !(now - (memo.retroLooked ?? -Infinity) < RETRO_LOOK_MS)) {
+    memo.retroLooked = now;
+    let due = null;
+    try { const f = io.retro(); due = retroDue(f.setting, { ...f, now }); } catch (e) { need(`retro:${e.message}`, `the delivery retrospective's cadence could not be read: ${String(e.message).slice(0, 300)}; this pump starts none until it can`); }
+    if (due?.due && !quotaBlocked(RETRO) && !heldRoutes(RETRO).length && once(`retro:${due.since}`)) {
+      const s = await io.start(RETRO, undefined, undefined, profile);
+      const { value, every } = due.progress[due.reached];
+      if (s?.run) {
+        say(`delivery retrospective started: run ${s.run} (${due.reached} ${value} of ${every} since ${due.since})`);
+        runs.push({ id: s.run, workflow: RETRO, task: null, status: 'running', live: true, stale: false, started: now, ended: now });
+      } else if (!s?.noWork) need(`start:${RETRO}:${due.since}`, `the delivery retrospective did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}; start it with hb run ${RETRO} --as ${actor}`);
+    }
+  }
+
   // (e) Under --land, one lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started
   // here and not awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second
   // lane until it ends. An error its own steps do not catch is said once and ends only that landing.
@@ -970,7 +992,7 @@ export function decisionOf(detail, id, interpretations = []) {
 }
 
 // The hb run a fresh start is: an explicit profile is its own option, so the run selects it exactly as a hand launch would.
-export const startArgs = (workflow, task, actor, profile) => ['run', workflow, '--task', task, '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
+export const startArgs = (workflow, task, actor, profile) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
@@ -1105,6 +1127,7 @@ export function projectIo(project, actor) {
     outcomes: () => launchOutcomes(project),
     recordOutcome: (row) => appendRunsLine(project, row),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
+    retro: () => readRetroFacts(project),
   };
 }
 

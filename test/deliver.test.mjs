@@ -351,6 +351,12 @@ describe('a recording refusal and retained passed coverage', () => {
       assert.match(refusedJson.out.actionable.blockers.map((b) => b.message).join('\n'), new RegExp(`Recording refused \\(run ${refusedRun.run}, verdict passed\\): .*mismatched or ambiguous`));
       assert.match(refusedJson.out.actionable.next_action, new RegExp(`Fix the recording refusal and retry: hb run --check ${refusedRun.run}`));
       assert.deepEqual(receipts(refusedRun.run), []);
+      // DH-1495: waiting for the same passed run reports the refusal and exits non-zero too.
+      const waited = await hbAsync('--wait', refusedRun.run, '--as', 'claude:coord');
+      assert.equal(waited.status, 1, waited.stderr);
+      assert.equal(waited.out?.verdict, 'passed', waited.stdout);
+      assert.match(waited.stderr, new RegExp(`run ${refusedRun.run} recording refused \\(verdict passed\\): .*mismatched or ambiguous`));
+      assert.deepEqual(receipts(refusedRun.run), []);
     };
     // A retained passed run whose joined reference the pre-fix recorder refused records now, and a repeat adds nothing.
     const retained = async () => {

@@ -13,11 +13,19 @@ const waitForRelease = () => {
   const cell = new Int32Array(new SharedArrayBuffer(4));
   for (const end = performance.now() + 60000; !fs.existsSync(release) && performance.now() < end;) Atomics.wait(cell, 0, 0, 10);
 };
+// HB_TEST_GIT_FAIL_ONCE names a git command and HB_TEST_GIT_FAIL_ERR its stderr: the first such git process is not run
+// and answers exit 128 with that stderr, as a lost connection does (DH-1495).
+let failOnce = process.env.HB_TEST_GIT_FAIL_ONCE;
+const failErr = process.env.HB_TEST_GIT_FAIL_ERR;
 if (log) {
   const original = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, args, options) {
     const start = performance.now();
-    const res = original.call(this, command, args, options);
+    const fake = command === 'git' && failOnce && args[0] === failOnce;
+    if (fake) failOnce = undefined;
+    const text = (t) => (options?.encoding && options.encoding !== 'buffer' ? t : Buffer.from(t));
+    const res = fake ? { pid: 0, status: 128, signal: null, stdout: text(''), stderr: text(`${failErr}\n`), output: [null, text(''), text(`${failErr}\n`)] }
+      : original.call(this, command, args, options);
     if (command === 'git') fs.appendFileSync(log, `${JSON.stringify({ args, status: res.status, ms: Math.round(performance.now() - start) })}\n`);
     if (command === 'git' && hold && args[0] === hold && res.status !== 0) waitForRelease();
     return res;

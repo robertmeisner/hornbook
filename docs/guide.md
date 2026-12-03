@@ -91,13 +91,11 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Weighing findings](guide/findings.md#weighing-findings)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)
   - [Answering a finding with a dated note](guide/findings.md#answering-a-finding-with-a-dated-note)
-- [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run and continuing a stopped one, and the `hb ui` page with its read-only Board of stage columns at `/p/<project>/board`, its read-only, searchable Documents view of the committed Markdown and its read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views), and its read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
+- [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run and continuing a stopped one, and the `hb ui` page as a whole; each of its views has its own page, listed next.
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
   - [Replaying recent runs under a release](guide/runs.md#replaying-recent-runs-under-a-release): `hb replay` re-derives recent runs' verdicts under a release's gates and fingerprints the differences
-  - [The Workflows view in hb ui](guide/runs.md#the-workflows-view-in-hb-ui)
-  - [The run detail in hb ui](guide/runs.md#the-run-detail-in-hb-ui)
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
   - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history): lead and cycle time (median milliseconds), time by stage, human decision wait, work in progress and throughput, grouped by UTC day, Monday week or release, with coverage gaps
   - [Comparing token and USD usage](guide/runs.md#comparing-token-and-usd-usage)
@@ -116,6 +114,19 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
   - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
+- [`guide/ui-overview.md`](guide/ui-overview.md): the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
+- [`guide/ui-backlog.md`](guide/ui-backlog.md): the Backlog, with its Needs you section, the agents' queue and the tasks in stage groups.
+- [`guide/ui-board.md`](guide/ui-board.md): the read-only Board of stage columns at `/p/<project>/board`.
+- [`guide/ui-tasks.md`](guide/ui-tasks.md): the Tasks view at `/p/<project>/tasks` and a task's stable address `/p/<project>/task/<id>`.
+- [`guide/ui-connections.md`](guide/ui-connections.md): the Connections view of parent, dependency and related links, with pan, zoom and path highlighting.
+- [`guide/ui-documents.md`](guide/ui-documents.md): the read-only, searchable Documents view of the committed Markdown.
+- [`guide/ui-decisions.md`](guide/ui-decisions.md): the read-only Decisions view of the recorded decisions.
+- [`guide/ui-workflows.md`](guide/ui-workflows.md): the Workflows view of active and recorded runs, and each run's page.
+  - [The Workflows view in hb ui](guide/ui-workflows.md#the-workflows-view-in-hb-ui)
+  - [The run detail in hb ui](guide/ui-workflows.md#the-run-detail-in-hb-ui)
+- [`guide/ui-metrics.md`](guide/ui-metrics.md): the read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views).
+- [`guide/ui-setup.md`](guide/ui-setup.md): the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
+- [`guide/ui-improvements.md`](guide/ui-improvements.md): the Improvements view of the optimisation log, suggestions from runs and lessons on tasks.
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)

@@ -1,0 +1,3 @@
+# Hornbook guide: hb ui Backlog view
+
+The Backlog has a Needs you section at the top that shows a person only what waits on a person — material questions, tasks waiting only for PO approval and tasks at ACCEPTANCE whose role holder is a person, each as one sentence naming the task, whom it waits on and what is asked, and a note that decisions happen in chat — then a Waiting on agents section that lists, one line each, the items waiting on an agent under their count and the oldest wait, and then the ledger's tasks in native stage groups, each showing its first 8 cards with the rest behind a `Show N more` toggle; the ledger revision sits in a Ledger toggle under the one-line lead.

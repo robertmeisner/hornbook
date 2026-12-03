@@ -1,12 +1,10 @@
-// DH-1234: the read-only Connections view of hb ui. Every task of the selected project is an inline-SVG node in a column
-// for its stage, and the links the ledger records between tasks are the edges: parent-child (`parent_task_id`),
-// dependency (`dependencies`) and related (`references`). One `list --all` read at the page's ledger revision
-// gives the nodes and edges; the Workflows view's live run list gives each node's run state. Open work is the default,
-// `?show=all` adds DONE and CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
-import { errorView, ledgerToggle } from './ui-backlog.mjs';
+// DH-1234: the links diagram of hb ui, drawn by the Tasks page's Links layout (`?links=1`, DH-1442). Every task of the
+// selected project is an inline-SVG node in a column for its stage, and the links the ledger records between tasks are
+// the edges: parent-child (`parent_task_id`), dependency (`dependencies`) and related (`references`). One `list --all`
+// read at the page's ledger revision gives the nodes and edges; the Workflows view's live run list gives each node's run
+// state. DH-1310: an inline script pans, zooms and highlights.
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
-import { fromMemory } from './ui-reads.mjs';
-import { idleLine, isIdle, taskRunStates } from './ui-workflows.mjs';
+import { idleLine, isIdle } from './ui-workflows.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
 const ENDED = new Set(['DONE', 'CLOSED']);
@@ -67,11 +65,11 @@ export function connections(tasks, { show = null, focus = null, finished = false
 }
 
 // One node: an anchor to the task's stable address whose accessible name is the id and full title.
-function node(key, t, run, x, y) {
+function node(link, t, run, x, y) {
   const name = `${t.id}: ${t.title ?? ''}`;
   const condition = [t.condition ? String(t.condition).toLowerCase() : '', t.claimant ? `claimed by ${t.claimant}` : ''].filter(Boolean).join(' · ');
   const runText = run === null ? 'run state unavailable' : RUN[run.get(t.id)] ?? '';
-  return `<a class="node" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(t.id)}" data-id="${esc(t.id)}" data-stage="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
+  return `<a class="node" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-stage="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
     + `<rect class="node-box" width="${W}" height="${H}" rx="10"/><rect class="node-mark" width="4" height="${H}" rx="2"/>`
     + `<text class="node-id" x="14" y="21">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="21" text-anchor="end">${esc(t.stage)}</text>`
     + `<text class="node-title" x="14" y="43">${esc(cut(t.title ?? ''))}</text>`
@@ -81,9 +79,9 @@ function node(key, t, run, x, y) {
 }
 
 // DH-1394: a finished task's compact card, hidden until a selection lights it; no data-stage, so no stage hook keys on it.
-function endedCard(key, t, x, y) {
+function endedCard(link, t, x, y) {
   const name = `${t.id}: ${t.title ?? ''}`;
-  return `<a class="node ended" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(t.id)}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
+  return `<a class="node ended" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
     + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-title" x="14" y="38">${esc(cut(t.title ?? ''))}</text></a>`;
 }
 
@@ -103,14 +101,15 @@ function edge(e, at, slot, cls = '') {
   return `<g class="edge edge-${e.kind}${cls}" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><title>${esc(title)}</title><path d="${d}" marker-end="url(#arrow-${e.kind})"/>${ends}</g>`;
 }
 
-// The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes.
-function diagram(key, name, nodes, edges, run, ended = [], endedEdges = []) {
+// The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes. `link(id)` is
+// a card's address; the script selects the drawn task `selected` on load.
+function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null) {
   const stages = [...ORDER, ...new Set(nodes.map((t) => t.stage).filter((s) => !ORDER.includes(s)))];
   const columns = stages.map((stage) => [stage, nodes.filter((t) => t.stage === stage)]).filter(([, list]) => list.length);
   const at = new Map();
   const cols = columns.map(([stage, list], c) => {
     const x = c * (W + GAP_X);
-    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(key, t, run, x, y); }).join('');
+    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(link, t, run, x, y); }).join('');
     return `<g class="stage-column" data-stage="${esc(stage)}"><text class="column-head" x="${x}" y="18">${esc(stage)} · ${list.length}</text>${placed}</g>`;
   });
   const width = columns.length * (W + GAP_X) - GAP_X + 70;
@@ -141,7 +140,7 @@ function diagram(key, name, nodes, edges, run, ended = [], endedEdges = []) {
       (stacks[best.c] ??= []).push(best.y);
       const x = ex + best.c * (W + GAP_X);
       at.set(id, { x, y: best.y, h: EH });
-      cards.push(endedCard(key, byId.get(id), x, best.y));
+      cards.push(endedCard(link, byId.get(id), x, best.y));
     }
     for (const e of endedEdges) {
       const other = e.from === id ? e.to : e.to === id ? e.from : null;
@@ -152,7 +151,7 @@ function diagram(key, name, nodes, edges, run, ended = [], endedEdges = []) {
   // A link end steps down the card's side, never below its last 8 units.
   const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return Math.min(END(i), at.get(id).h - 8); };
   const markers = KINDS.map(([kind]) => `<marker id="arrow-${kind}" class="arrow-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>`).join('');
-  return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
+  return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}"${selected !== null && at.has(selected) ? ` data-selected="${esc(selected)}"` : ''} width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
     + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}${endedEdges.map((e) => edge(e, at, slot, ' ended')).join('')}</g>${cols.join('')}${cards.join('')}</svg></div>`
     + '<p class="conn-more" hidden>The diagram continues to the right: drag to pan.</p>';
 }
@@ -296,44 +295,34 @@ function pan(box, dx, dy, scale) {
   });
   scroll.classList.add('pannable');
   fitSize();
+  // DH-1442: the page's selected task starts selected, its path lit.
+  const preset = svg.getAttribute('data-selected');
+  if (preset) pick(nodes.find((n) => n.getAttribute('data-id') === preset) ?? null);
   bar.hidden = false;
 })();
 `;
 
 const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.map(([kind, label]) => `<li data-kind="${kind}"><svg width="34" height="10" aria-hidden="true"><line class="edge-${kind}" x1="1" y1="5" x2="33" y2="5"/></svg>${label}</li>`).join('')}</ul>`;
 
-// project: { key, name, ledger }; read: the pinned task read; runs: { states, unavailable } from the Workflows run read;
-// show and focus: the query's filters.
-export function connectionsView(project, { read, runs, show = null, focus = null }) {
-  const tasks = read(['list', '--all', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
-  // Open work by default; ?show=all adds DONE and CLOSED, and a focused view keeps every neighbour unless ?show=open asks otherwise.
-  const open = show === 'open' || (show !== 'all' && focus === null);
-  // DH-1394: the open-work view with no query also carries, hidden, the finished tasks a selection can light, and counts them all.
-  const finished = show === null && focus === null;
-  const graph = connections(tasks, { show: open ? 'open' : null, focus, finished });
-  const left = finished ? tasks.filter((t) => ENDED.has(t.stage)).length : 0;
+// DH-1442: the Links layout of the Tasks page (src/ui-tasks.mjs): the diagram of `tasks`, the `list --all` rows, with its
+// notes, legend, controls and script. Open work and, hidden, the finished tasks a selection lights by default; `allDone`
+// draws every task. `selected` starts selected with its path lit; `href(over)` is the Tasks address with some values
+// replaced, which each card links. runs: { states, unavailable } from the Workflows run read.
+export function linksDiagram(project, { tasks, runs, allDone = false, selected = null, href }) {
+  const graph = connections(tasks, { show: allDone ? null : 'open', finished: !allDone });
+  const left = allDone ? 0 : tasks.filter((t) => ENDED.has(t.stage)).length;
   // DH-1387: no console started is the usual state; an idle read has an empty map, so cards carry no run text.
   const idle = isIdle(runs);
   const run = runs.unavailable.length && !idle ? null : runs.states;
-  const base = `/p/${encodeURIComponent(project.key)}/connections`;
-  const filter = (href, label, on) => `<a class="conn-filter${on ? ' on' : ''}" href="${esc(href)}"${on ? ' aria-current="page"' : ''}>${label}</a>`;
-  const filters = `<nav class="conn-filters" aria-label="Filters">${filter(base, 'Open work', open && focus === null)}${filter(`${base}?show=all`, 'All tasks', !open && focus === null)}${focus !== null && !graph.problem.length ? `<span class="conn-filter on">Around ${esc(focus)}</span>` : ''}</nav>`;
-  const hidden = left ? `<p class="muted conn-hidden">${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(base)}?show=all">show all tasks</a>.</p>\n` : '';
+  const hidden = left ? `<p class="muted conn-hidden">${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(href({ allDone: true }))}">show all tasks</a>.</p>\n` : '';
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
-  return `<h1>Connections</h1>
-<p class="lead">How tasks link and where each stands.</p>
-${ledgerToggle(project)}
-${filters}
-${problems(graph.problem, 'Focus')}${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${idle ? idleLine(project.key, 'run states are not shown') : ''}
+  const link = (id) => href({ task: id });
+  return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${idle ? idleLine(project.key, 'run states are not shown') : ''}
 ${hidden}${legend()}
-${graph.nodes.length ? BAR + diagram(project.key, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges) + `<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length ? BAR + diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected) + `<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
-const CONNECTIONS_STYLE = `
-.ledger-more{margin:-6px 0 14px;color:var(--muted);font-size:12px}.ledger-more summary{cursor:pointer}
-.conn-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
-.conn-filter{padding:3px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:13px;font-weight:550;color:var(--muted);text-decoration:none}
-.conn-filter.on{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+export const LINKS_STYLE = `
 .conn-legend{list-style:none;display:flex;flex-wrap:wrap;gap:18px;margin:0 0 14px;padding:0;font-size:13px;color:var(--muted)}
 .conn-legend li{display:flex;align-items:center;gap:8px}
 .conn-scroll{overflow:auto;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
@@ -371,19 +360,3 @@ const CONNECTIONS_STYLE = `
 .conn-graph .edge-end{fill:var(--warn);font-size:12px;display:none}
 .conn-graph.has-selection .edge:not(.faded) .edge-end{display:inline}
 `;
-
-// DH-1234: Connections draws the recorded links between tasks; it reads the ledger and the Workflows run list only.
-export const CONNECTIONS_VIEW = {
-  id: 'connections', label: 'Connections', keepOnSwitch: true, style: CONNECTIONS_STYLE,
-  icon: '<svg class="icon connections" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="4" r="1.75"/><circle cx="12.5" cy="4" r="1.75"/><circle cx="8" cy="12.5" r="1.75"/><path d="M5.25 4h5.5M4.4 5.5l2.7 5.4M11.6 5.5l-2.7 5.4"/></svg>',
-  help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links. The finished tasks on its path show as compact cards in a group on the right; without a selection every finished task is hidden, and All tasks shows them all.',
-  route: async ({ project, parts, query, ctx, read }) => {
-    if (parts[2] !== 'connections' || parts.length !== 3) return null;
-    if (project.error) return errorView(project, project.error);
-    // The page's kept `list --all` read (the Improvements start read makes it); the script check runs before a read starts.
-    const pinned = await fromMemory(project, read, [['list', '--all', '--ref', project.ledger, '--no-fetch']]);
-    let runs;
-    try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
-    return connectionsView(project, { read: pinned, runs, show: query.get('show'), focus: query.get('focus') || null });
-  },
-};

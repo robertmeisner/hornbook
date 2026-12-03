@@ -363,7 +363,7 @@ export const DOCS_STYLE = `
 .doc-row a:hover .doc-title{color:var(--accent)}
 .doc-title{color:var(--text);font-weight:600}
 .doc-summary{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.doc-path{color:var(--muted);font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.85}
+.doc-path{color:var(--muted);font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.85}
 @media (min-width:1000px){.docs-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.doc-row:nth-child(odd){border-right:1px solid var(--line)}}
 .docs-hits{list-style:none;margin:0;padding:0;max-width:960px}
 .docs-hit{margin:0 0 10px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}

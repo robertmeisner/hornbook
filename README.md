@@ -23,7 +23,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
 - `hb ui` opens one read-only page for your named projects (each view in detail: [Seeing what is going on](docs/guide/runs.md#seeing-what-is-going-on)):
-  - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects) with Needs you cards, the runs going now and the tasks landed today (8 shown, the rest folded)
+  - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects): Needs you cards, runs going now, tasks landed today (8 shown) and each project's Trend, last six weeks
   - see every task as a compact card in a column for its stage in the Tasks view at `/p/<project>/tasks`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them
   - open a task's detail under the board from its stable link `/p/<project>/task/<id>` (or `?task=<id>`), with its card marked on the board; `?layout=list` lists the tasks by stage with why each waits
   - on a phone, open the sidebar with its menu button and see the Tasks board one stage at a time

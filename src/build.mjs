@@ -752,9 +752,11 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
     : Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')]));
   const models = mapping && resolveModels(mapping, Object.fromEntries(files.map((f) => [name(f), sources[f]])), manifest.archon, agents);
   const jev = manifest.jev === true;
-  const aiNodes = new Set(files.flatMap((f) => parseNodes(sources[f]).nodes.filter((n) => n.ai).map((n) => `${name(f)}.${n.id}`)));
-  const unknown = (manifest.leanPrompts ?? []).find((id) => !aiNodes.has(id));
-  if (unknown !== undefined) throw new Error(`leanPrompts: ${unknown} names no AI node of a workflow in this release`);
+  if (manifest.leanPrompts?.length) {
+    const aiNodes = new Set(files.flatMap((f) => parseNodes(sources[f]).nodes.filter((n) => n.ai).map((n) => `${name(f)}.${n.id}`)));
+    const unknown = manifest.leanPrompts.find((id) => !aiNodes.has(id));
+    if (unknown !== undefined) throw new Error(`leanPrompts: ${unknown} names no AI node of a workflow in this release`);
+  }
   for (const f of files) {
     for (const m of sources[f].matchAll(/\{\{skill:([\w-]+)\}\}/g)) {
       if (!workflowSkills.includes(m[1])) throw new Error(`${f}: skill ${m[1]} is not in archon.workflowSkills`);

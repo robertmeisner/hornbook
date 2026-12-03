@@ -32,7 +32,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - follow runs in the Workflows view: active and recorded runs in one paged table filtered by task, workflow and verdict, and for each run its summary, step graph, models, tools, log and artifacts
   - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs`
   - see the optimisation log in the Improvements view, counts, then rows by decision with before and after numbers that open to the full card, then suggestions and lessons
-  - see the read-only Metrics view of `hb metrics`: five questions for one model cohort, a build-time chart dating both periods, counting build days and naming an empty one, tables folded
+  - see the read-only Metrics view of `hb metrics`: five questions for one model cohort, each tile with a six-week trend line and release ticks, a dated build-time chart, tables folded
   - see the read-only Setup view at `/p/<project>/setup`: the release, component pins with each one's purpose and effect, provider keys as present or missing, step models, settings and roles
   - read the project's recorded decisions on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat)
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way

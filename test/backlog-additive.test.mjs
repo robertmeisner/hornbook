@@ -32,7 +32,7 @@ test('every other overlap keeps its rule', () => {
 
 test('an entry is one exact file or a folder ending in /; anything else is refused with its key', () => {
   // A glob would silently stand for the folder that holds it, and a folder without its slash could be meant as a file.
-  for (const bad of ['CHANGELOG.md', [1], ['.'], [''], ['src/*.json'], ['docs/chapter?.md'], ['src/[ab].json'], ['src/locales'],
+  for (const bad of ['CHANGELOG.md', [1], ['.'], [''], ['src/*/x.json'], ['docs/chapter?.md'], ['src/[ab].json'], ['src/locales'],
     ['../shared/'], ['docs/../../x.md'], ['/etc/hosts'], ['C:/repo/x.md'], ['\\\\server\\share\\x.md']]) {
     assert.throws(() => parallelSettings({ parallel: { additive: bad } }), /hb\.json parallel\.additive must be an array of exact file paths, or folder paths ending in \//, JSON.stringify(bad));
   }
@@ -50,7 +50,8 @@ test('a person sets the additive list; an agent with no role or delegation is re
     assert.match(refused.stderr, /may not change parallel\.additive: it is changed by a person, the owner \(none named\), the coordinator \(none\) or product owner \(none\) default, a ledger-wide owner or PO delegate: hb task set parallel\.additive <value> --channel/, as);
   }
   assert.equal(run(project, ['set', 'parallel.additive', value], { as: 'human:robert' }).status, 0);
-  const glob = run(project, ['set', 'parallel.additive', '["src/*.json"]'], { as: 'human:robert' });
+  // DH-1404: a name pattern in the last segment is accepted; a `*` in a folder segment is still refused.
+  const glob = run(project, ['set', 'parallel.additive', '["src/*/x.json"]'], { as: 'human:robert' });
   assert.equal(glob.status, 1);
   assert.match(glob.stderr, /parallel\.additive must be an array of exact file paths/);
 });

@@ -105,6 +105,8 @@ const env = (extra = {}) => ({ ...process.env, PATH: `${BIN}${path.delimiter}${p
   ANTHROPIC_API_KEY: SECRET, DEEPSEEK_API_KEY: '', WORK_CLAUDE_KEY: SECRET, WORK_OPENAI_KEY: SECRET, UNSET_CLAUDE_KEY: '', ...extra });
 delete process.env.CLAUDE_CONFIG_DIR;
 const STATUS = (dir, extra) => profileStatus(dir, { env: env(extra), timeoutMs: 600 });
+// Without the hanging profile no probe costs its timeout, so a generous one keeps a busy machine from turning ready into unknown (DH-1491).
+const FAST_STATUS = (dir, extra) => profileStatus(dir, { env: env(extra), timeoutMs: 10000 });
 const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
 const briefOf = (dir, extra) => brief(dir, { fetch: false, now: NOW, archon, env: env(extra) });
 const probeFor = (dir, e) => ({ ...doctorProbe(dir, e, { home: HOME, versionOf: () => '1.1.0' }), toolInstalled: () => true, jevLauncher: () => '/j', codexTrusted: () => true, cli: () => ({ state: 'same' }), auth: () => ({ claude: true, codex: true }), plugins: () => [] });
@@ -157,7 +159,7 @@ describe('profile readiness', () => {
 
   test('hb brief and hb doctor show the same roster in text and JSON', () => {
     const dir = project(FAST);
-    const expected = STATUS(dir);
+    const expected = FAST_STATUS(dir);
     const result = briefOf(dir);
     assert.deepEqual(result.profiles, expected);
     const text = briefText(result);
@@ -222,7 +224,7 @@ describe('profile quota resets', () => {
       stop('run-5', 'pause:5', '2026-12-01T11:30:00.000Z', [step('claude', 'api-key', 'WORK_CLAUDE_KEY', 'tomorrow')]),
       { run: 'run-6', quotaStop: { schema: 1, run: 'other', occurrence: 'pause:6', complete: true, observedAt: '2026-12-01T11:59:00.000Z', steps: [step('claude', 'config-dir', OUT, B)] } },
       'not json {');
-    const status = STATUS(dir);
+    const status = FAST_STATUS(dir);
     assert.equal(routeOf(status, 'sub')[0].reset, A);
     assert.equal(routeOf(status, 'cx')[0].reset, B);
     for (const id of ['out', 'work', 'pi']) assert.equal(routeOf(status, id)[0].reset, null, id);

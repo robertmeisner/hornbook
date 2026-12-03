@@ -12,6 +12,7 @@ import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-he
 import { TEST_TMP } from './temp-root.mjs';
 import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
+import { connectionsView } from '../src/ui-connections.mjs';
 import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
 
 const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
@@ -295,4 +296,36 @@ test('the Tasks page of a 1,300-task ledger with 1,000 DONE stays at or under 30
   const body = tasksView(SHOP, { read: () => ({ tasks: bigLedger() }), selected: null, ctx: {} });
   const bytes = Buffer.byteLength(body);
   assert.ok(bytes <= 300000, `the Tasks page is ${bytes} bytes`);
+});
+
+// DH-1442 criterion 3: a ledger shaped like the real one: 51 open tasks over seven stages, 104 finished (90 DONE, 14
+// CLOSED), and 122 links that touch a finished task: each finished task blocks an open one, and 18 finished tasks
+// depend on the one before.
+const OPEN_STAGES = [['IDEA', 20], ['REFINING', 12], ['READY', 8], ['IMPLEMENTING', 5], ['REVIEW', 3], ['VERIFY', 2], ['ACCEPTANCE', 1]];
+function realShaped() {
+  const open = OPEN_STAGES.flatMap(([stage, n]) => Array.from({ length: n }, () => stage))
+    .map((stage, i) => ({ id: `DH-${i + 1}`, title: `Open ${i + 1}`, stage, dependencies: [] }));
+  const finished = Array.from({ length: 104 }, (_, k) => ({ id: `DH-${k + 52}`, title: `Finished ${k + 52}`, stage: k < 90 ? 'DONE' : 'CLOSED',
+    dependencies: k >= 1 && k <= 18 ? [`DH-${k + 51}`] : [] }));
+  finished.forEach((f, k) => open[(k * 7) % 51].dependencies.push(f.id));
+  return [...open, ...finished];
+}
+// Every card's box, and the vertical gap between the two ends of each finished link, from a rendered diagram.
+const placed = (body) => [...body.matchAll(/<a class="node(?: ended)?" [^>]*data-id="([^"]+)"[^>]*transform="translate\(([-\d.]+) ([-\d.]+)\)"[^>]*>[\s\S]*?<rect class="node-box" width="(\d+)" height="(\d+)"/g)]
+  .map(([, id, x, y, w, h]) => ({ id, x: Number(x), y: Number(y), w: Number(w), h: Number(h) }));
+const endedGaps = (body) => [...body.matchAll(/<g class="edge edge-\w+ ended" [^>]*>[\s\S]*?<path d="M[-\d.]+ ([-\d.]+) C[^"]* ([-\d.]+)"/g)]
+  .map(([, y1, y2]) => Math.abs(Number(y1) - Number(y2))).sort((a, b) => a - b);
+
+test('DH-1442: on a real-shaped ledger no two cards overlap and a finished link spans a median of at most 150 units', () => {
+  const tasks = realShaped();
+  const body = connectionsView(SHOP, { read: () => ({ tasks }), runs: { states: new Map(), unavailable: [] } });
+  const cards = placed(body);
+  assert.equal(cards.length, 155, 'every task is a card: 51 open and 104 finished');
+  for (const [i, a] of cards.entries()) for (const b of cards.slice(i + 1)) {
+    assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.id} and ${b.id} overlap`);
+  }
+  const gaps = endedGaps(body);
+  assert.equal(gaps.length, 122, 'every finished link is drawn');
+  const median = (gaps[60] + gaps[61]) / 2;
+  assert.ok(median <= 150, `the median vertical gap of a finished link is ${median} units`);
 });

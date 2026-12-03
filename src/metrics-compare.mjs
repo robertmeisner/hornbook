@@ -12,7 +12,7 @@ import { bareFileName } from './util.mjs';
 
 const DEFAULT_DAYS = 7n;
 // Rows replayed from the backlog ledger have their own first observation; every other row uses the run journal's.
-const LEDGER_ROWS = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns']);
+const LEDGER_ROWS = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns']);
 const ledgerRow = (id) => id.startsWith('flow.') || LEDGER_ROWS.has(id);
 const textLabel = (value) => String(value).replace(/[\\|\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0).toString(16)}}`);
 
@@ -148,7 +148,7 @@ function pair(before, after, by, outside) {
 // projects: [{ project, activation }]. now: milliseconds since the epoch, the end of everything observed.
 export function compareReport(projects, change, by, now) {
   const nowNs = BigInt(now) * NS_PER_MS;
-  const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source }]) => [id, { name, definition, unit, source, observed: observedKind(id) }]));
+  const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source, target }]) => [id, { name, definition, unit, source, ...(target !== undefined && { target }), observed: observedKind(id) }]));
   return {
     schemaVersion: 2, measures, change: { selector: change.text, windowDays: change.days },
     projects: projects.map(({ project, activation }) => {

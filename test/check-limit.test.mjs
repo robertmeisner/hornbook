@@ -691,7 +691,7 @@ test('a host check keeps its slot while its tree lives, after the host and super
   let check = null;
   let supervisor = null;
   try {
-    await waitFor(() => fs.existsSync(marker), 'the host check to start');
+    await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the host check to start');
     const lockFile = path.join(lockDir(home), slotName(1));
     supervisor = await waitFor(() => {
       try { const s = JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor; return s?.pid > 0 ? s : null; } catch { return null; }

@@ -236,7 +236,7 @@ test('groom: three rounds are grouped, grills sit side by side, skipped and gate
   const grill = card('grill-structure-r2');
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
   for (const want of ['<dt>duration</dt><dd>1m 00s</dd>', '<dt>cost</dt><dd>$0.1200</dd>', '<dd>codex</dd>', '<dd>gpt-6.2-sol-resolved</dd>', '<dd>xhigh</dd>', '<dd>in 50, out 7</dd>']) assert.ok(grill.includes(want), `a step shows ${want}`);
-  assert.ok(grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2"`), 'a step links its transcript in Archon');
+  assert.ok(grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer" aria-label="transcript (opens in a new tab)">transcript</a>`), 'a step links its transcript in Archon, in a new tab');
   assert.match(card('load', all), /<dt>tokens<\/dt><dd><span class="dash" title="the step reported no token counts">—<\/span><\/dd>/);
   assert.match(card('load', all), /<dt>cost<\/dt><dd><span class="dash" title="the step reported no cost">—<\/span><\/dd>/);
   assert.match(hover(card('load', all)), /cost not recorded/, 'an unknown cost reads not recorded on hover');
@@ -525,14 +525,14 @@ test('no console running: one quiet line with the console link, the recorded his
   const s = await start(t, { up: false });
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
-  assert.match(body, /<p class="muted idle">No console is running, so live runs are not shown; recorded history is\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  assert.match(body, /<p class="muted idle">No console is running, so live runs are not shown; recorded history is\. The <a href="\/p\/shop\/open\/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console \(opens in a new tab\)">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
   assert.ok(!body.includes('class="unavailable"'), 'no warning box');
   assert.ok(!body.includes('Live runs are unavailable'));
   assert.ok(body.includes(`data-run="${ID(1)}"`), 'the journal run row is listed');
   assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
   assert.match(run, /Verdict Passed/, 'the recorded verdict stays');
-  assert.match(run, /<p class="muted idle">No console is running, so no step graph is drawn\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  assert.match(run, /<p class="muted idle">No console is running, so no step graph is drawn\. The <a href="\/p\/shop\/open\/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console \(opens in a new tab\)">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
   // The run detail below keeps its own note on the fixture's artifacts folder; only the console text is checked here.
   const graph = /<section class="graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
   assert.match(graph, /No console is running, so no step graph is drawn/, 'the quiet line is the step graph section');
@@ -558,7 +558,7 @@ for (const [name, opts, reads] of [
     s.stub.requests.length = 0;
     const body = await page(s.url, '/p/shop/workflows');
     assert.match(body, /Live runs and step graphs are unavailable: the console is a 0\.14\.0 console/);
-    if (pin !== null) assert.ok(body.includes(`href="${s.stub.url}">Open Archon</a>`), 'the page links to Archon');
+    if (pin !== null) assert.ok(body.includes(`href="${s.stub.url}" target="_blank" rel="noopener noreferrer" aria-label="Open Archon (opens in a new tab)">Open Archon</a>`), 'the page links to Archon, in a new tab');
     else assert.ok(!body.includes('Open Archon'), 'with no pin no console runs, so none is linked');
     assert.ok(body.includes(`data-run="${ID(1)}"`), 'the recorded recent list stays');
     assert.ok(!body.includes(ID(30)), 'no live run is read');

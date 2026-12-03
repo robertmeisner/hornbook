@@ -1,5 +1,5 @@
 // DH-1232: the read-only Improvements view of hb ui; DH-1265 lays it out as the owner's mockup: the active optimisation log
-// entries as a summary line and one compact row each, grouped by decision, opening to its card in plain words (DH-1313, DH-1392), then two cards, the suggestions recent runs left and the newest lesson on each open improvement and
+// entries as one compact row each, grouped by decision with each group's 8 newest shown and the rest folded (DH-1476), opening to its card in plain words (DH-1313, DH-1392), under a summary row of the page's counts; then two cards, the suggestions recent runs left (run-read failures as one muted folded line) and the newest lesson on each open improvement and
 // intake task, all as escaped data. It reads the project's verified task script at the page's pinned ledger revision
 // (`optimise list`, `list --all` and at most 8 `show` reads, kept per revision), and from the project's runs.jsonl only the
 // latest 50 rows and, inside a run's recorded artifacts folder, only suggestions/<node-id>.json, retrospective.json and
@@ -7,13 +7,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { statePath } from './names.mjs';
-import { errorView } from './ui-backlog.mjs';
+import { errorView, fold } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, problems, stableLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
 const MAX_ITEMS = 8;
+const LESSON_AT = 160;
 const LABELS = ['improvement', 'intake'];
 const ENDED = new Set(['DONE', 'CLOSED']);
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -162,7 +163,8 @@ function nextCheck(ctx, e, halfLifeDays) {
 // DH-1392: a row's short title: no task id, no leading punctuation, cut at the first ' (', ';' or ':', then at 70 characters on a word.
 // An id takes its possessive with it; shortcut: only upper-case prefixes count, so version names such as gpt-6.2 stay.
 const OPTION_ID = /(?<![\w.-])[A-Z][A-Z0-9]*-\d+(?:['’]s)?(?![\w-]|\.\d)/g;
-const cut70 = (text) => (text.length <= 70 ? text : text.slice(0, text.slice(0, 71).lastIndexOf(' ') > 0 ? text.slice(0, 71).lastIndexOf(' ') : 70)).trimEnd();
+const cutAt = (text, n) => (text.length <= n ? text : text.slice(0, text.slice(0, n + 1).lastIndexOf(' ') > 0 ? text.slice(0, n + 1).lastIndexOf(' ') : n)).trimEnd();
+const cut70 = (text) => cutAt(text, 70);
 function shortTitle(option) {
   const full = String(option);
   const stripped = full.replace(OPTION_ID, '').replace(/^[\s\p{P}]+/u, '');
@@ -195,19 +197,27 @@ function rowCheck(e, halfLifeDays) {
 const GROUPS = ['Overdue for a re-check', 'Still measuring', 'Keep', 'Drop', 'Other'];
 const groupOf = (e) => (e.flagged ? GROUPS[0] : { unclear: GROUPS[1], works: GROUPS[2], fails: GROUPS[3] }[e.status] ?? GROUPS[4]);
 
-// The counts above the rows; an overdue entry is also counted under its decision.
-function summaryLine(entries) {
+// DH-1476: the page's summary row: the log's counts (an overdue entry is also counted under its decision), the suggestions
+// the runs left and every open improvement and intake task; a source that cannot be read is a dash naming it.
+function summaryRow({ log, list, j, runs }) {
+  const n = (value, words, problem) => `<span>${problem ? dash(problem) : `<strong>${value}</strong>`} ${words}</span>`;
+  const entries = log.value?.entries ?? [];
   const count = (test) => entries.filter(test).length;
   const parts = [[count((e) => e.status === 'works'), 'kept'], [count((e) => e.status === 'unclear'), 'still measuring'],
-    [count((e) => e.status === 'fails'), 'dropped'], [count((e) => e.flagged), 'overdue for a re-check']];
-  return `<p class="opt-summary">${parts.map(([n, words]) => `<span><strong>${n}</strong> ${words}</span>`).join(' · ')}</p>`;
+    [count((e) => e.status === 'fails'), 'dropped'], [count((e) => e.flagged), 'overdue for a re-check']].map(([v, w]) => n(v, w, log.problem));
+  parts.push(n(runs.reduce((sum, r) => sum + r.suggestions.length, 0), 'suggestions from runs', j.problem));
+  parts.push(n(openImprovements(list.value ?? []).length, 'open improvement and intake tasks', list.problem));
+  return `<p class="imp-summary">${parts.join(' · ')}</p>`;
 }
+
+// DH-1476: newest last confirmed day first, ties by the later log position.
+const newestFirst = (entries) => entries.map((e, i) => [e, i]).sort(([a, i], [b, k]) => String(b.lastConfirmed ?? '').localeCompare(String(a.lastConfirmed ?? '')) || k - i).map(([e]) => e);
 
 function logSection(ctx, log, known) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${problems([log.problem])}</section>`;
   const { entries, halfLifeDays } = log.value;
   const rows = new Map(GROUPS.map((g) => [g, []]));
-  for (const e of entries) {
+  for (const e of newestFirst(entries)) {
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
     const decision = chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`);
@@ -217,19 +227,20 @@ function logSection(ctx, log, known) {
 ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
     rows.get(groupOf(e)).push(`<details class="opt-row"><summary><strong class="opt-short">${title}</strong> ${decision} <span class="opt-pairs">${rowPairs(evidence)}</span> <span class="opt-next">${rowCheck(e, halfLifeDays)}</span></summary>${card}</details>`);
   }
-  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${list.join('')}`).join('');
-  return `<section class="entries"><h2>Optimisation log</h2>${entries.length ? `${summaryLine(entries)}${groups}` : '<p class="empty">No active entries.</p>'}</section>`;
+  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${fold(list, (html) => html)}`).join('');
+  return `<section class="entries"><h2>Optimisation log</h2>${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
-const item = (titleHtml, whyHtml, refHtml) => `<li class="imp-item"><div><strong class="imp-title">${titleHtml}</strong><p class="imp-why">${whyHtml}</p></div><span class="imp-ref">${refHtml}</span></li>`;
+const item = (titleHtml, whyHtml, refHtml, more = '') => `<li class="imp-item"><div><strong class="imp-title">${titleHtml}</strong><p class="imp-why">${whyHtml}</p>${more}</div><span class="imp-ref">${refHtml}</span></li>`;
 const runHref = (ctx, id) => `/p/${ctx.key}/improvements/run/${encodeURIComponent(id)}`;
 
 function suggestionsCard(ctx, j, runs) {
   if (j.problem) return `<section class="imp-card"><h2>Suggestions from runs</h2>${problems([j.problem])}</section>`;
-  const notes = [];
-  if (j.unreadable) notes.push(`${j.unreadable} of the latest ${MAX_ROWS} journal rows cannot be read`);
-  for (const r of runs.filter((x) => x.problems.length)) notes.push(`run ${r.id}: ${r.problems.join('; ')}`);
+  const notes = j.unreadable ? [`${j.unreadable} of the latest ${MAX_ROWS} journal rows cannot be read`] : [];
+  // DH-1476: a run that could not be read is no suggestion: one muted line with the count, folding each run's reasons.
+  const failed = runs.filter((x) => x.problems.length);
+  const failures = failed.length ? `<details class="imp-failures muted"><summary>${failed.length} ${failed.length === 1 ? 'run' : 'runs'} could not be read</summary><ul>${failed.map((r) => `<li>${esc(`run ${r.id}: ${r.problems.join('; ')}`)}</li>`).join('')}</ul></details>` : '';
   const shown = runs.flatMap((r) => r.suggestions.map((s) => ({ s, r }))).slice(0, MAX_ITEMS);
   const items = shown.map(({ s, r }) => {
     const run = `<a class="${r.task ? 'run-ref' : 'task-link'}" href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`;
@@ -238,7 +249,7 @@ function suggestionsCard(ctx, j, runs) {
   // Every other run that left something keeps a link to its page, retrospective-only runs included.
   const linked = new Set(shown.map((x) => x.r.id));
   const others = runs.filter((r) => r.left && !linked.has(r.id)).map((r) => `<a href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`);
-  return `<section class="imp-card"><h2>Suggestions from runs</h2>${problems(notes)}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<p class="muted">Other runs: ${others.join(', ')}</p>` : ''}</section>`;
+  return `<section class="imp-card"><h2>Suggestions from runs</h2>${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<p class="muted">Other runs: ${others.join(', ')}</p>` : ''}</section>`;
 }
 
 // The newest dated line of a task's Implementation Notes that is a lesson, not a goal-fit or PO-answer record.
@@ -278,15 +289,20 @@ function lessonsCard(project, ctx, list) {
   const open = openImprovements(list.value);
   const items = open.slice(0, MAX_ITEMS).map((t) => {
     const read = attempt('the lesson cannot be read', () => lessonOf(project, ctx, t.id));
-    const why = read.problem ? `<span class="source-problem"><strong>Not shown:</strong> ${esc(read.problem)}</span>` : ctx.text(read.value ?? 'No lesson recorded yet');
-    return item(ctx.text(t.title), why, ctx.link(t.id));
+    if (read.problem) return item(ctx.text(t.title), `<span class="source-problem"><strong>Not shown:</strong> ${esc(read.problem)}</span>`, ctx.link(t.id));
+    const lesson = read.value ?? 'No lesson recorded yet';
+    // DH-1476: about two lines shown; a longer lesson keeps its full text, receipt paths included, in a closed fold.
+    if (lesson.length <= LESSON_AT) return item(ctx.text(t.title), ctx.text(lesson), ctx.link(t.id));
+    return item(ctx.text(t.title), `${ctx.text(cutAt(lesson, LESSON_AT))}…`, ctx.link(t.id), `<details class="imp-lesson"><summary>Full lesson</summary><p>${ctx.text(lesson)}</p></details>`);
   }).join('');
   const more = open.length - MAX_ITEMS;
   return `<section class="imp-card"><h2>Lessons on tasks</h2>${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more > 0 ? `<p class="muted">${more} more open improvement or intake tasks.</p>` : ''}</section>`;
 }
 
 const IMPROVEMENTS_STYLE = `
-.opt-summary{margin:0 0 4px;font-size:15px}.opt-summary strong{font-size:18px}
+.imp-summary{margin:0 0 4px;font-size:15px}.imp-summary strong{font-size:18px}
+.imp-failures{margin:4px 0;font-size:13px}.imp-failures>summary{cursor:pointer}.imp-failures ul{margin:4px 0 0;padding-left:18px}
+.imp-lesson{font-size:12px;color:var(--muted)}.imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:2px 0 0;overflow-wrap:anywhere}
 .opt-group{margin:18px 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .opt-row{border-bottom:1px solid var(--line)}.opt-row>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:8px 4px;cursor:pointer}
 .opt-short{flex:1 1 280px}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
@@ -328,12 +344,13 @@ function load(project, ctx) {
 
 export function improvementsView(project, deps) {
   const ctx = context(project, deps);
-  const { log, list, j, runs, known } = load(project, ctx);
+  const loaded = load(project, ctx);
+  const { log, list, j, runs, known } = loaded;
   return `<h1>Improvements</h1>
 <p class="lead">What the harness tried, measured and suggested. Everything here is recorded text shown as data; this view changes nothing and runs nothing.</p>
 <p class="imp-legend">Each experiment is a change we tried to make delivery faster or cheaper. <strong>Decision</strong>: keep means the measurements show it works; drop means it made things worse; still measuring means the evidence is not clear yet. <strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. After that day it is overdue, to be measured again or archived.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
-<div class="detail wide">${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div></div>`;
+<div class="detail wide">${summaryRow(loaded)}${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div></div>`;
 }
 
 // null when the run is not among the latest 50 journal rows.

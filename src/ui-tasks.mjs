@@ -1,13 +1,14 @@
 // DH-1262: the read-only Tasks view of hb ui. It opens as the stage board (src/ui-board.mjs, DH-1440), with a selected
-// task's detail pane under it; `?layout=list` shows the tasks as a compact list grouped by stage, each row with its
-// stable id link, title, stage chip and why it waits, beside one task's detail pane: the selected task, else the first
-// task that needs a person. A task is selected by its stable address `/p/<project>/task/<id>` or by `?task=<id>`. The
-// list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
+// task's detail pane beside it on a wide window and under it at 1100 px and below (DH-1441); `?layout=list` shows the
+// tasks as a compact list grouped by stage, each row with its id link, title, stage chip and why it waits, beside one
+// task's detail pane: the selected task, else the first task that needs a person. A task is selected by its stable
+// address `/p/<project>/task/<id>` or by `?task=<id>`; every link on the page goes to `/p/<project>/tasks` and keeps the
+// chosen task, the layout and the Done choice. The list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399).
 import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, criterionLine, escapeHtml as esc, markdown, stableLink, taskLink } from './ui-components.mjs';
+import { badge, byStage, criterionLine, escapeHtml as esc, markdown, stableLink } from './ui-components.mjs';
 import { historyCard } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { taskRuns } from './ui-workflows.mjs';
@@ -18,8 +19,13 @@ const REASON_MAX = 100;
 const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const TASKS_STYLE = `${BOARD_STYLE}
-.stage-board+.task-pane{margin-top:24px}
 .tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
+.tasks-view.on-board{grid-template-columns:minmax(0,1fr) minmax(340px,440px)}
+.board-col{min-width:0}
+.tasks-view.on-board>.task-pane{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto}
+.layout-switch{display:inline-flex;gap:4px;margin:0 0 12px;padding:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px}
+.layout-switch a{display:inline-flex;align-items:center;min-height:32px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--muted);text-decoration:none}
+.layout-switch a[aria-current=page]{background:var(--panel);color:var(--text);font-weight:600}
 .task-list{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .stage-group summary{display:flex;align-items:center;gap:8px;padding:4px 8px;cursor:pointer;list-style:none;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .stage-group summary::-webkit-details-marker{display:none}
@@ -41,7 +47,7 @@ const TASKS_STYLE = `${BOARD_STYLE}
 .task-pane .detail code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 5px;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 .task-text pre{overflow:auto;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}.task-text pre code{background:none;border:0;padding:0}
 .task-pane .doc-unlinked{color:var(--muted)}
-@media (max-width:1100px){.tasks-view{grid-template-columns:1fr}.task-list{position:static;max-height:none}}
+@media (max-width:1100px){.tasks-view,.tasks-view.on-board{grid-template-columns:1fr}.task-list,.tasks-view.on-board>.task-pane{position:static;max-height:none}}
 `;
 
 // The waiting item as one sentence naming whom it waits on when the task has one (a person's or an agent's, DH-1318),
@@ -94,11 +100,25 @@ const newerPane = (project, id) => `<meta http-equiv="refresh" content="5"><h1>$
 // The finished stages, whose groups show only their newest FOLD_AT rows unless the page asks for all (DH-1342).
 const FINISHED = new Set(['DONE', 'CLOSED']);
 
+// DH-1441: every address on the Tasks page: the chosen task, the list layout, a Links value when present and the Done
+// choice, in that order. A default selection is never a chosen task.
+export function tasksHref(key, { task = null, list = false, links = null, allDone = false }) {
+  const q = new URLSearchParams([['task', task], ['layout', list ? 'list' : null], ['links', links], ['done', allDone ? 'all' : null]].filter(([, v]) => v !== null)).toString();
+  return `/p/${encodeURIComponent(key)}/tasks${q ? `?${q}` : ''}`;
+}
+
+// A task id linking the address `href` builds for it.
+const idLink = (href, id) => `<a class="task-link" href="${esc(href({ task: id }))}">${esc(id)}</a>`;
+
+// The Board and List switch: plain links to this page's address in either layout, the current one marked.
+const layoutSwitch = (href, list) => `<nav class="layout-switch" aria-label="Layout">${[['Board', false], ['List', true]]
+  .map(([label, on]) => `<a href="${esc(href({ list: on }))}"${on === list ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+
 // project: { key, name, ledger, needsYou, agentQueue }; read: the list and pane reads, from memory; selected: a task id or
 // null (the first task that needs a person, never an agent's); ctx: the page context the workflow-runs card reads;
-// allDone: every finished row (`?done=all`); here: the page's path, which the link to all finished rows extends;
+// allDone: every finished row (`?done=all`); href: the page's address with some values replaced (tasksHref);
 // newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail.
-export function tasksView(project, { read, selected, ctx, allDone = false, here = `/p/${encodeURIComponent(project.key)}/tasks`, newer = false }) {
+export function tasksView(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { list: true, allDone, ...over }), newer = false }) {
   const needs = project.needsYou ?? [];
   const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(listArgs(project)).tasks ?? [];
@@ -107,13 +127,13 @@ export function tasksView(project, { read, selected, ctx, allDone = false, here 
   const row = (t) => {
     const on = t.id === id;
     const reason = cut(waitingReason(t, waiting));
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${taskLink(project.key, t.id)}<span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
   const rowsOf = (stage, items) => {
     if (allDone || !FINISHED.has(stage) || items.length <= FOLD_AT) return fold(items.map(row), (html) => `<ul class="task-rows">${html}</ul>`, items.findIndex((t) => t.id === id) >= FOLD_AT);
     const shown = items.filter((t, i) => i < FOLD_AT || t.id === id);
-    return `<ul class="task-rows">${shown.map(row).join('')}${allDoneLink(here, items.length)}</ul>`;
+    return `<ul class="task-rows">${shown.map(row).join('')}${allDoneLink(href({ allDone: true }), items.length)}</ul>`;
   };
   // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
@@ -130,11 +150,14 @@ export function tasksView(project, { read, selected, ctx, allDone = false, here 
 }
 
 // DH-1440: the default layout: the stage board with the selected task's stage-column card marked, and the task's detail
-// pane under it; with nothing selected, the board alone. dates: the board's creation-date read.
-export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, here, newer = false }) {
-  const board = boardView(project, { read, now: ctx?.now, dates, allDone, selected, here });
+// pane beside it in one tasks view (DH-1441); with nothing selected, the board alone. dates: the board's creation-date
+// read; href: as for tasksView.
+export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { allDone, ...over }), newer = false }) {
+  const board = boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }) });
   if (!selected) return board;
-  return `${board}\n<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx)}</article>`;
+  return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
+<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx)}</article>
+</div>`;
 }
 
 // Whether the project's ledger tip, read now, differs from the page's revision; an unreadable tip counts as not moved.
@@ -146,7 +169,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions under the board, with the raw receipts behind All receipts. Add <code>?layout=list</code> for the tasks as a list by stage, each with why it waits, beside the first task that needs a person.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts, in a pane beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board and List switch above shows the tasks as a list by stage instead, each with why it waits, beside the chosen task or the first task that needs a person. The address keeps the chosen task, the layout and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null
@@ -160,9 +183,12 @@ export const TASKS_VIEW = {
     // The list with no id selects the first task that needs a person; the board selects nothing.
     const shown = list ? id ?? project.needsYou?.[0]?.id ?? null : id;
     const reads = [listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
-    const here = `/p/${encodeURIComponent(project.key)}/${path ? `task/${encodeURIComponent(path)}` : 'tasks'}`;
-    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone: query?.get('done') === 'all', here, dates: () => readCreated(project) };
-    const render = (more) => (list ? tasksView : tasksBoard)(project, { ...options, ...more });
+    // DH-1441: every link keeps the chosen task (not the default one), the layout, a Links value and the Done choice.
+    const allDone = query?.get('done') === 'all';
+    const at = { task: id, list, links: query?.get('links') ?? null, allDone };
+    const href = (over) => tasksHref(project.key, { ...at, ...over });
+    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone, href, dates: () => readCreated(project) };
+    const render = (more) => `${layoutSwitch(href, list)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
     try {
       return render();
     } catch (e) {

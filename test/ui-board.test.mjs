@@ -63,11 +63,11 @@ test('GET /p/<key>/tasks shows the stage columns in order, each task in its stag
   assert.deepEqual(at.READY.ids, ['DH-2']);
   for (const c of cols) assert.equal(c.count, ['needs-you', 'with-agents'].includes(c.stage) ? c.cards.split('<li').length - 1 : c.ids.length, `the ${c.stage} count`);
   assert.deepEqual(at['needs-you'].ids, ['DH-3'], 'the waiting task is in Needs you');
-  assert.ok(at['needs-you'].cards.includes('href="/p/shop/task/DH-3"'), 'with its id link');
+  assert.ok(at['needs-you'].cards.includes('href="/p/shop/tasks?task=DH-3"'), 'with its id link, which selects it (DH-1441)');
   assert.match(at['needs-you'].cards, /<span class="card-title">waits on human:robert for a decision: Pick &lt;b&gt;one&lt;\/b&gt;\?<\/span>/, 'and its reason as one sentence naming whom it waits on, escaped');
   assert.deepEqual(at['with-agents'].ids, [], 'nothing waits on an agent');
   for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!body.includes(agentText), `the Board has no "${agentText}"`);
-  assert.match(at.REFINING.cards, /href="\/p\/shop\/task\/DH-1">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
+  assert.match(at.REFINING.cards, /href="\/p\/shop\/tasks\?task=DH-1">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
   assert.ok(!body.includes('Ages not shown'), 'the date read succeeded');
   signals.emit('SIGINT');
   assert.equal(await run, 0);

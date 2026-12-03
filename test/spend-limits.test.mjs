@@ -560,7 +560,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         const dir = fs.mkdtempSync(path.join(root, `shipped-${provider}-`));
         writeJson(path.join(dir, 'harness.json'), {
           name: 'shipped', version: '1.0.0', agents: ['claude', 'codex'],
-          archon: { provider, model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+          archon: { provider, model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship', 'hb-project-shape'] },
           components: {
             policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
             skills: skillsComponent(path.join(dir, 'skills')),

@@ -467,12 +467,14 @@ export function laneCheck(project) {
       // shortcut: matches the repository-relative path as written in the output; a reporter that prints only base names
       // finds no suspect, and the batch is halved instead.
       const suspects = failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
-      // Each suspect's claimant and the build that repairs it, printed and never started (DH-1291).
+      // Each suspect's claimant and the route that repairs it, printed and never started (DH-1291). A lane's task is at
+      // VERIFY, which hb run hornbook-task refuses, so the route sends it back first (DH-1444).
       for (const id of suspects) {
         let claimant = null;
         // The status carries no meta: the implementer role's holder is the task's implementer field.
         try { const s = fresh(project, ['status', id, '--json']); claimant = s.claim?.actor?.id || s.roles?.implementer?.holder || null; } catch { /* named as unrecorded */ }
-        lines.push(`repair: ${id}: ${claimant ? `its claimant ${claimant}` : 'no claimant is recorded; its coordinator'} repairs it with hb run hornbook-task --task ${id} (printed only; nothing is started)`);
+        const as = claimant ?? '<coordinator>';
+        lines.push(`repair: ${id}: rejecting finished work is the owner's or the coordinator's decision; if they send it back, hb task reject ${id} --to IMPLEMENTING --reason "<the failure>" --channel "<where and when the owner said it>" --as <owner>, then ${claimant ? `its claimant ${claimant}` : 'no claimant is recorded, so its coordinator'} runs hb task claim ${id} --as ${as}, hb task refresh ${id} --as ${as} and hb run hornbook-task --task ${id} --as ${as} (printed only; nothing is started)`);
       }
       lines.push(ok ? `the checks passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`
         : k ? `the checks failed on ${short(candidate)}, which ${on(lane)} already holds, so the lane cannot be split; fix the cause and run hb lane check again, or give each task's receipt up with hb lane drop --give-up <task> --as <coordinator>`

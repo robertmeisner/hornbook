@@ -6,7 +6,7 @@
     "provider": "codex",
     "model": "gpt-6.1-terra",
     "effort": "high",
-    "workflowSkills": ["hb-engineering", "ponytail", "hb-testing"],
+    "workflowSkills": ["hb-engineering", "ponytail", "hb-testing", "hb-project-shape"],
     "workflowPlugins": ["read-guard"]
   },
   "improvement": { "retrospective": "blocked-only", "file_to": "split", "suggestions": "keep" },
@@ -97,7 +97,7 @@
       "description": "Delivery is a plugin of skills for every role in delivering backlog work: coordinator, PO, owner, implementer, reviewer and tester.",
       "rationale": "The harness uses it so each agent knows the steps, gates and commands of its role without being told in every prompt.",
       "effect": "Without it agents lack the role guidance, so they spend more turns finding the right command and more often stop at a refused gate.",
-      "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer", "hb-engineering"]
+      "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer", "hb-engineering", "hb-project-shape"]
     },
     "workflows": {
       "description": "Workflows is the set of Archon workflows the harness ships: groom, task, adjudicate, recheck, conflict, integrate and self-test.",

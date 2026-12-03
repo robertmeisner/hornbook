@@ -41,7 +41,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'candidate-'));
   writeJson(path.join(dir, 'harness.json'), {
     name: 'candidate', version: '1.0.0', agents: ['claude'],
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'] },
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') } },

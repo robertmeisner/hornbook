@@ -122,7 +122,7 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
   assert.match(body, /<h1>Tasks<\/h1>\n<p class="lead">Every task of shop /, 'the project Tasks board has its address');
   assert.equal((body.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project has its Project switcher');
-  assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
+  assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the task card selects the task (DH-1441)');
   // DH-1259: the nav reads Tasks, Documents and Metrics; Help moved to the sidebar footer.
   assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/tasks"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Tasks, Documents and Metrics, and Help follows it');
   const shopBody = await readAt(new URL('/p/shop/tasks', url).toString());
@@ -507,7 +507,7 @@ test('the page serves when the console never answers, reports an unreadable ledg
   assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console (opens in a new tab)"'), 'the console link is the open route, opened in a new tab');
   assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
-  assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');
+  assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the healthy project is served');
   const unreadable = await readAt(new URL('/p/lab/tasks', url).toString());
   assert.ok(unreadable.includes('lab cannot be read'), 'the unreadable project is named with its reason');
   signals.emit('SIGINT');
@@ -597,7 +597,7 @@ test('no --project carries the current folder', async (t) => {
   assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
   const body = await readAt(new URL('/p/cwd-project/tasks', url).toString());
   assert.ok(body.includes('<h1>Tasks</h1>\n<p class="lead">Every task of cwd-project '), 'the current folder is the project');
-  assert.ok(body.includes('/p/cwd-project/task/DH-1'));
+  assert.ok(body.includes('/p/cwd-project/tasks?task=DH-1'));
   assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -1033,7 +1033,7 @@ test('DH-1285: a request during a pending start read waits for that read and nev
   held[0]();
   const res = await page;
   assert.equal(res.status, 200);
-  assert.ok((await res.text()).includes('/p/shop/task/DH-1'), 'the waiting request answers from the read it waited for');
+  assert.ok((await res.text()).includes('/p/shop/tasks?task=DH-1'), 'the waiting request answers from the read it waited for');
   const list = reader.calls.filter((c) => c.startsWith('list --ref '));
   assert.equal(list.length, 1, 'the list read was made once');
   assert.equal(held.length, 1, 'the request started no second read');
@@ -1097,7 +1097,7 @@ test('DH-1399: a task newer than the page\'s ledger revision answers a notice th
   const body = await newer.text();
   assert.match(body, /DH-2 is newer than the page's ledger revision/);
   assert.ok(body.includes('<meta http-equiv="refresh" content="5">'), 'the notice reloads itself');
-  assert.ok(body.includes('/p/shop/task/DH-1'), 'the task list is still shown');
+  assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the task list is still shown');
   await until(() => out.said.some((l) => NEW_REVISION.test(l)), 'the refresh the task route started', 30000);
   assert.ok((await readAt(new URL('/p/shop/task/DH-2', url).toString())).includes('Newer-Task-Marker'), 'the reload shows the new task');
   signals.emit('SIGINT');
@@ -1109,7 +1109,7 @@ test('DH-1399: a task newer than the page\'s ledger revision answers a notice th
 const REFRESH_MS = 50;
 const swapped = (out) => out.said.some((l) => NEW_REVISION.test(l));
 const revisionToggle = (ledger) => `Read at ledger revision ${ledger.slice(0, 12)}.`;
-async function followingPage(t, name, { taskRead = runScript, views = [] } = {}) {
+async function followingPage(t, name, { taskRead = runScript, views = [], extra = {} } = {}) {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const box = boxFor(name);
   const dir = install(shopFixture(), { name: 'shop' });
@@ -1118,7 +1118,7 @@ async function followingPage(t, name, { taskRead = runScript, views = [] } = {})
   const out = output();
   const signals = new EventEmitter();
   const ledgerTipRead = () => { tip.calls += 1; return tip.now; };
-  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead, views, refreshMs: REFRESH_MS, ledgerTip: ledgerTipRead } }));
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead, views, refreshMs: REFRESH_MS, ledgerTip: ledgerTipRead, ...extra } }));
   const url = await pageUrl(out);
   await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
   return {
@@ -1194,6 +1194,38 @@ test('DH-1399: while the new revision is read the old one answers at once, a req
   const after = await p.page('tasks');
   assert.ok(after.includes('Newer-Task-Marker') && after.includes(revisionToggle(fresh)), 'the next request is answered from the new revision');
   assert.deepEqual([...project.reads.keys()].filter((args) => args.includes(p.pinned)), [], 'no kept read names the old ledger');
+  await p.stop();
+});
+
+test('DH-1439: a request that never finishes delays a swap at most idleMs, and the next tick still swaps in the next revision', async (t) => {
+  // A view whose request stays open until the test opens the gate at the end, so the page can stop.
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  t.after(() => open());
+  let arrived = false;
+  const probe = {
+    id: 'probe', label: 'Probe', icon: '<svg></svg>', help: 'Probe.',
+    route: async ({ parts }) => {
+      if (parts[2] !== 'probe') return null;
+      arrived = true;
+      await gate;
+      return '<p id="probe">done</p>';
+    },
+  };
+  const p = await followingPage(t, 'hung', { views: [probe], extra: { idleMs: 200 } });
+  const hung = fetch(new URL('/p/shop/probe', p.url));
+  await until(() => arrived, 'the hung request');
+  const swaps = () => p.out.said.filter((l) => NEW_REVISION.test(l)).length;
+  const first = p.moveOn();
+  p.tick();
+  await until(() => swaps() === 1, 'the swap after idleMs with a request still open', 10000);
+  assert.ok((await p.page('backlog')).includes(revisionToggle(first)), 'the page swapped to the new revision');
+  const second = p.moveOn();
+  p.tick();
+  await until(() => swaps() === 2, 'the next tick\'s swap after the hung request', 30000);
+  assert.ok((await p.page('backlog')).includes(revisionToggle(second)), 'the page swapped to the second new revision');
+  open();
+  assert.equal((await hung).status, 200, 'the hung request was still open and ends when its gate opens');
   await p.stop();
 });
 

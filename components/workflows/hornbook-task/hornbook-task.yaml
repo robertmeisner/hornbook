@@ -79,6 +79,8 @@ nodes:
 
         {{skill-rules:hb-testing}}
 
+        {{skill-rules:hb-project-shape}}
+
         Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
         Keep working; only when you are about to end your turn, write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets the source implementation requirements; otherwise describe the remaining work in the array. Prefix every remaining item with "run:", "coordinator:", or "verify:". "verify:" marks external, historical or operator-only delivery evidence (several full-suite passes, another platform, live provider runs, a release), and when every remaining item has it, set complete true. Report a task line starting with after-landing: as "verify:", never "coordinator:" or "run:". "run:" is work this run can perform. "coordinator:" is a decision or resource needed before the source can be completed (actual blocking reservations or unavailable or unknown ownership; a criterion that contradicts behaviour this task is not meant to change. An existing test that asserts the old behaviour of something the criteria change is not a contradiction: update that test to the criteria exactly, keep its other assertions, and name it in the commit message. Code and tests that this task's own earlier commits wrote are your work: change them to meet the criteria and the recorded coordinator decisions; an approval, a child task or another resource you do not have). A doubt that the task text, its notes or a recorded coordinator decision already settles is not such an item: write it in progress.md and carry on. When such an item exists, first finish every part of the work that does not depend on it; then write the status with every open coordinator: item, each with the decision you recommend, and end the turn instead of spending more tries. Write it even if commits or checks fail.
@@ -144,6 +146,8 @@ nodes:
       {{skill-rules:hb-engineering}}
 
       {{skill-rules:hb-testing}}
+
+      {{skill-rules:hb-project-shape}}
 
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
@@ -323,6 +327,8 @@ nodes:
 
             {{skill-rules:hb-testing}}
 
+            {{skill-rules:hb-project-shape}}
+
             Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
             {{full-only}}
@@ -393,6 +399,8 @@ nodes:
             {{skill-rules:hb-engineering}}
 
             {{skill-rules:hb-testing}}
+
+            {{skill-rules:hb-project-shape}}
 
             Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 

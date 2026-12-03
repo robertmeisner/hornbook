@@ -99,6 +99,12 @@
         "samples": 20
       }
     },
+    "hornbook-retro": {
+      "report": {
+        "usd": 9999,
+        "samples": 0
+      }
+    },
     "hornbook-selftest": {},
     "hornbook-task": {
       "implement-continue": {

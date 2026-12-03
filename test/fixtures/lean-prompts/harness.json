@@ -1,0 +1,10 @@
+{
+  "name": "lean-fixture",
+  "version": "1.0.0",
+  "agents": ["claude"],
+  "archon": { "provider": "claude", "model": "opus", "effort": "high" },
+  "components": {
+    "policy": { "kind": "policy", "source": { "type": "local", "path": "policy" } },
+    "workflows": { "kind": "workflows", "source": { "type": "local", "path": "workflows" } }
+  }
+}

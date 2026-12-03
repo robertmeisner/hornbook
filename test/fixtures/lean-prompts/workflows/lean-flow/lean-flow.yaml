@@ -1,0 +1,30 @@
+name: lean-flow
+description: Fixture for lean prompt variants; one step carries a full and a lean block, another has none.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: start # hb:gate
+    bash: echo start
+
+  - id: review
+    depends_on: [start]
+    context: fresh
+    mutates_checkout: false
+    prompt: |
+      Review the change.
+      {{full-only}}
+      FULL-TEXT: read every file and explain each finding at length.
+      {{end-full-only}}
+      {{lean-only}}
+      Tool-call budget: 7. Stop rule: when the budget is spent, finish with what you have.
+      LEAN-TEXT: name each finding.
+      {{end-lean-only}}
+      Return the findings.
+
+  - id: other
+    depends_on: [review]
+    context: fresh
+    mutates_checkout: false
+    prompt: |
+      Summarise the review.

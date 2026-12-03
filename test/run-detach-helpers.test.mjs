@@ -10,14 +10,14 @@ import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { clearRecordLocks, parseJsonOutput } from './run-detach-helpers.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 const repo = fs.mkdtempSync(path.join(TEST_TMP, 'repo-'));
 git(repo, 'init', '-q');
 const RUN = '00000000-0000-4000-8000-000000000001';
 const REF = `refs/hb/record/${RUN}`;
 // The holder blob in the form withRecordLock in src/archon.mjs writes it.
 const hold = (holder) => {
-  const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', input: `${JSON.stringify({ token: 't', at: new Date().toISOString(), ...holder })}\n` }).trim();
+  const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', windowsHide: true, input: `${JSON.stringify({ token: 't', at: new Date().toISOString(), ...holder })}\n` }).trim();
   git(repo, 'update-ref', REF, sha);
 };
 const held = () => git(repo, 'for-each-ref', '--format=%(refname)', 'refs/hb/record');

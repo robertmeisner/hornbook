@@ -387,6 +387,25 @@ test('failures: run-read failures are one muted line with their count, folding t
   assert.match(reasons[0], /^run bad-15: the recorded artifacts folder does not end with artifacts\/runs\/bad-15/);
 });
 
+test('other runs fold: 30 linked runs beyond the shown suggestions sit in one closed fold counting them, and no run link sits outside a fold or a suggestion item', (t) => {
+  const { dir, box } = journalDir(t);
+  for (let r = 1; r <= 30; r += 1) recordRun(dir, box, `other-${r}`, { suggestions: { implement: [] }, provenance: 'none' });
+  recordRun(dir, box, 'shown', { suggestions: { implement: Array.from({ length: 8 }, (_, i) => ({ kind: 'task', change: `C${i}`, evidence: 'e' })) }, provenance: 'none' });
+  // Only the verdict rows, so all 31 runs fit in the latest 50 journal rows.
+  const file = statePath(dir, 'runs.jsonl');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.includes('"verdict"')).map((l) => `${l}\n`).join(''));
+  const card = section(improvementsView({ key: 'shop', dir, ledger: 'others' }, { read: (args) => (args[0] === 'optimise' ? { entries: [] } : { tasks: [] }) }), 'Suggestions from runs');
+  assert.equal(card.split('<li class="imp-item">').length - 1, 8, 'the 8 suggestions of the newest run are shown');
+  const folds = [...card.matchAll(/<details class="imp-failures muted"><summary>(\d+ other runs?)<\/summary>([\s\S]*?)<\/details>/g)];
+  assert.equal(folds.length, 1, 'one closed fold for the other runs');
+  assert.equal(folds[0][1], '30 other runs');
+  const links = [...folds[0][2].matchAll(/href="\/p\/shop\/improvements\/run\/(other-\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(links.sort(), Array.from({ length: 30 }, (_, i) => `other-${i + 1}`).sort(), 'the fold holds the 30 run links');
+  const outside = card.replace(/<details[\s\S]*?<\/details>/g, '').replace(/<li class="imp-item">[\s\S]*?<\/li>/g, '');
+  assert.ok(!outside.includes('/improvements/run/'), 'no run link sits outside a fold or a suggestion item');
+  assert.ok(!card.includes('Other runs:'), 'no plain Other runs paragraph');
+});
+
 test('lessons: a lesson over 160 characters is cut on a word with its task link and its full text in a closed fold; a short one renders as before', (t) => {
   const long = `2026-11-05: ${'Claims go stale after a release when the branch is cut early. '.repeat(3)}See receipts/DH-1/20261105T090000000Z-claim-abcd1234.json`;
   const tasks = [{ id: 'DH-1', title: 'Long', stage: 'IDEA', labels: ['improvement'] }, { id: 'DH-2', title: 'Short', stage: 'IDEA', labels: ['intake'] }];
@@ -442,7 +461,7 @@ test('cards: at most 8 suggestions newest run first, at most 8 lessons, a failed
   const suggestions = section(body, 'Suggestions from runs');
   assert.deepEqual([...suggestions.matchAll(/<strong class="imp-title">([^<]+)</g)].map((m) => m[1]), ['Change 3.0', 'Change 3.1', 'Change 3.2', 'Change 3.3', 'Change 2.0', 'Change 2.1', 'Change 2.2', 'Change 2.3']);
   assert.ok(suggestions.includes('<a class="task-link" href="/p/shop/improvements/run/run-3">run-3</a>'), 'with no known task the run id is the link');
-  assert.match(suggestions, /<p class="muted">Other runs: <a href="\/p\/shop\/improvements\/run\/retro-only">retro-only<\/a>, <a href="\/p\/shop\/improvements\/run\/run-1">run-1<\/a><\/p>/, 'every other run keeps a link, the retrospective-only one included');
+  assert.match(suggestions, /<details class="imp-failures muted"><summary>2 other runs<\/summary><p><a href="\/p\/shop\/improvements\/run\/retro-only">retro-only<\/a>, <a href="\/p\/shop\/improvements\/run\/run-1">run-1<\/a><\/p><\/details>/, 'every other run keeps a link, the retrospective-only one included');
   const lessons = section(body, 'Lessons on tasks');
   assert.equal(lessons.split('<li class="imp-item">').length - 1, 8, 'at most 8 lessons');
   assert.match(lessons, /<p class="imp-why">2026-11-04: Lesson of DH-1 &lt;b&gt;raw&lt;\/b&gt;<\/p>/, 'the lesson is escaped');

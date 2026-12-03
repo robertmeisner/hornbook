@@ -143,6 +143,12 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Goal questions and reviews](guide/roles.md#goal-questions-and-reviews): `hb task goals show` and `hb task goals review`
   - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only as a summary of counts, then one compact row per experiment grouped by decision (a short title, the decision, its before and after numbers and next check) that opens to the full card (its option as the title, then why, measured, decision, next check, and the evidence folded), beside run suggestions and lessons on open improvement tasks
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
+- [`guide/retro.md`](guide/retro.md): the read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, which writes a delivery retrospective and a list of proposals.
+  - [Running it](guide/retro.md#running-it)
+  - [What it reads](guide/retro.md#what-it-reads)
+  - [What the counts mean](guide/retro.md#what-the-counts-mean)
+  - [The report and the proposals](guide/retro.md#the-report-and-the-proposals)
+  - [What it never does](guide/retro.md#what-it-never-does)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
   - [A task branch built on an older release](guide/updating.md#keeping-the-harness-up-to-date): `hb run` and `hb deliver` bring it to the active release themselves when the merge is clean; a conflict stops with the files named, and `hb pump`'s failed-start refresh remains the fallback.

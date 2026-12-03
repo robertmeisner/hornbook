@@ -1,13 +1,14 @@
-// DH-1228: the hb page's read-only Decisions view. Fixtures are real harness projects whose installed backlog script reads
-// their own ledger; receipts the commands cannot write (an owner acceptance in a person's words, an answered question, an
-// unreadable file) are committed to the ledger by hand, as DH-1114's tests do. All words are synthetic. The console is a
-// fake child process; no network, browser or real Archon.
+// DH-1228: the hb page's read-only Decisions view, which shows the project decisions only (DH-1395). Fixtures are real
+// harness projects whose installed backlog script reads their own ledger; receipts the commands cannot write (an owner
+// acceptance in a person's words, an answered question) are committed to the ledger by hand, as DH-1114's tests do, to
+// show the view leaves them out. All words are synthetic. The console is a fake child process; no network, browser or
+// real Archon.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git, refine, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { git, refine, setup, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { noMetrics } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
@@ -118,13 +119,6 @@ const ledgerFixture = (mark) => snapshot(`ui-decisions ${mark}`, () => {
   return p;
 });
 
-const ask = (project, id, text) => {
-  const file = taskPath(project, id);
-  const raw = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
-  fs.writeFileSync(file, `${raw.trimEnd()}\n\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] ${text}\n<!-- SECTION:HB_QUESTIONS:END -->\n`);
-  task(project, ['save', id, '--json'], { as: CO });
-};
-
 const hrefs = (html) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
 const section = (html, title) => { const at = html.indexOf(`<h2>${title}</h2>`); return html.slice(at, html.indexOf('</section>', at)); };
 
@@ -152,53 +146,41 @@ test('project decisions show their stored text escaped, link their task and pred
   });
 });
 
-test('person decisions show the said person, words, source and time with the recording actor kept apart', async () => {
+// DH-1395: the fixture's PO approval, owner acceptance, rejection, decline and answers plus 101 more PO approvals, enough
+// for a second page under the old 100-row paging.
+test('DH-1395: the Decisions list shows the project decisions only, with a task link only from a decision\'s own task', async () => {
   const p = ledgerFixture('alpha');
+  commitToLedger(p.project, Object.fromEntries(Array.from({ length: 101 }, (_, i) => handReceipt(receipt('DH-2', 'po-decision', new Date(Date.UTC(2026, 10, 28, 0, i)).toISOString(), ANN, { outcome: 'approve', taskVersion: VERSION, channel: `chat: paged-${i}` }), String(i).padStart(8, '0')))));
   await withPage([install(p, 'shop')], async (read) => {
     const html = await read('/p/shop/decisions');
-    const rows = Object.fromEntries([...section(html, 'Approvals, acceptances, rejections and answers').matchAll(/<li class="record[^"]*">([\s\S]*?)<\/li>/g)].map((m) => [m[1].match(/href="\/p\/shop\/task\/(DH-\d)"/)?.[1] + m[1].match(/<span class="type">([^<]*)/)[1], m[1]]));
-    const approval = rows['DH-1PO approval'];
-    assert.ok(approval.includes('<strong>human:ann</strong> said: <q>alpha approve &lt;i&gt;now&lt;/i&gt; &amp; go</q>'), 'the PO approval shows the person and exact words, escaped');
-    assert.ok(approval.includes('source: chat 2026-11-27 (synthetic)'));
-    assert.ok(approval.includes('recorded by claude:coord'), 'the recording actor is shown apart');
-    assert.match(approval, /<span class="who"><time datetime="(20\d\d-\d\d-\d\dT[\d:.]+Z)" title="\1">[^<]+<\/time><\/span>/, 'the receipt time is shown as a relative time, the full time on hover');
-    const accepted = rows['DH-2Owner acceptance'];
-    assert.ok(accepted.includes('<strong>human:ann</strong> said: <q>alpha accepted, thank you</q>') && accepted.includes('recorded by claude:coord'));
-    assert.ok(accepted.includes('2026-11-27T10:00:00.000Z'));
-    const rejected = rows['DH-3Owner rejection'];
-    assert.ok(rejected.includes('<strong>human:bob</strong> said: <q>alpha not like this</q>') && rejected.includes('source: chat 2026-11-27 (synthetic, bob)'));
-    assert.ok(rejected.includes('recorded by codex:scribe'), 'an actor recording somebody else\'s words is named separately from the person');
+    assert.ok(!html.includes('Approvals, acceptances, rejections and answers'), 'no receipt section');
+    assert.ok(!html.includes('<li class="record'), 'no receipt row');
+    assert.ok(!hrefs(html).some((h) => h.includes('?page=')), 'no pager');
+    for (const words of ['alpha approve', 'alpha accepted, thank you', 'alpha not like this', 'alpha not yet', 'alpha which option?', 'alpha nothing more to do', 'paged-']) {
+      assert.ok(!html.includes(words), `no receipt text: ${words}`);
+    }
+    assert.equal(html.split('<li class="card decision-card"').length - 1, 2, 'both decision cards still show');
+    assert.ok(html.includes('alpha first &lt;b&gt;choice&lt;/b&gt;') && html.includes('alpha second &lt;b&gt;choice&lt;/b&gt;'));
+    assert.deepEqual(hrefs(html).filter((h) => h.startsWith('/p/shop/task/')), ['/p/shop/task/DH-1'], 'only decision-1 names a task; the taskless decision-2 links none');
   });
 });
 
-test('channel-only decisions and answers to an earlier task version show from the pinned revision after the ledger advances', async () => {
+test('the Decisions list shows the pinned revision after the ledger advances', async () => {
   const p = ledgerFixture('alpha');
   await withPage([install(p, 'shop')], async (read) => {
     const before = await read('/p/shop/decisions');
-    // The ledger moves on after the page's pin: a new receipt and a new decision reach the remote and this checkout.
-    commitToLedger(p.project, Object.fromEntries([handReceipt(receipt('DH-3', 'po-decision', '2026-11-28T09:00:00.000Z', ANN, { outcome: 'approve', taskVersion: VERSION, channel: 'chat: after-the-pin' }), '12121212')]));
+    // The ledger moves on after the page's pin: a new decision reaches the remote and this checkout.
     decide(p.project, { title: 'after-the-pin decision', context: 'c', decision: 'd' });
     git(p.project, 'fetch', '-q', 'origin');
     const html = await read('/p/shop/decisions');
     assert.equal(html, before, 'the page keeps its pinned revision');
     assert.ok(!html.includes('after-the-pin'));
-    const declined = html.match(/<li class="record decision-row"><details class="record-more"><summary><span class="type">PO decline<\/span>[\s\S]*?<\/li>/)[0];
-    assert.ok(declined.includes('Channel: chat: alpha not yet &lt;b&gt;please&lt;/b&gt;'), 'a decision with no said person shows its stored channel text, escaped');
-    assert.ok(declined.includes('recorded by human:ann') && !declined.includes('said:'));
-    const answer = html.match(/<li class="record answer">(?:(?!<\/li>)[\s\S])*which option\?[\s\S]*?<\/li>/)[0];
-    assert.ok(answer.includes('<strong>Question:</strong> coordinator: alpha which option?'));
-    assert.ok(answer.includes('<strong>Criterion 1:</strong> alpha use option A'));
-    assert.ok(answer.includes(`answered task version ${VERSION.slice(0, 12)}`), 'an answer to an earlier task version shows the version it answered');
-    assert.ok(answer.includes('recorded by human:ann') && !answer.includes('said:') && !answer.includes('Channel:'), 'an answer records no person, words source or channel');
-    assert.ok(html.includes('<strong>Done:</strong> alpha nothing more to do'));
-    assert.ok(!html.includes('finding answer'), 'a PO answer to a review finding is not listed');
   });
 });
 
-test('two projects with colliding task and decision ids stay separate, and an open question is never an answer', async () => {
+test('two projects with colliding task and decision ids stay separate', async () => {
   const a = ledgerFixture('alpha');
   const b = ledgerFixture('bravo');
-  ask(a.project, 'DH-2', 'material: owner: alpha-open-question');
   await withPage([install(a, 'shop'), install(b, 'lab')], async (read) => {
     const shop = await read('/p/shop/decisions');
     const lab = await read('/p/lab/decisions');
@@ -210,77 +192,6 @@ test('two projects with colliding task and decision ids stay separate, and an op
       assert.ok(html.includes(`<option value="/p/${key}/decisions" selected>`), 'the switcher keeps the Decisions view');
     }
     assert.ok((await read('/p/shop/decision/decision-1')).includes('alpha first') && (await read('/p/lab/decision/decision-1')).includes('bravo first'), 'the same decision id reads its own project');
-    assert.ok(!shop.includes('alpha-open-question'), 'the open question is not an answer');
-    assert.ok(shop.includes('alpha which option?') && shop.includes('alpha is it done?'), 'answered questions are listed');
-  });
-});
-
-test('a receipt that cannot be parsed or lacks its fields is named from the pinned revision and shows nothing', async () => {
-  const p = ledgerFixture('alpha');
-  commitToLedger(p.project, {
-    'receipts/DH-1/20261127T140000000Z-po-decision-bad00001.json': '{ not json <b>raw</b>',
-    ...Object.fromEntries([handReceipt({ ...receipt('DH-2', 'po-decision', '2026-11-27T14:30:00.000Z', ANN, { outcome: 'approve', taskVersion: VERSION }), channel: undefined }, 'bad00002')]),
-  });
-  const history = task(p.project, ['history', '--task', 'DH-1', '--json']).history.concat(task(p.project, ['history', '--task', 'DH-2', '--json']).history);
-  assert.ok(!history.some((r) => String(r.receipt).includes('bad00001')), 'the unparseable file never reaches hb task history');
-  await withPage([install(p, 'shop')], async (read) => {
-    const html = await read('/p/shop/decisions');
-    const named = section(html, 'Not shown') || html.slice(html.indexOf('Not shown'));
-    assert.ok(named.includes('receipts/DH-1/20261127T140000000Z-po-decision-bad00001.json') && /not valid JSON/.test(named), 'the unparseable file is named');
-    assert.ok(named.includes('receipts/DH-2/20261127T143000000Z-po-decision-bad00002.json') && /missing channel/.test(named), 'the file without a channel is named');
-    assert.ok(!html.includes('<b>raw</b>') && !html.includes('{ not json'), 'nothing of the unreadable text is shown');
-    assert.equal((html.match(/<span class="type">PO approval<\/span>/g) ?? []).length, 1, 'no decision row is invented from either file');
-  });
-});
-
-// DH-1285: 250 PO approvals, one a minute, so the newest-first order is known.
-const pagedFixture = () => snapshot('ui-decisions paged', () => {
-  const p = setup(1);
-  commitToLedger(p.project, Object.fromEntries(Array.from({ length: 250 }, (_, i) => handReceipt(receipt('DH-1', 'po-decision', new Date(Date.UTC(2026, 10, 27, 0, i)).toISOString(), ANN, { outcome: 'approve', taskVersion: VERSION, channel: `chat: paged-${i}` }), String(i).padStart(8, '0')))));
-  return p;
-});
-
-test('DH-1285: the Decisions list shows 100 receipt rows a page, newest first, with a link to the next page', async () => {
-  const p = pagedFixture();
-  await withPage([install(p, 'shop')], async (read) => {
-    const channels = (html) => [...section(html, 'Approvals, acceptances, rejections and answers').matchAll(/Channel: chat: paged-(\d+)/g)].map((m) => Number(m[1]));
-    const first = await read('/p/shop/decisions');
-    assert.ok(Buffer.byteLength(first) <= 300000, `the first page is at most 300 KB (${Buffer.byteLength(first)})`);
-    assert.deepEqual(channels(first), Array.from({ length: 100 }, (_, i) => 249 - i), 'the first page holds the 100 newest rows');
-    assert.ok(hrefs(first).includes('/p/shop/decisions?page=2'), 'the first page links the next');
-    const second = await read('/p/shop/decisions?page=2');
-    assert.deepEqual(channels(second), Array.from({ length: 100 }, (_, i) => 149 - i));
-    assert.ok(hrefs(second).includes('/p/shop/decisions?page=3'));
-    const third = await read('/p/shop/decisions?page=3');
-    assert.deepEqual(channels(third), Array.from({ length: 50 }, (_, i) => 49 - i), 'the last page holds the last 50 rows');
-    assert.ok(!hrefs(third).some((h) => h.includes('?page=')), 'the last page links no further page');
-  });
-});
-
-test('each receipt row is one summary line that opens to the words, source and task version', async () => {
-  const p = ledgerFixture('alpha');
-  await withPage([install(p, 'shop')], async (read) => {
-    const rows = [...section(await read('/p/shop/decisions'), 'Approvals, acceptances, rejections and answers').matchAll(/<li class="record [^"]*">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
-    assert.equal(rows.length, 6, 'every approval, acceptance, rejection, decline and answer is a row');
-    const hidden = {
-      'alpha approve &lt;i&gt;now&lt;/i&gt; &amp; go': 1, 'alpha accepted, thank you': 1, 'alpha not like this': 1, 'chat 2026-11-27 (synthetic)': 2,
-      'chat 2026-11-27 (synthetic, bob)': 1, 'alpha not yet &lt;b&gt;please&lt;/b&gt;': 1, 'alpha which option?': 1, 'alpha nothing more to do': 1, 'task version ': 5,
-    };
-    const seen = Object.fromEntries(Object.keys(hidden).map((k) => [k, 0]));
-    for (const row of rows) {
-      const m = /^<details class="record-more"><summary>([\s\S]*?)<\/summary>([\s\S]*)<\/details>$/.exec(row);
-      assert.ok(m, `the row is a closed details element: ${row}`);
-      const [, summary, more] = m;
-      assert.match(summary, /<span class="type">[^<]+<\/span>/, 'the summary names the kind');
-      assert.match(summary, /href="\/p\/shop\/task\/DH-\d"/, 'the summary links the task');
-      assert.match(summary, /<span class="who"><time datetime="(20\d\d-\d\d-\d\dT[\d:.]+Z)" title="\1">[^<]+<\/time><\/span>/, 'the summary shows the time');
-      assert.match(summary, /recorded by /, 'the summary names who recorded it');
-      for (const text of Object.keys(hidden)) {
-        assert.ok(!summary.includes(text), `the summary does not show ${text}`);
-        if (more.includes(text)) seen[text] += 1;
-      }
-    }
-    for (const [text, n] of Object.entries(hidden)) assert.ok(seen[text] >= n, `${text} shows in ${n} opened row(s), got ${seen[text]}`);
   });
 });
 
@@ -294,25 +205,24 @@ function outsideDetails(html) {
   }).join('');
 }
 
-// In-process: 30 decisions and 30 receipt rows, as readDecisionData gives them, at a known ledger revision.
+// In-process: 30 decisions, as readDecisionData gives them, at a known ledger revision.
 const many = () => ({
   decisions: Array.from({ length: 30 }, (_, i) => ({ id: `decision-${i + 1}`, fields: { title: `Choice ${i + 1}`, status: 'accepted' }, sections: {} })),
-  rows: Array.from({ length: 30 }, (_, i) => ({ file: `receipts/DH-1/r${i}.json`, kind: 'po-decision', task: 'DH-1', at: `2026-11-27T10:${String(i).padStart(2, '0')}:00.000Z`, actor: CO, outcome: 'approve', channel: 'chat' })),
-  unreadable: [], unavailable: [], taskIds: new Set(['DH-1']),
+  unavailable: [], taskIds: new Set(['DH-1']),
 });
-// The list route over preloaded data: a folder with no state reads no task script and verifies no drift.
-const decisionsView = (data) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', 'decisions'] });
+// A route over preloaded data: a folder with no state reads no task script and verifies no drift.
+const route = (data, parts) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', ...parts] });
+const decisionsView = (data) => route(data, ['decisions']);
 
-test('fold: of 30 decisions and 30 receipt rows 8 of each show, the rest in a closed Show 22 more toggle', async () => {
+test('fold: of 30 decisions 8 show, the rest in a closed Show 22 more toggle', async () => {
   const html = await decisionsView(many());
-  for (const [title, row] of [['Project decisions', '<li class="card decision-card"'], ['Approvals, acceptances, rejections and answers', '<li class="record ']]) {
-    const part = section(html, title);
-    assert.equal(outsideDetails(part).split(row).length - 1, 8, `${title}: at most 8 rows outside a details element`);
-    const fold = /<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>$/.exec(part);
-    assert.ok(fold, `${title}: one Show 22 more toggle`);
-    assert.equal(fold[1].split(row).length - 1, 22, `${title}: the toggle holds the other 22`);
-  }
-  assert.ok(!html.includes('<details class="fold" open'), 'the toggles are closed');
+  const row = '<li class="card decision-card"';
+  const part = section(html, 'Project decisions');
+  assert.equal(outsideDetails(part).split(row).length - 1, 8, 'at most 8 decisions outside a details element');
+  const fold = /<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>$/.exec(part);
+  assert.ok(fold, 'one Show 22 more toggle');
+  assert.equal(fold[1].split(row).length - 1, 22, 'the toggle holds the other 22');
+  assert.ok(!html.includes('<details class="fold" open'), 'the toggle is closed');
 });
 
 test('lead: one plain line with no read-when-started text, and the ledger revision only inside a details element', async () => {
@@ -324,35 +234,10 @@ test('lead: one plain line with no read-when-started text, and the ledger revisi
   assert.ok(html.includes('abc123def456'), 'the ledger revision stays inside the toggle');
 });
 
-// DH-1377: the list's row times read as relative times at the request time, the full time in the title.
-const NOW = Date.parse('2026-11-27T10:30:00.000Z');
-const listAt = (data, now) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', 'decisions'], ctx: { now } });
-const summaries = (html) => [...section(html, 'Approvals, acceptances, rejections and answers').matchAll(/<summary><span class="type">[\s\S]*?<\/summary>/g)].map((m) => m[0]);
-
-test('DH-1377: each receipt row shows its time as N min ago with the full time on hover, never the bare ISO', async () => {
-  const data = { ...many(), rows: many().rows.slice(0, 3) };
-  const rows = summaries(await listAt(data, NOW));
-  assert.equal(rows.length, 3);
-  rows.forEach((summary, i) => {
-    const iso = data.rows[i].at;
-    assert.ok(summary.includes(`<time datetime="${iso}" title="${iso}">${30 - i} min ago</time>`), summary);
-    assert.ok(!summary.replace(/<[^>]*>/g, '').includes(iso), `no bare ISO is visible: ${summary}`);
-  });
-});
-
-test('DH-1377: a row with a missing or unreadable time shows the dash with its reason, not the raw value', async () => {
-  const [base] = many().rows;
-  const data = { ...many(), rows: [{ ...base, at: 'yesterday-ish' }, { ...base, at: undefined }] };
-  const [bad, missing] = summaries(await listAt(data, NOW));
-  assert.ok(bad.includes('<span class="dash" title="unreadable time yesterday-ish">—</span>'), bad);
-  assert.ok(!bad.replace(/<[^>]*>/g, '').includes('yesterday-ish'), 'the raw value is not shown as the time');
-  assert.ok(missing.includes('<span class="dash" title="no time recorded">—</span>'), missing);
-});
-
 test('DH-1377: the list fills the content width while the single decision keeps the capped .detail', async () => {
-  const html = await listAt(many(), NOW);
+  const html = await decisionsView(many());
   assert.ok(html.includes('<div class="detail full">'), 'the list wrapper is marked full');
   assert.match(DECISIONS_VIEW.style, /\.detail\.full\{max-width:none\}/, 'the list wrapper is not capped at 960 px');
-  const one = await DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: many() }, parts: ['p', 'shop', 'decision', 'decision-1'], ctx: { now: NOW } });
+  const one = await route(many(), ['decision', 'decision-1']);
   assert.ok(one.includes('<div class="detail">') && !one.includes('detail full'), 'the single decision keeps the shared .detail');
 });

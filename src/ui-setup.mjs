@@ -6,22 +6,28 @@
 // credential value never reaches the page: a key is named present or missing, never shown. A source that cannot be read
 // is named with its reason. Each part links to the guide section that explains it, at the commit the page pinned.
 // DH-1370: the view does not wait for `hb doctor`: each doctor place says it is being computed and the page refreshes
-// itself until the doctor read settles.
+// itself until the doctor read settles. DH-1415: the page starts every read when it starts, and the view answers once the
+// release record, the manifest and hb.json are read; `start`, `brief` and doctor places say they are being computed until
+// they settle. A successful doctor result is kept in the project's state folder and reused after a restart while the
+// release, the lock file and the pinned component versions are unchanged and the result is at most 15 minutes old.
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
 import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
 import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
-import { manifestPath } from './names.mjs';
+import { lockPath, manifestPath, statePath } from './names.mjs';
 import { releasePath } from './project.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc } from './ui-components.mjs';
 import { addressOf, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
-import { readJson } from './util.mjs';
+import { readJson, writeJsonAtomic } from './util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const DOCTOR_MS = 5 * 60 * 1000;
+const DOCTOR_KEEP_MS = 15 * 60 * 1000;
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 const oneLine = (e) => lastLine(e?.message ?? e) || 'unreadable';
 const plain = (v) => (['string', 'number', 'boolean'].includes(typeof v) ? String(v) : '');
@@ -30,11 +36,11 @@ const list = (v) => (Array.isArray(v) ? v : []);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // `hb doctor --json` for the project, in a child process so the page keeps serving. Doctor exits 1 when it finds drift
-// and still prints its report, so any exit with a JSON report is a reading.
-function readDoctor(project) {
+// and still prints its report, so any exit with a JSON report is a reading. The page's stop signal ends the child.
+function readDoctor(project, { signal } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HB, 'doctor', '--json', '--project', project.dir], {
-      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: DOCTOR_MS,
+      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: DOCTOR_MS, signal,
       env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
     });
     let out = '', err = '';
@@ -63,7 +69,7 @@ const SETUP_READERS = {
   manifest: (project) => readJson(manifestPath(project.dir)),
   settings: readLedgerSettings,
   env: process.env,
-  task: (project, args) => { verifyScript(project); return spawnScript(project, args); },
+  task: (project, args, opts) => { verifyScript(project); return spawnScript(project, args, opts); },
 };
 
 async function attempt(label, read) {
@@ -71,29 +77,89 @@ async function attempt(label, read) {
 }
 
 const DOCTOR = 'hb doctor --json';
-// Every source, read the first time the view is requested and kept for this page start. The doctor read starts in the
-// same call and is not awaited: `done` is set when it settles, and it never rejects.
-function loadSetup(project, readers) {
-  if (!project.setupDoctor) {
+const START = 'the task script start --json';
+const BRIEF = 'the task script brief --json';
+
+// Only the doctor fields the parts read, each a plain value, so neither the page nor the stored file holds anything
+// else doctor reports (its warnings or environment, for example).
+const prim = (v) => (['string', 'number', 'boolean'].includes(typeof v) ? v : undefined);
+const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, prim(obj(o)[k])]));
+function doctorFields(report) {
+  const d = obj(report), q = obj(d.quota), p = obj(d.profiles);
+  return {
+    ...pick(d, ['previous']), versions: pick(d.versions, ['hb']),
+    components: list(d.components).map((c) => pick(c, ['id', 'installed', 'active', 'authenticated'])),
+    quota: { unavailable: Boolean(q.unavailable), rows: list(q.rows).map((r) => pick(r, ['account', 'unknown', 'atLimit', 'usedPercent', 'reset'])) },
+    ...(d.profiles && { profiles: { ...pick(p, ['status', 'reason', 'default', 'selectable']), allowed: list(p.allowed).map(prim),
+      profiles: list(p.profiles).map((x) => ({ ...pick(x, ['id']), routes: list(obj(x).routes).map((r) => pick(r, ['mode', 'reference'])) })) } }),
+  };
+}
+
+// The stored doctor result's key: a hash of the release id, its record, the lock file and the component versions the
+// record pins. Null when the record cannot be read, and then nothing is reused or stored.
+function doctorKey(project) {
+  try {
+    const record = fs.readFileSync(path.join(releasePath(project.dir, project.release), 'release.json'));
+    let lock = '';
+    try { lock = fs.readFileSync(lockPath(project.dir)); } catch { /* no lock file is a state of its own */ }
+    const r = obj(JSON.parse(record));
+    const versions = Object.keys(obj(r.components)).map((id) => [id, obj(obj(r.tools)[id]).version ?? obj(obj(r.components)[id]).version]);
+    return createHash('sha256').update(JSON.stringify([project.release, versions])).update('\0').update(record).update('\0').update(lock).digest('hex');
+  } catch { return null; }
+}
+const doctorLabel = (at) => `${DOCTOR}, read at ${at}`;
+
+// The doctor entry: a stored result with this key, at most DOCTOR_KEEP_MS old, is used at once; otherwise the read
+// starts and is not awaited: `done` is set when it settles, it never rejects, and only a successful read is stored.
+function doctorEntry(project, readers, signal) {
+  const file = statePath(project.dir, 'ui-doctor.json');
+  const key = doctorKey(project);
+  try {
+    const kept = key && readJson(file, null);
+    const age = Date.now() - Date.parse(kept?.at);
+    if (kept?.key === key && age >= 0 && age <= DOCTOR_KEEP_MS && kept.result && typeof kept.result === 'object') {
+      return { done: true, result: { label: doctorLabel(kept.at), value: doctorFields(kept.result) } };
+    }
+  } catch { /* an unreadable stored result is not used */ }
+  const entry = { done: false };
+  entry.settled = attempt(DOCTOR, async () => doctorFields(await readers.doctor(project, { signal }))).then((result) => {
+    if (result.value) {
+      const at = new Date().toISOString();
+      result.label = doctorLabel(at);
+      try { if (key) writeJsonAtomic(file, { key, at, result: result.value }); } catch { /* the page still shows the result */ }
+    }
+    Object.assign(entry, { result, done: true });
+  });
+  return entry;
+}
+
+// Every source, read once per page start (the page starts them when it starts). The doctor, `start` and `brief` reads
+// are not awaited: each entry sets `done` when it settles and never rejects. The returned promise waits only for the
+// release record, the manifest and the ledger's hb.json.
+function loadSetup(project, readers, signal) {
+  project.setupDoctor ??= doctorEntry(project, readers, signal);
+  if (!project.setupScript) {
+    const pinned = ['--ref', project.ledger, '--no-fetch'];
     const entry = { done: false };
-    entry.settled = attempt(DOCTOR, () => readers.doctor(project)).then((result) => { entry.result = result; entry.done = true; });
-    project.setupDoctor = entry;
+    entry.settled = Promise.all([
+      attempt(START, () => readers.task(project, ['start', ...pinned], { signal })),
+      attempt(BRIEF, () => readers.task(project, ['brief', ...pinned], { signal })),
+    ]).then(([start, brief]) => Object.assign(entry, { start, brief, done: true }));
+    project.setupScript = entry;
   }
   project.setup ??= (async () => {
-    const pinned = ['--ref', project.ledger, '--no-fetch'];
-    const [release, manifest, settings, start, brief] = await Promise.all([
+    const [release, manifest, settings] = await Promise.all([
       attempt(`the release record of ${project.release}`, () => readers.release(project)),
       attempt(path.basename(manifestPath(project.dir)), () => readers.manifest(project)),
       attempt(`the ledger's hb.json at ${String(project.ledger).slice(0, 12)}`, () => readers.settings(project)),
-      attempt('the task script start --json', () => readers.task(project, ['start', ...pinned])),
-      attempt('the task script brief --json', () => readers.task(project, ['brief', ...pinned])),
     ]);
-    return { release, manifest, settings, start, brief };
+    return { release, manifest, settings };
   })();
   return project.setup;
 }
-// The doctor source as the parts read it: the settled `{ value }` or `{ problem }`, or `pending` while it runs.
+// A background source as the parts read it: the settled `{ value }` or `{ problem }`, or `pending` while it runs.
 const doctorSource = (project) => (project.setupDoctor.done ? project.setupDoctor.result : { label: DOCTOR, pending: true });
+const scriptSource = (project, name, label) => (project.setupScript.done ? project.setupScript[name] : { label, pending: true });
 
 // ---- Guide links -------------------------------------------------------------------------------------------------
 
@@ -262,6 +328,7 @@ function modelsPart(project, { release, manifest, settings, brief, doctor }) {
   }
   const s = obj(brief.value?.settings);
   for (const [name, key] of [['Admission', 'admission'], ['Pump confirmation', 'pumpConfirm']]) {
+    if (brief.pending) rows.push([name, COMPUTING, from(brief)]);
     if (!brief.value) continue;
     const set = obj(s[key]);
     const value = typeof set.value === 'boolean' ? (set.value ? 'on' : 'off') : plain(set.value);
@@ -273,6 +340,8 @@ function modelsPart(project, { release, manifest, settings, brief, doctor }) {
 
 function rolesPart(project, { start, brief }) {
   let body = '';
+  if (start.pending) body += `<h3>Role holders</h3><p class="note">${COMPUTING}</p>`;
+  if (brief.pending) body += `<h3>Delegations</h3><p class="note">${COMPUTING}</p>`;
   if (start.value) {
     const named = obj(start.value.named);
     const rows = ['owner', 'po', 'coordinator', 'implementer'].map((role) => [`<strong>${role}</strong>`, list(named[role]).map((n) => `<code>${esc(plain(n))}</code>`).join(' ') || '<span class="none">nobody named</span>']);
@@ -290,13 +359,15 @@ function rolesPart(project, { start, brief }) {
 }
 
 // The Setup view's body for one project; `readers` are SETUP_READERS with a test's own over them.
-async function setupView(project, readers) {
-  const read = await loadSetup(project, readers);
+async function setupView(project, readers, signal) {
+  const read = await loadSetup(project, readers, signal);
   const doctor = doctorSource(project);
-  const all = { ...read, doctor, env: readers.env ?? {} };
+  const start = scriptSource(project, 'start', START);
+  const brief = scriptSource(project, 'brief', BRIEF);
+  const all = { ...read, doctor, start, brief, env: readers.env ?? {} };
   return `<h1>Setup</h1>
-<p class="lead">How the harness is set up for ${esc(project.name)}, read when this view was first opened and kept until the page restarts. The view is read-only: it changes no setting and never shows a key's value.</p>
-${doctor.pending ? `${REFRESH}<p class="note">The hb doctor part is being computed; this page refreshes itself.</p>\n` : ''}<div class="setup">
+<p class="lead">How the harness is set up for ${esc(project.name)}, read when the page started and kept until it restarts; a recent hb doctor result is reused across a restart. The view is read-only: it changes no setting and never shows a key's value.</p>
+${doctor.pending || start.pending ? `${REFRESH}<p class="note">Some parts are still being computed; this page refreshes itself.</p>\n` : ''}<div class="setup">
 ${releasePart(project, all)}
 ${accountsPart(project, all)}
 ${componentsPart(project, all)}
@@ -340,14 +411,14 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 `;
 
 // DH-1231's Setup view: it reads the ledger through the page's verified task script. The route context's `setup` holds
-// a caller's own readers, so a test supplies fixtures.
+// a caller's own readers, so a test supplies fixtures; `signal` is the page's stop, which ends the reads' children.
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
   help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing.",
-  route: ({ project, parts, setup }) => {
+  route: ({ project, parts, setup, signal }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    return setupView(project, { ...SETUP_READERS, ...setup });
+    return setupView(project, { ...SETUP_READERS, ...setup }, signal);
   },
 };

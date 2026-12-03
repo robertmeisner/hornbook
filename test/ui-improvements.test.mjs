@@ -263,12 +263,13 @@ test('empty: no value reads not recorded; an empty value is a dash whose title g
   assert.equal(fact(o2, 'Measured'), `<ul class="ba"><li>Pass rate 50% → 60%</li><li>Median wall time ${dash('No evidence line states median wall time a min -&gt; b min')}</li></ul>`, 'a pair no line states is a dash');
 });
 
-test('rows: of 30 log entries every one is a row of its own, and the log has no Show more toggle', (t) => {
+test('rows: of 30 log entries every one is a row of its own, the 8 newest shown and the rest behind one closed Show 22 more fold', (t) => {
   const entries = Array.from({ length: 30 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', weight: 1, evidence: [{ date: '2026-12-01', actor: 'a', text: 'e' }] }));
   const log = section(viewOf(entries, t), 'Optimisation log');
   assert.equal(log.split('<details class="opt-row">').length - 1, 30, 'one row per entry');
-  assert.deepEqual(Object.keys(logCards(log)), entries.map((e) => e.id), 'every card, in log order');
-  assert.ok(!log.includes('class="fold"') && !log.includes('more</summary>'), 'no Show more toggle in the log');
+  // DH-1476: no entry records a last confirmed day, so the later log position is the newer.
+  assert.deepEqual(Object.keys(logCards(log)), entries.map((e) => e.id).reverse(), 'every card, newest first');
+  assert.equal((log.match(/<details class="fold"><summary>Show 22 more<\/summary>/g) ?? []).length, 1, 'one closed fold for the rest');
 });
 
 // DH-1392: kept, still-measuring, dropped, flagged and unknown entries in log order, each with a task id on the ledger in
@@ -291,15 +292,6 @@ function rows(log) {
   return Object.fromEntries([...log.matchAll(/<details class="opt-row"><summary>([\s\S]*?)<\/summary>([\s\S]*?<\/article>)<\/details>/g)]
     .map((m) => [m[2].match(/id="entry-(\w+)"/)[1], { summary: m[1], body: m[2] }]));
 }
-
-test('summary: the log opens with one line counting kept, still measuring, dropped and overdue entries', (t) => {
-  const log = section(rowView(t), 'Optimisation log');
-  const line = log.match(/<p class="opt-summary">([\s\S]*?)<\/p>/)?.[1];
-  assert.ok(line, 'a summary line');
-  assert.ok(log.indexOf('<p class="opt-summary">') < log.indexOf('<details class="opt-row">'), 'the line sits above the rows');
-  // An overdue entry also counts under its decision; the unknown status counts under none of the three.
-  assert.equal(plain(line), '3 kept · 2 still measuring · 1 dropped · 2 overdue for a re-check');
-});
 
 test('rows: each active entry is one closed row whose summary shows the short title, the decision in words and the next check, with no task link', (t) => {
   const log = section(rowView(t), 'Optimisation log');
@@ -328,7 +320,7 @@ test('groups: rows sit under Overdue, Still measuring, Keep, Drop and Other in t
   const groups = (log) => [...log.matchAll(/<h3 class="opt-group">([^<]+)<\/h3>([\s\S]*?)(?=<h3 class="opt-group">|$)/g)]
     .map((m) => [m[1], Object.keys(rows(m[2]))]);
   assert.deepEqual(groups(section(rowView(t), 'Optimisation log')), [
-    ['Overdue for a re-check', ['O4', 'O5']], ['Still measuring', ['O2']], ['Keep', ['O1', 'O7']], ['Drop', ['O3']], ['Other', ['O6']],
+    ['Overdue for a re-check', ['O5', 'O4']], ['Still measuring', ['O2']], ['Keep', ['O1', 'O7']], ['Drop', ['O3']], ['Other', ['O6']],
   ]);
   const some = ROW_ENTRIES.filter((e) => ['O2', 'O7', 'O1'].includes(e.id));
   assert.deepEqual(groups(section(rowView(t, some), 'Optimisation log')), [['Still measuring', ['O2']], ['Keep', ['O1', 'O7']]], 'empty groups are left out');
@@ -352,6 +344,77 @@ test('open: a row opens to the full card with its option, id, facts and evidence
   assert.match(card, /^<article class="opt-entry" id="entry-O1"><header><h3 class="opt-title">DH-12: Cache the suite between builds<\/h3> <small class="opt-id">O1<\/small><\/header>/, 'the full option stays the card title');
   assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd><dt>Measured<\/dt><dd><ul class="ba"><li>Pass rate 10% → 20%<\/li>/, 'the card keeps its own Measured output');
   assert.match(card, /<details class="opt-evidence"><summary>Evidence<\/summary>[\s\S]*<a class="task-link" href="\/p\/shop\/task\/DH-12">DH-12<\/a>/, 'the evidence fold keeps its task links');
+});
+
+// DH-1476: a throwaway project folder whose journal the test fills with recordRun.
+function journalDir(t) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-journal-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'project');
+  fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
+  return { dir, box: { root } };
+}
+
+test('folds: each group shows its 8 newest entries by last confirmed day and folds the rest behind one closed Show N more, under the Overdue group', (t) => {
+  // Log order is not day order: entry i is last confirmed on day (7 i mod 40), so the sort is what puts the newest first.
+  const keep = Array.from({ length: 40 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', flagged: false, lastConfirmed: addDays('2026-10-01', (7 * i) % 40), evidence: [] }));
+  const overdue = { id: 'O99', option: 'Overdue one', status: 'works', flagged: true, lastConfirmed: '2026-09-01', evidence: [] };
+  const log = section(viewOf([...keep, overdue], t, { halfLifeDays: 7 }), 'Optimisation log');
+  const at = log.indexOf('<h3 class="opt-group">Keep</h3>');
+  assert.ok(log.indexOf('<h3 class="opt-group">Overdue for a re-check</h3>') < at, 'the Overdue group sits above Keep');
+  assert.deepEqual(Object.keys(rows(log.slice(0, at))), ['O99'], 'the overdue entry is under Overdue');
+  const group = log.slice(at);
+  const newest = [...keep].sort((a, b) => b.lastConfirmed.localeCompare(a.lastConfirmed)).map((e) => e.id);
+  const shown = outsideDetails(group.replace(/<details class="opt-row">[\s\S]*?<\/article><\/details>/g, (row) => `<i>${row.match(/id="entry-(\w+)"/)[1]}</i>`));
+  assert.deepEqual([...shown.matchAll(/<i>(\w+)<\/i>/g)].map((m) => m[1]), newest.slice(0, 8), 'the 8 newest are the visible rows, newest first');
+  const folds = [...group.matchAll(/<details class="fold"( open)?><summary>Show (\d+) more<\/summary>/g)];
+  assert.equal(folds.length, 1, 'one fold');
+  assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '32'], 'closed, holding 32');
+  assert.deepEqual(Object.keys(rows(group.slice(group.indexOf('<details class="fold">')))), newest.slice(8), 'the fold holds the other 32, newest first');
+});
+
+test('failures: run-read failures are one muted line with their count, folding the per-run reasons, and only real suggestions are cards', (t) => {
+  const { dir, box } = journalDir(t);
+  for (let r = 1; r <= 15; r += 1) recordRun(dir, box, `bad-${r}`, { artifacts: path.join(box.root, 'elsewhere') });
+  recordRun(dir, box, 'good', { suggestions: { implement: [{ kind: 'task', change: 'First', evidence: 'e' }, { kind: 'task', change: 'Second', evidence: 'e' }] }, provenance: 'none' });
+  const card = section(improvementsView({ key: 'shop', dir, ledger: 'failures' }, { read: (args) => (args[0] === 'optimise' ? { entries: [] } : { tasks: [] }) }), 'Suggestions from runs');
+  assert.equal(card.split('<li class="imp-item">').length - 1, 2, 'two suggestion cards');
+  assert.ok(!card.includes('source-problem'), 'no amber problem line for a run');
+  const fold = card.match(/<details class="imp-failures muted"><summary>15 runs could not be read<\/summary>([\s\S]*?)<\/details>/);
+  assert.ok(fold, 'one muted, closed line with the count');
+  const reasons = [...fold[1].matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
+  assert.equal(reasons.length, 15, 'the fold holds the 15 per-run reasons');
+  assert.match(reasons[0], /^run bad-15: the recorded artifacts folder does not end with artifacts\/runs\/bad-15/);
+});
+
+test('lessons: a lesson over 160 characters is cut on a word with its task link and its full text in a closed fold; a short one renders as before', (t) => {
+  const long = `2026-11-05: ${'Claims go stale after a release when the branch is cut early. '.repeat(3)}See receipts/DH-1/20261105T090000000Z-claim-abcd1234.json`;
+  const tasks = [{ id: 'DH-1', title: 'Long', stage: 'IDEA', labels: ['improvement'] }, { id: 'DH-2', title: 'Short', stage: 'IDEA', labels: ['intake'] }];
+  const read = (args) => (args[0] === 'optimise' ? { entries: [] } : args[0] === 'list' ? { tasks } : { sections: { notes: args[1] === 'DH-1' ? `- ${long}` : `- 2026-11-05: ${LESSON}` } });
+  const items = section(improvementsView({ key: 'shop', dir: path.join(TEST_TMP, 'no-such-project'), ledger: 'lessons-cut' }, { read }), 'Lessons on tasks').split('<li class="imp-item">').slice(1);
+  const shown = items[0].match(/<p class="imp-why">([^<]*)…<\/p>/)?.[1];
+  assert.ok(shown, 'the long lesson is cut and marked');
+  assert.ok(long.startsWith(shown) && shown.length <= 160 && shown.length > 140 && long[shown.length] === ' ', 'its first 160 characters, cut on a word');
+  assert.ok(!outsideDetails(items[0]).includes('receipts/DH-1'), 'the receipt path is not shown before the fold opens');
+  assert.match(items[0], new RegExp(`<details class="imp-lesson"><summary>Full lesson</summary><p>${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</p></details>`), 'the full text sits in a closed fold');
+  assert.match(items[0], /href="\/p\/shop\/task\/DH-1"/, 'with its task link');
+  assert.match(items[1], new RegExp(`^<div><strong class="imp-title">Short</strong><p class="imp-why">2026-11-05: ${LESSON}</p></div><span class="imp-ref"><a class="task-link" href="/p/shop/task/DH-2">DH-2</a></span></li>`), 'a short lesson renders as before');
+});
+
+test('summary: the page opens above the log with one row of the four log counts, the suggestions and the open improvement and intake tasks', (t) => {
+  const { dir, box } = journalDir(t);
+  recordRun(dir, box, 'run-1', { suggestions: { implement: [1, 2, 3].map((i) => ({ kind: 'task', change: `C${i}`, evidence: 'e' })) }, provenance: 'none' });
+  const tasks = Array.from({ length: 10 }, (_, i) => ({ id: `DH-${i + 1}`, title: `T${i + 1}`, stage: 'IDEA', labels: ['improvement'] }))
+    .concat([{ id: 'DH-11', title: 'Done', stage: 'DONE', labels: ['intake'] }, { id: 'DH-12', title: 'Plain', stage: 'IDEA', labels: [] }]);
+  const read = (args) => (args[0] === 'optimise' ? { entries: ROW_ENTRIES, halfLifeDays: 7 } : args[0] === 'list' ? { tasks } : { sections: { notes: '' } });
+  const body = improvementsView({ key: 'shop', dir, ledger: 'summary' }, { read });
+  const first = body.slice(body.indexOf('<div class="detail wide">') + '<div class="detail wide">'.length);
+  const line = first.match(/^<p class="imp-summary">([\s\S]*?)<\/p>/)?.[1];
+  assert.ok(line, 'the first block above the log is the summary row');
+  assert.ok(body.indexOf('<p class="imp-summary">') < body.indexOf('<h2>Optimisation log'));
+  // An overdue entry also counts under its decision; the unknown status counts under none of the three; all 10 open tasks count, not the 8 listed.
+  assert.equal(plain(line), '3 kept · 2 still measuring · 1 dropped · 2 overdue for a re-check · 3 suggestions from runs · 10 open improvement and intake tasks');
+  assert.ok(!section(body, 'Optimisation log').includes('opt-summary'), 'the log has no summary line of its own');
 });
 
 // In-process: the view with a fake pinned read and a throwaway journal, to reach caps, order, a failed read and the cache.

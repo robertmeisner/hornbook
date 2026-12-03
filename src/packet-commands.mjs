@@ -1,0 +1,93 @@
+// DH-1408: the commands acceptance criteria name, run on the integrated head for the acceptance packet. Only
+// `node --test <one test/ file>` and the release's singleTest command for one test file run; every other command, and
+// a criterion with none, is shown as not run with the reason. A result never changes a stage.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { checkExecution, keptHostSetup, lfsEnv, setupOf } from './integrate.mjs';
+import { git, run } from './util.mjs';
+
+export const LIMIT = 5;
+const MAX_SECONDS = 600;
+const SAFE = /^[A-Za-z0-9_./=:@+,-]+$/;
+const testFile = (t) => /^test\/[A-Za-z0-9_./-]+$/.test(t) && !t.includes('..');
+const NOT_ALLOWED = 'not an allowed command: acceptance runs only `node --test <one test/ file>` or the release singleTest command for one test file, never the whole suite (DH-1348)';
+
+// A criterion's command (its first backticked text with a space) as an argument list, or the reason it does not run.
+export function parseCommand(text, singleTest) {
+  const command = (String(text ?? '').match(/`[^`]*`/g) ?? []).map((t) => t.slice(1, -1).trim()).find((t) => t.includes(' ')) ?? null;
+  if (!command) return { command, reason: 'the criterion names no command' };
+  const tokens = command.split(/\s+/);
+  if (!tokens.every((t) => SAFE.test(t))) return { command, reason: 'the command has a shell character' };
+  if (tokens.length === 3 && tokens[0] === 'node' && tokens[1] === '--test') {
+    return testFile(tokens[2]) ? { command, argv: tokens } : { command, reason: 'the file must be one relative test/ path with no .., flag or shell character' };
+  }
+  if (singleTest && tokens.length === singleTest.length && singleTest.every((x, i) => (x === '{test}' ? testFile(tokens[i]) : x === tokens[i]))) return { command, argv: tokens };
+  return { command, reason: NOT_ALLOWED };
+}
+
+const tail = (text) => {
+  const bytes = Buffer.from(String(text ?? '').trimEnd().split('\n').slice(-20).join('\n'));
+  return bytes.subarray(Math.max(0, bytes.length - 2000)).toString('utf8');
+};
+
+// The default runner: the bounded supervisor that ends the process tree at the limit.
+const keptRunner = (project, env) => ({ argv, cwd, candidate, run: id, execution }) => {
+  const r = keptHostSetup(project, id, { command: argv, cwd, candidate, execution, env });
+  let output = '';
+  try { output = fs.readFileSync(path.join(project, r.output), 'utf8'); } catch { /* no log: an empty tail */ }
+  return { exitCode: r.exitCode, timedOut: r.timedOut, output };
+};
+
+// One entry per criterion. Allowed commands run one at a time, at most LIMIT, in a detached throwaway worktree at
+// `integrated` that is removed afterwards, also after an error.
+export function packetResults(project, { criteria, release, integrated, singleTest, runner }) {
+  const list = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '') : String(criteria ?? '').split('\n').filter((t) => t.trim());
+  let allowed = 0;
+  const entries = list.map((text, i) => {
+    const parsed = parseCommand(text, singleTest);
+    const entry = { criterion: i + 1, command: parsed.command, status: 'not run', exitCode: null, timedOut: false, output: '' };
+    if (!parsed.argv) return { ...entry, reason: parsed.reason };
+    return ++allowed > LIMIT ? { ...entry, reason: `over the limit of ${LIMIT}` } : { ...entry, argv: parsed.argv };
+  });
+  const due = entries.filter((e) => e.argv);
+  const skip = (reason) => due.forEach((e) => { e.reason = reason; });
+  // The command runs as a top-level test run, not as a child of a test runner this process may be under.
+  const { NODE_TEST_CONTEXT: _, ...base } = process.env;
+  const env = { ...base, ...(release ? lfsEnv(project, release) : {}) };
+  let setup = null;
+  try { setup = release ? setupOf(project, release) : null; } catch { setup = false; }
+  if (!due.length) { /* nothing to run */ } else if (setup !== null) skip('the release configures a check setup, which the packet run does not run');
+  else if (!/^[0-9a-f]{40,64}$/.test(integrated ?? '') || !git(project, 'cat-file', '-e', `${integrated}^{commit}`).ok) skip(`the integrated commit ${integrated ?? '(none)'} is not in the local repository`);
+  else {
+    let folder = null;
+    try {
+      folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-acceptance-'));
+      const wt = path.join(folder, 'wt');
+      const added = run('git', ['worktree', 'add', '-q', '--detach', wt, integrated], { cwd: project, allowFail: true, env });
+      if (!added.ok) skip(`cannot make a worktree at ${integrated}: ${added.stderr.trim()}`);
+      else {
+        let execution = null;
+        try { execution = release ? checkExecution(project, release) : null; } catch { /* no release limit: the cap */ }
+        execution = { ...execution, limitSeconds: Math.min(execution?.limitSeconds ?? MAX_SECONDS, MAX_SECONDS) };
+        const call = runner ?? keptRunner(project, env);
+        for (const e of due) {
+          try {
+            const r = call({ argv: e.argv, cwd: wt, candidate: integrated, run: `acceptance-${integrated.slice(0, 12)}`, execution, limitSeconds: execution.limitSeconds });
+            Object.assign(e, { status: r.exitCode === 0 && !r.timedOut ? 'pass' : 'fail', exitCode: r.exitCode ?? null, timedOut: r.timedOut === true, output: tail(r.output) });
+          } catch (error) {
+            e.reason = `the command could not run: ${error.message}`;
+          }
+        }
+      }
+    } catch (error) {
+      due.filter((e) => e.status === 'not run' && !e.reason).forEach((e) => { e.reason = `the packet run failed: ${error.message}`; });
+    } finally {
+      if (folder) {
+        if (fs.existsSync(path.join(folder, 'wt'))) git(project, 'worktree', 'remove', '--force', path.join(folder, 'wt'));
+        fs.rmSync(folder, { recursive: true, force: true });
+      }
+    }
+  }
+  return entries.map(({ argv, ...e }) => e);
+}

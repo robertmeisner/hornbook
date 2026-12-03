@@ -11,6 +11,7 @@ import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
+import { packetResults } from './packet-commands.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -144,6 +145,8 @@ export async function deliver(project, id, actor, {
   bindingMs = NAMING_MS, bindingPollMs = 2000,
   // How long a delivery waits for another task's launch to give the project lock back: the naming bound (DH-938, DH-1419).
   launchWaitMs = NAMING_MS, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  // DH-1408: runs one allowed criterion command for the packet; the default is the bounded host supervisor.
+  acceptanceRunner,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
@@ -937,7 +940,7 @@ export async function deliver(project, id, actor, {
 
     // DH-1348: the test files the criteria name and one command each; the build ran the quick and changed tiers and the lane
     // the whole suite, so acceptance runs only these files.
-    const acceptanceChecks = (criteria, release) => {
+    const acceptanceChecks = (criteria, release, integrated) => {
       const text = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '').join('\n') : String(criteria ?? '');
       const tokens = text.split(/[\s`'"()[\]{},;]+/).map((t) => t.replace(/[.:]+$/, ''));
       const files = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
@@ -946,6 +949,10 @@ export async function deliver(project, id, actor, {
         files,
         commands: argv ? files.map((file) => argv.map((x) => (x === '{test}' ? file : x)).map(shellArg).join(' ')) : [],
         note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
+        // DH-1408: each criterion's allowed command, run now on the integrated head; a result changes no stage.
+        results: (() => {
+          try { return packetResults(project, { criteria, release, integrated, singleTest: argv, runner: acceptanceRunner }); } catch (e) { return [{ criterion: null, command: null, status: 'not run', reason: `the packet run failed: ${e.message}`, exitCode: null, timedOut: false, output: '' }]; }
+        })(),
       };
     };
     // DH-1406: criteria and Definition of Done lines marked after-landing: are checks only a person can do after the merge;
@@ -975,7 +982,7 @@ export async function deliver(project, id, actor, {
       const version = show.version;
       const command = `hb task accept ${id} --expect-version ${version} --expect-verify ${verify.receipt} --expect-integrated ${verify.integrated} --channel "<your decision>" --as ${actor}`;
       const release = (() => { try { return readActive(project).release ?? null; } catch { return null; } })();
-      const checks = acceptanceChecks(show.sections?.acceptance, release);
+      const checks = acceptanceChecks(show.sections?.acceptance, release, verify.integrated);
       return {
         task: { id, title: show.meta.title ?? null, version, stage: state.status.stage, owner },
         release,

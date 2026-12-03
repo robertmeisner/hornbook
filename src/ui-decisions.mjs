@@ -2,7 +2,7 @@
 // ledger revision. PO approvals and owner acceptances are read on each task's page and History, not here (DH-1395).
 // Nothing here writes: the decision itself stays in the chat. Every value is escaped.
 import { errorView, ledgerToggle, listArgs } from './ui-backlog.mjs';
-import { badge, card, chip, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
+import { card, chip, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
 import { firstSentence } from './ui-documents.mjs';
 
 const FOLD_AT = 8;
@@ -70,8 +70,8 @@ function decisionCard(project, data, d) {
 function decisionsView(project, data) {
   const cards = data.decisions.length ? fold(data.decisions.map((d) => decisionCard(project, data, d)), (html) => `<ul class="card-list">${html}</ul>`) : '<p class="empty">No decisions are recorded.</p>';
   const notes = data.unavailable.map((u) => `<li>${esc(u)}</li>`);
-  return `<h1>Decisions ${badge(project.name)}</h1>
-<p class="lead">The project's recorded decisions; approvals and acceptances are on each task's page, and decisions are made in chat, not on this page.</p>
+  return `<h1>Decisions</h1>
+<p class="lead">The project's recorded decisions; decisions are made in chat, not on this page.</p>
 ${ledgerToggle(project)}
 <div class="detail full">
 <section><h2>Project decisions</h2>${cards}</section>

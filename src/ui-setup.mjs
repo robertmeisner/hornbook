@@ -378,7 +378,7 @@ async function setupView(project, readers, signal) {
   const all = { ...read, doctor, start, brief, env: readers.env ?? {} };
   return `<h1>Setup</h1>
 <nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
-<p class="lead">How the harness is set up for ${esc(project.name)}, read when the page started and kept until it restarts; a recent hb doctor result is reused across a restart. The view is read-only: it changes no setting and never shows a key's value.</p>
+<p class="lead">How the harness is set up for ${esc(project.name)}.</p>
 ${doctor.pending || start.pending ? `${REFRESH}<p class="note">Some parts are still being computed; this page refreshes itself.</p>\n` : ''}<div class="setup">
 ${releasePart(project, all)}
 ${accountsPart(project, all)}
@@ -433,7 +433,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing.",
+  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

@@ -347,7 +347,7 @@ export function improvementsView(project, deps) {
   const loaded = load(project, ctx);
   const { log, list, j, runs, known } = loaded;
   return `<h1>Improvements</h1>
-<p class="lead">What the harness tried, measured and suggested. Everything here is recorded text shown as data; this view changes nothing and runs nothing.</p>
+<p class="lead">What the harness tried, measured and suggested.</p>
 <p class="imp-legend">Each experiment is a change we tried to make delivery faster or cheaper. <strong>Decision</strong>: keep means the measurements show it works; drop means it made things worse; still measuring means the evidence is not clear yet. <strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. After that day it is overdue, to be measured again or archived.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
 <div class="detail wide">${summaryRow(loaded)}${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div></div>`;
@@ -381,7 +381,7 @@ ${problems(run.problems)}
 export const IMPROVEMENTS_VIEW = {
   id: 'improvements', label: 'Improvements', keepOnSwitch: true, style: IMPROVEMENTS_STYLE,
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
-  help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only.',
+  help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only. Everything here is recorded text shown as data; this view changes nothing and runs nothing.',
   route: async ({ project, parts, read }) => {
     if (parts[2] !== 'improvements') return null;
     const run = parts.length === 5 && parts[3] === 'run' && RUN_ID.test(parts[4]);

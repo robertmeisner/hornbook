@@ -495,10 +495,10 @@ function listPage(journal, query, size) {
 function filterForm(project, { f, workflows }) {
   const opt = (v, cur, label = v) => `<option value="${esc(v)}"${v === (cur ?? '') ? ' selected' : ''}>${esc(label)}</option>`;
   const base = listHref(project, {}, null);
-  return `<form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10"></label>
-<label>Workflow <select name="workflow">${opt('', f.workflow, 'any')}${workflows.map((w) => opt(w, f.workflow)).join('')}</select></label>
-<label>Verdict <select name="verdict">${opt('', f.verdict, 'any')}${VERDICTS.map((v) => opt(v, f.verdict, word(v))).join('')}</select></label>
-<button type="submit">Filter</button> <a href="${base}">Clear filters</a></form>`;
+  return `<form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10" class="control"></label>
+<label>Workflow <select name="workflow" class="control">${opt('', f.workflow, 'any')}${workflows.map((w) => opt(w, f.workflow)).join('')}</select></label>
+<label>Verdict <select name="verdict" class="control">${opt('', f.verdict, 'any')}${VERDICTS.map((v) => opt(v, f.verdict, word(v))).join('')}</select></label>
+<button type="submit" class="control">Filter</button> <a href="${base}">Clear filters</a></form>`;
 }
 // The range line with Previous and Next links that keep the filters, or, past the last page, an empty line with page 1.
 function pager(project, list, total) {
@@ -538,9 +538,10 @@ async function workflowsView(project, ctx, query) {
   const outOfRange = list.f.page > 1 && !list.shown.length;
   const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, first?.run.id);
   const table = `${filterForm(project, list)}${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length)}${outOfRange ? '' : empty}`;
-  return `<h1>Workflows ${badge(project.name)}</h1>
-<p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
-${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(project, ctx, live)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+  const archon = archonLink(ctx);
+  return `<h1>Workflows</h1>
+<p class="lead">Run progress, verdicts and resource use of this checkout.</p>
+${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(project, ctx, live)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
 ${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
 }
@@ -709,7 +710,7 @@ table.workflows td:nth-child(2){min-width:260px}table.workflows tr:last-child td
 export const WORKFLOWS_VIEW = {
   id: 'workflows', label: 'Workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn.',
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. The runs are read when you load the page; reload to refresh. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon.',
   route: async ({ project, parts, query, ctx }) => {
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';
     const def = parts.length === 5 && parts[3] === 'def';

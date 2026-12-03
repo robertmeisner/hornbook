@@ -222,7 +222,7 @@ test('every node links its task on the Links layout, the detail links the diagra
   const chosen = await at('/p/shop/tasks?task=DH-2&links=1');
   assert.deepEqual(nodes(chosen).map((n) => n.id).sort(), ['DH-1', 'DH-2', 'DH-3'], 'the link returns the whole diagram');
   assert.match(chosen, /<svg class="conn-graph"[^>]* data-selected="DH-2"/, 'with DH-2 chosen');
-  assert.match(chosen, /<article class="task-pane"><h1>DH-2 /, 'beside its pane');
+  assert.match(chosen, /<article class="task-pane"><header class="pane-head"><h2 class="pane-title" title="DH-2 /, 'beside its pane');
   const help = await at('/p/shop/help');
   assert.match(help, /<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/, 'Help names the Links layout in the Tasks sentence');
   assert.ok(!help.includes('<strong>Connections</strong>'), 'and no Connections view');

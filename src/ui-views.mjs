@@ -8,6 +8,8 @@
 //             failure handling; it records what it read on the project or starts a background read with `metrics`, the
 //             page's reader, ended through `signal`, which the page aborts when it stops
 //   keepOnSwitch  optional: the project switcher stays on this view
+//   manual    optional: the name of the view's page under docs/guide/manual/ (DH-1462; test/ui-manual.test.mjs lists the
+//             views still without one)
 //   on        optional: the path ids that mark this view's nav link (default `[id]`)
 //   route     `({ project, parts, query, ctx, read, metrics, signal, setup, named, views, projects })` -> the view's HTML
 //             body (or a promise of it), or null when it does not own the path; `parts` is the decoded path
@@ -22,6 +24,7 @@ import { DECISIONS_VIEW } from './ui-decisions.mjs';
 import { DOCUMENTS_VIEW } from './ui-documents.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { IMPROVEMENTS_VIEW } from './ui-improvements.mjs';
+import { MANUAL_VIEW } from './ui-manual.mjs';
 import { METRICS_VIEW } from './ui-metrics.mjs';
 import { OVERVIEW_VIEW } from './ui-overview.mjs';
 import { SETUP_VIEW } from './ui-setup.mjs';
@@ -29,7 +32,7 @@ import { TASKS_VIEW } from './ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
 // The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
-export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, CONNECTIONS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
+export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, CONNECTIONS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, MANUAL_VIEW, HELP_VIEW];
 
 // Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
 // a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.

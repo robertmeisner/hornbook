@@ -1606,3 +1606,86 @@ test('a waiter keeps waiting while a live holder occupies the slot, however long
   assert.equal(slot.fallback, false);
   await slot.release();
 });
+
+// DH-1484: waiting checks take a freed slot in the order they arrived. One slot, in-process waiters with a log callback.
+const lineEnv = (home) => ({ HB_HOME: home, HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000' });
+const settle = (promise, ms, label) => Promise.race([promise, new Promise((resolve, reject) => setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms).unref())]);
+
+// After a failed assertion, empties the slot folder until every waiter is admitted and releases them all, so no wait
+// outlives its test. After a passing test every waiter is already admitted and released, and this changes nothing.
+async function drain(home, waiters) {
+  let done = false;
+  const all = Promise.allSettled(waiters).then((results) => { done = true; return results; });
+  for (const deadline = Date.now() + 30000; !done && Date.now() < deadline;) {
+    for (const name of fs.readdirSync(lockDir(home))) fs.rmSync(path.join(lockDir(home), name), { force: true });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  if (done) for (const r of await all) if (r.status === 'fulfilled') r.value.releaseSync();
+}
+
+test('arrival order: three waiters take the freed slot in the order they began waiting', async () => {
+  const home = heavyHome('arrival-order');
+  const holder = holdSlot(home);
+  const admitted = [];
+  const holders = {};
+  const waiters = [];
+  try {
+    // A polls slowly and the later waiters quickly, so without the order a later waiter takes the freed slot first.
+    for (const [name, pollMs] of [['A', 2000], ['B', 20], ['C', 20]]) {
+      const log = [];
+      waiters.push(acquireHeavyCheck({ project: `/work/${name}`, run: name, env: lineEnv(home), pollMs, waitLimitMs: 600000, log: (t) => log.push(t) })
+        .then((h) => { holders[name] = h; admitted.push(name); return h; }));
+      await waitFor(() => log.some((t) => t.startsWith('waiting for a slot')), `${name} to wait`);
+    }
+    fs.rmSync(holder);
+    for (const [n, name] of ['A', 'B', 'C'].entries()) {
+      await waitFor(() => admitted.length > n, `admission ${n + 1}`, 30000);
+      assert.deepEqual(admitted, ['A', 'B', 'C'].slice(0, n + 1));
+      assert.equal(holders[name].slot, 1);
+      assert.equal(await holders[name].release(), true);
+    }
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { await drain(home, waiters); }
+});
+
+test('dead waiter: a gone waiter recorded ahead of a live one does not hold the line, and its record is removed', async () => {
+  const home = heavyHome('dead-waiter');
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+  const start = process.platform === 'linux' ? await waitFor(() => processStart(child.pid), 'the helper process to appear') : null;
+  child.kill('SIGKILL');
+  await new Promise((resolve) => (child.exitCode === null && child.signalCode === null ? child.on('exit', resolve) : resolve()));
+  await waitFor(() => !alive(child.pid), 'the dead helper to be reaped');
+  fs.mkdirSync(lockDir(home), { recursive: true });
+  const at = Date.now() - 60000;
+  const gone = path.join(lockDir(home), `wait-${at}-${child.pid}-0123abcd.json`);
+  fs.writeFileSync(gone, JSON.stringify({ pid: child.pid, start, project: '/work/gone', run: 'gone', at }));
+  const waiters = [acquireHeavyCheck({ project: '/work/live', run: 'live', env: lineEnv(home), pollMs: 20, log: () => {} })];
+  try {
+    const h = await settle(waiters[0], 10000, 'the live waiter to take the free slot');
+    assert.equal(h.slot, 1);
+    assert.equal(fs.existsSync(gone), false, 'the gone record is removed');
+    assert.equal(await h.release(), true);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { await drain(home, waiters); }
+});
+
+test('place in line: the waiting messages of the second of two waiters name the one waiter ahead of it', async () => {
+  const home = heavyHome('place-in-line');
+  const holder = holdSlot(home);
+  const first = [], second = [];
+  const waiters = [acquireHeavyCheck({ project: '/work/first', run: 'first', env: lineEnv(home), pollMs: 20, waitLimitMs: 600000, log: (t) => first.push(t) })];
+  try {
+    await waitFor(() => first.length, 'the first waiter to wait');
+    waiters.push(acquireHeavyCheck({ project: '/work/second', run: 'second', env: lineEnv(home), pollMs: 20, waitLimitMs: 100, log: (t) => second.push(t) }));
+    await waitFor(() => second.some((t) => t.startsWith('still waiting after')), 'the second waiter to report again');
+    assert.equal(second[0], 'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free; 1 waiter ahead in line');
+    assert.match(second.find((t) => t.startsWith('still waiting after')), /^still waiting after 100 ms; held by .*; waiting until a slot is free; 1 waiter ahead in line$/);
+    assert.equal(first[0], 'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free');
+    fs.rmSync(holder);
+    const a = await settle(waiters[0], 10000, 'the first waiter');
+    assert.equal(await a.release(), true);
+    const b = await settle(waiters[1], 10000, 'the second waiter');
+    assert.equal(await b.release(), true);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { await drain(home, waiters); }
+});

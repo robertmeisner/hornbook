@@ -22,6 +22,8 @@ export function byStage(tasks) {
 
 export const badge = (text) => `<span class="badge">${esc(text)}</span>`;
 export const chip = (text, cls = 'stage-tag') => `<span class="${esc(cls)}">${esc(text)}</span>`;
+// DH-1479: a task's stage as a chip; its dot takes the stage colour the shell sets for `data-stage`.
+export const stageChip = (stage) => `<span class="stage-chip" data-stage="${esc(stage)}">${esc(stage)}</span>`;
 export const card = ({ head = '', title = '', titleHtml = esc(title), tail = '', cls = 'card' }) => `<li class="${esc(cls)}">${head}<span class="task-title">${titleHtml}</span>${tail}</li>`;
 export const table = (cls, headers, rowsHtml, colgroupHtml = '') => `<table class="${esc(cls)}">${colgroupHtml}<thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
 export const bar = (percent, cls) => `<span class="bar"><span class="fill ${esc(cls)}" style="width:${Number(percent).toFixed(1)}%"></span></span>`;

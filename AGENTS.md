@@ -129,6 +129,20 @@ Language model mistakes make a perfect process impossible. Balance checks agains
 
 A finding that only a rare case reaches is a follow-up idea, not a blocker: implementation is quick and lowers the chance of defects without trying to remove every one (80/20). `human:robert` set this rule in the coordinator session on 2026-11-29; tracked by DH-1185.
 
+## hb ui views are a pleasure to use
+
+The views of `hb ui` are for people, and people should enjoy working with them. Every view meets this bar:
+
+1. It leads with what a person came for.
+2. It shows facts at a glance.
+3. It folds long text.
+4. It keeps an empty state to one line.
+5. It cuts nothing off.
+6. It explains itself in Help rather than in paragraphs on the page.
+7. It reads as well on a phone as on a wide window.
+
+Acceptance of a task that changes a view includes the coordinator's look at the view in a browser at 1440 and 390 pixels wide, in dark and in light mode. A look that finds the view tiring to use is a reason to send the task back. `human:robert` set this rule in the coordinator session on 2026-12-03. Tracked by DH-1468.
+
 ## Standing facts about this machine and setup (DH-929)
 
 Two facts no file the groom generates can show; `facts.json` in a groom's artifacts folder carries the others (providers per workflow step, core count, the integration branch and its newest activation):

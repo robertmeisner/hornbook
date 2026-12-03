@@ -95,8 +95,14 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.45,
+        "usd": 1.31,
         "samples": 20
+      }
+    },
+    "hornbook-retro": {
+      "report": {
+        "usd": 9999,
+        "samples": 0
       }
     },
     "hornbook-selftest": {},

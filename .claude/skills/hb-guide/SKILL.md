@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.342`.
-- Lock fingerprint: `a1d15f4b36495023026e51f2814fd2029057fbd82dd5351160a69b828fb23162`.
-- Builder version: `0.12.342`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.344`.
+- Lock fingerprint: `bac5bbe2aed215458339f7a5652d60470f7a0837bf32cb40a7fcbdbf467a5d8f`.
+- Builder version: `0.12.344`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -91,7 +91,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `policy`: policy, version local-9a794c232a37, enabled.
 - `backlog`: backlog, version local-90fde52425a9, enabled.
 - `delivery`: plugin, version local-e976afef1b08, enabled.
-- `workflows`: workflows, version local-d53adac3e786, enabled.
+- `workflows`: workflows, version local-6faa73d0cdf2, enabled.
 - `authoring`: skills, version local-c44b1a415577, enabled.
 
 ### Workflows
@@ -106,6 +106,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run hornbook-integrate`.
 - `hornbook-recheck`: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-recheck`.
+- `hornbook-retro`: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.
+  Gates: `provenance`, `final-gate`. Run: `hb run hornbook-retro`.
 - `hornbook-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run hornbook-selftest`.
 - `hornbook-task`: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.

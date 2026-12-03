@@ -209,16 +209,15 @@ const metricRow = (measureId, value) => ({ measureId, dimensions: {}, value, sam
 const win = (w) => (w ? { rows: [metricRow('runs.count', 1), ...(w.pass === undefined ? [] : [metricRow('quality.first_pass_builds', w.pass)])], headline: { [COHORT]: { leadTime: { value: w.lead ?? null, sampleSize: 1 } } } } : { rows: [], headline: {} });
 const report = (current, previous = null) => ({ schemaVersion: 2, measures: {}, projects: [{ cohorts: [{ key: COHORT, workflow: 'hornbook-task', steps: [{ step: 'review', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' }] }], current: win(current), previous: win(previous) }] });
 // A reader answering each project's six weeks (`weeks[key]`, oldest first); `hold(key, k)` (k -1 for the default read)
-// may return a promise the read waits on, or throw. Each call records whether that project's default read had settled.
+// may return a promise the read waits on, or throw.
 function stubReader(weeks, { hold = () => null, cohort = () => true } = {}) {
-  const calls = [], settled = new Set();
+  const calls = [];
   const read = async (project, args) => {
     const k = WEEKLY.findIndex((a) => same(a, args));
-    calls.push({ key: project.key, args, afterDefault: settled.has(project.key) });
+    calls.push({ key: project.key, args });
     await hold(project.key, k);
     if (k >= 0) return report(weeks[project.key][5 - 2 * k], weeks[project.key][4 - 2 * k]);
     if (args.length) return report(null);
-    settled.add(project.key);
     return cohort(project.key) ? report({ lead: HOUR }) : report(null);
   };
   return { calls, read };
@@ -262,6 +261,9 @@ test('Trend, last six weeks: one project shows its cohort and the Median lead ti
 test('Trend, last six weeks over All projects: each project its own block, and the reads are shared with the Metrics view', async (t) => {
   const reader = stubReader({ shop: lead([1, 1, 1, 1, 1, 1]), lab: lead([3, 3, 3, 3, 3, 2]) });
   const s = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { metrics: reader.read });
+  const four = (key) => [[], ...WEEKLY].map((args) => reader.calls.filter((c) => c.key === key && same(c.args, args)));
+  // DH-1474: the page start makes the default and weekly reads, before any request.
+  for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: the page start made each read once`);
   const body = await settle(s.url, '/overview');
   const found = blocks(body);
   assert.deepEqual(Object.keys(found).sort(), ['lab', 'shop'], 'two blocks');
@@ -269,11 +271,7 @@ test('Trend, last six weeks over All projects: each project its own block, and t
   assert.deepEqual(figure(found.shop, 'Median lead time').points.map(([, v]) => v), Array(6).fill(HOUR), "shop's own values");
   assert.match(figure(found.lab, 'Median lead time').finding, /^Six weeks: lower/);
   assert.deepEqual(figure(found.lab, 'Median lead time').points.map(([, v]) => v), [3, 3, 3, 3, 3, 2].map((h) => h * HOUR), "lab's own values");
-  const four = (key) => [[], ...WEEKLY].map((args) => reader.calls.filter((c) => c.key === key && same(c.args, args)));
-  for (const key of ['shop', 'lab']) {
-    assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: one read per argument list`);
-    assert.ok(four(key).slice(1).every(([c]) => c.afterDefault), `${key}: the weekly reads start after the default report settled`);
-  }
+  for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: the Overview added no read`);
   await settle(s.url, '/overview');
   await read(s.url, '/p/shop/metrics');
   await read(s.url, '/p/lab/metrics');
@@ -297,10 +295,11 @@ test('Trend, last six weeks: a failed and a pending weekly read leave gaps and n
   for (const cls of ['ov-needs', 'ov-running', 'ov-landed']) assert.equal(section(body, cls), section(without, cls), `${cls} renders as in a page with no trend`);
 });
 
-test('Trend, last six weeks: a default report with no cohort that ran, or one still pending, gives one line, no figure and no weekly read', async (t) => {
+test('Trend, last six weeks: a default report with no cohort that ran, or one still pending, gives one line, no figure and no weekly read of its own', async (t) => {
   const hold = (key, k) => (key === 'lab' && k < 0 ? new Promise(() => {}) : null);
   const reader = stubReader({}, { hold, cohort: () => false });
   const s = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { metrics: reader.read });
+  const atStart = reader.calls.length;
   const body = await settle(s.url, '/overview', (b) => blocks(b).shop.includes('No model cohort ran'));
   const { shop, lab } = blocks(body);
   for (const [key, block] of [['shop', shop], ['lab', lab]]) {
@@ -311,5 +310,5 @@ test('Trend, last six weeks: a default report with no cohort that ran, or one st
   assert.ok(!shop.includes('http-equiv="refresh"'), 'no cohort is final, not pending');
   assert.match(lab, /<meta http-equiv="refresh" content="5"><p class="trend-note">The 7-day report is being read; this page refreshes itself\.<\/p>/, 'the pending default carries the refresh tag');
   await read(s.url, '/overview');
-  assert.deepEqual(reader.calls.filter((c) => c.args.length), [], 'no weekly read is made');
+  assert.equal(reader.calls.length, atStart, 'the Overview makes no read of its own; the page start made them');
 });

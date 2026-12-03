@@ -85,6 +85,21 @@ test('an allowed criterion command shows its exit status; curl is not run and ne
   assert.equal(f.runs[0].limitSeconds, 600);
 });
 
+// DH-1465: quoted output before the command no longer hides it; with no allowed span the first spaced one is named.
+test('a later allowed command in the criterion runs', async () => {
+  const f = fixture([
+    { checked: false, text: '`hb deliver` prints `ok: false`; `node --test test/x.test.mjs` passes.' },
+    { checked: false, text: '`hb deliver` prints `ok: false`; `curl http://example.invalid` is not run.' },
+  ]);
+  const [later, none] = await resultsOf(f);
+  assert.equal(later.status, 'pass');
+  assert.equal(later.command, 'node --test test/x.test.mjs');
+  assert.deepEqual(f.runs.map((r) => r.argv), [['node', '--test', 'test/x.test.mjs']]);
+  assert.equal(none.status, 'not run');
+  assert.equal(none.command, 'hb deliver');
+  assert.match(none.reason, /not an allowed command/);
+});
+
 test('a failing allowed command shows fail, still asks for acceptance and changes no stage', async () => {
   const f = fixture(criteria('node --test test/bad.test.mjs'));
   const [bad] = await resultsOf(f);

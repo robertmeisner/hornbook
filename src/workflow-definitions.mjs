@@ -1,10 +1,12 @@
 // DH-1423: the installed definition of a workflow, read into the node shape hb ui's step graph draws: each node's id,
 // depends_on, trigger_rule, when, loop limit, wait attention, kind (from its keys), and its about and lane (DH-1421).
+// DH-1426: also the workflow's about, each AI step's model and effort (its own, else the workflow's) and the list of
+// installed definitions, the project's own beside the shipped ones.
 // The installed file is canonical and already round-expanded; values are read here, with no YAML dependency.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseNodes } from './models.mjs';
-import { workflowFile } from './names.mjs';
+import { workflowFile, workflowLayout } from './names.mjs';
 import { readAbout } from './workflow-about.mjs';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -25,13 +27,17 @@ function list(text) {
   return items.map(scalar).filter(Boolean);
 }
 
-// { name, nodes: [{ id, depends_on, trigger_rule, when, kind, loop, wait, about, lane }] }; throws on a malformed marker.
+// { name, about, nodes: [{ id, depends_on, trigger_rule, when, kind, loop, wait, about, lane, model, effort }] }; throws on
+// a malformed marker.
 export function parseDefinition(text, name = 'workflow') {
   const yaml = text.replace(/\r\n/g, '\n');
   const { lines, nodes, owner } = parseNodes(yaml);
-  const { steps } = readAbout(yaml, name);
+  const { about, steps } = readAbout(yaml, name);
+  // A workflow's own keys start at column 0; every node line is indented.
+  const top = (key) => scalar(yaml.match(new RegExp(`^${key}:(.*)$`, 'm'))?.[1] ?? '');
+  const defaults = { model: top('model'), effort: top('effort') };
   return {
-    name,
+    name, about,
     nodes: nodes.map((node) => {
       const keys = node.keys.filter((k) => !k.claudeOnly);
       // A key's value runs to the node's next key; comment lines inside it are not values.
@@ -45,24 +51,57 @@ export function parseDefinition(text, name = 'workflow') {
       const sub = (key, inner) => scalar(value(key)?.match(new RegExp(`\\b${inner}:([^\\n,}]*)`))?.[1] ?? '');
       const max = Number(sub('loop', 'max_iterations'));
       const kind = KINDS.find(([k]) => keys.some((x) => x.name === k))?.[1] ?? null;
+      const ai = kind === 'agent' || kind === 'loop';
+      const own = (key) => (ai ? (value(key) === null ? null : scalar(value(key))) ?? defaults[key] : null);
       return {
         id: node.id, depends_on: value('depends_on') === null ? [] : list(value('depends_on')),
         trigger_rule: value('trigger_rule') === null ? null : scalar(value('trigger_rule')), when: value('when') === null ? null : scalar(value('when')),
         kind, ...(kind === 'loop' && { loop: { max_iterations: Number.isInteger(max) && max > 0 ? max : null } }),
         ...(kind === 'wait' && { wait: { attention: sub('wait', 'attention') } }),
-        about: steps[node.id]?.about ?? null, lane: steps[node.id]?.lane ?? null,
+        about: steps[node.id]?.about ?? null, lane: steps[node.id]?.lane ?? null, model: own('model'), effort: own('effort'),
       };
     }),
   };
 }
 
-// The project's installed definition of workflow `name`: { definition, file } or { definition: null, error } naming the
-// missing or unreadable file.
+const ROOT = path.join('.archon', 'workflows');
+const rel = (dir, file) => path.relative(dir, file).split(path.sep).join('/');
+const entries = (folder) => { try { return fs.readdirSync(folder, { withFileTypes: true }); } catch { return []; } };
+
+// Every installed definition: [{ name, file, source }], `file` relative to `dir`. Each `<pack>/<name>/<name>.yaml` under
+// .archon/workflows is listed, the active Hornbook pack's as 'shipped' and any other folder's as 'project' (an inactive
+// Hornbook pack is skipped), then each `.archon/workflows/<name>.yaml` as 'project'.
+// shortcut: a name listed twice keeps its first file (shipped first), until a page needs to show both.
+export function listDefinitions(dir) {
+  const root = path.join(dir, ROOT);
+  const active = workflowLayout(dir, 'installed').pack;
+  const packs = entries(root).filter((e) => e.isDirectory() && !e.name.startsWith('.') && (e.name === active || !['hornbook', 'harness'].includes(e.name)))
+    .map((e) => e.name).sort((a, b) => (b === active) - (a === active) || a.localeCompare(b));
+  const found = [
+    ...packs.flatMap((pack) => entries(path.join(root, pack)).filter((e) => e.isDirectory() && NAME.test(e.name))
+      .map((e) => ({ name: e.name, file: path.join(root, pack, e.name, `${e.name}.yaml`), source: pack === active ? 'shipped' : 'project' }))),
+    ...entries(root).filter((e) => e.isFile() && /\.yaml$/.test(e.name) && NAME.test(e.name.slice(0, -5)))
+      .map((e) => ({ name: e.name.slice(0, -5), file: path.join(root, e.name), source: 'project' })),
+  ].filter((d) => fs.existsSync(d.file)).sort((a, b) => a.name.localeCompare(b.name));
+  const seen = new Set();
+  return found.filter((d) => !seen.has(d.name) && seen.add(d.name)).map((d) => ({ ...d, file: rel(dir, d.file) }));
+}
+
+// One listed or looked-up file read and parsed: { definition, file, source } or { definition: null, error, file, source }.
+function load(dir, file, name, source) {
+  const at = rel(dir, file);
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { definition: null, error: `${at} is ${e.code === 'ENOENT' ? 'missing' : 'unreadable'}`, file: at, source }; }
+  try { return { definition: parseDefinition(text, name), file: at, source }; } catch (e) { return { definition: null, error: `${at} is unreadable: ${e.message}`, file: at, source }; }
+}
+
+// Every installed definition, read: [{ name, file, source, definition, error }].
+export const readDefinitions = (dir) => listDefinitions(dir).map((d) => ({ name: d.name, ...load(dir, path.join(dir, d.file), d.name, d.source) }));
+
+// The project's installed definition of workflow `name`, found as listDefinitions finds it, else at the active pack's
+// path: { definition, file, source } or { definition: null, error } naming the missing or unreadable file.
 export function readDefinition(dir, name) {
   if (typeof name !== 'string' || !NAME.test(name)) return { definition: null, error: 'the run names no workflow' };
-  const file = workflowFile(dir, name, 'installed');
-  const rel = path.relative(dir, file).split(path.sep).join('/');
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { definition: null, error: `${rel} is ${e.code === 'ENOENT' ? 'missing' : 'unreadable'}` }; }
-  try { return { definition: parseDefinition(text, name), file: rel }; } catch (e) { return { definition: null, error: `${rel} is unreadable: ${e.message}` }; }
+  const listed = listDefinitions(dir).find((d) => d.name === name);
+  return listed ? load(dir, path.join(dir, listed.file), name, listed.source) : load(dir, workflowFile(dir, name, 'installed'), name, 'shipped');
 }

@@ -35,9 +35,12 @@ export const CHAR_WIDTH = 7.2; // px, one character of a bar's 12 px monospace n
 const TEXT_WIDTH = 6.7; // px, one character of the 12 px text beside it (pass, duration)
 const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth, so a rounded width never falls short
 const passOf = (n) => (n.pass ? `pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : n.kind === 'loop' ? 'loop' : '');
+// DH-1426: what a definition's bar adds: an AI step's model and effort, and `if` for a step with a condition.
+const modelOf = (n) => (SCRIPT.has(n.kind) || !n.model ? '' : [n.model, n.effort].filter(Boolean).join(' · '));
+const defParts = (n, def) => (def ? [modelOf(n), n.when ? 'if' : ''] : []);
 // The px a bar needs to show its name in full: padding, border, icon, name, then a 4 px gap and each other part.
-const minOf = (n, squeezed) => Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
-  + [passOf(n), duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0));
+const minOf = (n, squeezed, def) => Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+  + [passOf(n), duration(n.durationMs ?? NaN) ?? '', ...defParts(n, def)].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -64,8 +67,9 @@ function schedule(nodes, level, length) {
   return { start, end, wall: Math.max(0, ...end.values()) };
 }
 
-// Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`).
-function place(nodes) {
+// Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `def` sizes
+// a definition's bars.
+function place(nodes, def = false) {
   const level = levels(nodes);
   const real = (n) => n.durationMs ?? 0;
   const first = schedule(nodes, level, real);
@@ -78,7 +82,7 @@ function place(nodes) {
   const cols = Math.max(0, ...level.values()) + 1;
   const wall = plan.wall || 1;
   // The track (px) makes every Flow bar at least its --min; a Time bar is widened to its --min as a percent of it.
-  const fw = round2(88 / cols), min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed)]));
+  const fw = round2(88 / cols), min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed, def)]));
   const track = Math.ceil((Math.max(0, ...min.values()) * 100) / fw + 1e-6);
   const pos = new Map(nodes.map((n) => {
     const tw = Math.max(MIN, (100 * (plan.end.get(n.id) - plan.start.get(n.id))) / wall, up2((min.get(n.id) * 100) / track));
@@ -127,7 +131,11 @@ const linkTo = (n, attrs, body, { consoleUrl, runId, stepHref, current }) => {
   return href ? `<a ${attrs} href="${esc(href)}" ${newTab(`${n.id}, ${n.state}: transcript`)}${mark}>${body}</a>` : `<div ${attrs}${mark}>${body}</div>`;
 };
 
-// `mode` is 'run' (states drawn) or 'definition' (dashed steps); `consoleUrl` and `runId` link each step to its
+// A definition's hover: what kind of step it is, its model and effort and its condition (DH-1426).
+const defHover = (n) => [KIND(n), modelOf(n) && `model ${modelOf(n)}`, n.when && `runs only if: ${n.when}`].filter(Boolean).join(' · ');
+
+// `mode` is 'run' (states drawn) or 'definition' (dashed steps, each AI step's model and effort, an `if` mark on a
+// conditional step and each cycle's bracket with its round limit); `consoleUrl` and `runId` link each step to its
 // transcript, `stepHref(id)` links it to its card instead and `current` marks the selected step; `chips` maps a round
 // number to its result chip ({ text, state }).
 export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = null, chips = new Map(), stepHref = null, current = null } = {}) {
@@ -135,7 +143,8 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   if (!all.length) return '';
   const { rounds, nodes } = drawnOf(all);
   const links = { consoleUrl, runId, stepHref, current };
-  const { pos, cols, squeezed, wall, track } = place(nodes);
+  const def = mode === 'definition';
+  const { pos, cols, squeezed, wall, track } = place(nodes, def);
   const lanes = [...new Set(nodes.map(laneOf))].map((name) => ({ name, steps: nodes.filter((n) => laneOf(n) === name) }));
   // Each lane stacks a step, per mode, on the first row where it overlaps no other step in that mode.
   const row = new Map();
@@ -161,8 +170,9 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     const time = duration(n.durationMs ?? NaN);
     const pass = passOf(n) ? `<span class="pass">${passOf(n)}</span>` : '';
     const cut = n.id === squeezed ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
-    const attrs = `class="flow-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${p.level}" title="${esc(hoverOf(n))}" style="--rf:${row.get(n.id).f};--rt:${row.get(n.id).t};--min:${p.min}px;${posStyle(p)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
-    const body = `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
+    const extra = def ? `${modelOf(n) ? `<span class="def-model">${esc(modelOf(n))}</span>` : ''}${n.when ? `<span class="if-mark" title="${esc(`runs only if: ${n.when}`)}">if</span>` : ''}` : '';
+    const attrs = `class="flow-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${p.level}" title="${esc(def ? defHover(n) : hoverOf(n))}" style="--rf:${row.get(n.id).f};--rt:${row.get(n.id).t};--min:${p.min}px;${posStyle(p)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
+    const body = `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${extra}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
     return linkTo(n, attrs, body, links);
   };
   const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
@@ -181,6 +191,8 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const names = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
   const brackets = (names.length ? names : ['rounds']).map((name) => {
     const numbers = new Set(all.filter((n) => n.round !== null && ((name === 'rounds' && !names.length) || n.id.match(CHECK)?.[1] === name)).map((n) => n.round));
+    // A definition ran nothing: its bracket spans every planned round and names only the limit.
+    if (def) return !numbers.size ? '' : `<div class="cycle pos w" data-cycle="${esc(name)}" style="${posStyle(span(nodes.filter((n) => numbers.has(n.round)).map((n) => pos.get(n.id))))}">${esc(name)} · limit ${Math.max(...numbers)}</div>`;
     const ran = rounds.filter((r) => numbers.has(r.round) && r.ran);
     if (!ran.length) return '';
     const settled = ran.at(-1).round;
@@ -300,6 +312,7 @@ export const FLOW_STYLE = `
 .flow-bar.st-skipped,.flow-bar.st-pending{opacity:.7}
 .flow-bar.hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
 .flow.definition .flow-bar{border-style:dashed}
+.def-model{color:var(--muted)}.if-mark{padding:0 4px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-weight:650;cursor:help}
 .flow-bar.diamond{border:0;background:none;box-shadow:none;padding-left:20px;overflow:visible}
 .flow-bar.diamond::before{content:"";position:absolute;left:4px;top:50%;width:10px;height:10px;transform:translateY(-50%) rotate(45deg);border:1px solid var(--muted);background:var(--panel-2)}
 .flow-bar.diamond.st-completed::before{background:var(--ok-step-line);border-color:var(--ok)}.flow-bar.diamond.hot::before{background:var(--bad);border-color:var(--bad)}

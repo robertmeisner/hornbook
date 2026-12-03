@@ -496,7 +496,7 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .tile-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .tile-value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
 .tile .meta,.dash-panel .meta{font-size:12px;color:var(--muted)}
-.dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin:0 0 14px}
+.dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:14px;margin:0 0 14px}
 .dash-panel{margin:0 0 14px}
 .dash-charts .dash-panel{margin:0}
 .dash-panel h3{margin:0 0 4px;font-size:15px}

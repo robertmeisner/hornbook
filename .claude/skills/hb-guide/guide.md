@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.346.
+Applies to builder 0.12.348.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -127,7 +127,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [The run detail in hb ui](guide/ui-workflows.md#the-run-detail-in-hb-ui)
 - [`guide/ui-metrics.md`](guide/ui-metrics.md): the read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views).
 - [`guide/ui-setup.md`](guide/ui-setup.md): the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
-- [`guide/ui-improvements.md`](guide/ui-improvements.md): the Improvements view of the optimisation log, suggestions from runs and lessons on tasks.
+- [`guide/ui-improvements.md`](guide/ui-improvements.md): the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
 - [`guide/ui-manual.md`](guide/ui-manual.md): the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
@@ -195,7 +195,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Sampling and what it does not prove](guide/benchmark.md#sampling-and-what-it-does-not-prove)
   - [Cost and time](guide/benchmark.md#cost-and-time)
   - [Isolation and what it leaves behind](guide/benchmark.md#isolation-and-what-it-leaves-behind)
-- [`guide/bench-replay.md`](guide/bench-replay.md): choosing the project's own accepted tasks for a replay benchmark with `hb bench-replay select`, checking and scoring them with `validate` and `grade`, and attempting each with the harness and a plain Claude Code session with `run`. [Selecting tasks](guide/bench-replay.md#selecting-tasks), [Grading](guide/bench-replay.md#grading), [Running](guide/bench-replay.md#running)
+- [`guide/bench-replay.md`](guide/bench-replay.md): choosing the project's own accepted tasks for a replay benchmark with `hb bench-replay select`, checking and scoring them with `validate` and `grade`, attempting each with the harness and a plain Claude Code session with `run`, and comparing the two arms with `report`. [Selecting tasks](guide/bench-replay.md#selecting-tasks), [Grading](guide/bench-replay.md#grading), [Running](guide/bench-replay.md#running), [Report](guide/bench-replay.md#report)
 - [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)

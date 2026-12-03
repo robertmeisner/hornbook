@@ -12,7 +12,7 @@ import { MANUAL_DIR, MANUAL_VIEW } from '../src/ui-manual.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
 // The views without a manual page yet; DH-1463 and DH-1464 remove each as they write its page.
-const PENDING = ['overview', 'tasks', 'workflows', 'docs', 'metrics', 'decisions', 'improvements', 'setup', 'help'];
+const PENDING = ['workflows', 'metrics', 'improvements', 'setup'];
 
 const CONCEPTS = ['stage', 'gate', 'groom', 'grill', 'READY', 'claim', 'build', 'review', 'recheck', 'lane', 'landing', 'acceptance', 'fast lane', 'cohort', 'optimisation entry'];
 

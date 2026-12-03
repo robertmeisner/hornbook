@@ -1,0 +1,115 @@
+# Tasks
+
+The Tasks view shows every task of the project on a board of [stage](glossary.md#stage) columns, and one task's page beside it when you pick a card. The board is at `/p/<project>/tasks`, and each task has the stable address `/p/<project>/task/<id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+
+## Stage columns
+
+### What it shows
+
+Every task as a compact card in the column of its stage: first Needs you and With agents, then IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. A card shows the task's id, title and age, and who [claimed](glossary.md#claim) it or its condition, such as PAUSED. Each column shows 8 cards and folds the rest; Done shows its newest 8 and links to all of them. On a narrow screen one column shows at a time, with a button per stage.
+
+### The rule
+
+The backlog ledger decides a task's stage: a task enters a stage only when that stage's [gate](glossary.md#gate) passes. It reaches REFINING when it is shaped into a card, [READY](glossary.md#ready) when its [grill](glossary.md#grill) has no open blocker and the product owner has approved its current version, IMPLEMENTING when a builder claims it, REVIEW when its branch holds commits after the baseline, VERIFY when the [review](glossary.md#review) finds no blocker and it has [landed](glossary.md#landing), ACCEPTANCE when the landed result is checked, and DONE when the owner accepts it. Needs you holds the items that wait on a person (a material question, a PO approval or an acceptance), and With agents the same kinds of item waiting on an agent.
+
+### How to use it
+
+Read the board left to right to see where work piles up, and start with Needs you. Click a card's id to open its page beside the board. The Board, List and Links switch above shows the same tasks as a list or as a map of their links. `hb task list` prints the same tasks from a project checkout.
+
+## A task's page
+
+### What it shows
+
+One task in full: its id and title, its stage and condition, a row of facts (priority, owner, claimant, parent, children, dependencies and what it waits on), the Copy link and Links actions, and the sections below. A section with nothing in it is named on one muted line instead.
+
+### The rule
+
+Everything on the page is the task as the ledger holds it at the page's revision. A task newer than that revision says so and reloads itself while the page reads the newer one. The page only reads; the task changes only through `hb task` commands.
+
+### How to use it
+
+Copy link gives the task's stable address to share. Links shows the task among the tasks it depends on and those that depend on it. `hb task show <id>` prints the same task in full from a project checkout.
+
+## Description
+
+### What it shows
+
+What the task achieves and why, for a person with no context. The first paragraph shows and the rest folds behind Show full description.
+
+### The rule
+
+The Description is part of the approved card. Once a task is READY, changing it makes a new version of the card and drops its grill and approval, so the task goes back through the [groom](glossary.md#groom) gates; added context goes to the Implementation notes instead.
+
+### How to use it
+
+Read it first to know what the task is for. If it is unclear or wrong, say so to the coordinator, who changes the card and has it approved again.
+
+## Open questions
+
+### What it shows
+
+The questions the task still asks, as a checklist: open ones in full, answered ones folded to their first line with an answered mark.
+
+### The rule
+
+A question marked material waits on a decision by the task's owner, and while it is open the task cannot become READY; it also puts the task under Needs you. Other questions are notes for the builder and stop nothing.
+
+### How to use it
+
+Answer a material question in the chat with the coordinator, who records your answer on the task in your words. An answered question stays on the page, folded, as the record of what was decided.
+
+## Acceptance criteria
+
+### What it shows
+
+The numbered criteria the delivered change must meet, each with its checked or open mark.
+
+### The rule
+
+The criteria are part of the approved card, so changing them makes a new version and drops the approval. The review checks the change against them, and [acceptance](glossary.md#acceptance) checks the delivered result against them.
+
+### How to use it
+
+Read them to know what done means for this task. When you accept or reject a result, say which criterion it meets or misses.
+
+## Open findings
+
+### What it shows
+
+The findings that still hold the task back, each with its severity, the receipt it came from and its text.
+
+### The rule
+
+A finding is open until it is settled: repaired and confirmed by a [recheck](glossary.md#recheck), or decided by the coordinator. Only blocker findings stop a gate; a task finding from a grill holds READY, and a code finding from a review holds the move on from REVIEW.
+
+### How to use it
+
+An open finding says why a task is not moving. The coordinator repairs or decides it; `hb task findings <id>` lists the findings from a project checkout.
+
+## Review advice
+
+### What it shows
+
+The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading.
+
+### The rule
+
+Only a blocker finding stops a build; smaller findings stay recorded on their receipt as advice and never block READY, review or acceptance.
+
+### How to use it
+
+Read it for improvements worth a follow-up. The coordinator may file a follow-up task for advice that is worth the work.
+
+## History
+
+### What it shows
+
+The task's records over time as a timeline grouped by the stage each record moved it to, with PO and owner decisions and pauses marked, each workflow run's records folded into one line and the time since each. All receipts opens the full list.
+
+### The rule
+
+Every write to the task leaves a receipt on the ledger: the groom's drafts and grills, the PO's READY decision, the claim, each run, the review, the verify after [landing](glossary.md#landing) and the owner's decision, with a pause, a resume or a scope change where they happen. A record that does not move the task, such as a recheck, stays in the stage before it.
+
+### How to use it
+
+Read it to see how the task got where it is and who decided what. `hb task history <id>` prints the same receipts from a project checkout.

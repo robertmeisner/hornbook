@@ -10,7 +10,7 @@ import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openUi } from '../src/ui.mjs';
 import { statePath } from '../src/names.mjs';
-import { LIMITS } from '../src/ui-workflows.mjs';
+import { LIMITS, WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { duration } from '../src/ui-flow.mjs';
 import {
   EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
@@ -1098,4 +1098,11 @@ test('measured', async (t) => {
   assert.match(aboutLine(def), /<span class="wf-usual">usual time 4m 00s, cost \$2\.00<\/span>/);
   const tidy = await page(s.url, '/p/shop/workflows/def/tidy');
   assert.match(aboutLine(tidy), /<span class="wf-usual">not measured yet<\/span>/);
+});
+
+// DH-1487: the shell's `.main{overflow-wrap:anywhere}` broke `Shipped` in a squeezed Source cell; the page resets it.
+test('source word', () => {
+  const rules = [...WORKFLOWS_VIEW.style.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()), body: m[2] }));
+  const cells = rules.filter((r) => r.selectors.includes('table.workflows td'));
+  assert.ok(cells.some((r) => /(^|;)overflow-wrap:normal(;|$)/.test(r.body)), 'the Available workflows cells break no word');
 });

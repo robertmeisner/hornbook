@@ -34,7 +34,9 @@ export const MANUAL_VIEW = {
   manual: 'index',
   icon: '<svg class="icon manual" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.6C6.6 2.5 4.6 2.2 2 2.4v10.2c2.6-.2 4.6.1 6 1.2 1.4-1.1 3.4-1.4 6-1.2V2.4c-2.6-.2-4.6.1-6 1.2z"/><path d="M8 3.6v10.2"/></svg>',
   help: '<strong>Manual</strong> explains what each part of this page means, with a glossary of the words it uses.',
-  style: '.how-link{margin-left:8px;font-size:12px;font-weight:500;letter-spacing:0;vertical-align:middle}',
+  // DH-1463: a link follows its heading as a sibling, so the heading shrinks to its text and the link sits beside it;
+  // the task pane's title keeps its line clamp and the link takes the next row of its header.
+  style: '.how-link{margin-left:8px;font-size:12px;font-weight:500;letter-spacing:0;vertical-align:middle}:is(h1,h2):not(.pane-title):has(+.how-link){display:inline-block}.pane-head>.how-link{margin-left:0;align-self:flex-start}',
   keepOnSwitch: true,
   route: ({ project, parts }) => (parts[2] === 'manual' && parts.length <= 4 ? manualPage(project.key, parts[3] ?? 'index') : null),
 };

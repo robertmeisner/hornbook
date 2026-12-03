@@ -31,7 +31,7 @@ function helpPane({ project, named, views }) {
   const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
   return `<div class="help help-inner">
-<h1>Help</h1>
+<h1>Help</h1>${howLink(project.key, 'help', 'the-help-view')}
 <p>New to this page? The <a href="/p/${encodeURIComponent(project.key)}/manual">manual</a> explains each part of it and defines the words it uses in a glossary.</p>
 <h2>What each view shows</h2>
 <section class="help-grid">
@@ -69,7 +69,7 @@ ${views.map((view) => viewCard(project.key, view)).join('\n')}
 
 // Help lists every view's sentence, so the page passes the named projects and the view list in the route context.
 export const HELP_VIEW = {
-  id: 'help', label: 'Help', icon: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>', keepOnSwitch: true,
+  id: 'help', label: 'Help', manual: 'help', icon: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>', keepOnSwitch: true,
   help: '<strong>Help</strong> is this view.',
   // DH-1478: the cards fill the window's width; below the 760 px breakpoint they stack in one column.
   style: '.help-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}'

@@ -12,6 +12,7 @@ import { noMetrics, noSetup } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
+import { buildViews } from '../src/ui-views.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -111,6 +112,58 @@ test('Help lists the view sentence after Documents and before Help, and load ran
   await page.get('/p/shop/fixture');
   await page.get('/p/shop/help');
   assert.equal(loaded.length, 1, 'a request does not load again');
+});
+
+// DH-1478: Help's "What each view shows" is a grid of one card per view; the other sections are `help-box` cards.
+const cardsOf = (body) => [...body.matchAll(/<article class="help-card">([\s\S]*?)<\/article>/g)].map((m) => m[1]);
+const wordsOf = (html) => html.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
+const outsideFold = (card) => card.replace(/<details[\s\S]*?<\/details>/g, '');
+
+test('Help shows one card per view, in registered order, with its icon, label and link (DH-1478)', async (t) => {
+  const { view } = fixtureView();
+  const page = await start(t, [view]);
+  const cards = cardsOf((await page.get('/p/shop/help')).body);
+  const views = buildViews([view]);
+  assert.equal(cards.length, views.length, 'exactly one card per registered view plus the fixture');
+  views.forEach((v, n) => {
+    assert.ok(cards[n].includes(v.icon), `card ${n + 1} carries the ${v.id} icon`);
+    assert.match(cards[n], new RegExp(`<h3>.*${v.label}`), `card ${n + 1} is headed by the ${v.id} label`);
+    assert.ok(cards[n].includes(`href="/p/shop/${v.id}"`), `card ${n + 1} links /p/shop/${v.id}`);
+  });
+});
+
+test('a view card shows help of at most 80 words whole and folds a longer one after its first sentence (DH-1478)', async (t) => {
+  const first = '<strong>Long</strong> opens the long fixture, which holds many words so that its help runs past the limit.';
+  const second = 'Second-Sentence-Marker: ' + Array(5).fill('every word here only fills the card so that it runs long and has to fold').join(' ') + '.';
+  const third = 'Third-Sentence-Marker closes the long help.';
+  const { view } = fixtureView({ id: 'long', label: 'Long View', help: `${first} ${second} ${third}` });
+  assert.ok(wordsOf(view.help) > 80, 'the fixture help is over 80 words');
+  const page = await start(t, [view]);
+  const cards = cardsOf((await page.get('/p/shop/help')).body);
+  const views = buildViews([view]);
+  for (const card of cards) {
+    for (const [, para] of outsideFold(card).matchAll(/<p>([\s\S]*?)<\/p>/g)) assert.ok(wordsOf(para) <= 80, `a card paragraph outside a fold has at most 80 words: ${para.slice(0, 60)}`);
+  }
+  const long = cards[views.findIndex((v) => v.id === 'long')] ?? '';
+  assert.ok(outsideFold(long).includes(`<p>${first}</p>`), 'the first sentence is in the card');
+  const fold = /<details class="more"><summary>More<\/summary>([\s\S]*?)<\/details>/.exec(long)?.[1] ?? '';
+  assert.ok(fold.includes(second) && fold.includes(third), 'the other two sentences are inside the fold');
+  assert.ok(!outsideFold(long).includes('Second-Sentence-Marker') && !outsideFold(long).includes('Third-Sentence-Marker'), 'and not outside it');
+  views.forEach((v, n) => {
+    if (wordsOf(v.help) <= 80) assert.ok(!cards[n].includes('<details') && cards[n].includes(v.help), `the ${v.id} card shows its help whole, unfolded`);
+  });
+});
+
+test('a view card links the manual page its view declares, and the Manual card has no second manual link (DH-1478)', async (t) => {
+  const { view } = fixtureView({ manual: 'index' });
+  const page = await start(t, [view]);
+  const cards = cardsOf((await page.get('/p/shop/help')).body);
+  const views = buildViews([view]);
+  const fixture = cards[views.findIndex((v) => v.id === 'fixture')] ?? '';
+  assert.match(fixture, /<a class="how-link" href="\/p\/shop\/manual\/index">How this works<\/a>/, 'the fixture card links its manual page');
+  const manual = cards[views.findIndex((v) => v.id === 'manual')] ?? '';
+  assert.equal((manual.match(/href="\/p\/shop\/manual[/"]/g) ?? []).length, 1, 'the Manual card links only its own view');
+  assert.ok(!manual.includes('how-link'), 'the Manual card carries no How this works link');
 });
 
 // Runs openUi with these views and returns the error it rejects with. A page that starts instead is stopped and

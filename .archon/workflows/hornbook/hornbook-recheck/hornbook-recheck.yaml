@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.336 d00380bf81a1a79e6089c162c0d791f204d738e6d058dfd53f0e7f654c74de01
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.338 3ffe6b3b2cab6f43cc178f4b7fc1c57eab950c53e0767e55f6b79e600f6c276b
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -59,9 +59,22 @@ nodes:
         wholeChangeRead: { type: boolean }
       required: [selected, newFindings, wholeChangeRead]
       additionalProperties: false
-    maxBudgetUsd: 1.92
+    maxBudgetUsd: 1.52
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
       You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck; for "subject": "code" it also holds "mergeScope": null, or { from, merges } naming the integration-branch merges that follow the last independent review or code recheck when those merges are all that is new. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
 
       Read the whole target, not only the findings:
@@ -97,7 +110,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.336 d00380bf81a1a79e6089c162c0d791f204d738e6d058dfd53f0e7f654c74de01
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.338 3ffe6b3b2cab6f43cc178f4b7fc1c57eab950c53e0767e55f6b79e600f6c276b
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

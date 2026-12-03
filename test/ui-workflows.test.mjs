@@ -10,7 +10,8 @@ import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openUi } from '../src/ui.mjs';
 import { statePath } from '../src/names.mjs';
-import { LIMITS, duration } from '../src/ui-workflows.mjs';
+import { LIMITS } from '../src/ui-workflows.mjs';
+import { duration } from '../src/ui-flow.mjs';
 import {
   EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
 } from './ui-workflow-helpers.mjs';
@@ -71,7 +72,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.match(row(ID(1)), /class="chip v-running">Running</);
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
   assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}">hornbook-task<`), 'the Workflow cell links the run page');
-  assert.match(body, /class="step st-running"[^>]*data-node="review-r2"/);
+  assert.match(body, /class="flow-bar pos w st-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
   assert.match(body, /Workflows<\/a>/, 'the sidebar links the view');
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
   assert.match(s.stub.requests.find((r) => r.path === '/api/dashboard/runs').query, /codebaseId=cb1&limit=100/, 'the list is project-scoped and bounded');
@@ -165,9 +166,13 @@ test('run page: the table with the run selected, a panel with its facts and prop
   assert.equal((await get(`${s.url}p/shop/workflows/run/${ID(99)}`)).status, 404, 'an unknown run still answers 404');
 });
 
-// DH-1311: a card's hover text (its title attribute) and the text it shows (no attributes, its closed details removed).
-const hover = (card) => card.match(/^data-node="[^"]*" data-state="[^"]*" title="([^"]*)"/)?.[1] ?? null;
-const face = (card) => visible(outsideDetails(card.slice(card.indexOf('>') + 1)));
+// DH-1424: a step's bar in the lane chart, its hover text (the bar's title attribute), the text it shows and the steps drawn.
+const barOf = (html, node) => { const at = html.indexOf(`data-node="${node}"`); return at < 0 ? '' : html.slice(html.lastIndexOf('<', at)).split(/<\/(?:a|div)>/)[0]; };
+const hover = (bar) => bar.match(/^<(?:a|div) [^>]*? title="([^"]*)"/)?.[1] ?? null;
+const face = (bar) => visible(bar.slice(bar.indexOf('>') + 1));
+const drawnIds = (html) => [...html.matchAll(/class="flow-bar [^"]*" data-node="([^"]+)"/g)].map((m) => m[1]);
+const levelOf = (html, node) => Number(barOf(html, node).match(/data-level="(\d+)"/)?.[1]);
+const bandRounds = (html) => [...html.matchAll(/<div class="band pos w" data-round="(\d+)"/g)].map((m) => Number(m[1]));
 
 const groomRows = [['provenance'], ['load', ['provenance']]].concat([1, 2, 3].flatMap((r) => [
   [`draft-r${r}`, [r === 1 ? 'load' : `synthesis-r${r - 1}`], { kind: 'agent', provider: 'claude', model: 'opus' }],
@@ -190,7 +195,7 @@ const groomSteps = (last) => {
   return steps;
 };
 
-test('groom: three rounds are grouped, grills sit side by side, skipped and gate steps are marked, the failing and waiting steps are highlighted', async (t) => {
+test('groom: the lane chart draws every step, grills side by side, skipped and gate steps marked, the failing and waiting steps highlighted', async (t) => {
   const s = await start(t);
   const ids = groomDef.nodes.map((n) => n.id);
   const failing = runObject({ id: ID(5), workflow: 'hornbook-groom', status: 'failed', origin: s.checkout, codebase: s.cb, endedAt: 40 * MIN, nodeIds: ids });
@@ -202,48 +207,34 @@ test('groom: three rounds are grouped, grills sit side by side, skipped and gate
     { run: ID(6), workflow: 'hornbook-groom' },
   ]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(5)}`);
-  const graph = body.slice(body.indexOf('<div class="graph">'));
-  assert.equal((graph.match(/<details class="round[ "]/g) ?? []).length, 3, 'three rounds are grouped');
-  assert.equal((graph.match(/<summary>Round \d/g) ?? []).length, 3, 'each round can be collapsed');
-  // DH-1311: `load`, a completed script step that is no gate, is bookkeeping: hidden by default, drawn and marked with ?steps=all.
-  assert.ok(!graph.includes('data-node="load"'), 'a bookkeeping step is hidden by default');
-  assert.match(body, new RegExp(`1 bookkeeping step hidden · <a href="/p/shop/workflows/run/${ID(5)}\\?steps=all">Show all steps</a>`));
-  const every = await page(s.url, `/p/shop/workflows/run/${ID(5)}?steps=all`);
-  const all = every.slice(every.indexOf('<div class="graph">'));
-  assert.match(all, /class="step st-completed bookkeeping" data-node="load"/, 'with ?steps=all the bookkeeping step is drawn and marked');
-  const columns = all.split('<ul class="level"').slice(1).map((c) => c.split('</ul>')[0]);
-  const column = (node) => columns.findIndex((c) => c.includes(`data-node="${node}"`));
-  assert.equal(column('grill-structure-r1'), column('grill-risk-r1'), 'the two grills of a round, one dependency level, share one column');
-  assert.match(columns[column('grill-risk-r1')], /^ data-level="\d+"/);
+  const chart = body.slice(body.indexOf('<div class="flow'));
+  // DH-1424: every step is a bar in its lane; a round that ran is a band; nothing is hidden behind a toggle.
+  assert.ok(!body.includes('<details class="round') && !body.includes('Show all steps') && !body.includes('steps=all'), 'no round groups and no toggle');
+  assert.deepEqual(bandRounds(chart), [1, 2, 3], 'each round that ran has its band');
+  assert.deepEqual(drawnIds(chart).sort(), ids.slice().sort(), 'every step is drawn');
+  assert.match(barOf(chart, 'load'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'a bookkeeping step is a diamond in the Gates lane');
+  assert.equal(levelOf(chart, 'grill-structure-r1'), levelOf(chart, 'grill-risk-r1'), 'the two grills of a round, one dependency level, share one Flow column');
   for (const [before, after] of [['provenance', 'load'], ['load', 'draft-r1'], ['draft-r1', 'grill-risk-r1'], ['grill-risk-r1', 'synthesis-r1'], ['synthesis-r1', 'draft-r2']]) {
-    assert.ok(column(before) < column(after), `${before}'s column precedes ${after}'s, which depends on it`);
+    assert.ok(levelOf(chart, before) < levelOf(chart, after), `${before}'s column precedes ${after}'s, which depends on it`);
   }
-  const card = (node, html = graph) => html.slice(html.indexOf(`data-node="${node}"`)).split('</li>')[0];
-  for (const [node, icon] of [['load', 'completed'], ['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(card(node, all), new RegExp(`class="s-icon i-${icon}"`), `${node} has its status icon`);
-  assert.match(card('synthesis-r1'), /st-skipped|data-state="skipped"/);
-  // A card is one line: duration, cost and the skip cause are on hover (its title) and in its details, not in the card.
-  for (const node of ['synthesis-r1', 'grill-structure-r2']) {
-    assert.ok(!card(node).includes('class="step-meta"'), `${node} has no meta line`);
-    assert.match(hover(card(node)), /^duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
-    assert.match(card(node), /<dt>duration<\/dt><dd>[^<]*(<span class="dash"[^>]*>—<\/span>)?<\/dd>/, `${node} has its duration in its details`);
-  }
-  assert.ok(!face(card('synthesis-r1')).includes('grill-risk-r1.output'), 'the raw skip condition is not in the card line');
-  assert.match(hover(card('synthesis-r1')), /its condition was false: \$grill-risk-r1\.output != &#39;clean&#39;/, 'the skip cause is on hover');
-  assert.match(card('synthesis-r1'), /<details class="more">[\s\S]*its condition was false: \$grill-risk-r1\.output != &#39;clean&#39;/, 'and in the details');
-  assert.match(card('provenance'), /<span class="gate" title="gate"><svg class="shield"/, 'a step the record lists as a gate has the shield icon');
-  assert.ok(!/class="shield"/.test(card('load', all)), 'a plain step has no shield');
-  assert.match(body, /\.graph,\.round-body\{display:flex;flex-wrap:wrap/, 'the served stylesheet wraps a long graph');
-  assert.match(body.slice(body.indexOf('data-node="synthesis-r3"') - 80, body.indexOf('data-node="synthesis-r3"')), /step st-failed hot/, 'the failing step is highlighted');
-  assert.match(card('synthesis-r3'), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
-  const grill = card('grill-structure-r2');
+  for (const [node, icon] of [['load', 'completed'], ['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(barOf(chart, node), new RegExp(`class="s-icon i-${icon}"`), `${node} has its status icon`);
+  assert.match(barOf(chart, 'synthesis-r1'), /data-state="skipped"/);
+  // A bar is one line: duration, cost and the skip cause are on hover (its title), not in its text.
+  for (const node of ['synthesis-r1', 'grill-structure-r2']) assert.match(hover(barOf(chart, node)), /^duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
+  assert.ok(!face(barOf(chart, 'synthesis-r1')).includes('grill-risk-r1.output'), 'the raw skip condition is not in the bar');
+  assert.match(hover(barOf(chart, 'synthesis-r1')), /its condition was false: \$grill-risk-r1\.output != &#39;clean&#39;/, 'the skip cause is on hover');
+  assert.match(barOf(chart, 'provenance'), /<span class="gate" title="gate"><svg class="shield"/, 'a step the record lists as a gate has the shield icon');
+  assert.ok(!/class="shield"/.test(barOf(chart, 'load')), 'a plain step has no shield');
+  assert.match(body, /\.flow-scroll\{overflow-x:auto/, 'the served stylesheet scrolls a wide chart sideways');
+  assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-failed hot"/, 'the failing step is highlighted');
+  assert.match(hover(barOf(chart, 'synthesis-r3')), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
+  const grill = barOf(chart, 'grill-structure-r2');
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
-  for (const want of ['<dt>duration</dt><dd>1m 00s</dd>', '<dt>cost</dt><dd>$0.1200</dd>', '<dd>codex</dd>', '<dd>gpt-6.2-sol-resolved</dd>', '<dd>xhigh</dd>', '<dd>in 50, out 7</dd>']) assert.ok(grill.includes(want), `a step shows ${want}`);
-  assert.ok(grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer" aria-label="transcript (opens in a new tab)">transcript</a>`), 'a step links its transcript in Archon, in a new tab');
-  assert.match(card('load', all), /<dt>tokens<\/dt><dd><span class="dash" title="the step reported no token counts">—<\/span><\/dd>/);
-  assert.match(card('load', all), /<dt>cost<\/dt><dd><span class="dash" title="the step reported no cost">—<\/span><\/dd>/);
-  assert.match(hover(card('load', all)), /cost not recorded/, 'an unknown cost reads not recorded on hover');
+  assert.match(grill, /<span class="dur">1m 00s<\/span>/, 'the bar shows its duration');
+  assert.ok(grill.startsWith('<a ') && grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'a step links its transcript in Archon, in a new tab');
+  assert.match(hover(barOf(chart, 'load')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
   const wait = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
-  assert.match(wait.slice(wait.indexOf('data-node="synthesis-r3"') - 80), /step st-waiting hot/);
+  assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-waiting hot"/);
   assert.match(wait, /waiting for an answer/);
 });
 
@@ -258,42 +249,36 @@ const buildRow = (extra = {}) => ({ run: ID(7), verdict: 'passed', at: iso(20 * 
 // A workflow the page has never seen: a new step, an extra round, one parallel pair.
 const oddDef = definition('fixture-flow', [['alpha'], ['beta', ['alpha']], ['gamma', ['alpha']], ...[1, 2, 3, 4].map((r) => [`sweep-r${r}`, [r === 1 ? 'beta' : `sweep-r${r - 1}`]]), ['omega-stage', ['sweep-r4']]]);
 
-test('build: the implement loop shows its pass count and the review rounds; a new step and an extra round need no page change', async (t) => {
+test('build: the implement loop reads its pass count, review rounds are bands with one bracket; a new step and an extra round need no page change', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS });
   s.add(run, buildEvents(), buildDef);
   writeJournal(s.dir, s.b, [buildRow()]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
-  const loop = body.slice(body.indexOf('<div class="graph">')).split('data-node="implement"')[1].split('</li>')[0];
-  assert.match(loop, /<p class="pass">pass 3 of 15<\/p>/);
-  assert.deepEqual([...loop.matchAll(/class="pass-row[^"]*">[\s\S]*?(Pass \d+)<\/span>/g)].map((m) => m[1]), ['Pass 1', 'Pass 2', 'Pass 3'], 'one entry per pass');
-  assert.equal((body.match(/<details class="round[ "]/g) ?? []).length, 3, 'review rounds are grouped');
-  assert.match(body, /<details class="round all-skipped" data-round="3">/, 'round 3, all skipped, is closed and greyed');
-  assert.match(body, /<details class="round" open data-round="1">/, 'round 1 is open');
-  assert.match(body, /<details class="round" open data-round="2"><summary>Round 2 <span class="muted">1 completed, 1 skipped<\/span><\/summary>/, 'a round with a skipped and a completed step stays open with its counts');
-  const card = (node) => body.slice(body.indexOf(`data-node="${node}"`)).split('</li>')[0];
-  assert.match(card('verify'), /trigger all_done/);
-  assert.match(card('verify'), /class="shield"/, 'a gate has the shield icon');
-  assert.match(card('fix-r2'), /when \$review-r2\.output == &#39;fix&#39;/);
-  for (const node of ['review-r1', 'fix-r2']) {
-    assert.ok(!card(node).includes('class="step-meta"'), `${node} has no meta line`);
-    assert.match(card(node), /<dt>duration<\/dt><dd>[^<]+<\/dd>/, `${node} has its duration in its details`);
-    assert.match(card(node), /<dt>cost<\/dt><dd>/, `${node} has its cost in its details`);
-  }
-  assert.equal(hover(card('review-r1')), 'duration 0s · cost $0.4321 · AI step, sonnet-resolved');
-  assert.equal(hover(card('fix-r2')), 'duration 0s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
-  assert.ok(!face(card('fix-r2')).includes('output =='), 'the raw skip condition is not in the card line');
-  assert.ok(!body.includes('data-node="provenance"'), 'a completed script step that is no gate is hidden');
+  const chart = body.slice(body.indexOf('<div class="flow'));
+  const loop = barOf(chart, 'implement');
+  assert.match(loop, /<span class="pass">pass 3 of 15<\/span>/, 'the loop bar reads its pass count');
+  assert.ok(!/Pass \d/.test(body) && !body.includes('pass-row'), 'no per-pass rows');
+  assert.ok(!body.includes('<details class="round'), 'no round groups');
+  assert.deepEqual(bandRounds(chart), [1, 2], 'review rounds 1 and 2 ran and each has its band');
+  assert.match(chart, /<p class="muted round-skip" data-round="3">Round 3 skipped, not needed<\/p>/, 'round 3, all skipped, is one line with no band');
+  assert.match(chart, /<div class="cycle pos w" data-cycle="rounds"[^>]*>rounds · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
+  assert.match(barOf(chart, 'verify'), /class="shield"/, 'a gate has the shield icon');
+  assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0s · cost $0.4321 · AI step, sonnet-resolved');
+  assert.equal(hover(barOf(chart, 'fix-r2')), 'duration 0s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
+  assert.ok(!face(barOf(chart, 'fix-r2')).includes('output =='), 'the raw skip condition is not in the bar');
+  assert.match(barOf(chart, 'provenance'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'a completed script step that is no gate is a diamond in Gates');
   const oddRun = runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: oddDef.nodes.map((n) => n.id) });
   s.add(oddRun, eventsFor(Object.fromEntries(oddDef.nodes.map((n) => [n.id, { state: 'completed', ms: 1000, kind: 'agent' }]))), oddDef);
   writeJournal(s.dir, s.b, [{ run: ID(8), workflow: 'fixture-flow', verdict: 'passed', at: iso(30 * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 0.5, usd: 0.5 }]);
   const generic = await page(s.url, `/p/shop/workflows/run/${ID(8)}`);
-  assert.equal((generic.match(/<details class="round[ "]/g) ?? []).length, 4, 'the extra round is a group of its own');
+  assert.deepEqual(bandRounds(generic), [1, 2, 3, 4], 'the extra round has a band of its own');
   assert.ok(generic.includes('data-node="omega-stage"'), 'a new step is drawn');
-  const pair = generic.split('<ul class="level"').find((l) => l.includes('data-node="beta"'));
-  assert.ok(pair.split('</ul>')[0].includes('data-node="gamma"'), 'parallel steps share one column');
-  const source = fs.readFileSync(new URL('../src/ui-workflows.mjs', import.meta.url), 'utf8');
-  for (const name of ['review', 'grill', 'implement', 'synthesis', 'final-gate', 'draft']) assert.ok(!source.includes(name), `the page code names no workflow step (${name})`);
+  assert.equal(levelOf(generic, 'beta'), levelOf(generic, 'gamma'), 'parallel steps share one Flow column');
+  for (const file of ['../src/ui-workflows.mjs', '../src/ui-flow.mjs']) {
+    const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+    for (const name of ['review', 'grill', 'implement', 'synthesis', 'final-gate', 'draft']) assert.ok(!source.includes(name), `${file} names no workflow step (${name})`);
+  }
 });
 
 // DH-1316: one plain line under the heading says what the run is for and where it stands.
@@ -303,7 +288,7 @@ const summaryLine = (body) => {
   return { text: all[0][1], at: all[0].index };
 };
 
-test('run summary: a build run opens with its noun, task, verdict, round and steps done; its step cards say what kind of step they are', async (t) => {
+test('run summary: a build run opens with its noun, task, verdict, round and steps done; its step bars say what kind of step they are', async (t) => {
   const s = await start(t);
   s.add(runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS }), buildEvents(), buildDef);
   writeJournal(s.dir, s.b, [buildRow({ task: 'DH-1308' })]);
@@ -311,14 +296,13 @@ test('run summary: a build run opens with its noun, task, verdict, round and ste
   const line = summaryLine(body);
   assert.equal(line.text, 'Build of DH-1308: passed · round 2 · 7 of 10 steps done');
   assert.ok(line.at < body.indexOf('<section class="graph-section">'), 'the summary line comes before the step graph');
-  const card = (node) => body.slice(body.indexOf(`data-node="${node}"`)).split('</li>')[0];
-  const about = (node) => card(node).match(/<details class="more"><summary>[^<]*<\/summary><p class="about">([^<]*)<\/p>/)?.[1] ?? null;
+  // DH-1424: a bar's title holds the kind sentence the step card's details held, after its duration and cost.
+  const about = (node) => hover(barOf(body, node))?.split(' · ').slice(2).join(' · ') ?? null;
   assert.match(about('verify'), /^script\b/, 'a script step says so');
   assert.match(about('verify'), /gate: the run stops if it fails/, 'and a gate says what it does');
   assert.match(about('review-r1'), /^AI step\b/);
   assert.match(about('implement'), /^repeats, up to 15 passes/);
   assert.match(about('fix-r2'), /^AI step\b.*its condition was false/, 'a skipped step gives its reason after its kind');
-  assert.ok(hover(card('verify')).includes(about('verify')), 'the card title holds the same sentence');
 });
 
 test('run summary: a failed, a waiting, an unknown workflow and a journal-only run', async (t) => {
@@ -342,7 +326,7 @@ test('run summary: a failed, a waiting, an unknown workflow and a journal-only r
   assert.equal(await text(ID(9)), 'Build of DH-1: passed', 'a run Archon does not list shows its noun, task and verdict only');
 });
 
-test('bookkeeping: completed and skipped script steps that are no gate are hidden behind "Show all steps"; a gate, an agent and a failed script step stay', async (t) => {
+test('bookkeeping: every step is drawn; completed and skipped script steps that are no gate are diamonds in the Gates lane; a gate, an agent and a failed script step are bars', async (t) => {
   const s = await start(t);
   const exec = { kind: 'exec' };
   const def = definition('hornbook-task', [['prep', [], exec], ['tidy', ['prep'], exec], ['check', ['tidy'], exec], ['work', ['check'], { kind: 'agent', provider: 'claude' }], ['publish', ['work'], exec]]);
@@ -351,21 +335,26 @@ test('bookkeeping: completed and skipped script steps that are no gate are hidde
     publish: { state: 'failed', ms: 500, error: 'publish refused' },
   }), def);
   writeJournal(s.dir, s.b, [{ run: ID(70), verdict: 'failed', at: iso(5 * MIN), startedAt: iso(0), completedAt: iso(5 * MIN), cost: 1, usd: 1, gates: { check: 'completed' } }]);
-  const drawn = (html) => ['prep', 'tidy', 'check', 'work', 'publish'].filter((id) => html.includes(`data-node="${id}"`));
   const body = await page(s.url, `/p/shop/workflows/run/${ID(70)}`);
-  assert.deepEqual(drawn(body), ['check', 'work', 'publish'], 'the default page draws the gate, the agent and the failed script step');
-  assert.match(body, new RegExp(`2 bookkeeping steps hidden · <a href="/p/shop/workflows/run/${ID(70)}\\?steps=all">Show all steps</a>`));
-  assert.ok(!/<script\b/.test(body.slice(body.indexOf('<section class="graph-section">')).replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the toggle is a link, no script');
-  const every = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
-  assert.deepEqual(drawn(every), ['prep', 'tidy', 'check', 'work', 'publish'], '?steps=all draws every step');
-  assert.deepEqual([...every.matchAll(/class="step [^"]*\bbookkeeping\b[^"]*" data-node="([^"]+)"/g)].map((m) => m[1]), ['prep', 'tidy'], 'and marks the extra ones');
-  assert.ok(every.includes(`<a href="/p/shop/workflows/run/${ID(70)}">Hide bookkeeping steps</a>`), 'with a link back to the default graph');
-  // The list page draws the newest active run's graph the same way, its link leading to that run's page.
+  const chart = body.slice(body.indexOf('<section class="graph-section">'));
+  const diamonds = (html) => [...html.matchAll(/class="flow-bar [^"]*\bdiamond\b[^"]*" data-node="([^"]+)" data-state="[^"]*" data-lane="Gates"/g)].map((m) => m[1]);
+  // DH-1424: nothing is hidden; a bookkeeping step is a small diamond in the Gates lane, the rest are bars.
+  assert.deepEqual(drawnIds(chart).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'every step is drawn');
+  assert.deepEqual(diamonds(chart), ['prep', 'tidy'], 'the completed and skipped script steps that are no gate are diamonds in Gates');
+  for (const id of ['check', 'work', 'publish']) assert.ok(!/\bdiamond\b/.test(barOf(chart, id).split('>')[0]), `${id} is a bar`);
+  assert.ok(!chart.includes('Show all steps') && !chart.includes('bookkeeping steps hidden') && !chart.includes('steps=all'), 'no toggle and no hidden-steps line');
+  assert.ok(!/<script\b/.test(chart.replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the chart needs no script');
+  const old = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
+  assert.deepEqual(drawnIds(old).sort(), drawnIds(chart).sort(), 'the old ?steps=all address draws the same chart');
+  assert.ok(!old.includes('Hide bookkeeping steps'));
+  // The list page draws the newest active run's chart the same way, its bars linking that run's transcripts.
   s.add(runObject({ id: ID(71), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: def.nodes.map((n) => n.id) }), eventsFor({ prep: { state: 'completed' }, tidy: { state: 'running' } }), def);
   const list = await page(s.url, '/p/shop/workflows');
   const graph = list.slice(list.indexOf('<section class="graph-section">'));
-  assert.deepEqual(drawn(graph), ['tidy', 'work'], 'the list page hides completed and pending script steps too, and draws the running one');
-  assert.ok(graph.includes(`3 bookkeeping steps hidden · <a href="/p/shop/workflows/run/${ID(71)}?steps=all">Show all steps</a>`));
+  assert.deepEqual(drawnIds(graph).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'the list page draws every step');
+  assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w st-running"/, 'and the running one as a bar');
+  assert.ok(barOf(graph, 'tidy').includes(`console/r/${ID(71)}?node=tidy`), 'linked to its transcript');
+  assert.ok(!graph.includes('Show all steps'));
 });
 
 test('run page order: the panel and step graph come before the runs table; the list page keeps the table first', async (t) => {
@@ -384,7 +373,7 @@ test('run page order: the panel and step graph come before the runs table; the l
   assert.ok(listTable < listGraph && listTable < listPanel, 'the Workflows list page keeps the table first');
 });
 
-test('skipped round: a round whose steps were skipped but for its completed check is one closed line', async (t) => {
+test('skipped round: a round whose steps were skipped but for its completed check is one line with no band', async (t) => {
   const s = await start(t);
   const def = definition('hornbook-groom', [['provenance'], ...[1, 2, 3].flatMap((r) => [
     [`draft-r${r}`, [r === 1 ? 'provenance' : `refine-cycle-check-r${r - 1}`], { kind: 'agent', when: `$refine-cycle-check-r${r - 1}.output == 'again'` }],
@@ -398,18 +387,18 @@ test('skipped round: a round whose steps were skipped but for its completed chec
   s.add(run, eventsFor(steps), def);
   writeJournal(s.dir, s.b, [{ run: ID(9), workflow: 'hornbook-groom', verdict: 'passed', at: iso(10 * MIN), startedAt: iso(0), completedAt: iso(10 * MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(9)}`);
-  const round = body.match(/<details class="round all-skipped" data-round="3"><summary>([\s\S]*?)<\/summary>/);
-  assert.ok(round, 'round 3 is closed and marked all skipped');
-  assert.equal(round[1].replace(/<[^>]*>/g, ''), 'Round 3 skipped, not needed');
-  assert.ok(body.includes('data-node="draft-r3"'), 'its steps stay reachable inside the closed round');
-  // DH-1311: the round check is a bookkeeping script step, drawn with ?steps=all.
-  assert.ok(!body.includes('data-node="refine-cycle-check-r3"'), 'the bookkeeping round check is hidden by default');
-  assert.ok((await page(s.url, `/p/shop/workflows/run/${ID(9)}?steps=all`)).includes('data-node="refine-cycle-check-r3"'), 'and drawn with ?steps=all');
-  assert.match(body, /<details class="round" open data-round="2">/, 'a round that ran stays open');
+  const skip = [...body.matchAll(/<p class="muted round-skip" data-round="(\d+)">([^<]*)<\/p>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(skip, [['3', 'Round 3 skipped, not needed']], 'round 3 is one line');
+  assert.deepEqual(bandRounds(body), [1, 2], 'with no band; the rounds that ran have theirs');
+  assert.ok(!body.includes('<details class="round'), 'no round groups');
+  assert.ok(body.includes('data-node="draft-r3"'), 'its steps stay drawn');
+  // DH-1424: the round check is a bookkeeping script step, drawn as a diamond in the Gates lane.
+  assert.match(barOf(body, 'refine-cycle-check-r3'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'the round check is a diamond in Gates');
+  assert.match(body, /<div class="cycle pos w" data-cycle="refine-cycle"[^>]*>refine-cycle · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
 });
 
-// DH-1275: each round group's header carries the round's result chip, read from the run's recorded artifacts folder.
-const roundHead = (body, n) => body.slice(body.indexOf(`data-round="${n}"`)).split('</summary>')[0];
+// DH-1275, DH-1424: each round's band label carries the round's result chip, read from the run's recorded artifacts folder.
+const roundHead = (body, n) => { const at = body.indexOf(`<div class="band pos w" data-round="${n}"`); return at < 0 ? '' : body.slice(at).split('</div>')[0]; };
 const roundChip = (body, n) => roundHead(body, n).match(/class="chip round-chip[^"]*">([^<]*)</)?.[1] ?? null;
 const settledBuild = (s, n) => s.add(runObject({ id: ID(n), status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: NODE_IDS }), eventsFor({
   provenance: { state: 'completed' }, implement: { state: 'completed' }, verify: { state: 'completed' },
@@ -449,7 +438,7 @@ test('round chips: an invalid, oversize or linked file is not readable, and a ru
   const bad = await page(s.url, `/p/shop/workflows/run/${ID(83)}`);
   assert.deepEqual([1, 2, 3].map((n) => roundChip(bad, n)), ['not readable', 'not readable', 'not readable'], 'bad JSON, a file over 1 MiB and a symlink are each not readable');
   const none = await page(s.url, `/p/shop/workflows/run/${ID(84)}`);
-  assert.equal((none.match(/<details class="round[ "]/g) ?? []).length, 3, 'its rounds are drawn');
+  assert.deepEqual(bandRounds(none), [1, 2, 3], 'its rounds are drawn');
   assert.ok(!none.includes('round-chip'), 'a run whose journal row names no artifacts folder shows no chip');
 });
 
@@ -588,7 +577,7 @@ test('later reads: a failing list or detail read keeps the recorded rows and nam
   assert.match(list, /Archon run list is unavailable: answered 503/);
   assert.ok(list.includes(`data-run="${ID(1)}"`), 'recorded rows stay when the list read fails');
   // DH-1423: a recorded run's page draws its graph from the installed definition while the list read fails.
-  const recorded = await page(s.url, `/p/shop/workflows/run/${ID(1)}?steps=all`);
+  const recorded = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
   assert.ok(recorded.includes('data-node="a"') && recorded.includes('data-node="b"'), 'the recorded run\'s graph is drawn');
   assert.ok(!recorded.includes('step graph is unavailable') && !recorded.includes('no step graph is drawn'));
   s.stub.failing = {};
@@ -596,7 +585,7 @@ test('later reads: a failing list or detail read keeps the recorded rows and nam
   const noDef = await page(s.url, '/p/shop/workflows');
   assert.ok(!noDef.includes('Archon workflow definition is unavailable'), 'the installed definition is read, so the console\'s is not missed');
   assert.ok(noDef.includes('data-node="a"') && noDef.includes('data-node="b"'), 'the graph is drawn');
-  assert.match(noDef.slice(noDef.indexOf('data-node="b"')).split('</li>')[0], /after a/, 'with the dependencies of the installed definition');
+  assert.ok(noDef.includes('<g class="edge" data-from="a" data-to="b">'), 'with the dependencies of the installed definition');
 });
 
 // ---- DH-1423: a run page draws its steps from the installed definition and the accepted run record ----
@@ -650,9 +639,8 @@ const BUILD_STEPS = {
   'final-gate': { state: 'completed', ms: 3000 },
 };
 const BUILD_GATES = { verify: 'completed', 'final-gate': 'completed' };
-const cardOf = (body, node) => body.slice(body.indexOf(`data-node="${node}"`)).split('</li>')[0];
-const fact = (card, key) => card.match(new RegExp(`<dt>${key}</dt><dd>([\\s\\S]*?)</dd>`))?.[1] ?? null;
-const drawnIds = (body) => [...body.matchAll(/<li class="step [^"]*" data-node="([^"]+)"/g)].map((m) => m[1]);
+// DH-1424: a fact the bar's title names, as `duration 1m 00s · cost $0.25 · ...`.
+const fact = (bar, key) => hover(bar)?.split(' · ').find((p) => p.startsWith(`${key} `))?.slice(key.length + 1) ?? null;
 
 test('recorded build, no console', async (t) => {
   for (const consoleUp of [false, true]) {
@@ -661,29 +649,21 @@ test('recorded build, no console', async (t) => {
     installDefinition(s.dir, 'hornbook-task', BUILD_ROWS);
     journalOf(s.dir, recordedRun(s, ID(90), { steps: BUILD_STEPS, gates: BUILD_GATES }));
     const body = await page(s.url, `/p/shop/workflows/run/${ID(90)}`);
-    const all = await page(s.url, `/p/shop/workflows/run/${ID(90)}?steps=all`);
-    const shown = NODE_IDS.filter((n) => n !== 'provenance');
-    assert.deepEqual(drawnIds(body), shown, `every defined step but the bookkeeping one is drawn (console ${consoleUp ? 'up' : 'down'})`);
-    assert.deepEqual(drawnIds(all), NODE_IDS, '?steps=all adds the bookkeeping step');
-    assert.match(all, /class="step st-completed bookkeeping" data-node="provenance"/, 'and marks it bookkeeping');
-    for (const n of shown) {
+    assert.deepEqual(drawnIds(body).sort(), NODE_IDS.slice().sort(), `every defined step is drawn (console ${consoleUp ? 'up' : 'down'})`);
+    assert.match(barOf(body, 'provenance'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'the bookkeeping step is a diamond in Gates');
+    for (const n of NODE_IDS) {
       const x = BUILD_STEPS[n];
-      const card = cardOf(body, n);
-      assert.match(card, new RegExp(`data-state="${x.state}"`), `${n} has its recorded status`);
-      if (x.ms) assert.equal(fact(card, 'duration'), duration(x.ms), `${n} has its recorded duration`);
+      const bar = barOf(body, n);
+      assert.match(bar, new RegExp(`data-state="${x.state}"`), `${n} has its recorded status`);
+      if (x.ms) assert.equal(fact(bar, 'duration'), duration(x.ms), `${n} has its recorded duration`);
       if (!x.model) continue;
-      assert.equal(fact(card, 'model'), `claude-${x.model}-5-5`, `${n} has its model`);
-      assert.equal(fact(card, 'effort'), x.effort, `${n} has its effort`);
-      assert.equal(fact(card, 'provider'), 'claude');
-      assert.equal(fact(card, 'cost'), `$${x.usd.toFixed(4)}`, `${n} has its cost`);
-      assert.equal(fact(card, 'tokens'), `in ${x.tokens.input.toLocaleString('en-US')}, out ${x.tokens.output}, cache read ${x.tokens.cacheRead}`, `${n} has its tokens`);
+      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(4)}`, `${n} has its cost`);
+      if (n !== 'implement') assert.ok(hover(bar).includes(`AI step, claude-${x.model}-5-5`), `${n} names its model`);
     }
-    assert.match(cardOf(body, 'verify'), /class="shield"/, 'a recorded gate has its shield');
-    assert.match(cardOf(body, 'fix-r2'), /when \$review-r2\.output == &#39;fix&#39;/, 'the definition gives the condition');
-    for (const html of [body, all]) {
-      assert.ok(!html.includes('no step graph is drawn') && !html.includes('No step timings'), 'no missing-graph line');
-      assert.ok(!html.includes('step graph is unavailable'));
-    }
+    assert.match(barOf(body, 'verify'), /class="shield"/, 'a recorded gate has its shield');
+    assert.match(hover(barOf(body, 'fix-r2')), /AI step · skipped$/, 'a skipped recorded step says so on hover');
+    assert.ok(!body.includes('no step graph is drawn') && !body.includes('No step timings'), 'no missing-graph line');
+    assert.ok(!body.includes('step graph is unavailable'));
     assert.match(body, /<li data-step="implement">/, 'the panel has a timing bar per step');
     if (!consoleUp) assert.equal(s.stub.requests.length, 0, 'no console is read');
   }
@@ -699,10 +679,10 @@ test('recorded failure', async (t) => {
     files: { 'reviews/01.json': { n: 1, verdict: 'changes', findings: [finding('blocker'), finding('nit')] } },
   }));
   const body = await page(s.url, `/p/shop/workflows/run/${ID(91)}`);
-  const card = cardOf(body, 'final-gate');
-  assert.match(card, /data-state="failed"/);
-  assert.match(card, /<p class="reason">GATE FAILED: the branch holds a commit outside the task paths<\/p>/, 'the failed step shows its reason from nodeErrors');
-  assert.equal(roundChip(body, 1), '1 blocker', 'the review round header shows its chip');
+  const bar = barOf(body, 'final-gate');
+  assert.match(bar, /data-state="failed"/);
+  assert.match(hover(bar), /GATE FAILED: the branch holds a commit outside the task paths/, 'the failed step gives its reason from nodeErrors on hover');
+  assert.equal(roundChip(body, 1), '1 blocker', 'the review round band shows its chip');
   assert.match(summaryLine(body).text, /failed at final-gate: GATE FAILED/);
 });
 
@@ -717,15 +697,15 @@ test('console adds live state', async (t) => {
   live.add(runObject({ id: ID(92), workflow: 'hornbook-groom', status: 'running', origin: live.checkout, codebase: live.cb, nodeIds: groomIds }), events);
   writeJournal(live.dir, live.b, [{ run: ID(92), workflow: 'hornbook-groom', task: 'DH-1' }]);
   const body = await page(live.url, `/p/shop/workflows/run/${ID(92)}`);
-  const running = cardOf(body, 'draft-r1');
+  const running = barOf(body, 'draft-r1');
   assert.match(running, /data-state="running"/, 'the console marks the running step');
   assert.equal(fact(running, 'duration'), duration(12 * MIN - 1400), 'with its elapsed time');
   const down = await start(t, { up: false });
   installDefinition(down.dir, 'hornbook-groom', groomFile);
   writeJournal(down.dir, down.b, [{ run: ID(92), workflow: 'hornbook-groom', task: 'DH-1' }]);
-  const idle = await page(down.url, `/p/shop/workflows/run/${ID(92)}?steps=all`);
-  assert.deepEqual(drawnIds(idle), groomIds, 'every defined step is drawn');
-  for (const n of groomIds) assert.match(cardOf(idle, n), /data-state="pending"/, `${n} is pending`);
+  const idle = await page(down.url, `/p/shop/workflows/run/${ID(92)}`);
+  assert.deepEqual(drawnIds(idle).sort(), groomIds.slice().sort(), 'every defined step is drawn');
+  for (const n of groomIds) assert.match(barOf(idle, n), /data-state="pending"/, `${n} is pending`);
   assert.ok(!idle.includes('no step graph is drawn'));
 });
 
@@ -739,14 +719,14 @@ test('missing parts', async (t) => {
     ...recordedRun(s, ID(94), { workflow: 'fixture-flow', verdict: 'failed', status: 'failed', steps: odd, nodeErrors: { beta: 'beta broke' } }),
   ]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(93)}`);
-  assert.match(cardOf(body, 'final-gate'), /data-state="pending"/, 'a defined step the record lacks is pending');
-  const extra = cardOf(body, 'extra-step');
+  assert.match(barOf(body, 'final-gate'), /data-state="pending"/, 'a defined step the record lacks is pending');
+  const extra = barOf(body, 'extra-step');
   assert.match(extra, /data-state="completed"/, 'a recorded step the definition lacks is drawn by its id');
   assert.equal(fact(extra, 'duration'), '5s');
-  assert.equal(fact(extra, 'model'), 'claude-opus-5-5');
+  assert.match(extra, /<span class="dur">5s<\/span>/, 'and shows its duration');
   const none = await page(s.url, `/p/shop/workflows/run/${ID(94)}`);
-  assert.deepEqual(drawnIds(none), ['alpha', 'beta'], 'with no definition file the recorded steps are drawn by their ids');
-  assert.match(cardOf(none, 'beta'), /<p class="reason">beta broke<\/p>/);
+  assert.deepEqual(drawnIds(none).sort(), ['alpha', 'beta'], 'with no definition file the recorded steps are drawn by their ids');
+  assert.match(hover(barOf(none, 'beta')), /beta broke/, 'the failed step gives its reason on hover');
   assert.match(none, /Workflow definition is unavailable: \.archon\/workflows\/hornbook\/fixture-flow\/fixture-flow\.yaml is missing\./, 'the page names the missing source');
 });
 

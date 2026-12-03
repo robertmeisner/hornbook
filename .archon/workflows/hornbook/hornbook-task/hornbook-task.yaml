@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.336 d00380bf81a1a79e6089c162c0d791f204d738e6d058dfd53f0e7f654c74de01
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.338 3ffe6b3b2cab6f43cc178f4b7fc1c57eab950c53e0767e55f6b79e600f6c276b
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -170,6 +170,19 @@ nodes:
         - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
         - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
         - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+
+        # Project shape
+
+        These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+        - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+        - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+        - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+        - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+        - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+        - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+        A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
         Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -331,6 +344,19 @@ nodes:
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
   # The same stop check that ends the implement loop judges the continued try: it consumes the fresh report, runs the
@@ -425,7 +451,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 2.14
+    maxBudgetUsd: 2.24
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -543,6 +569,19 @@ nodes:
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
       Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
@@ -703,6 +742,19 @@ nodes:
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
       Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -906,6 +958,19 @@ nodes:
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
       Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
@@ -1065,6 +1130,19 @@ nodes:
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
       Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -1269,6 +1347,19 @@ nodes:
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
       Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
@@ -1429,6 +1520,19 @@ nodes:
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
+      # Project shape
+
+      These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
+
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
+      - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
+      - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
+      - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
+      - Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+
+      A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
       Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
@@ -1471,7 +1575,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.336 d00380bf81a1a79e6089c162c0d791f204d738e6d058dfd53f0e7f654c74de01
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.338 3ffe6b3b2cab6f43cc178f4b7fc1c57eab950c53e0767e55f6b79e600f6c276b
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

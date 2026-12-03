@@ -33,7 +33,7 @@ Decline and close are different: decline refuses this version; close ends the ta
 
 ## Central files
 
-Treat a card that appends whole paragraphs or functions to a central file many tasks edit (a README, one long guide page, a command table) as a sizing finding: ask for the feature's own file, with at most a one-line link or registration in the central file.
+Treat a card that appends whole paragraphs or functions to a central file many tasks edit (a README, one long guide page, a command table) as a sizing finding: ask for the feature's own file, or another unit of work's (a chapter, topic or data set), with at most a one-line link or registration in the central file, as `hb-project-shape` says.
 
 ## Where the detail lives
 

@@ -1,0 +1,38 @@
+name: hornbook-integrate
+# hb:about Brings a reviewed task branch into its pinned integration target as a gated merge candidate, with no model. The task's coordinator or PO starts it with hb run hornbook-integrate, by hand or through hb pump --land. It produces the merge commit; hb run then checks it on the host, updates the target branch and records the verify receipt.
+description: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
+provider: codex
+nodes:
+  - id: provenance # hb:gate
+    # hb:about Checks that the harness files match the release this workflow was built from and writes provenance.json, with the pinned target as baseline.
+    # hb:lane Prepare
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.338 3ffe6b3b2cab6f43cc178f4b7fc1c57eab950c53e0767e55f6b79e600f6c276b
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-integrate "$ARGUMENTS"
+
+  - id: merge
+    # hb:about Reads the target and the reviewed head from the message, refuses a wrong or dirty start, and merges the reviewed head into the target.
+    # hb:lane Merge
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs integrate-merge "$ARGUMENTS"
+
+  - id: candidate # hb:gate
+    # hb:about Passes only when HEAD has exactly the target and the reviewed head as parents, its tree equals their merge, and the worktree is clean.
+    # hb:lane Gates
+    depends_on: [merge]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs integrate-candidate "$ARGUMENTS"
+
+  - id: final-gate # hb:gate
+    # hb:about Checks the harness files again, that backlog/ is untouched and that the worktree is clean, before the host takes over.
+    # hb:lane Gates
+    depends_on: [candidate]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.338 3ffe6b3b2cab6f43cc178f4b7fc1c57eab950c53e0767e55f6b79e600f6c276b
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

@@ -2,7 +2,7 @@
 // drafts are rewritten with real ids and the receipts are rebuilt as the run's own node actors produced them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask, setField, sha256, taskFileName, taskVersion } from './format.mjs';
+import { CHECKLIST, appendNote, parseTask, setField, sha256, taskFileName, taskVersion } from './format.mjs';
 import { currentWorkflow } from './names.mjs';
 
 export const GRILLS = ['grill-structure', 'grill-risk'];
@@ -75,9 +75,12 @@ export function rewritePlaceholders(text, parent, ids) {
 }
 
 // The child task a draft becomes: the draft's own text and fields with placeholders rewritten and its real id,
-// parent link and ledger ordinal in place. No value the draft left empty is filled in.
-export function childTask(raw, { id, parent, ordinal, ids }) {
-  const rewritten = rewritePlaceholders(raw, parent, ids);
+// parent link and ledger ordinal in place. No value the draft left empty is filled in. Each question the parent
+// (`parentRaw`) has answered is copied, with its decision, into the child's Implementation Notes, so it is not asked again.
+export function childTask(raw, { id, parent, ordinal, ids, parentRaw }) {
+  const answered = parentRaw ? parseTask(parentRaw).sections.questions.split('\n').map((l) => l.match(CHECKLIST)).filter((m) => m && m[1] !== ' ') : [];
+  const noted = answered.reduce((text, m) => appendNote(text, `- Answered on parent ${parent}: ${m[2]}`), raw);
+  const rewritten = rewritePlaceholders(noted, parent, ids);
   const text = setField(setField(setField(rewritten, 'id', id), 'parent_task_id', parent), 'ordinal', ordinal);
   const task = parseTask(text);
   return { text, file: taskFileName(id, task.meta.title ?? ''), version: taskVersion(task) };

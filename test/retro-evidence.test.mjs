@@ -1,0 +1,193 @@
+// DH-1458: hornbook-retro's evidence step on a fixture journal and ledger over two periods, and its shape gate.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+
+const root = path.resolve(import.meta.dirname, '..');
+const SCRIPT = path.join(root, 'components/workflows/.shared/retro-evidence.mjs');
+const STUB = path.join(root, 'test/retro-hb-stub.mjs');
+const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value)); };
+const script = (args, { env = {}, input, cwd = TEST_TMP } = {}) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, input, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
+
+// The period ending 2026-11-14 and the week before it.
+const CUR = { since: '2026-11-08T00:00:00.000Z', until: '2026-11-15T00:00:00.000Z' };
+const PREV = { since: '2026-11-01T00:00:00.000Z', until: '2026-11-08T00:00:00.000Z' };
+
+// A project whose run journal holds runs in both periods and one before them.
+function journal() {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'retro-project-'));
+  const state = path.join(project, '.hornbook');
+  write(path.join(state, 'active.json'), { release: 'rel-1', history: [] });
+  const rows = [];
+  const run = (id, workflow, task, startedAt, verdict, usd) => {
+    const artifacts = path.join(project, 'artifacts', id);
+    const completedAt = new Date(Date.parse(startedAt) + 600000).toISOString();
+    write(path.join(artifacts, 'run-record.json'), { run: id, workflow, task, startedAt, completedAt, verdict, costUsd: usd });
+    rows.push(JSON.stringify({ run: id, workflow, task, artifacts, verdict }));
+  };
+  run('r1', 'hornbook-task', 'DH-1', '2026-11-09T10:00:00Z', 'blocked', 1);
+  run('r2', 'hornbook-task', 'DH-1', '2026-11-10T10:00:00Z', 'passed', 2);
+  run('r3', 'hornbook-groom', 'DH-2', '2026-11-11T10:00:00Z', 'passed', 0.5);
+  run('r4', 'hornbook-conflict', 'DH-3', '2026-11-14T23:00:00Z', 'passed', 0.25);
+  run('p1', 'hornbook-task', 'DH-4', '2026-11-02T10:00:00Z', 'passed', 3);
+  run('p2', 'hornbook-task', 'DH-5', '2026-11-07T23:59:00Z', 'blocked', 1);
+  run('old', 'hornbook-task', 'DH-9', '2026-10-20T10:00:00Z', 'passed', 9);
+  write(path.join(state, 'runs.jsonl'), `${rows.join('\n')}\n`);
+  return project;
+}
+
+// hb metrics' rows come one per model cohort and task size; the script sums a measure's rows with the same dimensions.
+const row = (measureId, value, dimensions = {}, extra = {}) => ({ measureId, dimensions, value, sampleSize: value ?? 0, cohort: 'a', ...extra });
+const ledger = {
+  metrics: {
+    schemaVersion: 2,
+    projects: [{
+      project: 'fixture',
+      current: { ...CUR, rows: [
+        row('flow.throughput', 2, {}, { size: 'M' }), row('flow.throughput', 1, {}, { size: 'S', cohort: 'b' }),
+        row('quality.owner_rejections', 1),
+        row('reliability.incidents', 1, { outcome: 'failed' }), row('reliability.incidents', 1, { outcome: 'paused' }), row('reliability.incidents', null, { outcome: 'stopped' }),
+        row('reliability.incidents', 1, { outcome: 'stopped' }, { cohort: 'b' }),
+        row('reliability.causes', 1, { cause: 'coordinator-stop' }),
+        row('quality.recheck_receipts', 2), row('quality.recheck_receipts', 5, { release: 'rel-1' }),
+        row('flow.human_decision_wait', 3600000), row('reliability.timeLost', 60000),
+        row('task.usd', 3.5), row('task.usd', 0.25, {}, { cohort: 'b' }),
+        row('task.usd', 3, { task: 'DH-1' }, { sampleSize: 2 }), row('task.usd', 0.5, { task: 'DH-2' }, { sampleSize: 1 }),
+        row('task.usd', 0.25, { task: 'DH-3' }, { sampleSize: 1, cohort: 'b' }),
+      ] },
+      previous: { ...PREV, rows: [
+        row('flow.throughput', 1), row('quality.owner_rejections', 0),
+        row('reliability.incidents', 1, { outcome: 'failed' }), row('reliability.incidents', null, { outcome: 'paused' }), row('reliability.incidents', null, { outcome: 'stopped' }),
+        row('reliability.causes', null, { cause: 'coordinator-stop' }),
+        row('quality.recheck_receipts', 0), row('flow.human_decision_wait', 0), row('reliability.timeLost', null),
+        row('task.usd', 4), row('task.usd', 3, { task: 'DH-4' }, { sampleSize: 1 }), row('task.usd', 1, { task: 'DH-5' }, { sampleSize: 1 }),
+      ] },
+    }],
+  },
+  tasks: { tasks: [
+    { id: 'DH-1', stage: 'IMPLEMENTING', condition: null },
+    { id: 'DH-6', stage: 'REFINING', condition: 'PAUSED' },
+    { id: 'DH-7', stage: 'REVIEW', condition: null },
+    { id: 'DH-8', stage: 'DONE', condition: null },
+  ] },
+};
+
+function gather(fixture = ledger, extra = []) {
+  const project = journal();
+  const out = fs.mkdtempSync(path.join(TEST_TMP, 'retro-out-'));
+  const log = path.join(out, 'hb-calls.jsonl');
+  write(path.join(out, 'fixture.json'), fixture);
+  const r = script(['gather', out, '--end', '2026-11-14', '--days', '7', '--project', project, ...extra],
+    { env: { HB_CLI: STUB, RETRO_STUB_LOG: log, RETRO_STUB_FIXTURE: path.join(out, 'fixture.json') } });
+  const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+  const evidence = fs.existsSync(path.join(out, 'evidence.json')) ? JSON.parse(fs.readFileSync(path.join(out, 'evidence.json'), 'utf8')) : null;
+  return { r, out, project, calls, evidence };
+}
+
+test('gather writes the counts of both periods from the journal and the ledger, through read-only hb commands', () => {
+  const { r, project, calls, evidence } = gather();
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(evidence, 'evidence.json written');
+  const [cur, prev] = [evidence.current, evidence.previous];
+  assert.deepEqual([cur.since, cur.until, prev.since, prev.until], [CUR.since, CUR.until, PREV.since, PREV.until]);
+
+  assert.deepEqual(cur.tasks, { accepted: 3, rejected: 1, paused: 1, stalled: 1 });
+  assert.deepEqual(prev.tasks, { accepted: 1, rejected: 0, paused: null, stalled: null });
+  assert.deepEqual([cur.runs.total, cur.runs.passed, cur.runs.failed, cur.runs.repeated], [4, 3, 1, 1]);
+  assert.deepEqual([prev.runs.total, prev.runs.passed, prev.runs.failed, prev.runs.repeated], [2, 1, 1, 0]);
+  assert.deepEqual(cur.runs.mostRuns[0], { task: 'DH-1', runs: 2, usd: 3 });
+  assert.deepEqual(cur.needsCoordinator, { decisionWaitMs: 3600000, coordinatorStops: 1 });
+  assert.deepEqual(prev.needsCoordinator, { decisionWaitMs: 0, coordinatorStops: null });
+  assert.deepEqual([cur.rechecks, prev.rechecks], [2, 0], 'a per-release row is not added to the total');
+  assert.deepEqual([cur.conflictRepairs, prev.conflictRepairs], [1, 0]);
+  assert.deepEqual([cur.time.timeLostMs, prev.time.timeLostMs], [60000, null]);
+  assert.deepEqual([cur.cost.usd, prev.cost.usd], [3.75, 4]);
+  assert.deepEqual(cur.runs.byWorkflow.map((w) => [w.workflow, w.runs, w.passed, w.usd]).sort(),
+    [['hornbook-conflict', 1, 1, 0.25], ['hornbook-groom', 1, 1, 0.5], ['hornbook-task', 2, 1, 3]]);
+  assert.deepEqual(evidence.now, { pausedTasks: ['DH-6'], stalledNow: ['DH-7'] });
+  assert.ok(Object.values(evidence.sources).every((s) => s.read), JSON.stringify(evidence.sources));
+
+  // Only read commands, each on the named project, as JSON.
+  assert.deepEqual(calls.map((c) => c.slice(0, c[0] === 'task' ? 2 : 1).join(' ')).sort(), ['metrics', 'runs', 'runs', 'task list']);
+  for (const c of calls) assert.deepEqual(c.slice(-3), ['--json', '--project', project]);
+  assert.deepEqual(calls.find((c) => c[0] === 'metrics').slice(1, 5), ['--since', CUR.since, '--until', CUR.until]);
+  assert.deepEqual(calls.filter((c) => c[0] === 'runs').map((c) => c.slice(2, 6)), [['--days', '7', '--end', '2026-11-14'], ['--days', '7', '--end', '2026-11-07']]);
+});
+
+test('the metrics arguments gather passes are ones hb metrics accepts', () => {
+  const { calls, project } = gather();
+  const metrics = calls.find((c) => c[0] === 'metrics');
+  const r = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...metrics], { encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.projects[0].current.since, CUR.since);
+  assert.ok(fs.existsSync(project));
+});
+
+test('a source hb cannot read is named and leaves its fields empty; the step still writes evidence.json', () => {
+  const { r, evidence } = gather({ ...ledger, tasks: null });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(evidence.sources.taskList.read, false);
+  assert.match(r.stdout, /not read: taskList/);
+  assert.deepEqual(evidence.now, { pausedTasks: [], stalledNow: null });
+  assert.equal(evidence.current.tasks.accepted, 3);
+});
+
+test('gather refuses a missing or malformed period instead of reading a clock', () => {
+  for (const [extra, message] of [[[], /--end must be a UTC date/], [['--end', '2026-02-30'], /--end must be a UTC date/], [['--end', '2026-11-14', '--days', '0'], /--days must be/]]) {
+    const out = fs.mkdtempSync(path.join(TEST_TMP, 'retro-bad-'));
+    const r = script(['gather', out, ...extra], { env: { HB_CLI: STUB } });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, message);
+    assert.equal(fs.existsSync(path.join(out, 'evidence.json')), false);
+  }
+});
+
+const REPORT = '# Retrospective\n\n## Delivered\n\nThree tasks.\n\n## Not delivered and why\n\nDH-7 stalled in review.\n\n## Time and money\n\n3.75 USD.\n';
+const PROPOSALS = [
+  { kind: 'optimisation', option: 'Lower the groom draft effort', evidence: ['groom cost 0.5 USD for one run'] },
+  { kind: 'task', title: 'Explain the stall of DH-7', description: 'DH-7 sat in REVIEW with no run.' },
+  { kind: 'bug', title: 'Conflict runs count twice', rootCause: 'src/runs.mjs counts both rows', reproduction: 'Run hb runs report on two rows', evidence: ['run r4'], release: 'hornbook-0.12.338' },
+];
+// The report step's output gives every field to every item; save keeps each kind's own.
+const fullItem = (p) => ({ kind: p.kind, option: '', evidence: [], title: '', description: '', rootCause: '', reproduction: '', release: '', ...p });
+
+function saved(report, proposals) {
+  const out = fs.mkdtempSync(path.join(TEST_TMP, 'retro-shape-'));
+  const r = script(['save', out], { input: JSON.stringify({ report, proposals: proposals.map(fullItem) }) });
+  assert.equal(r.status, 0, r.stderr);
+  return { out, check: script(['check', out]) };
+}
+
+test('save writes the report and the proposals, and the shape gate passes a matching pair', () => {
+  const { out, check } = saved(REPORT, PROPOSALS);
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /3 proposals match the shape/);
+  assert.equal(fs.readFileSync(path.join(out, 'retro-report.md'), 'utf8'), REPORT);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'proposals.json'), 'utf8')), PROPOSALS);
+  assert.equal(saved(REPORT, []).check.status, 0, 'a retro may propose nothing');
+});
+
+test('the shape gate refuses a bug without a reproduction and a report missing a heading, naming the missing part', () => {
+  const noRepro = saved(REPORT, PROPOSALS.map((p) => (p.kind === 'bug' ? { ...p, reproduction: ' ' } : p))).check;
+  assert.equal(noRepro.status, 1);
+  assert.match(noRepro.stderr, /proposals\.json item 3 \(bug\) has no reproduction/);
+
+  const noHeading = saved(REPORT.replace('## Not delivered and why', '## Other'), PROPOSALS).check;
+  assert.equal(noHeading.status, 1);
+  assert.match(noHeading.stderr, /retro-report\.md has no "Not delivered and why" heading/);
+
+  const noEvidence = saved(REPORT, [{ kind: 'optimisation', option: 'x', evidence: [] }]).check;
+  assert.match(noEvidence.stderr, /item 1 \(optimisation\) has no evidence/);
+  const badKind = saved(REPORT, [{ kind: 'idea', title: 'x' }]).check;
+  assert.match(badKind.stderr, /item 1 has kind "idea"/);
+
+  const empty = fs.mkdtempSync(path.join(TEST_TMP, 'retro-empty-'));
+  const missing = script(['check', empty]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /retro-report\.md is missing/);
+  assert.match(missing.stderr, /proposals\.json is missing/);
+});

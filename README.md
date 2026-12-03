@@ -28,7 +28,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - open a task's detail beside the board (under it at 1100 pixels or less) from a card or its stable link `/p/<project>/task/<id>`, with its card marked on the board
   - switch the Tasks view between Board and List (tasks by stage with why each waits); the address (`?task=<id>&layout=list&done=all`) keeps what you see, for a link to share
   - on a phone, open the sidebar with its menu button and see the Tasks board one stage at a time
-  - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path ([Connections guide page](docs/guide/ui-connections.md))
+  - see how tasks connect with the Tasks view's Links switch (`?links=1`): parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path ([Tasks guide page](docs/guide/ui-tasks.md#links))
   - follow runs in the Workflows view: active and recorded runs in one paged table filtered by task, workflow and verdict, and for each run its summary, step graph, models, tools, log and artifacts ([Workflows guide page](docs/guide/ui-workflows.md))
   - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs` ([Documents guide page](docs/guide/ui-documents.md))
   - see the optimisation log in the Improvements view, counts, then rows by decision with before and after numbers that open to the full card, then suggestions and lessons ([Improvements guide page](docs/guide/ui-improvements.md))

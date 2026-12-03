@@ -152,7 +152,7 @@ const TEXT_READERS = [
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
   [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-schema-validation'],
-  ['README.md', 'dh-1293-doc-lines model-sets platform-support readme-quickstart step-cap trial-fixture uninstall-records'],
+  ['README.md', 'dh-1293-doc-lines model-sets platform-support readme-quickstart step-cap trial-fixture ui-connections uninstall-records'],
   ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
     'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-rounds ' +
     'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],
@@ -167,7 +167,7 @@ const TEXT_READERS = [
   ['docs/guide/parallel.md', 'dh-1293-doc-lines'],
   ['docs/guide/runs.md', 'dh-1293-doc-lines step-cap'],
   [/^docs\/guide\/ui-[^/]+\.md$/, 'dh-1293-doc-lines'],
-  ['docs/guide/ui-connections.md', 'ui-connections'],
+  ['docs/guide/ui-tasks.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],

@@ -23,8 +23,9 @@ const ONLY = 'no PO approval for the current version';
 // Land refuses while a differing merge of the lane has no confirmed recheck of its latest round, as hb lane land does.
 // `paused` names the tasks at VERIFY whose condition is PAUSED (DH-1338). With `held`, each check stays pending until
 // release() is called (DH-1362); `preps` holds what each prep answers in turn before the ordinary answer (an Error is
-// thrown as its refusal).
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [] } = {}) {
+// thrown as its refusal). DH-1437: `stages` overrides a task's stage (VERIFY by default) and `conflicts` is the pump's
+// read of the closed lanes, for the recheck after a conflict repair.
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null } = {}) {
   const calls = [], lines = [], rechecks = [], pending = [];
   const latest = new Map(), confirmed = new Set();
   let round = 0;
@@ -32,7 +33,7 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
   let current = lane, readied = false;
   const status = (id) => (approval && id === approval.id
     ? { stage: 'REFINING', condition: null, gates: [{ into: 'READY', ok: false, reasons: approval.reasons ?? [ONLY] }], open: { task: approval.findings ?? [], code: [], owed: [] }, fastLane: approval.fastLane ?? null }
-    : { stage: 'VERIFY', condition: null, reviewedHead: heads[id], gates: [], open: { task: [], code: [], owed: [] }, fastLane: null });
+    : { stage: stages[id] ?? 'VERIFY', condition: null, reviewedHead: heads[id], gates: [], open: { task: [], code: [], owed: [] }, fastLane: null });
   const io = {
     runs: () => runs,
     recorded: () => new Map(),
@@ -48,6 +49,7 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     splitDrafts: (id) => (approval?.id === id ? approval.drafts ?? null : null),
     ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
     verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null })),
+    ...(conflicts && { conflicts }),
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
       if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
@@ -96,7 +98,8 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     return result;
   };
   return { io, memo, calls, lines, cycle, release: () => { for (const settle of pending.splice(0)) settle(); }, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')),
-    flow: () => calls.filter((c) => /^(lane|confirm )/.test(c) && c !== 'lane status'), confirmedLines: () => lines.filter((l) => l.startsWith('confirmed recheck ')) };
+    flow: () => calls.filter((c) => /^(lane|confirm )/.test(c) && c !== 'lane status'), confirmedLines: () => lines.filter((l) => l.startsWith('confirmed recheck ')),
+    followUps: () => lines.filter((l) => l.startsWith('follow-up: ')) };
 }
 
 test('landing: without land no lane command runs; with land: true the task at VERIFY is prepped, checked and landed in that order', async () => {
@@ -260,6 +263,73 @@ test('a recheck the pump may not confirm is left with one NEEDS COORDINATOR line
     assert.equal(p.needs().length, 1, out);
     assert.match(p.needs()[0], reason, out);
   }
+});
+
+// DH-1437: should, nit and advice findings block nothing (DH-1282), so under pumpConfirm a recheck whose new findings are
+// all of those is confirmed like a clean one, and each finding is named once in a follow-up: line for the coordinator.
+const should = { id: 'N1', severity: 'should', text: 'the merge keeps an old comment' };
+test('a recheck whose only new finding is a should is confirmed and named', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'], proposals: { 'DH-2': { newFindings: [should] } } });
+  await p.cycle(true);
+  const out = p.lines.join('\n');
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('confirm ')), ['confirm run-DH-2-1 sha-run-DH-2-1'], out);
+  assert.equal(p.confirmedLines().length, 1, out);
+  assert.deepEqual(p.needs(), [], out);
+  assert.deepEqual(p.followUps(), ['follow-up: DH-2 run-DH-2-1 N1 [should]: the merge keeps an old comment'], out);
+  assert.equal(p.lines.filter((l) => l.startsWith('landed')).length, 1, out);
+});
+
+test('a recheck with a should, a nit and an advice finding is confirmed with one follow-up line each, not repeated in a second cycle', async () => {
+  const newFindings = [should, { id: 'N2', severity: 'nit', text: 'a name reads oddly' }, { id: 'N3', severity: 'advice', text: 'x'.repeat(500) }];
+  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'], proposals: { 'DH-2': { newFindings } } });
+  await p.cycle(true);
+  const out = p.lines.join('\n');
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('confirm ')), ['confirm run-DH-2-1 sha-run-DH-2-1'], out);
+  assert.deepEqual(p.needs(), [], out);
+  const named = p.followUps();
+  assert.equal(named.length, 3, out);
+  assert.equal(named[0], 'follow-up: DH-2 run-DH-2-1 N1 [should]: the merge keeps an old comment');
+  assert.equal(named[1], 'follow-up: DH-2 run-DH-2-1 N2 [nit]: a name reads oddly');
+  assert.match(named[2], /^follow-up: DH-2 run-DH-2-1 N3 \[advice\]: x+$/);
+  assert.ok(named[2].length < 400, 'a long text is cut to a readable length');
+  await p.cycle(true);
+  const again = p.followUps();
+  assert.equal(new Set(again).size, again.length, `a follow-up line is said twice:\n${p.lines.join('\n')}`);
+  assert.equal(again.filter((l) => l.includes(' run-DH-2-1 ')).length, 3, p.lines.join('\n'));
+});
+
+test('a recheck with a selected finding, a blocker among shoulds, or a finding without a severity is left for the coordinator', async () => {
+  const finding = { receipt: 'receipts/DH-2/review.json', finding: 'F1', severity: 'should' };
+  const cases = [
+    ['a selected finding beside a should', { selected: [finding], newFindings: [should] }, /run-DH-2-1 of DH-2.*1 selected and 1 new finding/],
+    ['a blocker among shoulds', { newFindings: [should, { id: 'N2', severity: 'blocker', text: 'the merge drops a check' }, { ...should, id: 'N3' }] }, /run-DH-2-1 of DH-2.*0 selected and 3 new finding/],
+    ['a finding without a severity', { newFindings: [{ id: 'N1', text: 'something is off' }] }, /run-DH-2-1 of DH-2.*0 selected and 1 new finding/],
+  ];
+  for (const [name, proposal, reason] of cases) {
+    const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'], proposals: { 'DH-2': proposal } });
+    await p.cycle(true);
+    const out = `${name}\n${p.lines.join('\n')}`;
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('confirm ')), [], out);
+    assert.equal(p.confirmedLines().length, 0, out);
+    assert.deepEqual(p.followUps(), [], out);
+    assert.equal(p.lines.some((l) => l.startsWith('landed')), false, out);
+    assert.equal(p.needs().length, 1, out);
+    assert.match(p.needs()[0], reason, out);
+  }
+});
+
+test('the recheck after a conflict repair whose only new finding is a should is confirmed and named', async () => {
+  const ago = (minutes) => NOW - minutes * 60000;
+  const ran = (id, workflow, minutes) => ({ id, workflow, task: 'DH-2', status: 'completed', stale: false, live: false, started: ago(minutes), ended: ago(minutes) });
+  const p = project({ verify: ['DH-1'], stages: { 'DH-2': 'REVIEW' }, conflicts: () => [{ task: 'DH-2', at: new Date(ago(30)).toISOString() }],
+    runs: [ran('run-DH-2-0', 'hornbook-conflict', 20), ran('run-DH-2-1', 'hornbook-recheck', 10)], proposals: { 'DH-2': { newFindings: [should] } } });
+  await p.cycle(true);
+  await p.cycle(true);
+  const out = p.lines.join('\n');
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('confirm ')), ['confirm run-DH-2-1 sha-run-DH-2-1'], out);
+  assert.equal(p.confirmedLines().filter((l) => /run-DH-2-1 of DH-2/.test(l)).length, 1, out);
+  assert.deepEqual(p.needs(), [], out);
+  assert.deepEqual(p.followUps(), ['follow-up: DH-2 run-DH-2-1 N1 [should]: the merge keeps an old comment'], out);
 });
 
 test('a moved-origin refusal is refreshed, checked and landed again', async () => {

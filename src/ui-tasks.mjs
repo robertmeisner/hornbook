@@ -190,7 +190,7 @@ const allArgs = (project) => ['list', '--all', '--ref', project.ledger, '--no-fe
 // DH-1442: the Links layout: the tasks and their links in place of the board's columns, under the Tasks heading. runs:
 // the Workflows run states; href: as for tasksView.
 function linksView(project, { read, selected, runs, allDone, href }) {
-  return `<h1>Tasks</h1>
+  return `<h1>Tasks</h1>${howLink(project.key, 'connections', 'the-links-diagram')}
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, with the links between them.</p>
 ${ledgerToggle(project)}
 ${linksDiagram(project, { tasks: read(allArgs(project)).tasks ?? [], runs, allDone, selected, href })}`;

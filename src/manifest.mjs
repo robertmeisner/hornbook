@@ -55,6 +55,23 @@ function checkOptimisation(o, MANIFEST) {
   }
 }
 
+// The delivery retrospective's cadence (DH-1459): hb pump starts hornbook-retro at the first threshold reached since the
+// last one. A threshold is a positive integer or null to leave it out; `off: true` switches the cadence off.
+export const DELIVERY_RETRO = { everyHours: 72, everyAccepted: 10, everyLanded: 10, off: false };
+function checkDeliveryRetro(d, MANIFEST) {
+  if (d === null || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${MANIFEST}: deliveryRetro must be an object`);
+  for (const [k, v] of Object.entries(d)) {
+    if (!Object.hasOwn(DELIVERY_RETRO, k)) throw new Error(`${MANIFEST}: deliveryRetro.${k} is not a setting; use everyHours, everyAccepted, everyLanded or off`);
+    if (k === 'off' ? typeof v !== 'boolean' : !(v === null || (Number.isInteger(v) && v > 0))) throw new Error(`${MANIFEST}: deliveryRetro.${k} must be ${k === 'off' ? 'true or false' : 'a positive integer or null'}`);
+  }
+}
+// The cadence a manifest sets, with the defaults for what it leaves out; read live by the pump from the project's file.
+export function deliveryRetroSetting(manifest, MANIFEST = 'the manifest') {
+  if (manifest?.deliveryRetro === undefined) return { ...DELIVERY_RETRO };
+  checkDeliveryRetro(manifest.deliveryRetro, MANIFEST);
+  return { ...DELIVERY_RETRO, ...manifest.deliveryRetro };
+}
+
 // `release` is what hb release reads (DH-988): the commands it runs after the activating upgrade, in order, and the
 // repo-relative files or folders its commit may also hold; `after` (DH-989) lists the commands it runs after the push.
 // A path is a plain POSIX one: no `..`, no drive, no empty segment.
@@ -286,6 +303,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     // Layers load from the most derived to the base, so the first one that says none is the one the project's own text wins from.
     if (raw.checks === 'none' && !checksNoneAt) checksNoneAt = from ? { ref: from } : { file };
     if ('optimisation' in raw) checkOptimisation(raw.optimisation, MANIFEST);
+    if ('deliveryRetro' in raw) checkDeliveryRetro(raw.deliveryRetro, MANIFEST);
     if ('providers' in raw) checkProviders(raw.providers, MANIFEST);
     if ('providerProfiles' in raw) checkProviderProfiles(raw.providerProfiles, MANIFEST);
     const lim = raw.limits;
@@ -421,6 +439,7 @@ export function validate(m, MANIFEST = 'the manifest') {
     if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
   }
   if (m.optimisation !== undefined) checkOptimisation(m.optimisation, MANIFEST);
+  if (m.deliveryRetro !== undefined) checkDeliveryRetro(m.deliveryRetro, MANIFEST);
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds', 'fileWriteMB'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);

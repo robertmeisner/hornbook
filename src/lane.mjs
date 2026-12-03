@@ -716,6 +716,9 @@ function closedLanes(project) {
   });
 }
 
+// When each closed lane landed (DH-1459): the delivery retrospective counts them as landed lanes.
+export const landedLaneTimes = (project) => closedLanes(project).filter((l) => l?.outcome === 'landed' && typeof l.closed === 'string').map((l) => l.closed);
+
 function laneLanded(project, state) {
   const lanes = [...closedLanes(project).filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])];
   return new Set(lanes.flatMap((l) => {

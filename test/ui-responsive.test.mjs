@@ -67,18 +67,18 @@ test('narrow shell: a menu button before the navigation opens the sidebar conten
 test('narrow board: one stage control per column, in order, and a narrow window shows only the selected column', () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
   const body = boardView(project, { read: () => ({ tasks }), now: 0, dates: () => new Map() });
-  const cols = [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)">/g)].map((m) => m[1]);
-  const tabs = /<nav class="stage-tabs" aria-label="Stages"[^>]*>([\s\S]*?)<\/nav>\s*<div class="stage-board">/.exec(body);
-  assert.ok(tabs, 'the stage controls sit just before the board');
+  const cols = [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">/g)].map((m) => m[1]);
+  const tabs = /<nav class="stage-tabs" aria-label="Stages"[^>]*>([\s\S]*?)<\/nav>\s*<div class="stage-scroll"[^>]*>/.exec(body);
+  assert.ok(tabs, 'the stage controls sit just before the board box');
   const controls = [...tabs[1].matchAll(/<button type="button" data-stage="([^"]+)" aria-pressed="(true|false)">/g)];
   assert.deepEqual(controls.map((m) => m[1]), cols, 'one control per column, in the same order');
-  assert.deepEqual(controls.map((m) => m[2]), cols.map((c) => String(c === 'needs-you')), 'Needs you is selected first');
+  assert.deepEqual(controls.map((m) => m[2]), cols.map((c) => String(c === 'IDEA')), 'with Needs you empty, the first stage holding a task is selected first (DH-1480)');
   assert.equal(cols[0], 'needs-you');
   const small = narrow(BOARD_STYLE);
   assert.match(small, /(?:^|[}\n])\.stage-col\{display:none[;}]/, 'a narrow window hides the columns');
-  assert.match(small, /\.stage-board:not\(\.picked\)>\.stage-col:first-child,\.stage-col\.shown\{display:block[;}]/, 'and shows the selected one, Needs you before any pick');
+  assert.match(small, /(?:^|[}\n])\.stage-col\.shown\{display:block[;}]/, 'and shows the selected one');
   assert.match(small, /(?:^|[}\n])\.stage-tabs\{display:flex[;}]/, 'the controls show on a narrow window');
-  assert.match(BOARD_STYLE, /^\.stage-board\{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:8px\}$/m, 'the wide row is unchanged');
+  assert.match(BOARD_STYLE, /^\.stage-scroll\{[^}]*overflow-x:auto[;}]/m, 'the wide row scrolls in its box (DH-1480)');
   assert.match(BOARD_STYLE, /^\.stage-tabs\{display:none\}$/m, 'a wide window hides the controls');
 });
 

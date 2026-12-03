@@ -1,6 +1,6 @@
 // DH-1262: the read-only Tasks view of hb ui. It opens as the stage board with a selected task's detail pane beside it
 // (DH-1440, DH-1441); every link on the page keeps the chosen task, the layout and the Done choice; `?layout=list` shows the project's tasks as a list grouped by stage, each row with its stable id link,
-// title, stage chip and a waiting reason cut to 100 characters, beside the chosen task's detail pane. Two
+// title, a condition chip when it has one (no stage chip, its group names the stage, DH-1480) and a waiting reason cut to 100 characters, beside the chosen task's detail pane. Two
 // fixture projects are served once over loopback: shop (a detail task with a long material question, a claimed task, a
 // READY task and one waiting for PO approval) and calm (nothing waits for a person).
 import assert from 'node:assert/strict';
@@ -60,13 +60,13 @@ const listOf = (body) => part(body, /<nav class="task-list"[^>]*>([\s\S]*?)<\/na
 const paneOf = (body) => part(body, /<article class="task-pane">([\s\S]*?)<\/article>/, 'a detail pane');
 const groups = (list) => [...list.matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>([^<]*) <span class="badge">(\d+)<\/span><\/summary><ul class="task-rows">([\s\S]*?)<\/ul><\/details>/g)]
   .map(([, stage, label, count, rows]) => ({ stage, label, count: Number(count), rows }));
-const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span><span class="stage-chip" data-stage="([^"]+)">([^<]+)<\/span>(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
-  .map(([, selected, href, id, title, chipStage, chip, reason]) => ({ selected: Boolean(selected), href, id, title, chipStage, chip, reason: reason === undefined ? null : decode(reason) }));
+const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span>(?:<span class="cond-chip">([^<]+)<\/span>)?(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
+  .map(([, selected, href, id, title, condition, reason]) => ({ selected: Boolean(selected), href, id, title, condition: condition ?? null, reason: reason === undefined ? null : decode(reason) }));
 // DH-1440: the board layout's stage columns as { stage, html }, and the cards marked current in them as [stage, id].
 const stageCols = (body) => [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
 const cardIds = (html) => [...html.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]);
 const marked = (body) => stageCols(body).flatMap((c) => [...c.html.matchAll(/<li class="stage-card selected" aria-current="page"><div class="stage-card-head"><a class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => [c.stage, m[1]]));
-const boardOf = (body) => part(body, /<div class="stage-board">([\s\S]*?)<\/div>(?:<\/div>)?\n?(?:<article|<\/main>|$)/, 'a stage board');
+const boardOf = (body) => part(body, /<div class="stage-board[^"]*">([\s\S]*?)<\/div><\/div>(?:<\/div>)?\n?(?:<article|<\/main>|$)/, 'a stage board');
 // DH-1441: a link's address as the browser reads it, and the Board and List switch as { label: [href, current] }.
 const hrefs = (html) => [...html.matchAll(/class="task-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
 const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="layout-switch" aria-label="Layout">([\s\S]*?)<\/nav>/, 'a Board, List and Links switch')
@@ -74,7 +74,7 @@ const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="layout
 const BOARD_ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 const navEntry = (body, label) => part(body, new RegExp(`(<(?:a|span) class="section-link[^"]*"[^>]*>(?:(?!<\\/?(?:a|span) class="section-link)[\\s\\S])*?${label}<\\/(?:a|span)>)`), `a ${label} nav entry`);
 
-test('the Tasks list layout lists tasks by stage with links, chips and cut waiting reasons, and pairs each task with its detail pane', async (t) => {
+test('the Tasks list layout lists tasks by stage with links and cut waiting reasons, and pairs each task with its detail pane', async (t) => {
   const box = boxFor('tasks');
   const shop = install(shopFixture(), { name: 'shop' });
   const calm = install(calmFixture(), { name: 'calm' });
@@ -91,10 +91,10 @@ test('the Tasks list layout lists tasks by stage with links, chips and cut waiti
   assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['REFINING', 'REFINING', 2], ['READY', 'READY', 1], ['IMPLEMENTING', 'IMPLEMENTING', 1]], 'tasks sit in stage groups, in stage order');
   const all = rows(list);
   assert.deepEqual(all.map((r) => r.id).sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task has one row');
+  for (const g of stages) assert.ok(!g.rows.includes('stage-chip'), `${g.stage}: no row repeats the group's stage chip (DH-1480)`);
   for (const g of stages) for (const r of rows(g.rows)) {
     assert.equal(decode(r.href), `/p/shop/tasks?task=${r.id}&layout=list`, `${r.id}: the id selects the task and keeps the list layout`);
-    assert.equal(r.chipStage, g.stage, `${r.id}: the stage chip names its group`);
-    assert.equal(r.chip, g.stage);
+    assert.equal(r.condition, null, `${r.id}: no condition, so no chip`);
     assert.match(r.title, /^Task \d$/, `${r.id}: the row shows the title`);
   }
   const byId = Object.fromEntries(all.map((r) => [r.id, r]));
@@ -177,7 +177,7 @@ test('the Tasks list layout lists tasks by stage with links, chips and cut waiti
     assert.equal((boardOf(body).match(/aria-current=/g) ?? []).length, 1, `${address}: one current mark on the board`);
     const view = part(body, /<div class="tasks-view on-board">([\s\S]*?<\/article>)\n<\/div>/, 'one on-board tasks view');
     assert.equal(body.split('<div class="tasks-view').length, 2, `${address}: one tasks-view container`);
-    assert.match(view, /^<div class="board-col">[\s\S]*<div class="stage-board">[\s\S]*<\/div><\/div>\n<article class="task-pane">[\s\S]*<\/article>$/, `${address}: the board column, then the pane`);
+    assert.match(view, /^<div class="board-col">[\s\S]*<div class="stage-scroll"[^>]*>[\s\S]*<div class="stage-board picked">[\s\S]*<\/div><\/div><\/div>\n<article class="task-pane">[\s\S]*<\/article>$/, `${address}: the board column, its stages in their scroll box, then the pane`);
     const pane = paneOf(body);
     assert.match(pane, /<h2 class="pane-title" title="DH-4 Task 4">DH-4 Task 4<\/h2>/, `${address}: the pane is DH-4's`);
     assert.ok(pane.includes('Do DH-4.') && pane.includes('It works'), `${address}: the pane shows the description and criteria`);
@@ -188,6 +188,17 @@ test('the Tasks list layout lists tasks by stage with links, chips and cut waiti
 
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+// DH-1480 criterion 1: a row carries no stage chip, only a condition chip when its task has one; the group names the stage.
+test('a list row drops the stage chip and shows a condition chip only for a task that has a condition', () => {
+  const tasks = [{ id: 'DH-1', title: 'Paused one', stage: 'READY', condition: 'paused' }, { id: 'DH-2', title: 'Running one', stage: 'READY' }];
+  const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [] }, { read: () => ({ tasks }), selected: null, ctx: {} }));
+  const items = [...list.matchAll(/<li class="task-row[^"]*"[^>]*>[\s\S]*?<\/li>/g)].map((m) => m[0]);
+  assert.equal(items.length, 2, 'one row per task');
+  for (const item of items) assert.ok(!item.includes('stage-chip'), `no stage chip in ${item}`);
+  assert.deepEqual(rows(list).map((r) => [r.id, r.condition, r.reason]), [['DH-1', 'paused', null], ['DH-2', null, null]], 'the paused row alone has a "paused" chip, not repeated as its reason');
+  assert.deepEqual(groups(list).map((g) => [g.stage, g.label, g.count]), [['READY', 'READY', 2]], 'the group summary still names the stage');
 });
 
 test('a stage group of the Tasks list shows its first 8 rows and folds the rest behind "Show N more"', () => {
@@ -289,7 +300,7 @@ test('a CLOSED group is capped the same way, and an open-work group keeps every 
   assert.equal(rows(closed.rows).length, 8);
   assert.equal(closed.count, 12);
   assert.match(closed.rows, /Show all 12 done tasks/);
-  assert.equal(rows(list).filter((r) => r.chip === 'READY').length, 12, 'READY keeps all 12 rows');
+  assert.equal(rows(groups(list).find((g) => g.stage === 'READY').rows).length, 12, 'READY keeps all 12 rows');
 });
 
 test('the Tasks page of a 1,300-task ledger with 1,000 DONE stays at or under 300,000 bytes', () => {

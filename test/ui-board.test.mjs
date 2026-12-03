@@ -38,9 +38,10 @@ const boardFixture = () => snapshot('ui-board', () => {
   return p;
 });
 
-// Each column of a Board body: its data-stage, heading, count badge and the inner HTML of its card list.
-const columns = (body) => [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)"><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
-  .map(([, stage, label, count, cards]) => ({ stage, label, count: Number(count), cards, ids: [...cards.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]) }));
+// Each column of a Board body: its data-stage, heading, count badge, the inner HTML of its card list and whether it is
+// the column a narrow window shows (DH-1480).
+const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)"><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
+  .map(([, shown, stage, label, count, cards]) => ({ stage, label, count: Number(count), cards, shown: Boolean(shown), ids: [...cards.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]) }));
 
 test('GET /p/<key>/tasks shows the stage columns in order, each task in its stage, Needs you first, ages from the pinned ledger', async (t) => {
   const box = boxFor('board');
@@ -95,7 +96,8 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
     for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
   }
   const css = board.slice(board.indexOf('<style>'), board.indexOf('</style>'));
-  assert.match(css, /\.stage-board\{display:flex;flex-wrap:nowrap;[^}]*overflow-x:auto/, 'the columns sit in one horizontally scrolling row');
+  assert.match(css, /\.stage-board\{display:flex;flex-wrap:nowrap;/, 'the columns sit in one row');
+  assert.match(css, /\.stage-scroll\{[^}]*min-width:0;[^}]*overflow-x:auto/, 'which scrolls sideways in its own box (DH-1480)');
   assert.match(css, /\.stage-col\{flex:0 0 250px;width:250px;/, 'each column is 250 pixels wide');
   assert.match(css, /\.stage-card \.card-title\{[^}]*-webkit-line-clamp:2;line-clamp:2;overflow:hidden\}/, 'a card title shows at most two lines');
   assert.ok(!/\.(?:board|stage|card)\{/.test(BOARD_STYLE), 'the board style does not restyle the shared card classes');
@@ -225,4 +227,32 @@ test('the board makes one task read and one date read for 3 or 30 tasks, and a f
   assert.ok(!body().includes('class="age"'), 'no card shows an age');
   assert.match(body(), /Ages not shown:<\/strong> the creation dates cannot be read: git grep: bad &lt;rev&gt;/);
   assert.deepEqual(columns(body()).find((c) => c.stage === 'IDEA').ids, ['DH-1'], 'the cards still show');
+});
+
+// DH-1480 criterion 2: beside an open pane the stage row sits in one bordered box that scrolls sideways and says so.
+test('with a pane open the stage row sits in one scroll box carrying the hint, and the style lets the box scroll', async () => {
+  const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
+  const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'task', 'DH-2'], query: new URLSearchParams(), ctx: { now: NOW },
+    read: async (_, args) => (args[0] === 'list' ? { tasks } : args[0] === 'show' ? { id: args[1], meta: { title: 'Two' } } : {}) });
+  assert.ok(body.includes('<article class="task-pane">'), 'the pane is open');
+  assert.equal(body.split('class="stage-scroll"').length, 2, 'one scroll box');
+  const box = /<div class="stage-scroll"[^>]*>([\s\S]*)<\/div>\n<article class="task-pane">/.exec(body)?.[1] ?? '';
+  assert.ok(box.includes('Scroll sideways for more stages'), 'the box carries the hint');
+  assert.match(box, /<div class="stage-board[^"]*">(?:<section class="stage-col[^"]*" data-stage="[^"]+">[\s\S]*?<\/section>){10}<\/div><\/div>$/, 'and holds the whole stage row');
+  assert.match(TASKS_VIEW.style, /\.stage-scroll\{[^}]*min-width:0;[^}]*overflow-x:auto/, 'the page style lets the box shrink and scroll sideways');
+});
+
+// DH-1480 criterion 3: below 760 px the board opens on the selected task's stage, else on the first stage holding a task.
+test('the narrow board starts on the selected task stage, else on the first stage that holds a task', () => {
+  const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
+  const start = (body) => ({
+    pressed: [...body.matchAll(/<button type="button" data-stage="([^"]+)" aria-pressed="true">/g)].map((m) => m[1]),
+    shown: columns(body).filter((c) => c.shown).map((c) => c.stage),
+    picked: /<div class="stage-board picked">/.test(body),
+  });
+  const needs = [{ id: 'DH-1', outcome: 'Decision', result: 'Pick' }];
+  assert.deepEqual(start(fake(tasks, new Map(), needs).body({ selected: 'DH-2' })), { pressed: ['READY'], shown: ['READY'], picked: true }, 'the selected READY task, not Needs you');
+  assert.deepEqual(start(fake(tasks.slice(1), new Map()).body()), { pressed: ['READY'], shown: ['READY'], picked: true }, 'nothing selected and Needs you empty: the first stage holding a task');
+  assert.deepEqual(start(fake(tasks, new Map(), needs).body()).shown, ['needs-you'], 'Needs you when it holds a task');
 });

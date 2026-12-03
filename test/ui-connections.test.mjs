@@ -664,7 +664,7 @@ test('DH-1481: the diagram box fills the window\'s remaining height, and the pag
   win.listeners.resize();
   assert.equal(scroll.style.height, '320px', 'never under 320 pixels');
   assert.match(STYLE, /\.links-view\{[^}]*min-width:0[^}]*overflow-x:clip/, 'the layout clips sideways, so a wide diagram never widens the page');
-  assert.match(TASKS_VIEW.style, /\.tasks-view,\.tasks-view\.on-board\{grid-template-columns:minmax\(0,1fr\)\}/, 'and the one-column Tasks view lets it shrink');
+  assert.match(TASKS_VIEW.style, /\.board-col\{min-width:0\}/, 'and the column beside a pane lets it shrink');
 });
 
 test('DH-1394: selecting a task shows the finished cards and links on its path and leaves the others hidden; again clears it', () => {

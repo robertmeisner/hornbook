@@ -161,17 +161,19 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
     + '<p class="conn-more" hidden>The diagram continues to the right: drag to pan.</p>';
 }
 
-// DH-1310: the controls the script shows; hidden, so a page without scripting is today's page.
+// DH-1310: the controls the script shows; hidden, so a page without scripting is today's page. DH-1481: one toolbar holds
+// the legend, these and the selection line.
 const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom" data-zoom="in">Zoom in</button>'
-  + '<button type="button" class="conn-zoom" data-zoom="out">Zoom out</button><button type="button" class="conn-zoom" data-zoom="fit">Fit</button>'
-  + '<p class="conn-selection" aria-live="polite" hidden><span class="conn-name"></span> <a class="conn-open"></a></p></div>';
+  + '<button type="button" class="conn-zoom" data-zoom="out">Zoom out</button><button type="button" class="conn-zoom" data-zoom="fit">Fit</button></div>'
+  + '<p class="conn-selection" aria-live="polite" hidden><span class="conn-name"></span> <a class="conn-open"></a></p>';
 
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
 // by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view and Fit size the SVG to the box's
-// inner width, never below half size, and the box clips the rest with a note that the diagram continues; the height is
-// scaled alike, never fitted, so a project of hundreds of tasks stays readable. A click on a task without a drag selects it and
-// fades what is not on its path (DH-1380), then fits the view to the lit tasks. The pure parts are top-level functions; a
-// box is [x, y, width, height] in diagram units.
+// inner width, never below 11/12 of natural size so 12-unit card text stays 11 px or more (DH-1481), and the box clips
+// the rest with a note that the diagram continues; the height is scaled alike, never fitted, so a project of hundreds of
+// tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380), then
+// fits the view to the lit tasks, as Fit does while a task is selected. The box fills the window under its top. The pure
+// parts are top-level functions; a box is [x, y, width, height] in diagram units.
 const SCRIPT = `
 function lit(edges, id) {
   const ids = new Set([id]), on = new Set();
@@ -216,11 +218,13 @@ function pan(box, dx, dy, scale) {
   const set = (b) => svg.setAttribute('viewBox', b.join(' '));
   // The natural size is the first viewBox's, never the attributes this rewrites; 34 is the box's padding and border.
   const fitSize = () => {
-    const inner = scroll.getBoundingClientRect().width - 34, k = Math.min(1, Math.max(0.5, inner / base[2])), w = Math.round(base[2] * k);
+    const inner = scroll.getBoundingClientRect().width - 34, k = Math.min(1, Math.max(11 / 12, inner / base[2])), w = Math.ceil(base[2] * k);
     svg.setAttribute('width', w);
-    svg.setAttribute('height', Math.round(base[3] * k));
+    svg.setAttribute('height', Math.ceil(base[3] * k));
     more.hidden = w <= inner;
   };
+  // DH-1481: the box reaches the window's bottom less a 16-pixel margin, at least 320 pixels high.
+  const fill = () => { scroll.style.height = Math.max(320, innerHeight - scroll.getBoundingClientRect().top - scrollY - 16) + 'px'; };
   // Diagram units per pixel, and the diagram point under a client point, as the default xMidYMid meet maps them.
   const scale = (b) => { const r = svg.getBoundingClientRect(); return Math.max(b[2] / r.width, b[3] / r.height); };
   const zoom = (factor, x, y) => {
@@ -269,10 +273,17 @@ function pan(box, dx, dy, scale) {
   for (const b of bar.querySelectorAll('.conn-zoom')) {
     b.addEventListener('click', () => {
       const v = b.getAttribute('data-zoom'), r = scroll.getBoundingClientRect();
-      if (v === 'fit') { svg.setAttribute('viewBox', first); fitSize(); }
+      if (v === 'fit') { svg.setAttribute('viewBox', first); fitSize(); if (chosen) frame(); }
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
+  // The view framing the chosen task's lit path, with a margin.
+  const frame = () => {
+    const t = lit(links, chosen.getAttribute('data-id'));
+    const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map((n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number));
+    const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
+    set(fitTo([x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y], scroll.getBoundingClientRect(), svg.getBoundingClientRect(), base));
+  };
   // Selecting the chosen task again, or nothing, clears the highlight and leaves the view.
   const pick = (node) => {
     chosen = node && node !== chosen ? node : null;
@@ -282,9 +293,7 @@ function pan(box, dx, dy, scale) {
     for (const l of links) l.el.classList.toggle('faded', !!t && !t.edges.has(l));
     selection.hidden = !t;
     if (!t) return;
-    const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map((n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number));
-    const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
-    set(fitTo([x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y], scroll.getBoundingClientRect(), svg.getBoundingClientRect(), base));
+    frame();
     label.textContent = chosen.getAttribute('aria-label');
     open.setAttribute('href', chosen.getAttribute('href'));
     open.textContent = 'Open ' + chosen.getAttribute('data-id');
@@ -299,6 +308,8 @@ function pan(box, dx, dy, scale) {
     pick(node);
   });
   scroll.classList.add('pannable');
+  fill();
+  addEventListener('resize', fill);
   fitSize();
   // DH-1442: the page's selected task starts selected, its path lit.
   const preset = svg.getAttribute('data-selected');
@@ -310,8 +321,8 @@ function pan(box, dx, dy, scale) {
 const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.map(([kind, label]) => `<li data-kind="${kind}"><svg width="34" height="10" aria-hidden="true"><line class="edge-${kind}" x1="1" y1="5" x2="33" y2="5"/></svg>${label}</li>`).join('')}</ul>`;
 
 // DH-1442: the Links layout of the Tasks page (src/ui-tasks.mjs): the diagram of `tasks`, the `list --all` rows, with its
-// notes, legend, controls and script. Open work and, hidden, the finished tasks a selection lights by default; `allDone`
-// draws every task. `selected` starts selected with its path lit; `href(over)` is the Tasks address with some values
+// notice, toolbar (legend, controls and selection line) and script. Open work and, hidden, the finished tasks a selection
+// lights by default; `allDone` draws every task. `selected` starts selected with its path lit; `href(over)` is the Tasks address with some values
 // replaced, which each card links. runs: { states, unavailable } from the Workflows run read.
 export function linksDiagram(project, { tasks, runs, allDone = false, selected = null, href }) {
   const graph = connections(tasks, { show: allDone ? null : 'open', finished: !allDone });
@@ -319,16 +330,20 @@ export function linksDiagram(project, { tasks, runs, allDone = false, selected =
   // DH-1387: no console started is the usual state; an idle read has an empty map, so cards carry no run text.
   const idle = isIdle(runs);
   const run = runs.unavailable.length && !idle ? null : runs.states;
-  const hidden = left ? `<p class="muted conn-hidden">${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(href({ allDone: true }))}">show all tasks</a>.</p>\n` : '';
+  // DH-1481: the hidden finished tasks and an idle console share one muted line; idleLine's words lose their paragraph.
+  const notes = [left ? `${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(href({ allDone: true }))}">show all tasks</a>.` : '',
+    idle ? idleLine(project.key, 'run states are not shown').replace(/^<p[^>]*>|<\/p>$/g, '') : ''].filter(Boolean);
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   const link = (id) => href({ task: id });
-  return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${idle ? idleLine(project.key, 'run states are not shown') : ''}
-${hidden}${legend()}
-${graph.nodes.length ? BAR + diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected) + `<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+  return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}
+${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected)}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 export const LINKS_STYLE = `
-.conn-legend{list-style:none;display:flex;flex-wrap:wrap;gap:18px;margin:0 0 14px;padding:0;font-size:13px;color:var(--muted)}
+.links-view{min-width:0;max-width:100%;overflow-x:clip}
+.conn-note{margin:0 0 8px}
+.conn-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:0 0 10px}
+.conn-legend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;font-size:13px;color:var(--muted)}
 .conn-legend li{display:flex;align-items:center;gap:8px}
 .conn-scroll{overflow:auto;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .conn-graph{display:block}
@@ -346,16 +361,16 @@ export const LINKS_STYLE = `
 .conn-graph .ended{display:none}
 .conn-graph.has-selection .ended:not(.faded){display:inline}
 .node.selected .node-box{stroke:var(--accent);stroke-width:3}
-.conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;max-height:70vh}
+.conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .conn-scroll.pannable:active{cursor:grabbing}
 .conn-scroll.pannable .conn-graph{overflow:visible}
 .conn-more{margin:8px 0 0;font-size:13px;color:var(--muted)}.conn-more[hidden]{display:none}
-.conn-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
+.conn-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .conn-bar[hidden],.conn-selection[hidden]{display:none}
 .conn-zoom{padding:3px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
 .conn-zoom:hover{border-color:var(--accent);color:var(--accent)}
 .conn-zoom:focus-visible,.conn-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.conn-selection{margin:0 0 0 8px;font-size:13px;color:var(--muted)}
+.conn-selection{margin:0;font-size:13px;color:var(--muted)}
 .conn-open{font-weight:600;color:var(--accent)}
 .edge path,.conn-legend line{fill:none;stroke-width:1.6}
 .edge-parent path,line.edge-parent{stroke:var(--muted)}

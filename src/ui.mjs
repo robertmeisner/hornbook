@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection and stable project-local links (DH-1226). It reads
 // each named project's ledger through that project's verified task script, pinned to one ledger revision
-// (src/ui-project.mjs); every read is made once, in the background (the Backlog's list while the page starts, DH-1324,
+// (src/ui-project.mjs); every read is made once, in the background (the task list while the page starts, DH-1324,
 // the others right after it listens) or on its first request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
 // inside the page frame (src/ui-shell.mjs). This file holds the server, the request handler and routing, the running
 // counter and the page start-up. The page records its own start in each named project's state folder (ui-page.json) and
@@ -112,7 +112,7 @@ function runningCount(state) {
 }
 
 // The views whose reads the page starts in the background right after it listens (DH-1285).
-const WARM = ['backlog', 'board', 'tasks', 'improvements', 'decisions'];
+const WARM = ['tasks', 'improvements', 'decisions'];
 
 // Starts the WARM views' reads of a project and waits for them; a view whose read fails answers on its next request.
 const warmViews = (state, project) => Promise.all(WARM.map((id) => answer(state, project, ['p', project.key, id], new URLSearchParams()).catch(() => null)));
@@ -157,6 +157,12 @@ function handler(state) {
       if (parts[2] === 'open') {
         const answer = await answerOpen(state.open, { parts, method, headers: req.headers });
         return answer.location ? redirect(answer.location) : send(res, answer.status, answer.body, method);
+      }
+      // DH-1440: Board and Backlog folded into Tasks; their old addresses keep `?done=all` and the Backlog's `?task=`.
+      if ((parts[2] === 'board' || parts[2] === 'backlog') && parts.length === 3) {
+        const q = url.searchParams;
+        const keep = [q.get('done') === 'all' && 'done=all', parts[2] === 'backlog' && q.has('task') && `task=${encodeURIComponent(q.get('task'))}`].filter(Boolean);
+        return redirect(`/p/${encodeURIComponent(project.key)}/tasks${keep.length ? `?${keep.join('&')}` : ''}`);
       }
       const running = runningCount(state);
       const found = await answer(state, project, parts, url.searchParams);
@@ -204,8 +210,8 @@ export async function openUi(named = [], options = {}) {
   };
   const read = pageReader(tracked, reads.signal);
   for (const project of projects) {
-    // DH-1324: the Backlog's list read of the fetched tip goes to the reader while the start report runs, so the reader
-    // builds its model meanwhile; it is the Backlog's own read whenever the report pins that tip.
+    // DH-1324: the task list read of the fetched tip goes to the reader while the start report runs, so the reader
+    // builds its model meanwhile; it is the Tasks view's own read whenever the report pins that tip.
     const fetched = (ledger) => { read(project, listArgs({ ledger })).catch(() => {}); };
     try { loadProject(project, now().toISOString(), fetched); healthy += 1; } catch (e) { project.error = e.message; }
     for (const view of views) view.load?.(project, { metrics, signal: reads.signal });

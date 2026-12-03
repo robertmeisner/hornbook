@@ -21,9 +21,9 @@ function helpPane({ named, views }) {
 <h2>What each view shows</h2>
 <p>${views.map((view) => view.help).join(' ')} The <strong>Archon console</strong> and <strong>Backlog board</strong> (on a copy of the ledger) links start on the first click; neither is embedded.</p>
 <h2>Project selection and links</h2>
-<p>The page opens on the first named project's Backlog. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
+<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>
-<p>Each stage group is a step; a task moves from left to right as it is prepared, built and checked:</p>
+<p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>
 <ul>
 <li><strong>IDEA</strong> — a wish, not yet shaped or agreed.</li>
 <li><strong>REFINING</strong> — being turned into a clear, testable task.</li>

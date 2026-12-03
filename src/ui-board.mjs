@@ -1,19 +1,18 @@
-// DH-1261: the read-only Board view of hb ui. Every task of the selected project is a compact card in a column for its
-// stage, after a first "Needs you" column and a "With agents" column (DH-1318), all in one horizontally scrolling row
-// (below 760 px one stage at a time, DH-1371).
+// DH-1261: the stage board of hb ui, which the Tasks view shows as its default layout (DH-1440). Every task of the
+// selected project is a compact card in a column for its stage, after a first "Needs you" column and a "With agents"
+// column (DH-1318), all in one horizontally scrolling row (below 760 px one stage at a time, DH-1371).
 // It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
 // `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
 // without ages and names why.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
-import { FOLD_AT, age, errorView, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
+import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
-import { fromMemory } from './ui-reads.mjs';
 
 // DH-1371: below 760 px one stage at a time: the stage buttons mark the picked column `shown` and the board `picked`;
 // before a pick the first column, Needs you, shows.
 const PICK = "const b=event.target.closest('button');if(!b)return;for(const t of this.querySelectorAll('button'))t.setAttribute('aria-pressed',t===b);const s=this.nextElementSibling;s.classList.add('picked');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===b.dataset.stage)";
 
-// The Board's own class names, so the Backlog's `.board`, `.stage` and `.card` rules stay as they are.
+// The board's own class names, apart from the shared `.card` rules.
 export const BOARD_STYLE = `
 .stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:8px}
 .stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
@@ -26,6 +25,7 @@ export const BOARD_STYLE = `
 .stage-card-head .task-link{font-weight:650;text-decoration:none}
 .stage-card .age{margin-left:auto;color:var(--muted);font-size:12px}
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.stage-card.selected{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
 .stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn)}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
@@ -63,8 +63,9 @@ export const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? 
 export const allDoneLink = (href, total) => `<li class="stage-more"><a class="stage-all" href="${esc(href)}?done=all">Show all ${total} done tasks (${total - FOLD_AT} not shown)</a></li>`;
 
 // project: { key, name, ledger, needsYou, agentQueue }; read: the pinned task read; now: ms; dates: () => Map of id ->
-// created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link.
-export function boardView(project, { read, now, dates, allDone = false }) {
+// created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link
+// on `here`, the page's path; selected: the task whose stage-column card is marked current.
+export function boardView(project, { read, now, dates, allDone = false, selected = null, here = `/p/${encodeURIComponent(project.key)}/tasks` }) {
   const link = (id) => taskLink(project.key, id);
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
@@ -73,14 +74,15 @@ export function boardView(project, { read, now, dates, allDone = false }) {
   const card = (t) => {
     const when = age(created.get(t.id), now);
     const tag = t.claimant ? `claimed by ${t.claimant}` : t.condition;
-    return `<li class="stage-card"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
+    const on = t.id === selected;
+    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
   const tabs = [];
   const column = (stage, label, items, total = 0) => {
     tabs.push(`<button type="button" data-stage="${esc(stage)}" aria-pressed="${!tabs.length}">${esc(label)} ${total || items.length}</button>`);
-    const more = total > FOLD_AT ? allDoneLink(`/p/${encodeURIComponent(project.key)}/board`, total)
+    const more = total > FOLD_AT ? allDoneLink(here, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
     return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
@@ -96,22 +98,10 @@ export function boardView(project, { read, now, dates, allDone = false }) {
     const done = [...list].sort(byOrdinalDesc);
     columns.push(allDone ? column(stage, stage, done.map(card)) : column(stage, stage, done.slice(0, FOLD_AT).map(card), done.length));
   }
-  return `<h1>Board</h1>
+  return `<h1>Tasks</h1>
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, newest Done first; decisions happen in chat.</p>
 ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 <nav class="stage-tabs" aria-label="Stages" onclick="${PICK}">${tabs.join('')}</nav>
 <div class="stage-board">${columns.join('')}</div>`;
 }
-
-// DH-1261: the stage-column Board; it reads the ledger through the page's verified task script.
-export const BOARD_VIEW = {
-  id: 'board', label: 'Board', keepOnSwitch: true, style: BOARD_STYLE,
-  icon: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
-  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them.',
-  route: async ({ project, parts, query, ctx, read }) => {
-    if (parts[2] !== 'board' || parts.length !== 3) return null;
-    if (project.error) return errorView(project, project.error);
-    return boardView(project, { read: await fromMemory(project, read, [listArgs(project)]), now: ctx.now, dates: () => readCreated(project), allDone: query?.get('done') === 'all' });
-  },
-};

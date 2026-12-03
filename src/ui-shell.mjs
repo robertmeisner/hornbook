@@ -127,16 +127,14 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .needs-outcome{font-weight:650}
 .needs-why{color:var(--muted);font-size:14px}
 .chat-note{margin:14px 0 0;font-size:13px;color:var(--muted)}
+.ledger-more{margin:-14px 0 18px;color:var(--muted);font-size:12px}
+.ledger-more>summary,.fold>summary{cursor:pointer;color:var(--muted)}
+.fold>summary{margin:8px 0;font-size:13px}
 .empty{color:var(--muted)}
 .empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel);color:var(--muted);text-align:center}
 .is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s ease-in-out infinite}
 @keyframes hb-loading{50%{opacity:.35}}
 @media (prefers-reduced-motion: reduce){.is-loading{animation:none}}
-.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;align-items:start}
-.stage{margin:0;padding:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
-.stage h2{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.07em}
-.stage h2::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--dot)}
-.stage h2 .badge{margin-left:auto;background:var(--panel);color:var(--muted);border:1px solid var(--line)}
 [data-stage=IDEA]{--dot:#64748b}[data-stage=REFINING]{--dot:#d97706}[data-stage=READY]{--dot:#0d9488}[data-stage=IMPLEMENTING]{--dot:#2563eb}[data-stage=REVIEW]{--dot:#7c3aed}[data-stage=VERIFY]{--dot:#0891b2}[data-stage=ACCEPTANCE]{--dot:#c2410c}[data-stage=DONE]{--dot:#16a34a}[data-stage=CLOSED]{--dot:#9ca3af}
 .card-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);transition:box-shadow .15s,border-color .15s}
@@ -195,22 +193,22 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
-// DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only, the
-// release stays on the Backlog heading. DH-1284: with two or more projects, All projects opens the Overview of all of them.
+// DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only.
+// DH-1440: a view that does not keep its place on a switch opens Tasks. DH-1284: with two or more projects, All projects opens the Overview of all of them.
 function switcher(projects, current, view, views, all) {
-  const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'backlog'}`;
+  const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'tasks'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${!all && p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
   const every = projects.length > 1 ? `<option value="/overview"${all ? ' selected' : ''}>All projects</option>` : '';
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
 // DH-1259: the nav reads in the mockup order; any other labelled view follows. Help sits in the footer.
-// DH-1261: Board is its own view; the Backlog follows it under its own name. DH-1262 registers Tasks, DH-1234 Connections.
+// DH-1262 registers Tasks, DH-1234 Connections; DH-1440 folds Board and Backlog into Tasks.
 // On All projects the Overview links `/overview` and every other entry the first named project.
-const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'connections', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
+const NAV_ORDER = ['overview', 'tasks', 'connections', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 function nav(views, view, key, all) {
@@ -264,7 +262,7 @@ ${boardLink}
 </div>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="topbar-end"><div class="counters">${counters}</div>${THEME_SWITCH}</div></header>
+<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="topbar-end"><div class="counters">${counters}</div>${THEME_SWITCH}</div></header>
 <main class="main">${content}</main>
 </div>
 </div>

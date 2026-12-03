@@ -1,15 +1,15 @@
-// DH-1393: the Backlog view's detail pane. Each card's title links `?task=<id>` on the Backlog address, which shows the
-// same board with the task's stage, condition, claimant, description, scope and criteria beside it, with no script. One
-// fixture project is served once over loopback: DH-1 claimed with a Markdown description holding raw HTML and two open
-// criteria, DH-2 READY and DH-3 REFINING. The ledger checks a criterion only at acceptance, so the checked mark is
-// asserted on the route in-process over a fake pinned read.
+// DH-1393, DH-1440: a selected task's detail pane under the Tasks board. `?task=<id>` or the stable address
+// `/p/<project>/task/<id>` shows the same board with the task's stage-column card marked current and its detail pane
+// under it. One fixture project is served once over loopback: DH-1 claimed with a Markdown description holding raw HTML
+// and two open criteria, DH-2 READY and DH-3 REFINING. The ledger checks a criterion only at acceptance, so the checked
+// mark is asserted on the route in-process over a fake pinned read.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import test from 'node:test';
 import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
-import { BACKLOG_VIEW } from '../src/ui-backlog.mjs';
+import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 
 const DESCRIPTION = 'Pane-Description-Marker uses `pane-code-marker` and <script>alert(1)</script> here.';
 
@@ -25,15 +25,13 @@ const fixture = () => snapshot('ui-backlog-detail', () => {
   return p;
 });
 
-const boardOf = (body) => { const m = /<div class="board">([\s\S]*?<\/section>)<\/div>/.exec(body); assert.ok(m, 'the page holds the board'); return m[1]; };
-const stagesOf = (board) => [...board.matchAll(/<section class="stage" data-stage="([^"]+)">/g)].map((m) => m[1]);
-const cardsOf = (board) => [...board.matchAll(/<li class="card[^"]*">([\s\S]*?)<\/li>/g)].map(([whole, inner]) => ({
-  whole, id: /class="task-link" href="[^"]*">([^<]+)<\/a>/.exec(inner)?.[1], idHref: /class="task-link" href="([^"]*)"/.exec(inner)?.[1],
-  titleHref: /<span class="task-title"><a [^>]*href="([^"]*)"/.exec(inner)?.[1],
-}));
-const paneOf = (body) => /<aside class="backlog-pane"[^>]*>([\s\S]*?)<\/aside>/.exec(body)?.[1] ?? null;
+const cols = (body) => [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
+const cardsOf = (body) => cols(body).filter((c) => !['needs-you', 'with-agents'].includes(c.stage)).flatMap((c) => [...c.html.matchAll(/<li class="stage-card[^"]*"[^>]*>([\s\S]*?)<\/li>/g)].map(([whole, inner]) => ({
+  stage: c.stage, whole, id: /class="task-link" href="[^"]*">([^<]+)<\/a>/.exec(inner)?.[1], idHref: /class="task-link" href="([^"]*)"/.exec(inner)?.[1],
+})));
+const paneOf = (body) => /<article class="task-pane">([\s\S]*?)<\/article>/.exec(body)?.[1] ?? null;
 
-test('the Backlog detail pane', async (t) => {
+test('the Tasks detail pane under the board', async (t) => {
   const box = boxFor('backlog-detail');
   const dir = install(fixture(), { name: 'shop' });
   const out = output();
@@ -41,54 +39,50 @@ test('the Backlog detail pane', async (t) => {
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
   const at = (route) => readAt(new URL(route, url).toString());
-  const plain = await at('/p/shop/backlog');
-  const selected = await at('/p/shop/backlog?task=DH-1');
+  const plain = await at('/p/shop/tasks');
+  const selected = await at('/p/shop/tasks?task=DH-1');
+  const addressed = await at('/p/shop/task/DH-1');
 
   await t.test('cards link their detail', () => {
-    const cards = cardsOf(boardOf(plain));
+    const cards = cardsOf(plain);
     assert.deepEqual(cards.map((c) => c.id).sort(), ['DH-1', 'DH-2', 'DH-3'], 'every task has its card');
-    for (const c of cards) {
-      assert.equal(c.idHref, `/p/shop/task/${c.id}`, `${c.id}: the id links the task page`);
-      assert.equal(c.titleHref, `/p/shop/backlog?task=${c.id}`, `${c.id}: the title links its detail beside the board`);
-    }
+    for (const c of cards) assert.equal(c.idHref, `/p/shop/task/${c.id}`, `${c.id}: the id links the task's address, which selects it`);
     assert.equal(paneOf(plain), null, 'no task is selected, so no pane');
-    assert.ok(!plain.includes('aria-current="true"'), 'no card is marked current');
+    assert.ok(!cards.some((c) => c.whole.includes('aria-current')), 'no card is marked current');
   });
 
   await t.test('selected task', () => {
-    const board = boardOf(selected);
-    assert.deepEqual(stagesOf(board), stagesOf(boardOf(plain)), 'the board keeps every stage group');
-    assert.deepEqual(cardsOf(board).map((c) => c.id), cardsOf(boardOf(plain)).map((c) => c.id), 'and every card');
-    const current = cardsOf(board).filter((c) => c.whole.includes('aria-current="true"'));
-    assert.deepEqual(current.map((c) => c.id), ['DH-1'], 'the DH-1 card alone is marked current');
-    const pane = paneOf(selected);
-    assert.ok(pane, 'the page holds a pane');
-    assert.ok(pane.includes('IMPLEMENTING'), 'the pane names the stage');
-    assert.ok(pane.includes('claimed by codex:w1'), 'and the claimant');
-    assert.ok(pane.includes('Pane-Description-Marker') && pane.includes('<code>pane-code-marker</code>'), 'the description renders its Markdown');
-    assert.ok(pane.includes('The change.'), 'the pane shows the scope');
-    assert.match(pane, /<ul class="criteria"><li class="">&#9744; First-Criterion-Marker<\/li><li class="">&#9744; Open-Criterion-Marker<\/li><\/ul>/, 'each criterion shows its open mark');
-    assert.match(pane, /<a [^>]*href="\/p\/shop\/task\/DH-1"/, 'the pane links the full task page');
+    for (const [name, body] of [['?task=DH-1', selected], ['/task/DH-1', addressed]]) {
+      assert.deepEqual(cols(body).map((c) => c.stage), cols(plain).map((c) => c.stage), `${name}: the board keeps every column`);
+      assert.deepEqual(cardsOf(body).map((c) => c.id), cardsOf(plain).map((c) => c.id), `${name}: and every card`);
+      const current = cardsOf(body).filter((c) => c.whole.includes('aria-current="page"'));
+      assert.deepEqual(current.map((c) => [c.stage, c.id]), [['IMPLEMENTING', 'DH-1']], `${name}: the DH-1 stage-column card alone is marked current`);
+      assert.ok(current[0].whole.includes('claimed by codex:w1'), `${name}: the card names the claimant`);
+      const pane = paneOf(body);
+      assert.ok(pane, `${name}: the page holds a pane`);
+      assert.ok(body.indexOf('<div class="stage-board">') < body.indexOf('<article class="task-pane">'), `${name}: under the board`);
+      assert.match(pane, /<p class="lead">IMPLEMENTING/, `${name}: the pane names the stage`);
+      assert.ok(pane.includes('Pane-Description-Marker') && pane.includes('<code>pane-code-marker</code>'), `${name}: the description renders its Markdown`);
+      assert.match(pane, /<ul class="criteria"><li class="">&#9744; First-Criterion-Marker<\/li><li class="">&#9744; Open-Criterion-Marker<\/li><\/ul>/, `${name}: each criterion shows its open mark`);
+      assert.ok(pane.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && !pane.includes('<script>alert'), `${name}: a description holding <script> shows as escaped text`);
+      assert.match(pane, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">/, `${name}: the pane links the task's stable address`);
+    }
   });
 
   await t.test('unreadable selection', async () => {
-    const cards = cardsOf(boardOf(plain)).map((c) => c.id);
-    for (const q of ['nope', 'DH-999', '..%2Fx']) {
-      const body = await at(`/p/shop/backlog?task=${q}`); // readAt asserts status 200
-      assert.deepEqual(cardsOf(boardOf(body)).map((c) => c.id), cards, `?task=${q}: the whole board stays`);
-      const pane = paneOf(body);
-      assert.ok(pane, `?task=${q}: the page holds a pane`);
-      assert.match(pane, /^<p class="empty">[^<]* cannot be shown\.<\/p>$/, `?task=${q}: one line says the task cannot be shown`);
+    const cards = cardsOf(plain).map((c) => c.id);
+    for (const q of ['..%2Fx', '-x']) {
+      const body = await at(`/p/shop/tasks?task=${q}`); // readAt asserts status 200
+      assert.deepEqual(cardsOf(body).map((c) => c.id), cards, `?task=${q}: the whole board stays`);
+      assert.equal(paneOf(body), null, `?task=${q}: a value that is not a plain id selects nothing`);
     }
-    const pane = paneOf(selected);
-    assert.ok(pane.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'a description holding <script> shows as escaped text');
+    for (const route of ['/p/shop/tasks?task=DH-999', '/p/shop/task/DH-999']) {
+      assert.equal((await fetch(new URL(route, url))).status, 404, `${route}: a task the ledger lacks is not found`);
+    }
   });
 
-  await t.test('no scripting', () => {
+  await t.test('no script tag', () => {
     assert.deepEqual(selected.match(/<script\b[^>]*>/gi), ['<script id="theme-switch">'], 'the shell theme switch is the one script tag');
-    assert.ok(!/<script/i.test(selected.replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '')), 'the pane and the board add no script');
-    const links = [...selected.matchAll(/<(\w+)\b[^>]*\bhref="\/p\/shop\/backlog\?task=[^"]*"/g)];
-    for (const [, tag] of links) assert.equal(tag, 'a', 'each title link is an <a href>, so it is keyboard reachable');
   });
 
   signals.emit('SIGINT');
@@ -96,9 +90,9 @@ test('the Backlog detail pane', async (t) => {
 });
 
 test('selected task: a checked criterion shows its checked mark beside an open one', async () => {
-  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [] };
-  const show = { id: 'DH-1', sections: { description: 'D', scope: 'S', acceptance: [{ checked: true, text: 'Done-Marker' }, { checked: false, text: 'Open-Marker' }] } };
-  const read = async (_, args) => (args[0] === 'list' ? { tasks: [{ id: 'DH-1', title: 'Task 1', stage: 'DONE' }] } : show);
-  const body = await BACKLOG_VIEW.route({ project, parts: ['p', 'shop', 'backlog'], query: new URLSearchParams('task=DH-1'), ctx: { now: 0 }, read });
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], dir: '' };
+  const show = { id: 'DH-1', sections: { description: 'D', acceptance: [{ checked: true, text: 'Done-Marker' }, { checked: false, text: 'Open-Marker' }] } };
+  const read = async (_, args) => (args[0] === 'list' ? { tasks: [{ id: 'DH-1', title: 'Task 1', stage: 'DONE' }] } : args[0] === 'show' ? show : {});
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('task=DH-1'), ctx: { now: 0 }, read });
   assert.match(paneOf(body), /<ul class="criteria"><li class="done">&#9745; Done-Marker<\/li><li class="">&#9744; Open-Marker<\/li><\/ul>/);
 });

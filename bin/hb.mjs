@@ -34,6 +34,7 @@ import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
+import { ablationItems, ablationListText, ablationPlanText, ablationReport, ablationText, writeVariants } from '../src/ablation.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
@@ -265,6 +266,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     report past runs by UTC day and workflow
   replay [--limit <n>] [--release <id>] [--json]
     re-derive the newest recorded runs' verdicts under a release's gates; exit 1 when one differs; read only
+  ablate list [--json] | ablate plan --out <dir> [--json] | ablate report --full <work> --variants <dir> [--json]
+    what each AGENTS.md ## section and hb-* skill is worth: list them with their size, write one variant per item
+    with it absent (--out outside the project, new or empty), and compare replay cards of the full set and each variant
+    (pass rate, review rounds, wall time, cost; overall and per kind of work); read only, no model call
   metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods, or the periods either side of a named change, per model cohort and never pooled;
     --view sets cohorts side by side on purpose (cross-cohort comparison)
@@ -454,6 +459,7 @@ const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   replay: 'hb replay [--limit <n>] [--release <id>] [--json]',
+  ablate: 'hb ablate list [--json] | hb ablate plan --out <dir> [--json] | hb ablate report --full <work> --variants <dir> [--json]',
   profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
   metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
@@ -505,6 +511,7 @@ const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
   replay: 'hb replay --release <candidate-release-id> --json',
+  ablate: 'hb ablate list, then hb ablate plan --out ../ablation, replay the tasks once per variant, then hb ablate report --full ../replay/work --variants ../ablation',
   profile: 'hb profile APP-3; hb profile --since 2026-11-01 --json',
   metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
@@ -577,7 +584,7 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -1033,6 +1040,19 @@ const commands = {
     const result = replayRuns(project, { limit: Number(opts.limit ?? 20), release: opts.release });
     if (opts.json) show(result); else console.log(replayText(result));
     if (!result.ok) process.exitCode = 1;
+  },
+  ablate: () => {
+    if (args.length !== 1 || !['list', 'plan', 'report'].includes(args[0])) throw new Error(`usage: ${HELP.ablate}`);
+    if (args[0] === 'list') {
+      const items = ablationItems(project);
+      return opts.json ? show({ items }) : console.log(ablationListText(items));
+    }
+    if (args[0] === 'plan') {
+      const r = writeVariants(project, opts.out);
+      return opts.json ? show(r) : console.log(ablationPlanText(r));
+    }
+    const r = ablationReport({ full: opts.full, variants: opts.variants });
+    return opts.json ? show(r) : console.log(ablationText(r));
   },
   init: () => {
     const result = initProject(project, { localRemote: opts['local-remote'], as: opts.as });

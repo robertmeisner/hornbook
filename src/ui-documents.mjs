@@ -3,7 +3,7 @@
 // worktree. Markdown is data: raw HTML is escaped, and an external address is never a link or a fetched resource.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { badge, details, escapeHtml as escape } from './ui-components.mjs';
+import { badge, details, escapeHtml as escape, howLink } from './ui-components.mjs';
 
 // The bounds: the page never indexes or reads more than this, and says so when it leaves documents out.
 export const LIMITS = { documents: 1000, blobBytes: 256 * 1024, totalBytes: 32 * 1024 * 1024, results: 50, query: 200, paragraph: 20000, depth: 16 };
@@ -450,7 +450,8 @@ export function documentsView(project, query = '') {
   if (!docs || docs.error) return unavailable(project, docs ?? { error: 'the page has no committed read for this project' });
   const q = query.trim();
   const bound = [...docs.files.keys()].filter(TASK_BOUND).length;
-  const head = `<h1>Documents ${badge(docs.files.size - bound)}</h1>\n${notice(docs, bound)}\n${searchForm(project, q)}`;
+  // The title links the manual's section for what the page shows: a search's results or the index.
+  const head = `<h1>Documents ${badge(docs.files.size - bound)}</h1>${howLink(project.key, 'documents', q ? 'search' : 'the-index')}\n${notice(docs, bound)}\n${searchForm(project, q)}`;
   if (q) {
     if (q.length > LIMITS.query) return `${head}<p class="empty">The search is limited to ${LIMITS.query} characters.</p>`;
     let found;
@@ -479,7 +480,7 @@ export function documentView(project, file) {
   const entry = docs.files.get(file);
   if (!entry) return null;
   const key = encodeURIComponent(project.key);
-  const crumb = `<p class="crumb"><a href="/p/${key}/docs">Documents</a> / ${escape(file)}</p>`;
+  const crumb = `<p class="crumb"><a href="/p/${key}/docs">Documents</a> / ${escape(file)}${howLink(project.key, 'documents', 'a-document')}</p>`;
   let text;
   try { [text] = readBlobs(docs, [entry.sha]); } catch (e) { return `${crumb}${unavailable(project, { error: e.message })}`; }
   // The reader lists only the open document's group, so the page does not grow with the whole index.
@@ -496,6 +497,7 @@ ${details('Link and commit', `<p class="stable">Stable link: <a class="stable-li
 export const DOCUMENTS_VIEW = {
   id: 'docs',
   label: 'Documents',
+  manual: 'documents',
   icon: '<svg class="icon docs" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8h4M6 10.6h4"/></svg>',
   help: "<strong>Documents</strong> lists the project's committed reference Markdown, leaving out task- and issue-bound documents, and searches all of it, read-only.",
   style: DOCS_STYLE,

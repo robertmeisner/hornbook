@@ -2,7 +2,7 @@
 // ledger revision. PO approvals and owner acceptances are read on each task's page and History, not here (DH-1395).
 // Nothing here writes: the decision itself stays in the chat. Every value is escaped.
 import { errorView, ledgerToggle, listArgs } from './ui-backlog.mjs';
-import { card, chip, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
+import { card, chip, escapeHtml as esc, howLink, stableLink, taskLink } from './ui-components.mjs';
 import { firstSentence } from './ui-documents.mjs';
 
 const FOLD_AT = 8;
@@ -70,11 +70,11 @@ function decisionCard(project, data, d) {
 function decisionsView(project, data) {
   const cards = data.decisions.length ? fold(data.decisions.map((d) => decisionCard(project, data, d)), (html) => `<ul class="card-list">${html}</ul>`) : '<p class="empty">No decisions are recorded.</p>';
   const notes = data.unavailable.map((u) => `<li>${esc(u)}</li>`);
-  return `<h1>Decisions</h1>
+  return `<h1>Decisions</h1>${howLink(project.key, 'decisions', 'decisions')}
 <p class="lead">The project's recorded decisions; decisions are made in chat, not on this page.</p>
 ${ledgerToggle(project)}
 <div class="detail full">
-<section><h2>Project decisions</h2>${cards}</section>
+<section><h2>Project decisions</h2>${howLink(project.key, 'decisions', 'project-decisions')}${cards}</section>
 ${notes.length ? `<section class="unreadable"><h2>Not shown</h2><p>These could not be read, so nothing is shown for them:</p><ul class="findings">${notes.join('')}</ul></section>` : ''}
 </div>`;
 }
@@ -94,7 +94,7 @@ function decisionView(project, data, id) {
     ...(f.replaces ? [['Replaces', esc(text(f.replaces))]] : []),
   ].map(([label, value]) => `<li><span class="type">${esc(label)}</span>${value}</li>`).join('');
   return `<p class="crumb"><a href="${key}/decisions">Decisions</a> / ${esc(d.id)}</p>
-<h1>${esc(text(f.title))}</h1>
+<h1>${esc(text(f.title))}</h1>${howLink(project.key, 'decisions', 'a-decision')}
 <p class="lead">${esc(d.id)}</p>
 ${stableLink(`${key}/decision/${encodeURIComponent(d.id)}`)}
 <div class="detail">
@@ -119,7 +119,7 @@ const DECISIONS_STYLE = `
 // DH-1228's Decisions view (DH-1256): it reads decisions through the page's verified task script. A missing decision
 // throws `no decision <id>`, which the request handler answers with 404.
 export const DECISIONS_VIEW = {
-  id: 'decisions', label: 'Decisions', on: ['decisions', 'decision'], keepOnSwitch: true, style: DECISIONS_STYLE,
+  id: 'decisions', label: 'Decisions', manual: 'decisions', on: ['decisions', 'decision'], keepOnSwitch: true, style: DECISIONS_STYLE,
   icon: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
   help: "<strong>Decisions</strong> reads the project's recorded decisions; approvals and acceptances are on each task's page.",
   route: async ({ project, parts, read }) => {

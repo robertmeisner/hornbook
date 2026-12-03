@@ -1,10 +1,13 @@
 // DH-1421: the `# hb:about` and `# hb:lane` markers that say what a workflow and each step are for, and the build warning
 // that names the parts without one.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildRelease } from '../src/build.mjs';
+import { buildRelease, expandRounds } from '../src/build.mjs';
+import { loadManifest } from '../src/manifest.mjs';
+import { applyModels, parseModels, resolveModels } from '../src/models.mjs';
 import { aboutProblems, readAbout } from '../src/workflow-about.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -91,4 +94,35 @@ test('build', async (t) => {
   assert.equal(lines.length, 1, `one warning for the one workflow:\n${lines.join('\n')}`);
   assert.match(lines[0], /^hb: mini\b.*step undescribed/);
   assert.doesNotMatch(lines[0], /the workflow|step start/);
+});
+
+// DH-1486: the build writes model lines and round wiring after a step's leading comments, so the markers survive.
+test('built release keeps descriptions', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const manifest = loadManifest(root);
+  const dir = path.join(root, 'components/workflows');
+  const sources = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`)))
+    .map((w) => [w, fs.readFileSync(path.join(dir, w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n')]));
+  assert.ok(sources['hornbook-task'], 'the shipped workflows are read');
+  for (const [provider, pick] of [['claude', 'claude/opus'], ['codex', 'codex/m'], ['pi', 'pi/openai/m']]) {
+    for (const jev of [true, false]) {
+      // The variant render the build does before applyModels.
+      const rendered = Object.fromEntries(Object.entries(sources).map(([w, text]) => [w, text.split('\n')
+        .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
+        .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1')).join('\n')]));
+      const models = resolveModels(parseModels(`default: ${pick}\n`, 'workflow-models.yaml'), rendered, manifest.archon, [provider]);
+      for (const [w, text] of Object.entries(rendered)) {
+        const source = readAbout(text, w);
+        const built = readAbout(expandRounds(applyModels(text, models[w] ?? {}, provider), w), w);
+        const at = `${w} on ${provider}${jev ? ' (jev)' : ''}`;
+        assert.equal(built.about, source.about, at);
+        for (const [id, got] of Object.entries(built.steps)) {
+          const round = id.replace(/-(?:fresh-)?r\d+$/, '');
+          const logical = round in source.steps ? round : round.replace(/-check$/, '');
+          assert.ok(logical in source.steps, `${at}: built step ${id} has a source step`);
+          assert.deepEqual(got, source.steps[logical], `${at}: step ${id}`);
+        }
+      }
+    }
+  }
 });

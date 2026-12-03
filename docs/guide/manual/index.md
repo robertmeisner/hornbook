@@ -21,4 +21,4 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 
 - [Glossary](glossary.md): the words the page uses, one short definition each.
 
-Pages for the views follow in later releases: Overview, Tasks, Connections, Workflows (with the step graph and how a workflow is written), Documents, Metrics, Decisions, Improvements, Setup and Help.
+Pages for the views follow in later releases: Overview, Tasks (with its Links layout), Workflows (with the step graph and how a workflow is written), Documents, Metrics, Decisions, Improvements, Setup and Help.

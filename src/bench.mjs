@@ -282,7 +282,7 @@ function runEvidence(project, runIds) {
 }
 
 // The git work tree a folder (or its nearest existing parent) is inside; null when it is outside every checkout.
-function insideCheckout(dir, env) {
+export function insideCheckout(dir, env) {
   let at = path.resolve(dir);
   while (!exists(at) && path.dirname(at) !== at) at = path.dirname(at);
   const top = git(['rev-parse', '--show-toplevel'], { cwd: at, env, allowFail: true });

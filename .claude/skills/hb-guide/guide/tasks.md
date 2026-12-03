@@ -51,7 +51,7 @@ A task's file starts with front matter, the lines between the two `---` lines at
 - **title:** a short name for the work, as a board shows it. Example: `title: Rate-limit the export endpoint`.
 - **labels:** free tags that help people find the task. Example: `labels: [export, api]`.
 - **dependencies:** the ids of tasks that must reach DONE before this task can be claimed. Example: `dependencies: [APP-3]`.
-- **references:** optional. Backlog.md's list of the tasks this one refers to; it gates nothing and is not part of the task's version, and `hb ui`'s Connections view draws each entry as a related link. Example: `references: [APP-7]`.
+- **references:** optional. Backlog.md's list of the tasks this one refers to; it gates nothing and is not part of the task's version, and the Links layout of `hb ui`'s Tasks page draws each entry as a related link. Example: `references: [APP-7]`.
 - **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
 - **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
 - **coordinator:** the actor that adjudicates review findings, integrates the task branch and verifies the integrated result. Example: `coordinator: claude:coord`.

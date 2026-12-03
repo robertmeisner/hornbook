@@ -282,14 +282,14 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   assert.equal(await run, 0);
 });
 
-test('the Tasks, task, Connections and Help pages stay one self-contained document with no outside asset', async (t) => {
+test('the Tasks, task, Links and Help pages stay one self-contained document with no outside asset', async (t) => {
   const box = boxFor('selfcontained');
   const dir = install(backlogFixture(), { name: 'shop' });
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  for (const view of ['tasks', 'tasks?layout=list', 'task/DH-1', 'decisions', 'workflows', 'connections', 'help']) {
+  for (const view of ['tasks', 'tasks?layout=list', 'task/DH-1', 'decisions', 'workflows', 'tasks?links=1', 'help']) {
     const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
@@ -875,8 +875,8 @@ test('the sidebar nav follows the mockup order with Tasks current, no Board or B
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
-  // DH-1440: Board and Backlog folded into Tasks; DH-1234 adds Connections after it.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Tasks', 'Connections', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
+  // DH-1440: Board and Backlog folded into Tasks; DH-1442 folds Connections into it too.
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Tasks'], 'Tasks is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');
@@ -891,8 +891,15 @@ test('the sidebar nav follows the mockup order with Tasks current, no Board or B
     assert.equal(res.status, 302, `${from} redirects`);
     assert.equal(res.headers.get('location'), to, `${from} redirects to ${to}`);
   }
-  assert.match(nav, /<a class="section-link" href="\/p\/shop\/connections">/, 'Connections links its own view');
-  assert.match(await readAt(new URL('/p/shop/connections', url).toString()), /<svg class="conn-graph"[\s\S]*<a class="node" href="\/p\/shop\/task\//, 'and its route draws the diagram');
+  // DH-1442: Connections folded into the Tasks Links layout; its old address answers 302 there, with its filters mapped.
+  assert.ok(!/href="\/p\/shop\/connections"/.test(nav) && !/<\/svg> Connections</.test(nav), 'no Connections entry');
+  for (const [from, to] of [['/p/shop/connections', '/p/shop/tasks?links=1'], ['/p/shop/connections?show=all', '/p/shop/tasks?links=1&done=all'],
+    ['/p/shop/connections?focus=DH-4', '/p/shop/tasks?links=1&task=DH-4']]) {
+    const res = await fetch(new URL(from, url), { redirect: 'manual' });
+    assert.equal(res.status, 302, `${from} redirects`);
+    assert.equal(res.headers.get('location'), to, `${from} redirects to ${to}`);
+  }
+  assert.match(await readAt(new URL('/p/shop/tasks?links=1', url).toString()), /<svg class="conn-graph"[\s\S]*<a class="node" href="\/p\/shop\/tasks\?task=/, 'the Links layout draws the diagram');
   assert.ok(!nav.includes('Help'), 'Help is not in the nav');
   const foot = section(body, /<footer class="side-foot">([\s\S]*?)<\/footer>/, 'a sidebar footer');
   assert.ok(foot.includes(`127.0.0.1:${new URL(url).port}`), 'the footer names the page address');
@@ -1051,11 +1058,11 @@ test('DH-1285: a request during a pending start read waits for that read and nev
   assert.equal(await run, 0);
 });
 
-test('DH-1285: Connections answers from the kept list --all read and never reads it again', async (t) => {
+test('DH-1285: the Tasks Links layout answers from the kept list --all read and never reads it again', async (t) => {
   const box = boxFor('connections');
   const dir = install(shopFixture(), { name: 'shop' });
   const reader = countingReader();
-  // The kept read carries a marker title, so a Connections page drawn from any other read lacks it.
+  // The kept read carries a marker title, so a Links page drawn from any other read lacks it.
   const taskRead = (project, args, opts) => reader.read(project, args, opts).then((answer) => (args[1] === '--all'
     ? { ...answer, tasks: answer.tasks.map((row) => ({ ...row, title: `Kept-Read-Marker ${row.title}` })) } : answer));
   const out = output();
@@ -1065,9 +1072,9 @@ test('DH-1285: Connections answers from the kept list --all read and never reads
   await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
   const started = reader.calls.length;
   for (let i = 0; i < 2; i += 1) {
-    assert.ok((await readAt(new URL('/p/shop/connections', url).toString())).includes('Kept-Read-Marker'), 'Connections draws the kept read');
+    assert.ok((await readAt(new URL('/p/shop/tasks?links=1', url).toString())).includes('Kept-Read-Marker'), 'the Links layout draws the kept read');
   }
-  assert.deepEqual(reader.calls.slice(started), [], 'Connections makes no read of its own');
+  assert.deepEqual(reader.calls.slice(started), [], 'the Links layout makes no read of its own');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

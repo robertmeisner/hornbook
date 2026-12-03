@@ -85,7 +85,8 @@ test('the Backlog detail pane', async (t) => {
   });
 
   await t.test('no scripting', () => {
-    assert.ok(!/<script/i.test(selected), 'the page holds no script');
+    assert.deepEqual(selected.match(/<script\b[^>]*>/gi), ['<script id="theme-switch">'], 'the shell theme switch is the one script tag');
+    assert.ok(!/<script/i.test(selected.replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '')), 'the pane and the board add no script');
     const links = [...selected.matchAll(/<(\w+)\b[^>]*\bhref="\/p\/shop\/backlog\?task=[^"]*"/g)];
     for (const [, tag] of links) assert.equal(tag, 'a', 'each title link is an <a href>, so it is keyboard reachable');
   });

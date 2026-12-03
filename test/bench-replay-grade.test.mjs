@@ -15,7 +15,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const TIERS = { checkTiers: { full: { test: 'node run-all.mjs' }, singleTest: ['node', '{test}'] } };
 const RUN_ALL = `import { readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-const bad = readdirSync('test').filter((f) => f.endsWith('.test.mjs')).filter((f) => spawnSync(process.execPath, ['test/' + f]).status !== 0);
+const bad = readdirSync('test').filter((f) => f.endsWith('.test.mjs')).filter((f) => spawnSync(process.execPath, ['test/' + f], { windowsHide: true }).status !== 0);
 process.exit(bad.length ? 1 : 0);
 `;
 const check = (expr) => `import assert from 'node:assert';\n${expr}\n`;

@@ -266,9 +266,9 @@ function fire(target, type, props = {}) {
 }
 
 // The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
-// every task (?show=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them.
-function live(tasks = FOCUS_TASKS) {
-  const { body } = render(tasks, { show: 'all' });
+// every task (?show=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them, unless `query` says otherwise.
+function live(tasks = FOCUS_TASKS, query = { show: 'all' }) {
+  const { body } = render(tasks, query);
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body.replace(scripts[0][0], ''));
@@ -501,7 +501,8 @@ test('the depends on and blocks labels are hidden without a selection and shown 
   const style = CONNECTIONS_VIEW.style;
   assert.match(style, /\.conn-graph \.edge-end\{[^}]*display:none[^}]*\}/, 'hidden by default');
   const shows = [...style.matchAll(/([^}]*)\{[^}]*display:inline[^}]*\}/g)].map((m) => m[1].trim());
-  assert.deepEqual(shows, ['.conn-graph.has-selection .edge:not(.faded) .edge-end'], 'one rule shows them: a lit link while a task is selected');
+  // DH-1394 adds the second rule, which shows a lit finished card or link.
+  assert.deepEqual(shows, ['.conn-graph.has-selection .ended:not(.faded)', '.conn-graph.has-selection .edge:not(.faded) .edge-end'], 'one rule shows them: a lit link while a task is selected');
   const { svg, node } = live();
   const shown = () => svg.querySelectorAll('.edge').filter((g) => g.querySelectorAll('.edge-end').length && svg.classList.contains('has-selection') && !g.classList.contains('faded'))
     .map((g) => `${g.getAttribute('data-from')}>${g.getAttribute('data-to')}`).sort();
@@ -543,10 +544,100 @@ test('a plain click on a task is prevented and names it in the bar with its Open
 
 test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Connections diagram', () => {
   assert.match(CONNECTIONS_VIEW.help, /^<strong>Connections<\/strong> draws each task in its stage column/);
-  for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
+  for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
   for (const file of ['docs/guide/runs.md', 'README.md']) {
     const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
     assert.equal(lines.length, 1, `${file} says once that a click highlights the whole path`);
     assert.ok(lines[0].includes('Connections'), `${file}: on the Connections line`);
+    assert.ok(lines[0].includes('finished tasks on its path'), `${file}: names the finished tasks shown on a selected path`);
+  }
+});
+
+// DH-1394: open DH-3 depends on DONE DH-1, which depends on DONE DH-2; DONE DH-9 links nothing; open DH-4 is DH-3's child.
+const HISTORY = [
+  { id: 'DH-1', title: 'Shipped', stage: 'DONE', dependencies: ['DH-2'] },
+  { id: 'DH-2', title: 'Shipped first', stage: 'DONE' },
+  { id: 'DH-3', title: 'Open', stage: 'READY', dependencies: ['DH-1'] },
+  { id: 'DH-4', title: 'Child', stage: 'IDEA', parent_task_id: 'DH-3' },
+  { id: 'DH-9', title: 'Unrelated', stage: 'DONE' },
+];
+// The same with DONE DH-8, a child of DH-1: in the page, but not on DH-3's path.
+const HISTORY_8 = [...HISTORY, { id: 'DH-8', title: 'Done child', stage: 'DONE', parent_task_id: 'DH-1' }];
+// A card's opening tag, place and box height, finished or open.
+function card(body, id) {
+  const m = new RegExp(`(<a class="node[^"]*" [^>]*data-id="${id}"[^>]*transform="translate\\(([-\\d.]+) ([-\\d.]+)\\)"[^>]*>)[\\s\\S]*?<rect class="node-box" width="(\\d+)" height="(\\d+)"`).exec(body);
+  return m && { tag: m[1], x: Number(m[2]), y: Number(m[3]), w: Number(m[4]), h: Number(m[5]) };
+}
+
+test('DH-1394: the open-work view carries the finished tasks on open paths as hidden cards and counts every finished task, its size unchanged', () => {
+  const page = render(HISTORY).body;
+  const openOnly = render(HISTORY.filter((t) => t.stage !== 'DONE')).body;
+  assert.match(page, /<p class="muted conn-hidden">3 finished tasks are hidden: select a task to show those on its path, or <a href="\/p\/shop\/connections\?show=all">show all tasks<\/a>\.<\/p>/);
+  for (const id of ['DH-1', 'DH-2']) {
+    const c = card(page, id);
+    assert.ok(c, `${id} is a card`);
+    assert.match(c.tag, /^<a class="node ended" [^>]*data-ended="DONE"/, `${id} carries data-ended`);
+    assert.doesNotMatch(c.tag, /data-stage/, `${id} has no data-stage`);
+  }
+  assert.deepEqual(nodes(page).map((n) => n.id).sort(), ['DH-3', 'DH-4'], 'no finished card matches <a class="node"');
+  assert.ok(!page.includes('DH-9'), 'an unrelated finished task is not in the page');
+  const svgTag = (b) => /<svg class="conn-graph"[^>]*>/.exec(b)[0];
+  assert.equal(svgTag(page), svgTag(openOnly), 'the viewBox and size are those of the open tasks alone');
+  const openEdges = (b) => b.match(/<g class="edge edge-\w+" data-from[\s\S]*?<\/g>/g);
+  assert.deepEqual(openEdges(page), openEdges(openOnly), 'the open edges are drawn as before');
+  const ended = [...page.matchAll(/<g class="edge edge-(\w+) ended" data-from="([^"]+)" data-to="([^"]+)">/g)].map((m) => `${m[1]} ${m[2]}>${m[3]}`);
+  assert.deepEqual(ended, ['dependency DH-1>DH-2', 'dependency DH-3>DH-1'], 'the finished links in list order, marked ended');
+  assert.ok(page.lastIndexOf('<g class="edge edge-parent" data-from') < page.indexOf(' ended" data-from'), 'after every other link');
+  assert.ok(!openOnly.includes('finished task'), 'no finished task: no line');
+  assert.match(render(HISTORY.slice(1, 4)).body, /1 finished task is hidden:/, 'one: singular');
+  for (const query of [{ show: 'all' }, { focus: 'DH-3' }, { show: 'open', focus: 'DH-3' }]) {
+    const body = render(HISTORY, query).body;
+    assert.ok(!body.includes('ended') && !body.includes('finished task'), `${JSON.stringify(query)}: no finished cards and no line`);
+  }
+});
+
+test('DH-1394: selecting a task shows the finished cards and links on its path and leaves the others hidden; again clears it', () => {
+  const { svg, node, edge } = live(HISTORY_8, {});
+  for (const id of ['DH-1', 'DH-2', 'DH-8']) assert.ok(node(id), `${id} is in the page`);
+  assert.deepEqual(fadedOf(svg), [], 'no selection: nothing faded');
+  fire(node('DH-3'), 'click');
+  assert.ok(svg.classList.contains('has-selection'));
+  for (const id of ['DH-1', 'DH-2']) assert.ok(!node(id).classList.contains('faded'), `${id} is lit`);
+  for (const pair of ['DH-3>DH-1', 'DH-1>DH-2']) assert.ok(edge(pair).classList.contains('ended') && !edge(pair).classList.contains('faded'), `${pair} is lit`);
+  assert.ok(node('DH-8').classList.contains('ended') && node('DH-8').classList.contains('faded'), 'DH-8 is off the path');
+  assert.ok(edge('DH-8>DH-1').classList.contains('faded'));
+  fire(node('DH-3'), 'click');
+  assert.ok(!svg.classList.contains('has-selection'));
+  assert.deepEqual(fadedOf(svg), [], 'cleared');
+  assert.match(CONNECTIONS_VIEW.style, /\.conn-graph \.ended\{display:none\}/, 'a finished card or link is hidden');
+  assert.match(CONNECTIONS_VIEW.style, /\.conn-graph\.has-selection \.ended:not\(\.faded\)\{display:inline\}/, 'and shown when lit by a selection');
+});
+
+test('DH-1394: the finished cards stand right of the last stage column, lower than open cards, apart, each beside the card it links to', () => {
+  const { body } = render(HISTORY);
+  const last = Math.max(...nodes(body).map((n) => card(body, n.id)).map((c) => c.x + c.w));
+  const [d1, d2, d3] = ['DH-1', 'DH-2', 'DH-3'].map((id) => card(body, id));
+  assert.ok(d1 && d2, 'DH-1 and DH-2 are cards');
+  for (const [id, c] of [['DH-1', d1], ['DH-2', d2]]) {
+    assert.ok(c.x > last, `${id} at x ${c.x} is right of the last column, which ends at ${last}`);
+    assert.ok(c.h < d3.h, `${id} is ${c.h} high, lower than an open card`);
+  }
+  assert.ok(d1.y + d1.h <= d2.y || d2.y + d2.h <= d1.y, 'the two do not overlap');
+  assert.ok(Math.abs(d1.y - d3.y) <= d3.h, `DH-1 at ${d1.y} is beside DH-3 at ${d3.y}`);
+  assert.ok(Math.abs(d2.y - d1.y) <= d3.h, `DH-2 at ${d2.y} is beside DH-1 at ${d1.y}`);
+});
+
+// The view the script sets is the viewBox as the SVG draws it into the scroll box, which shows what overflows the SVG.
+test('DH-1394: selecting a task fits the view to its lit tasks, finished ones included', () => {
+  const { svg, node, box } = live(HISTORY, {});
+  for (const id of ['DH-1', 'DH-2']) assert.ok(node(id), `${id} is in the page`);
+  fire(node('DH-3'), 'click');
+  const r = svg.getBoundingClientRect();
+  for (const id of ['DH-3', 'DH-1', 'DH-2']) {
+    const [x, y] = placeOf(node(id)), h = Number(node(id).querySelector('.node-box').getAttribute('height'));
+    for (const [px, py] of [[x, y], [x + NODE_W, y + h]]) {
+      const [cx, cy] = onScreen(box(), px, py, r);
+      assert.ok(cx >= RECT.left && cx <= RECT.left + RECT.width && cy >= RECT.top && cy <= RECT.top + RECT.height, `${id} corner ${px},${py} is drawn at ${cx},${cy}, outside the scroll box`);
+    }
   }
 });

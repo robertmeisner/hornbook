@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { renderTask, taskFileName, taskVersion, parseTask } from '../components/backlog/lib/format.mjs';
-import { formatMetrics, metricWindows, metricsReport, readMetricSources } from '../src/metrics.mjs';
+import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
+import { formatMetrics, metricWindows, metricsReport, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const windows = metricWindows({ since: '2026-11-02', until: '2026-11-03' });
@@ -345,4 +346,62 @@ test('AC #4 a failed execution that only its host record retains is an undated f
   assert.equal(total.sampleSize, 0);
   assert.equal(total.sourceCoverage, 'unavailable');
   assert.equal(total.value, null);
+});
+
+// DH-1428: grill and review receipts named by run and node, with blocker, should and nit findings and their adjudications.
+function reviewerFixture(name) {
+  const f = ledgerFixture(name);
+  const t = f.task('APP-1', { created: '2026-11-01 22:00' });
+  const findings = (...severities) => severities.map((severity, i) => ({ id: `F${i + 1}`, severity, text: 'PRIVATE_FINDING' }));
+  const r1 = f.receipt('APP-1', 'grill', 'codex:review', 'coordinator', '2026-11-02T01:00:00Z', {
+    taskVersion: t.version, run: 'groom-1', node: 'grill-structure-r1', findings: findings('blocker', 'should', 'should', 'nit'),
+  });
+  const r2 = f.receipt('APP-1', 'grill', 'codex:review', 'coordinator', '2026-11-02T01:10:00Z', {
+    taskVersion: t.version, run: 'groom-1', node: 'grill-structure-r2', findings: findings('blocker', 'should', 'should'),
+  });
+  const review = f.receipt('APP-1', 'review', 'claude:rev', 'coordinator', '2026-11-02T03:00:00Z', {
+    base: f.base, head: f.base, run: 'build-1', node: 'review-r1', findings: findings('blocker', 'should'),
+  });
+  const decide = (at, subject, dispositions) => f.receipt('APP-1', 'adjudication', 'claude:coord', 'coordinator', at, {
+    subject, dispositions: dispositions.map(([receipt, finding, disposition]) => ({ receipt: receipt[0], finding, disposition, note: 'n' })),
+  });
+  f.commit('2026-11-02T00:00:00Z', [[t.file, t.raw]]);
+  f.commit('2026-11-02T01:10:00Z', [r1, r2]);
+  // Six blocker or should grill findings: three accepted, one rejected, one deferred and r2#F3 never adjudicated.
+  f.commit('2026-11-02T02:00:00Z', [decide('2026-11-02T02:00:00Z', 'task', [
+    [r1, 'F1', 'accepted'], [r1, 'F2', 'accepted'], [r1, 'F3', 'rejected'], [r2, 'F1', 'accepted'], [r2, 'F2', 'deferred'],
+  ])]);
+  f.commit('2026-11-02T03:00:00Z', [review]);
+  f.commit('2026-11-02T04:00:00Z', [decide('2026-11-02T04:00:00Z', 'code', [[review, 'F1', 'accepted'], [review, 'F2', 'rejected']])]);
+  // Decisions at the exclusive window end change nothing in the window.
+  f.commit('2026-11-03T00:00:00Z', [decide('2026-11-03T00:00:00Z', 'code', [[review, 'F2', 'accepted'], [r2, 'F3', 'rejected']])]);
+  return f;
+}
+const reviewerRows = (window) => window.rows.filter((row) => row.measureId === 'quality.reviewer_findings');
+
+test('DH-1428 AC #1 a grill step\'s rejected and deferred findings are a share of its adjudicated ones, the unadjudicated a gap', () => {
+  const window = report(reviewerFixture('quality-reviewer').project).projects[0].current;
+  const rows = reviewerRows(window).filter((row) => row.dimensions.reviewer === 'grill-structure');
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].value, rows[0].sampleSize, rows[0].eligibleCount, rows[0].sourceCoverage, rows[0].cohort], [0.4, 5, 6, 'partial', 'unknown']);
+});
+
+test('DH-1428 AC #2 the review step has its own row and a decision after the window end changes nothing', () => {
+  const window = report(reviewerFixture('quality-reviewer-steps').project).projects[0].current;
+  const rows = reviewerRows(window);
+  assert.deepEqual(rows.map((row) => row.dimensions.reviewer).sort(), ['grill-structure', 'review']);
+  const review = rows.find((row) => row.dimensions.reviewer === 'review');
+  assert.deepEqual([review.value, review.sampleSize, review.eligibleCount, review.sourceCoverage], [0.5, 2, 2, 'complete']);
+});
+
+test('DH-1428 AC #4 the JSON names the 0.1 target, the text row shows it and --change lists the measure', () => {
+  const f = reviewerFixture('quality-reviewer-report');
+  const result = report(f.project);
+  assert.equal(result.measures['quality.reviewer_findings'].target, 0.1);
+  const text = formatMetrics(result).split('\n');
+  assert.ok(text.includes('quality.reviewer_findings | Reviewer | grill-structure, target 0.1 | 0.4 | 5 | 6 | partial'), text.filter((l) => l.startsWith('quality.reviewer')).join('\n'));
+  const change = compareReport([{ project: f.project, activation: readMetricActivations(f.project) }], parseChange('date:2026-11-02'), undefined, Date.parse('2026-11-30T00:00:00Z'));
+  assert.equal(change.measures['quality.reviewer_findings'].target, 0.1);
+  assert.ok(formatChange(change).split('\n').some((l) => l.startsWith('quality.reviewer_findings | unknown | Reviewer | review, target 0.1 | ')));
+  for (const output of [JSON.stringify(result), formatMetrics(result)]) assert.doesNotMatch(output, /PRIVATE_/);
 });

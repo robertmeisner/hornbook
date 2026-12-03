@@ -337,7 +337,11 @@ function lineChart(p, key) {
   const days = p.current?.headline?.[key]?.buildDays ?? [];
   const before = p.previous?.headline?.[key]?.buildDays ?? [];
   const n = Math.round((Date.parse(p.current?.until) - Date.parse(p.current?.since)) / DAY_MS);
-  const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days</span><span class="dashed">Previous ${esc(n)} days</span></p>`;
+  // A window's UTC dates, its last day the one before `until`.
+  const dates = (w) => (w?.since && w?.until ? `, ${dayLabel(w.since.slice(0, 10))} to ${dayLabel(new Date(Date.parse(w.until) - DAY_MS).toISOString().slice(0, 10))}` : '');
+  const hadBuilds = before.some((d) => known(d.value));
+  const built = days.filter((d) => known(d.value)).length;
+  const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days${esc(dates(p.current))}</span><span class="dashed">Previous ${esc(n)} days${esc(dates(p.previous))}${hadBuilds ? '' : ': no builds of this cohort'}</span></p><p class="meta">Builds on ${esc(built)} of ${esc(n)} days</p>`;
   const values = [...days, ...before.slice(0, days.length)].map((d) => d.value).filter(known);
   if (!values.length) return panel('line', 'Median build time per day', `<p class="empty">No build in this period</p>`);
   const [W, H, L, R, T, B] = [560, 230, 64, 28, 14, 28];
@@ -345,7 +349,8 @@ function lineChart(p, key) {
   const x = (i) => L + (days.length > 1 ? (i * (W - L - R)) / (days.length - 1) : (W - L - R) / 2);
   const y = (v) => T + (H - T - B) * (1 - v / max);
   const pts = (list) => days.map((_, i) => (known(list[i]?.value) ? [x(i).toFixed(1), y(list[i].value).toFixed(1)] : null));
-  const dots = (list, cls) => pts(list).filter(Boolean).map(([cx, cy]) => `<circle class="${cls}" cx="${cx}" cy="${cy}" r="2.5"/>`).join('');
+  // A previous day is a larger ring, so a day with no neighbour (no line segment) is still seen.
+  const dots = (list, cls, r) => pts(list).filter(Boolean).map(([cx, cy]) => `<circle class="${cls}" cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
   const every = Math.ceil(days.length / 8);
   const xLabels = days.map((d, i) => (i % every ? '' : `<text class="axis" x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(dayLabel(d.day))}</text>`)).join('');
   const yLabels = [0, max / 2, max].map((v) => `<text class="axis" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(duration(v))}</text><line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`).join('');
@@ -359,7 +364,7 @@ function lineChart(p, key) {
     .map((i) => `<line class="release" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/>`).join('');
   const list = newest.length ? `<ul class="release-list">${newest.map((r) => `<li>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(new Date(r.at).toISOString().slice(0, 10)))}</li>`).join('')}</ul>` : '';
   const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} earlier releases</p>` : '';
-  const svg = `<svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${yLabels}${xLabels}${marks}<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/><path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous')}${dots(days, 'current')}</svg>`;
+  const svg = `<svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${yLabels}${xLabels}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg>`;
   return panel('line', 'Median build time per day', `${legend}${svg}${list}${earlier}`);
 }
 
@@ -496,7 +501,7 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .tile-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .tile-value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
 .tile .meta,.dash-panel .meta{font-size:12px;color:var(--muted)}
-.dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin:0 0 14px}
+.dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:14px;margin:0 0 14px}
 .dash-panel{margin:0 0 14px}
 .dash-charts .dash-panel{margin:0}
 .dash-panel h3{margin:0 0 4px;font-size:15px}
@@ -509,6 +514,7 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .line-chart .series.current,.line-chart circle.current{stroke:var(--accent);fill:var(--accent)}
 .line-chart path.series.current{fill:none}
 .line-chart .series.previous,.line-chart circle.previous{stroke:var(--muted);fill:var(--muted)}
+.line-chart circle.previous{fill:none;stroke-width:2}
 .line-chart path.series.previous{fill:none}
 .line-chart .grid{stroke:var(--line)}
 .line-chart .release{stroke:var(--warn)}

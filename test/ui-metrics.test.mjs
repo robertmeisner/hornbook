@@ -459,6 +459,8 @@ test('dashboard charts: a line chart with both periods and the five newest relea
     assert.match(line, /<path class="series current" d="M[^"]+ L[^"]+"\/>/, 'the current period is a solid line');
     assert.match(line, /<path class="series previous" d="M[^"]+" stroke-dasharray="6 4"\/>/, 'the previous period is dashed');
     assert.match(top, /Median build time per day[\s\S]*Last 7 days[\s\S]*Previous 7 days/);
+    assert.ok(top.includes('Last 7 days, Nov 24 to Nov 30'), 'the current period is named by its UTC dates');
+    assert.ok(top.includes('Previous 7 days, Nov 17 to Nov 23'), 'the previous period is named by its UTC dates');
     assert.match(line, />Nov 24</);
     assert.ok(!line.includes('release-label'), 'no release text inside the chart');
     assert.equal(line.match(/<line class="release"/g)?.length, 5, 'one marker line per release day');
@@ -496,6 +498,54 @@ test('dashboard charts: two releases on one day draw one marker line at that day
     const list = top.slice(top.indexOf('<ul class="release-list">'), top.indexOf('</ul>', top.indexOf('<ul class="release-list">')));
     assert.deepEqual([...list.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]), ['Release 0.12.310 · Nov 25', 'Release 0.12.311 · Nov 25']);
     assert.ok(!top.includes('earlier releases'), 'two releases need no earlier line');
+  });
+});
+
+// DH-1401: every day with a value is a dot, the previous period stays visible or says it has no builds, and the chart
+// says on how many days the shown cohort built.
+const lineOf = (body) => body.slice(body.indexOf('<section class="dash-panel line">'), body.indexOf('</section>', body.indexOf('<section class="dash-panel line">')));
+
+test('dashboard charts: one dot per day with a value, previous dots large enough to see alone, and the days with builds counted', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const line = svgOf(top, 'line-chart');
+    assert.equal(line.match(/<circle class="current"/g)?.length, 5, 'one current dot per day with a value');
+    const previous = [...line.matchAll(/<circle class="previous"[^>]* r="([0-9.]+)"/g)].map((m) => Number(m[1]));
+    assert.equal(previous.length, 6, 'one previous dot per previous day with a value');
+    assert.ok(previous.every((r) => r >= 4), `each previous dot has r of at least 4 (${previous})`);
+    assert.ok(lineOf(top).includes('Builds on 5 of 7 days'), 'the current period counts its days with builds');
+  });
+});
+
+test('dashboard charts: a previous period with no builds of the cohort draws no previous line and says so in its legend', async (t) => {
+  const reader = editedReader((report) => {
+    report.projects[0].previous.headline[OPUS].buildDays = days('2026-11-17', [null, null, null, null, null, null, null]);
+    return report;
+  });
+  await withPage(t, reader, async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const line = svgOf(top, 'line-chart');
+    assert.ok(!/<path class="series previous" d="[^"]/.test(line), 'no previous path with data');
+    assert.ok(!line.includes('<circle class="previous"'), 'no previous dot');
+    assert.ok(lineOf(top).includes('Previous 7 days, Nov 17 to Nov 23: no builds of this cohort'));
+    assert.match(line, /<path class="series current" d="M[^"]+ L[^"]+"\/>/, 'the current line is still drawn');
+  });
+});
+
+test('dashboard charts: builds on Dec 1 and Dec 2 only are counted as 2 of 7 days', async (t) => {
+  const reader = editedReader((report) => {
+    const p = report.projects[0];
+    [p.current.since, p.current.until, p.previous.since, p.previous.until] = ['2026-11-26T00:00:00.000Z', '2026-12-03T00:00:00.000Z', '2026-11-19T00:00:00.000Z', '2026-11-26T00:00:00.000Z'];
+    p.current.headline[OPUS].buildDays = days('2026-11-26', [null, null, null, null, null, 600000, 540000]);
+    p.previous.headline[OPUS].buildDays = days('2026-11-19', [null, null, null, null, null, null, null]);
+    return report;
+  });
+  await withPage(t, reader, async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const panel = lineOf(top);
+    assert.ok(panel.includes('Builds on 2 of 7 days'), 'two of seven days have builds of the cohort');
+    assert.ok(panel.includes('Last 7 days, Nov 26 to Dec 2'));
+    assert.equal(svgOf(top, 'line-chart').match(/<circle class="current"/g)?.length, 2, 'a dot on each of the two days');
   });
 });
 

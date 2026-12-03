@@ -102,3 +102,14 @@ test('tables: a task id link in a cell stays on one line and a header word is no
   assert.ok(has((s) => /(?:^|\s|>)td(?:\s+|\s*>\s*)\.task-link$/.test(s), 'white-space:nowrap'), 'a task link inside a table cell does not wrap');
   assert.ok(has((s) => s === 'th', 'overflow-wrap:normal'), 'a table header breaks only between words');
 });
+
+// DH-1388 repair: `.dash-charts` kept a 420 px track minimum, so the Metrics chart panels stayed 420 px wide and a
+// 390 px phone (354 px of content inside `.main`'s 18 px padding) scrolled the page sideways.
+test('metrics charts: the chart grid track shrinks to a 390 px phone', () => {
+  const metrics = REGISTERED.find((v) => v.id === 'metrics');
+  const tracks = rules(metrics.style).filter(([sels]) => sels.includes('.dash-charts')).map(([, decl]) => /(?:^|;)grid-template-columns:([^;]+)/.exec(decl)?.[1]).filter(Boolean);
+  assert.ok(tracks.length > 0, 'the Metrics style sets the chart grid columns');
+  // A bare `minmax(Npx,` floor is fixed; one wrapped as `minmax(min(Npx,100%),` gives way to a narrower box.
+  const fixed = tracks.flatMap((t) => [...t.matchAll(/minmax\((\d+)px/g)].map((m) => Number(m[1]))).filter((px) => px > 354);
+  assert.deepEqual(fixed, [], 'no chart track has a fixed minimum wider than a phone');
+});

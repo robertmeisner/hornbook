@@ -137,7 +137,7 @@ test('Running now lists the active runs of this checkout with task, workflow, st
   const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
   const idle = section(quiet, 'ov-running');
-  assert.match(idle, /<p class="muted idle">No console is running, so active runs are not shown\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/, idle);
+  assert.match(idle, /<p class="muted idle">No console is running, so active runs are not shown\. The <a href="\/p\/shop\/open\/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console \(opens in a new tab\)">Archon console<\/a> link in the sidebar starts it\.<\/p>/, idle);
   assert.ok(!idle.includes('source-problem') && !idle.includes('is unavailable'), 'no warning box names the console unavailable');
   const allIdle = section(await read(silent.url, '/overview'), 'ov-running');
   assert.equal((allIdle.match(/No console is running/g) ?? []).length, 1, 'one quiet line serves All projects');

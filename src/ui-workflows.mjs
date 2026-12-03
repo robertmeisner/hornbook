@@ -10,7 +10,7 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, bar, chip, escapeHtml as esc, stableLink, table } from './ui-components.mjs';
+import { badge, bar, chip, escapeHtml as esc, newTab, stableLink, table } from './ui-components.mjs';
 import { ago, artifactView, dash, DETAIL_STYLE, runDetail } from './ui-run-detail.mjs';
 import { roundResults } from './ui-round-results.mjs';
 
@@ -303,7 +303,7 @@ function stepCard(n, { consoleUrl, runId }) {
   const facts = [['duration', time ? esc(time) : dash('the step reported no duration')], ['cost', usd ? esc(usd) : dash('the step reported no cost')], ['provider', esc(n.provider ?? 'none')], ['model', esc(n.model ?? 'none')], ['effort', esc(n.effort ?? 'none')], ['tokens', tok]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   const flow = [n.deps.length ? `after ${n.deps.join(', ')}` : null, n.trigger ? `trigger ${n.trigger}` : null, n.when ? `when ${n.when}` : null].filter(Boolean).join(' · ');
-  const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}">transcript</a>` : '';
+  const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}" ${newTab('transcript')}>transcript</a>` : '';
   const passes = n.pass ? `<p class="pass">pass ${n.pass}${n.max ? ` of ${n.max}` : ''}</p><div class="passes">${Array.from({ length: n.pass }, (_, i) => {
     const state = i + 1 <= (n.passDone ?? 0) ? 'completed' : n.state === 'running' ? 'running' : n.state;
     return `<span class="pass-row st-${state}">${stateIcon(state)} Pass ${i + 1}</span>`;
@@ -347,7 +347,7 @@ const runLink = (project, id, text = id.slice(0, 8)) => `<a class="run-link" hre
 
 // DH-1373: with no console started the pages say so in one quiet line, with the sidebar's link that starts it.
 export const isIdle = (live) => live.unavailable.some((u) => u.idle);
-export const idleLine = (key, what) => `<p class="muted idle">No console is running, so ${what}. The <a href="/p/${encodeURIComponent(key)}/open/console">Archon console</a> link in the sidebar starts it.</p>`;
+export const idleLine = (key, what) => `<p class="muted idle">No console is running, so ${what}. The <a href="/p/${encodeURIComponent(key)}/open/console" ${newTab('Archon console')}>Archon console</a> link in the sidebar starts it.</p>`;
 
 function notes(live) {
   const items = live.unavailable.filter((u) => !u.idle).map((u) => `<li class="unavailable">${esc(u.source)} is unavailable: ${esc(u.reason)}. Recorded history is shown.</li>`);
@@ -355,7 +355,7 @@ function notes(live) {
   return items.length ? `<ul class="notes">${items.join('')}</ul>` : '';
 }
 
-const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}">${text}</a>` : '');
+const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}" ${newTab(text)}>${text}</a>` : '');
 const verdictChip = (status) => (status ? chip(word(status), `chip v-${status}`) : dash('no verdict recorded yet'));
 // The run id, its attempt and Archon's own status, folded away: a person reads the task, workflow and verdict first.
 const idToggle = (id, attempt, status) => `<details class="run-id"><summary>Run id</summary><code>${esc(id)}</code>${attempt ? ` attempt ${esc(attempt)}` : ''} · ${status ? `Archon status: ${esc(status)}` : 'Archon does not list it'}</details>`;
@@ -459,11 +459,12 @@ export async function readActive(project, ctx, journal) {
   return { live, active, cache, drawn, drawnById };
 }
 
-// The live reads both pages share: the journal rows, the console list, and the newest active runs drawn.
-async function readRuns(project, ctx) {
+// The live reads both pages share: the journal rows, the console list, and the newest active runs drawn. `pick` chooses
+// the verdict rows whose run records are read (the run page: the newest LIMITS.recent).
+async function readRuns(project, ctx, pick = (journal) => journal.verdicts.slice(0, limits(ctx).recent)) {
   const journal = readJournal(project.dir);
   const readRecord = runRecordReader(project.dir);
-  const recorded = journal.verdicts.slice(0, limits(ctx).recent).map((v) => recordedRow(v, journal, readRecord));
+  const recorded = pick(journal).map((v) => recordedRow(v, journal, readRecord));
   const { live, active, cache, drawn, drawnById } = await readActive(project, ctx, journal);
   const liveById = new Map(live.runs.map((x) => [x.id, x]));
   return { journal, readRecord, recorded, live, active, cache, drawn, drawnById, liveById };
@@ -491,19 +492,68 @@ const graphSection = (drawn, summary, ctx, id, { href, all = false, chips } = {}
 <p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p></section>`;
 };
 
-async function workflowsView(project, ctx) {
-  const { journal, recorded, live, active, drawn, drawnById, liveById } = await readRuns(project, ctx);
-  const rows = [...activeRows(project, ctx, active, drawnById, journal), ...settledRows(recorded, liveById, ctx)];
+// DH-1400: the list page pages and filters the journal's verdict rows by the journal's own fields (its launch row's task,
+// its workflow, its verdict), so only the shown page's run records are read. An invalid value is ignored.
+export const VERDICTS = ['passed', 'blocked', 'failed', 'paused', 'interrupted', 'retired', 'running', 'queued', 'pending'];
+const FILTERS = ['task', 'workflow', 'verdict'];
+const journalWorkflows = (journal) => [...new Set([...journal.verdicts, ...journal.launches.values()].map((r) => r.workflow).filter((w) => typeof w === 'string' && w))].sort();
+function listQuery(query, workflows) {
+  const get = (k) => String(query?.get(k) ?? '').trim();
+  const task = get('task');
+  return {
+    page: /^[1-9]\d{0,8}$/.test(get('page')) ? Number(get('page')) : 1, task: task.length <= 64 && TASK.test(task) ? task : null,
+    workflow: workflows.includes(get('workflow')) ? get('workflow') : null, verdict: VERDICTS.includes(get('verdict')) ? get('verdict') : null,
+  };
+}
+const matches = (f, row) => FILTERS.every((k) => !f[k] || row[k] === f[k]);
+function listHref(project, f, page) {
+  const q = new URLSearchParams([...FILTERS.filter((k) => f[k]).map((k) => [k, f[k]]), ...(page ? [['page', String(page)]] : [])]).toString();
+  return esc(`/p/${encodeURIComponent(project.key)}/workflows${q ? `?${q}` : ''}`);
+}
+function listPage(journal, query, size) {
+  const workflows = journalWorkflows(journal);
+  const f = listQuery(query, workflows);
+  const filtered = journal.verdicts.filter((v) => matches(f, { task: journal.launches.get(v.run)?.task, workflow: v.workflow ?? journal.launches.get(v.run)?.workflow, verdict: v.verdict }));
+  const from = (f.page - 1) * size;
+  return { f, workflows, filtered, from, shown: filtered.slice(from, from + size), filtering: FILTERS.some((k) => f[k]) };
+}
+function filterForm(project, { f, workflows }) {
+  const opt = (v, cur, label = v) => `<option value="${esc(v)}"${v === (cur ?? '') ? ' selected' : ''}>${esc(label)}</option>`;
+  const base = listHref(project, {}, null);
+  return `<form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10"></label>
+<label>Workflow <select name="workflow">${opt('', f.workflow, 'any')}${workflows.map((w) => opt(w, f.workflow)).join('')}</select></label>
+<label>Verdict <select name="verdict">${opt('', f.verdict, 'any')}${VERDICTS.map((v) => opt(v, f.verdict, word(v))).join('')}</select></label>
+<button type="submit">Filter</button> <a href="${base}">Clear filters</a></form>`;
+}
+// The range line with Previous and Next links that keep the filters, or, past the last page, an empty line with page 1.
+function pager(project, list, total) {
+  const { f, from, shown, filtering, filtered } = list;
+  if (!shown.length && f.page > 1) return `<p class="empty">No runs on page ${f.page}: ${filtered.length} recorded run${filtered.length === 1 ? '' : 's'} match. <a href="${listHref(project, f, 1)}">Go to page 1</a></p>`;
+  const of = filtering ? `, filtered from ${total}` : '';
+  const range = shown.length ? `Runs ${from + 1}–${from + shown.length} of ${filtered.length}${of}` : filtering ? `No recorded runs match these filters${of}` : '';
+  const prev = f.page > 1 ? ` <a rel="prev" href="${listHref(project, f, f.page - 1)}">Previous</a>` : '';
+  const next = from + shown.length < filtered.length ? ` <a rel="next" href="${listHref(project, f, f.page + 1)}">Next</a>` : '';
+  return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
+}
+
+async function workflowsView(project, ctx, query) {
+  let list;
+  const { journal, recorded, live, active, drawn, drawnById, liveById } = await readRuns(project, ctx, (j) => (list = listPage(j, query, limits(ctx).recent)).shown);
+  // Active runs sit above the recorded rows on page 1 only, under the same filters (the verdict is Archon's status).
+  const shownActive = list.f.page === 1 ? active.filter((run) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status })) : [];
+  const rows = [...activeRows(project, ctx, shownActive, drawnById, journal), ...settledRows(recorded, liveById, ctx)];
   const sources = [journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null,
     journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
-  const first = drawn[0] && drawnById.get(drawn[0].run.id);
+  // The panel and graph follow the shown active rows: the newest drawn one among them, none on later pages.
+  const first = shownActive.map((x) => drawnById.get(x.id)).find(Boolean);
   const row = first && rows.find((r) => r.run === first.run.id);
-  const counts = [active.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${active.length - drawn.length} show a dash, open them in Archon.` : null,
-    journal.verdicts.length > recorded.length ? `Newest ${recorded.length} of ${journal.verdicts.length} recorded runs.` : null].filter(Boolean);
-  const table = `${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${runsTable(project, rows, first?.run.id)}`;
+  const counts = [shownActive.length && active.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${active.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
+  const outOfRange = list.f.page > 1 && !list.shown.length;
+  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, first?.run.id);
+  const table = `${filterForm(project, list)}${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length)}${outOfRange ? '' : empty}`;
   return `<h1>Workflows ${badge(project.name)}</h1>
 <p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
-${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(project, ctx, live)}${drawn.slice(1).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(project, ctx, live)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
 ${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id, { href: runHref(project, first.run.id) })) : table}`;
 }
 
@@ -586,7 +636,7 @@ export function taskRuns(project, taskId, ctx) {
   const key = encodeURIComponent(project.key);
   const list = rows.length ? rows.map((r) => `<li>${runLink(project, r.run, `${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)} ${esc(r.workflow ?? '')} <span class="verdict v-${esc(r.verdict)}">${esc(r.verdict)}</span> ${esc(r.at ?? '')}</li>`).join('')
     : '<li class="empty">No recorded runs for this task.</li>';
-  return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${key}/workflows">All workflow runs</a></p></section>`;
+  return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${key}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
 const WORKFLOW_STYLE = `
@@ -643,6 +693,8 @@ details.round.all-skipped{opacity:.55;border-style:dashed}details.round.all-skip
 .run-summary{margin:0 0 8px;font-size:16px;font-weight:600}.about{margin:6px 0 0;font-weight:600;overflow-wrap:anywhere}
 .reason{margin:5px 0 0;font-weight:600;overflow-wrap:anywhere}.flow,.why{margin:6px 0 0;color:var(--muted);font-size:12px}
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
+.run-filter{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 10px;font-size:14px}.run-filter label{display:flex;gap:6px;align-items:center}
+.pager{display:flex;gap:14px;align-items:baseline;margin:0 0 10px}.pager a{font-weight:600}
 `;
 
 // DH-1229's Workflows view (DH-1256): it reads the console and the journal through the page context. A run the listing
@@ -656,7 +708,7 @@ export const WORKFLOWS_VIEW = {
     if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run') || artifact)) return null;
     if (project.error) return errorView(project, project.error);
     const q = String(query?.get('q') ?? '').slice(0, 200);
-    const body = parts.length === 3 ? await workflowsView(project, ctx)
+    const body = parts.length === 3 ? await workflowsView(project, ctx, query)
       : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q, query?.get('steps') === 'all');
     if (body === null) throw new Error('No such run.');
     return body;

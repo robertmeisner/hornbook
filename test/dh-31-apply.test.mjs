@@ -569,6 +569,8 @@ test('apply tells a person to restart any running Archon UI server when it regis
   try {
     await assert.rejects(applyProject(dir, { ...options, installTools: async (_p, { onProvider }) => { onProvider('codex'); throw failure; } }), (err) => err === failure);
   } finally { console.error = say; }
-  assert.equal(errors.length, 1, errors.join('\n'));
-  assert.match(errors[0], /^Restart any running Archon UI server \(hb ui, archon serve or a service\) for .* to load newly registered providers \(codex\)/);
+  // The build's own warnings for workflows without # hb:about lines (DH-1421) are not this test's subject.
+  const warnings = errors.filter((line) => !line.includes('# hb:about'));
+  assert.equal(warnings.length, 1, errors.join('\n'));
+  assert.match(warnings[0], /^Restart any running Archon UI server \(hb ui, archon serve or a service\) for .* to load newly registered providers \(codex\)/);
 });

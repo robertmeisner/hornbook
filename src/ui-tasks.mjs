@@ -1,7 +1,8 @@
 // DH-1262: the read-only Tasks view of hb ui. The selected project's tasks are a compact list grouped by stage, each row
 // with its stable id link, title, stage chip and why it waits, beside one task's detail pane: the task a stable address
 // `/p/<project>/task/<id>` names, else the first task that needs a person. The list is one `list` read; the pane reads the
-// task with `show`, its code-subject findings and its history of receipts, all at the page's pinned ledger revision.
+// task with `show`, its code-subject findings and its history of receipts, all at the page's ledger revision. A task
+// newer than that revision answers a notice that reloads itself while the page reads the newer one (DH-1399).
 import { allDoneLink, byOrdinalDesc } from './ui-board.mjs';
 import { renderMarkdown } from './ui-documents.mjs';
 import { FOLD_AT, errorView, fold, listArgs, needsText } from './ui-backlog.mjs';
@@ -89,13 +90,18 @@ ${taskRuns(project, show.id, ctx)}
 </div>`;
 }
 
+// DH-1399: the pane of a task the page's ledger revision does not hold yet; it reloads itself until the newer one is read.
+const newerPane = (project, id) => `<meta http-equiv="refresh" content="5"><h1>${esc(id)}</h1>
+<p class="empty">${esc(id)} is newer than the page's ledger revision ${esc(String(project.ledger).slice(0, 12))}. The page is reading the newer revision; this page reloads itself.</p>`;
+
 // The finished stages, whose groups show only their newest FOLD_AT rows unless the page asks for all (DH-1342).
 const FINISHED = new Set(['DONE', 'CLOSED']);
 
 // project: { key, name, ledger, needsYou, agentQueue }; read: the list and pane reads, from memory; selected: a task id or
 // null (the first task that needs a person, never an agent's); ctx: the page context the workflow-runs card reads;
-// allDone: every finished row (`?done=all`); here: the page's path, which the link to all finished rows extends.
-export function tasksView(project, { read, selected, ctx, allDone = false, here = `/p/${encodeURIComponent(project.key)}/tasks` }) {
+// allDone: every finished row (`?done=all`); here: the page's path, which the link to all finished rows extends;
+// newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail.
+export function tasksView(project, { read, selected, ctx, allDone = false, here = `/p/${encodeURIComponent(project.key)}/tasks`, newer = false }) {
   const needs = project.needsYou ?? [];
   const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(listArgs(project)).tasks ?? [];
@@ -118,7 +124,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, here 
     const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
     return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
-  const pane = id ? taskPane(project, id, read, ctx)
+  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx)
     : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">
 <nav class="task-list" aria-label="Tasks of ${esc(project.name)}">${list || '<p class="empty">No tasks on the ledger.</p>'}</nav>
@@ -126,12 +132,17 @@ export function tasksView(project, { read, selected, ctx, allDone = false, here 
 </div>`;
 }
 
+// Whether the project's ledger tip, read now, differs from the page's revision; an unreadable tip counts as not moved.
+function movedOn(project, ledgerTip) {
+  try { const at = ledgerTip?.(project); return Boolean(at) && at !== project.ledger; } catch { return false; }
+}
+
 // DH-1262: Tasks lists every task by stage beside one task's detail; `/task/<id>` is that task's stable address.
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
   help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; Done shows its newest 8 rows with a link to all.",
-  route: async ({ project, parts, query, ctx, read }) => {
+  route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const id = parts[2] === 'tasks' && parts.length === 3 ? null
       : parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? parts[3] : undefined;
@@ -141,6 +152,14 @@ export const TASKS_VIEW = {
     const shown = id ?? project.needsYou?.[0]?.id ?? null;
     const reads = [listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
     const here = `/p/${encodeURIComponent(project.key)}/${id ? `task/${encodeURIComponent(id)}` : 'tasks'}`;
-    return tasksView(project, { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone: query?.get('done') === 'all', here });
+    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone: query?.get('done') === 'all', here };
+    try {
+      return tasksView(project, options);
+    } catch (e) {
+      // DH-1399: a task the pinned revision lacks while the local tip has moved on is newer than the page, not missing.
+      if (!id || !/no task/.test(String(e.message)) || !movedOn(project, ledgerTip)) throw e;
+      refresh?.(project);
+      return tasksView(project, { ...options, newer: true });
+    }
   },
 };

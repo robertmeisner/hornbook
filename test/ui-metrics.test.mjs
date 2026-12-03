@@ -467,7 +467,7 @@ test('dashboard charts: a line chart with both periods and the five newest relea
     assert.match(top, /Median build time per day[\s\S]*Last 7 days[\s\S]*Previous 7 days/);
     assert.ok(top.includes('Last 7 days, Nov 24 to Nov 30'), 'the current period is named by its UTC dates');
     assert.ok(top.includes('Previous 7 days, Nov 17 to Nov 23'), 'the previous period is named by its UTC dates');
-    assert.match(line, />Nov 24</);
+    assert.match(lineOf(top), /<span class="axis x[^"]*"[^>]*>Nov 24<\/span>/, 'the first day is an axis label');
     assert.ok(!line.includes('release-label'), 'no release text inside the chart');
     assert.equal(line.match(/<line class="release"/g)?.length, 5, 'one marker line per release day');
     const after = top.slice(top.indexOf('</svg>', top.indexOf('<svg class="line-chart"')));
@@ -477,13 +477,23 @@ test('dashboard charts: a line chart with both periods and the five newest relea
     assert.match(after, /\+2 more in this period/);
     assert.ok(!lineOf(top).includes('0.12.299'), 'a release of the previous window is not marked on the build-time chart');
 
-    const bars = top.slice(top.indexOf('<svg class="bar-chart"'), top.indexOf('</svg>', top.indexOf('<svg class="bar-chart"')));
+    const bars = panelOf(top, 'bar-chart');
     assert.match(top, /Median wall time per workflow step/);
-    assert.equal(bars.match(/<rect class="bar"/g)?.length, 3, 'one bar per hornbook-task step row of the cohort');
-    assert.ok(!bars.includes('text-anchor="end"'), 'no step name is end-anchored');
-    const labels = [...bars.matchAll(/<text class="axis" x="0"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]);
-    assert.deepEqual(labels, ['implement', 'review', 'fix'], 'longest first, start-anchored at the left edge');
-    assert.deepEqual([...bars.matchAll(/<text class="value"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]), ['10 min', '2.0 min', '30 s']);
+    assert.equal(bars.match(/<span class="bar" /g)?.length, 3, 'one bar per hornbook-task step row of the cohort');
+    const labels = [...bars.matchAll(/<li><span class="axis">([^<]+)<\/span><span class="bar-row">/g)].map((m) => m[1]);
+    assert.deepEqual(labels, ['implement', 'review', 'fix'], 'longest first, each name on its own line above its bar');
+    assert.deepEqual([...bars.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['10 min', '2.0 min', '30 s']);
+  });
+});
+
+// DH-1483: text inside a viewBox scales with the chart's box (about 22 px wide, 5 px on a phone), so every chart label is HTML.
+test('chart text size: no <text> element sits inside an <svg> that has a viewBox', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const scaled = [...top.matchAll(/<svg\b[^>]*\bviewBox="[^"]*"[^>]*>([\s\S]*?)<\/svg>/g)];
+    assert.ok(scaled.length >= 1, 'the dashboard draws at least one viewBox svg');
+    for (const cls of ['line-chart', 'bar-chart', 'cohort-chart']) assert.ok(top.includes(`class="${cls}`), `the ${cls} is drawn`);
+    assert.deepEqual(scaled.filter((m) => m[1].includes('<text')).map((m) => m[0].slice(0, 60)), [], 'no svg with a viewBox holds <text>');
   });
 });
 
@@ -555,23 +565,17 @@ test('dashboard charts: builds on Dec 1 and Dec 2 only are counted as 2 of 7 day
   });
 });
 
-test('dashboard charts: a long step name is drawn whole, start-anchored above its bar, inside the chart height', async (t) => {
+test('dashboard charts: a long step name is drawn whole, on its own line above its bar', async (t) => {
   const name = 'implement-continue-check-and-decision-wait';
   const reader = editedReader((report) => {
     report.projects[0].current.rows.push(stepRow(OPUS, 300000, { workflow: 'hornbook-task', node: name }));
     return report;
   });
   await withPage(t, reader, async ({ at }) => {
-    const bars = svgOf(dash((await settled(at('/p/shop/metrics'))).body), 'bar-chart');
+    const bars = panelOf(dash((await settled(at('/p/shop/metrics'))).body), 'bar-chart');
     assert.equal(bars.split(name).length - 1, 1, 'the name appears once, whole');
-    assert.ok(!bars.includes('text-anchor="end"'), 'no name is end-anchored');
-    const label = bars.match(new RegExp(`<text class="axis" x="0" y="([0-9.]+)"[^>]*>${name}</text><rect class="bar" x="[0-9.]+" y="([0-9.]+)"`));
-    assert.ok(label, 'the name is start-anchored at x="0", followed by its bar');
-    assert.ok(Number(label[1]) <= Number(label[2]), 'the name sits on a baseline above its bar');
-    const height = Number(bars.match(/viewBox="0 0 \d+ ([0-9.]+)"/)[1]);
-    const bottoms = [...bars.matchAll(/<rect class="bar" x="[^"]+" y="([0-9.]+)" width="[^"]+" height="([0-9.]+)"/g)].map((m) => Number(m[1]) + Number(m[2]));
-    assert.equal(bottoms.length, 4);
-    assert.ok(bottoms.every((b) => b <= height), `the viewBox height ${height} covers every row (${bottoms})`);
+    assert.ok(bars.includes(`<li><span class="axis">${name}</span><span class="bar-row"><span class="bar" `), 'the name is on its own line, followed by its bar');
+    assert.equal(bars.match(/<li>/g)?.length, 4, 'every row is drawn');
   });
 });
 
@@ -767,8 +771,8 @@ test('dashboard questions: the cohort panel bars each cohort by its own runs and
     const panel = panelOf(top, 'cohort-chart');
     assert.match(panel, /<h3>Which cohort did the work\?<\/h3>/);
     assert.ok(top.indexOf('class="cohort-chart"') > top.indexOf('class="bar-chart"'), 'the panel follows the charts');
-    assert.equal(panel.match(/<rect class="cohort-bar"/g)?.length, 2, 'one bar per cohort that ran');
-    assert.deepEqual([...panel.matchAll(/<text class="value"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]), ['5', '3']);
+    assert.equal(panel.match(/<span class="cohort-bar" /g)?.length, 2, 'one bar per cohort that ran');
+    assert.deepEqual([...panel.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['5', '3']);
     assert.match(panel, /class="finding">[^<]*claude\/claude-opus-5-5 · effort high[^<]*most runs|class="finding">[^<]*most runs[^<]*claude\/claude-opus-5-5 · effort high/i);
     assert.ok(!/\b8\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
     const steps = panelOf(top, 'bar-chart');
@@ -1042,12 +1046,12 @@ test('dashboard questions: with 24 ran cohorts the panel draws the 8 largest, ea
   });
   await withPage(t, reader, async ({ at }) => {
     const panel = panelOf(dash((await settled(at('/p/shop/metrics'))).body), 'cohort-chart');
-    assert.equal(panel.match(/<rect class="cohort-bar"/g)?.length, 8, '8 bars');
-    const drawn = [...panel.matchAll(/<text class="cohort-model"[^>]*>([^<]*)<\/text><text class="cohort-setup muted"[^>]*>([^<]*)<\/text><rect class="cohort-bar"/g)];
+    assert.equal(panel.match(/<span class="cohort-bar" /g)?.length, 8, '8 bars');
+    const drawn = [...panel.matchAll(/<span class="cohort-model">([^<]*)<\/span><span class="cohort-setup muted">([^<]*)<\/span><span class="bar-row"><span class="cohort-bar" /g)];
     assert.equal(drawn.length, 8, 'every drawn name has two lines, the second muted, above its bar');
     assert.deepEqual(drawn.map((m) => m[1]), ['model-23 + model-x', ...[22, 21, 20, 19, 18, 17, 16].map((i) => `model-${i}`)], 'the 8 largest, the model first');
     assert.deepEqual(drawn.map((m) => m[2]), ['claude · effort high + claude · effort medium', ...Array(7).fill('claude · effort high')], 'provider and effort below');
-    assert.deepEqual([...panel.matchAll(/<text class="value"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]), ['24', '23', '22', '21', '20', '19', '18', '17']);
+    assert.deepEqual([...panel.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['24', '23', '22', '21', '20', '19', '18', '17']);
     const folds = [...panel.matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)];
     assert.equal(folds.length, 1, 'one fold');
     assert.ok(!/\bopen\b/.test(folds[0][1]), 'the fold is closed');

@@ -2,8 +2,8 @@
 
 `hb bench-replay` measures the harness on the project's own accepted tasks instead of public ones. A replay is meant to
 rerun an accepted task from the commit it started on and check the result against the tests that task added. This page covers
-choosing the tasks, grading an attempt and running both arms of the comparison. Only `run` calls a model; the other commands
-call none and change nothing in the project.
+choosing the tasks, grading an attempt, running both arms of the comparison and reporting on them. Only `run` calls a model;
+the other commands call none and change nothing in the project.
 
 ## Selecting tasks
 
@@ -118,3 +118,32 @@ Options:
 **The approval rule.** A replay set of more than 2 instances is refused before anything starts unless
 `--approved <text>` carries the owner's recorded approval, because paid heavy benchmark runs are the owner's decision. The
 text is saved as `approved.txt` in the work folder, and a `--resume` of that run uses it.
+
+## Report
+
+```sh
+hb bench-replay report --work <dir> [--json]
+```
+
+`report` reads the cards in `<work>/cards` and writes two files in the work folder: `report.md` for people and
+`scorecard.json` for tools such as the rule-ablation command. It changes no card, starts no arm or grader and calls no
+model.
+
+- **Cohorts.** Cards of another model or effort are reported in a section of their own and never pooled, so each section
+  compares the arms on one model and one effort, and names them in every row.
+- **Pairs.** Within a cohort, a task with a card for both arms is a pair. A task with only one arm's card is left out of
+  the pairs and listed under its cohort. Every number below is taken over the pairs only.
+- **Groups.** Each cohort is reported overall, per size class (S, M, L, XL as present) and per kind of work (`code` or
+  `docs`). For each arm a group gives the solve rate, the regression rate (both over the cards graded yes or no), the
+  median wall time and the total cost. For the pairs it gives the harness solve rate minus the direct solve rate, with its
+  95% bootstrap interval, as `hb bench` computes it; a pair with an ungraded card is excluded from that difference.
+- **Evidence.** A group with fewer than 5 compared pairs is labelled `not enough evidence`, whatever its numbers say.
+- `--json` prints the work folder, the two file paths and the cohorts. Without it the command prints the report.
+
+`scorecard.json` holds `schema`, `cards` (every card with exactly the card fields above) and `cohorts`, the same groups
+`--json` prints.
+
+**What the report does not prove.** The comparison is measured on one project, so it says nothing about how the harness
+does on other projects or kinds of work. Its graders are that project's own tests: an arm that passes them solved the task
+as those tests see it, and a gap the tests miss is invisible to both arms. Samples are small, so a difference whose interval
+spans zero, or a group labelled `not enough evidence`, is not a result either way.

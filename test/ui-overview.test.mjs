@@ -137,8 +137,8 @@ test('Running now lists the active runs of this checkout with task, workflow, st
   const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
   assert.ok(quiet.includes('<span class="counter running">0 running</span>'), 'an empty run list counts 0');
-  assert.equal(section(quiet, 'ov-running'), '<h2>Running now</h2><p class="empty">Nothing running.</p>');
-  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<h2>Running now</h2><p class="empty">Nothing running.</p>', 'one line serves All projects');
+  assert.equal(section(quiet, 'ov-running'), '<h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now">How this works</a><p class="empty">Nothing running.</p>');
+  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now">How this works</a><p class="empty">Nothing running.</p>', 'one line serves All projects');
   assert.ok(!quiet.includes('No console is running'), 'no console notice');
   assert.equal(cards(quiet).length, 3, 'Needs you still serves');
   section(quiet, 'ov-landed');

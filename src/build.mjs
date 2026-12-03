@@ -327,6 +327,12 @@ export function expandRounds(text, name) {
     const at = block.findIndex((l) => /^    hb_rounds:\s*$/.test(l));
     if (at < 0) { out.push(...block); i = end; continue; }
     const cycle = block[0].match(/^  - id: ([\w-]+)/)[1];
+    // A step's comment lines directly under its id carry its hb:about and hb:lane markers, so they stay there (DH-1486).
+    const leading = (ls) => {
+      const n = ls.findIndex((l) => !/^\s*#(?!hb-)/.test(l));
+      return ls.slice(0, n < 0 ? ls.length : n);
+    };
+    const notes = leading(block.slice(1));
     const outer = block.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
     const body = block.slice(at + 1);
     const max = Number(body.find((l) => /^      max: /.test(l))?.split(':')[1]);
@@ -402,7 +408,8 @@ export function expandRounds(text, name) {
         const resumed = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
         const emit = (id, lines, when) => {
           const body2 = lines.slice(1).filter((l) => !/^    (depends_on: \[|hb_fresh_twin:|hb_from_round:)/.test(l) && !(when && /^    when:/.test(l))).flatMap((l) => assign(l, r)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)).replace(/\{\{rounds\}\}/g, String(max)));
-          out.push(`  - id: ${id}`);
+          const top = leading(body2);
+          out.push(`  - id: ${id}`, ...top);
           if (deps) out.push(`    depends_on: [${deps}]`);
           if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
           // A node's own when that reads another node, such as the grill route (DH-1280), still holds beside the twin's route.
@@ -411,16 +418,16 @@ export function expandRounds(text, name) {
           if (when) out.push(`    when: "${keep}$${n.twin.route}-r${r}.output == '${when}'"`);
           // A node after a twinned one runs when either variant did.
           if (waits && !body2.some((l) => /^    trigger_rule:/.test(l))) out.push('    trigger_rule: none_failed_min_one_success');
-          out.push(...body2);
+          out.push(...body2.slice(top.length));
         };
         emit(`${n.id}-r${r}`, resumed, split && n.twin.resumeValue);
         if (split) emit(`${n.id}-fresh-r${r}`, n.lines.with(n.resume, '    context: fresh'), n.twin.freshValue);
       }
-      out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
+      out.push(`  - id: ${cycle}-check-r${r}`, ...notes, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
         '    trigger_rule: all_done', ...(guard && cont && r > 1 ? [`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`] : []), '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
         `      if ${until}; then echo settled; else echo open; fi`, '');
     }
-    out.push(`  - id: ${cycle}`, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |',
+    out.push(`  - id: ${cycle}`, ...notes, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |',
       ...(guard ? [`      if ! ${guard}; then echo "${cycle} stopped: a round failed"; exit 1; fi`] : []),
       `      if ${until}; then echo "${cycle} settled"; else echo "${cycle} reached its limit of ${max} rounds without settling"; exit 1; fi`, '');
     i = end;

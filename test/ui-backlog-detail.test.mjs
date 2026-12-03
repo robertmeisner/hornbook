@@ -25,7 +25,7 @@ const fixture = () => snapshot('ui-backlog-detail', () => {
   return p;
 });
 
-const cols = (body) => [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
+const cols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
 const cardsOf = (body) => cols(body).filter((c) => !['needs-you', 'with-agents'].includes(c.stage)).flatMap((c) => [...c.html.matchAll(/<li class="stage-card[^"]*"[^>]*>([\s\S]*?)<\/li>/g)].map(([whole, inner]) => ({
   stage: c.stage, whole, id: /class="task-link" href="[^"]*">([^<]+)<\/a>/.exec(inner)?.[1], idHref: /class="task-link" href="([^"]*)"/.exec(inner)?.[1],
 })));
@@ -60,7 +60,7 @@ test('the Tasks detail pane beside the board', async (t) => {
       assert.ok(current[0].whole.includes('claimed by codex:w1'), `${name}: the card names the claimant`);
       const pane = paneOf(body);
       assert.ok(pane, `${name}: the page holds a pane`);
-      assert.match(body, /<div class="tasks-view on-board"><div class="board-col">[\s\S]*?<div class="stage-board">[\s\S]*?<\/div><\/div>\n<article class="task-pane">/, `${name}: beside the board, in one on-board tasks view`);
+      assert.match(body, /<div class="tasks-view on-board"><div class="board-col">[\s\S]*?<div class="stage-board[^"]*">[\s\S]*?<\/div><\/div>\n<article class="task-pane">/, `${name}: beside the board, in one on-board tasks view`);
       assert.match(pane, /<span class="stage-chip" data-stage="IMPLEMENTING">IMPLEMENTING<\/span>/, `${name}: the pane names the stage in a chip`);
       assert.ok(pane.includes('Pane-Description-Marker') && pane.includes('<code>pane-code-marker</code>'), `${name}: the description renders its Markdown`);
       assert.match(pane, /<ul class="criteria"><li class="">&#9744; First-Criterion-Marker<\/li><li class="">&#9744; Open-Criterion-Marker<\/li><\/ul>/, `${name}: each criterion shows its open mark`);

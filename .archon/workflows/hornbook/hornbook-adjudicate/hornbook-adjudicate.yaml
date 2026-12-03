@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.345 d74d16e1591b885afa21f3eaa13bec6d0d5fc7c0d19c39737407fc5443a004dd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.348 75445593ec260c940a82e5670f713622ee5c06809b2d9f9c6f3bc5ec2ce6c893
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -30,11 +30,11 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
 
   - id: propose
+    # hb:about A fresh model proposes accepted, rejected or deferred for each finding, with a reason and evidence; it decides nothing.
+    # hb:lane Proposer
     provider: claude
     model: "haiku"
     effort: high
-    # hb:about A fresh model proposes accepted, rejected or deferred for each finding, with a reason and evidence; it decides nothing.
-    # hb:lane Proposer
     depends_on: [propose-jev]
     when: "$propose-jev.output == 'agent'"
     context: fresh
@@ -104,7 +104,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.345 d74d16e1591b885afa21f3eaa13bec6d0d5fc7c0d19c39737407fc5443a004dd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.348 75445593ec260c940a82e5670f713622ee5c06809b2d9f9c6f3bc5ec2ce6c893
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

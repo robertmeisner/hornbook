@@ -100,6 +100,6 @@ test('empty sections: no findings or advice is one muted line; one finding shows
   const one = pane(showOf({ derived: { open: { task: [{ severity: 'blocker', receipt: 'r.json', finding: 'F1', text: 'Finding-Marker' }] } } }));
   const sections = headings(one).filter((h) => ['Open findings', 'Review advice', 'Code-review advice'].includes(h));
   assert.deepEqual(sections, ['Open findings'], 'the Open findings section alone');
-  assert.match(one, /<section><h2>Open findings<\/h2><ul class="findings"><li class="finding">[^]*?Finding-Marker/);
+  assert.match(one, /<section><h2>Open findings<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#open-findings">How this works<\/a><ul class="findings"><li class="finding">[^]*?Finding-Marker/);
   assert.ok(!/<p class="muted empty-sections">[^<]*open findings/.test(one), 'the muted line no longer names open findings');
 });

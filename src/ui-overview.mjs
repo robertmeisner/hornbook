@@ -4,7 +4,7 @@
 // console's live step detail, as the Workflows view reads them. It shows no question text and offers no action: decisions are made in chat. DH-1438: each
 // readable project's six-week trend of Median lead time and First-pass build rate, from the Metrics view's kept reads.
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
-import { badge, chip, escapeHtml as esc, problems, table, taskLink } from './ui-components.mjs';
+import { badge, chip, escapeHtml as esc, howLink, problems, table, taskLink } from './ui-components.mjs';
 import { overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
@@ -55,13 +55,15 @@ async function overviewView(projects, ctx, all, read, metrics, signal) {
   const runRows = runs.flatMap((r) => r.rows);
   const done = (await Promise.all(readable.map((p) => landed(p, read)))).flat();
   const needs = readable.flatMap((p) => (p.needsYou ?? []).map((item) => needsCard(p, item)));
-  return `<h1>Overview</h1>
+  // All projects links the manual through the first named project's address, as its idle line does.
+  const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
+  return `<h1>Overview</h1>${how('overview')}
 <p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>
-${problems(unread)}<section class="ov-panel ov-needs"><h2>Needs you</h2>${needs.length ? `<ul class="ov-cards">${needs.join('')}</ul>` : '<p class="empty">Nothing needs you.</p>'}</section>
-<section class="ov-panel ov-running"><h2>Running now</h2>${problems(runs.flatMap((r) => r.notes))}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join('')))
+${problems(unread)}<section class="ov-panel ov-needs"><h2>Needs you</h2>${how('needs-you')}${needs.length ? `<ul class="ov-cards">${needs.join('')}</ul>` : '<p class="empty">Nothing needs you.</p>'}</section>
+<section class="ov-panel ov-running"><h2>Running now</h2>${how('running-now')}${problems(runs.flatMap((r) => r.notes))}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join('')))
     : runs.some((r) => r.notes.length) ? '' : '<p class="empty">Nothing running.</p>'}</section>
-<section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing landed today.</p>'}</section>
-<section class="ov-panel ov-trends"><h2>Trend, last six weeks</h2>${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
+<section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${how('landed-today')}${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing landed today.</p>'}</section>
+<section class="ov-panel ov-trends"><h2>Trend, last six weeks</h2>${how('trend-last-six-weeks')}${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
 }
 
 const OVERVIEW_STYLE = `
@@ -92,7 +94,7 @@ table.ov-table .task-link{font-weight:650;text-decoration:none}
 `;
 
 export const OVERVIEW_VIEW = {
-  id: 'overview', label: 'Overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
+  id: 'overview', label: 'Overview', manual: 'overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
   help: '<strong>Overview</strong> shows waiting decisions, the runs in progress (from Archon\'s run list, with or without a console) and tasks landed today, the first 8 shown and the rest folded, and in <strong>Trend, last six weeks</strong> each project\'s weekly Median lead time and First-pass build rate for the cohort its Metrics dashboard opens on.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.

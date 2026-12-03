@@ -15,6 +15,7 @@ import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, t
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
+import { aboutProblems } from './workflow-about.mjs';
 import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
@@ -1000,6 +1001,13 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     });
     // Before the conventional render writes over them, so every profile renders from the same sources it did.
     const pristine = workflowSources(tmp);
+    // DH-1421: once per workflow from the pristine sources, since renderWorkflows runs again for each provider profile.
+    if (!recovery) {
+      for (const [name, yaml] of Object.entries(pristine)) {
+        const missing = aboutProblems(name, yaml);
+        if (missing.length) console.error(`hb: ${name} has no # hb:about line for ${missing.join(', ')}; the hb-archon skill says how to write one.`);
+      }
+    }
     // DH-1051: the caps follow what each step has cost in this project's newest passed runs, and they are release content,
     // so a first render with the configured caps alone learns each workflow's capped Claude steps; the record then goes
     // into the limits file, whose hash the second render's core digest carries. A recovery rebuild reproduces the record

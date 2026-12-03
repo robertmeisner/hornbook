@@ -217,7 +217,8 @@ test('the Help view keeps its named sections, rerun command and checkout command
     assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
-  assert.match(pane, /pins each project's ledger revision at start, reads each view once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
+  assert.match(pane, /reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
+  assert.match(pane, /Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself\./, 'Help says the page follows the ledger (DH-1399)');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');

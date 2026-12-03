@@ -1,10 +1,10 @@
 // DH-1324: the hb ui page's task-script reader, one long-lived process per project (src/ui-reads.mjs forks it). It
 // imports the project's verified task script once (argv[2]) and answers each `{ id, args }` message, one after another,
 // through the script's `run` with `keepModel`, so the reads of one ledger commit build its model once. It replies
-// `{ id, stdout }` or `{ id, error }`, and runs only the page's reads.
+// `{ id, stdout }` or `{ id, error }`, and runs only the page's reads, the report of a newer ledger revision included (DH-1399).
 import { pathToFileURL } from 'node:url';
 
-const READS = new Set(['list', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show']);
+const READS = new Set(['list', 'report', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show']);
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 const script = import(pathToFileURL(process.argv[2]).href);
 let queue = Promise.resolve();

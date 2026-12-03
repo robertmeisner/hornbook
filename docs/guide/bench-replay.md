@@ -35,3 +35,35 @@ accepted change), `size` class and `kind`. `kind` is `docs` when every changed f
 and `code` otherwise. `skipped` lists a landed task whose landing receipt or commits git cannot read, with the reason.
 
 The command reads the ledger that was last fetched and does not fetch it; run `hb task list` first for the newest one.
+
+## Grading
+
+```sh
+hb bench-replay validate --set <replay-set.json> [--task <id>] [--json]
+hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json]
+```
+
+Both commands work in scratch copies under the system temporary folder and remove them at the end; they change no
+project file, worktree, ref or ledger entry, and call no model. The test and full commands come from the scratch copy's
+own `hornbook.json`: `checkTiers.singleTest` runs one held-back test file, and every command of `checkTiers.full` makes up
+the full check. A project without `checkTiers.singleTest` is refused, because solved and regressed could not be told
+apart. The held-back tests are the instance's `tests` that exist at its accepted commit; when some of them have a test
+name (`*.test.*`, `*_test.*` or `test_*`), only those run and the others are copied in as helpers.
+
+**The validity rule.** `validate` marks an instance valid only when all three hold, and otherwise gives the first reason
+that fails:
+
+- the held-back tests, copied from the accepted commit onto the baseline commit, do not all pass (`not red at baseline`);
+- they all pass at the accepted commit (`not green at accepted`);
+- the full check passes at the accepted commit (`full check fails at accepted`).
+
+`--task` validates one instance; `--json` prints each instance's `id`, `valid` and `reason`.
+
+**Grading an attempt.** `grade` copies the attempt's `--worktree` (without `.git`; `node_modules` is linked), copies the
+held-back tests in from the accepted commit and prints:
+
+- `solved`: `true` when every held-back test passes on the attempt;
+- `regressed`: `true` when the full check, run on the attempt again without those copied files, fails although it passes
+  at the baseline commit. It is a yes or no per attempt, not a count of tests.
+
+The attempt's worktree is left exactly as it was. Both arms of a replay are graded by the same rule.

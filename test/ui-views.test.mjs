@@ -84,7 +84,7 @@ async function start(t, views) {
 test('a view passed to openUi gets its nav link, its route inside the shell and its style', async (t) => {
   const { view } = fixtureView();
   const page = await start(t, [view]);
-  const home = await page.get('/p/shop/backlog');
+  const home = await page.get('/p/shop/tasks');
   const nav = /<nav class="sections"[\s\S]*?<\/nav>/.exec(home.body)[0];
   assert.ok(nav.includes(`href="/p/shop/fixture">${ICON} Fixture View</a>`), 'the nav link carries the view icon and label');
   // DH-1259: the nav keeps the mockup order and lists any other view after it; Help is in the sidebar footer.
@@ -104,7 +104,7 @@ test('Help lists the view sentence after Documents and before Help, and load ran
   const page = await start(t, [view]);
   const help = (await page.get('/p/shop/help')).body;
   const at = (text) => help.indexOf(text);
-  assert.ok(at('<strong>Backlog</strong> lists') < at('<strong>Documents</strong> lists'), 'built-in sentences keep their order');
+  assert.ok(at('<strong>Tasks</strong> opens') > 0 && at('<strong>Tasks</strong> opens') < at('<strong>Documents</strong> lists'), 'built-in sentences keep their order');
   assert.ok(at('<strong>Documents</strong> lists') < at(HELP) && at(HELP) < at('<strong>Help</strong> is this view.'), 'the fixture sentence sits between Documents and Help');
   assert.ok(help.includes("<strong>Documents</strong> lists the project's committed reference Markdown, leaving out task- and issue-bound documents, and searches all of it, read-only. "), 'the Documents sentence is unchanged (DH-1395 text)');
   assert.deepEqual(loaded, ['shop'], 'load ran once for the one project, at start');

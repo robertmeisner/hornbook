@@ -3,6 +3,7 @@ import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.
 import { bench } from '../src/bench.mjs';
 import { replaySetText, selectReplaySet } from '../src/bench-replay-select.mjs';
 import { gradeAttempt, gradeText, validateSet, validateText } from '../src/bench-replay-grade.mjs';
+import { replayRun, replayRunText } from '../src/bench-replay-run.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -145,6 +146,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json]
     solved (the held-back tests pass on the attempt) and regressed (its full check fails where the baseline's passes);
     the worktree is left as it is
+  bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>]
+    [--resume] [--approved <text>] [--json]
+    attempt each instance from its baseline with the harness (hb run on PATH) and one Claude Code session, on one
+    model and effort; grade both and write <work>/cards/<task>-<arm>.json; more than 2 instances need --approved
     docs/guide/bench-replay.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
@@ -461,7 +466,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json]',
+  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
@@ -511,7 +516,7 @@ const EXAMPLE = {
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
-  'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json',
+  'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json, then hb bench-replay run --set ../replay/replay-set.json --work ../replay/work --batch 1',
   report: 'hb report --since 2026-11-10',
   clean: 'hb clean (lists; --yes removes)',
   tools: 'hb tools',
@@ -562,7 +567,7 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -1180,7 +1185,13 @@ const commands = {
     console.log(result.report);
   },
   'bench-replay'() {
-    if (args.length !== 1 || !['select', 'validate', 'grade'].includes(args[0])) throw new Error(`usage: ${HELP['bench-replay']}`);
+    if (args.length !== 1 || !['select', 'validate', 'grade', 'run'].includes(args[0])) throw new Error(`usage: ${HELP['bench-replay']}`);
+    if (args[0] === 'run') {
+      const r = replayRun(project, {
+        set: opts.set, work: opts.work, model: opts.model, effort: opts.effort, batch: opts.batch, resume: opts.resume, approved: opts.approved, print: toStderr,
+      });
+      return opts.json ? show(r) : console.log(replayRunText(r));
+    }
     if (args[0] === 'validate') {
       const r = validateSet(project, { set: opts.set, task: opts.task });
       return opts.json ? show(r) : console.log(validateText(r));

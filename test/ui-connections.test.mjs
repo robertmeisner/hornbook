@@ -239,7 +239,7 @@ test('every node links its task on the Links layout, the detail links the diagra
 // keeps its own pixel size (its width and height) inside the box's 16-pixel padding, as the page's style leaves it.
 const RECT = { left: 10, top: 20, width: 500, height: 400 };
 
-function parse(html) {
+function parse(html, rect = RECT) {
   const element = (tag, attrs, parent) => {
     const classes = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
     const listeners = {};
@@ -253,7 +253,7 @@ function parse(html) {
       closest: (sel) => { const c = only(sel); for (let x = e; x; x = x.parent) if (x.classList.contains(c)) return x; return null; },
       querySelectorAll: (sel) => { const c = only(sel), out = []; const walk = (x) => { for (const k of x.children) { if (k.classList.contains(c)) out.push(k); walk(k); } }; walk(e); return out; },
       querySelector: (sel) => e.querySelectorAll(sel)[0] ?? null,
-      getBoundingClientRect: () => (tag === 'svg' && 'width' in attrs ? { left: RECT.left + 16, top: RECT.top + 16, width: Number(attrs.width), height: Number(attrs.height) } : { ...RECT }),
+      getBoundingClientRect: () => (tag === 'svg' && 'width' in attrs ? { left: rect.left + 16, top: rect.top + 16, width: Number(attrs.width), height: Number(attrs.height) } : { ...rect }),
       setPointerCapture: () => {},
     };
     parent?.children.push(e);
@@ -278,12 +278,13 @@ function fire(target, type, props = {}) {
 }
 
 // The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
-// every task (?done=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them, unless `query` says otherwise.
-function live(tasks = FOCUS_TASKS, query = { allDone: true }) {
+// every task (?done=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them, unless `query` says
+// otherwise; `rect` is the scroll box on screen.
+function live(tasks = FOCUS_TASKS, query = { allDone: true }, rect = RECT) {
   const { body } = render(tasks, query);
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
-  const doc = parse(body.replace(scripts[0][0], ''));
+  const doc = parse(body.replace(scripts[0][0], ''), rect);
   const win = { document: doc, innerHeight: 900, scrollY: 0, listeners: {}, addEventListener: (type, fn) => { win.listeners[type] = fn; } };
   vm.runInNewContext(scripts[0][1], win);
   const q = (sel) => doc.querySelector(sel);
@@ -406,7 +407,7 @@ test('DH-1481: a diagram wider than the box starts and fits at 11/12 of natural 
     fire(button('fit'), 'click');
     assert.equal(svg.getAttribute('viewBox'), first, 'Fit with no selection restores the first viewBox');
     check('after Fit');
-    assert.match(body, /<p class="conn-more" hidden>The diagram continues to the right: drag to pan\.<\/p>/, 'hidden without scripting');
+    assert.match(body, /<p class="conn-more" hidden>The diagram continues past the box: drag to pan\.<\/p>/, 'hidden without scripting');
   }
   assert.match(STYLE, /\.conn-more\[hidden\]\{display:none\}/);
 });
@@ -472,37 +473,6 @@ function litBox(svg) {
   return [x, y, Math.max(...at.map((p) => p[0])) + NODE_W + MARGIN - x, Math.max(...at.map((p) => p[1])) + NODE_H + MARGIN - y];
 }
 
-test('a selection centres its lit tasks in the scroll box at the largest scale up to full size; clearing keeps the view, Fit restores the first', () => {
-  const { svg, node, box, button, first } = live();
-  const r = svg.getBoundingClientRect();
-  assert.ok(r.width > RECT.width, 'the diagram is wider than the scroll box');
-  const centre = [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2];
-  const fits = (what, scale) => {
-    const lit = svg.querySelectorAll('.node').filter((n) => !n.classList.contains('faded'));
-    for (const n of lit) {
-      const [x, y] = placeOf(n);
-      for (const [px, py] of [[x, y], [x + NODE_W, y + NODE_H]]) {
-        const [cx, cy] = onScreen(box(), px, py, r);
-        assert.ok(cx >= RECT.left && cx <= RECT.left + RECT.width && cy >= RECT.top && cy <= RECT.top + RECT.height, `${what}: ${n.getAttribute('data-id')} corner ${px},${py} is drawn at ${cx},${cy}, outside the scroll box`);
-      }
-    }
-    const b = litBox(svg);
-    nearAll(onScreen(box(), b[0] + b[2] / 2, b[1] + b[3] / 2, r), centre, `${what}: the lit box's centre is the scroll box's centre`);
-    near(r.width / box()[2], scale, `${what}: pixels per unit`);
-  };
-  fire(node('DH-6'), 'click');
-  const b = litBox(svg);
-  fits('DH-6', Math.min(1, RECT.width / b[2], RECT.height / b[3]));
-  assert.ok(r.width / box()[2] < 1, 'the chain is wider than the box, so the view zooms out');
-  fire(node('DH-7'), 'click');
-  fits('DH-7 alone', 1);
-  const kept = svg.getAttribute('viewBox');
-  fire(svg, 'click');
-  assert.equal(svg.getAttribute('viewBox'), kept, 'clearing the selection leaves the view');
-  fire(button('fit'), 'click');
-  assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first view');
-});
-
 // DH-1481: a lit path wider or taller than the box at the 11/12 floor is drawn at the floor, centred on the selected
 // task, with the note that the diagram continues, at the first view and after Fit.
 const centredOnTask = (page, id, what) => {
@@ -511,6 +481,42 @@ const centredOnTask = (page, id, what) => {
   nearAll(onScreen(box(), x + NODE_W / 2, y + NODE_H / 2, r), [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2], `${what}: ${id} is centred`);
   assert.equal(doc.querySelector('.conn-more').hidden, false, `${what}: the note says the diagram continues`);
 };
+
+// The lit nodes of a live page are all drawn inside the scroll box `rect`, their box centred in it, at `scale` pixels per unit.
+function framesLit({ svg, box }, rect, scale, what) {
+  const r = svg.getBoundingClientRect();
+  for (const n of svg.querySelectorAll('.node').filter((x) => !x.classList.contains('faded'))) {
+    const [x, y] = placeOf(n), h = Number(n.querySelector('.node-box').getAttribute('height'));
+    for (const [px, py] of [[x, y], [x + NODE_W, y + h]]) {
+      const [cx, cy] = onScreen(box(), px, py, r);
+      assert.ok(cx >= rect.left && cx <= rect.left + rect.width && cy >= rect.top && cy <= rect.top + rect.height, `${what}: ${n.getAttribute('data-id')} corner ${px},${py} is drawn at ${cx},${cy}, outside the scroll box`);
+    }
+  }
+  const b = litBox(svg);
+  nearAll(onScreen(box(), b[0] + b[2] / 2, b[1] + b[3] / 2, r), [rect.left + rect.width / 2, rect.top + rect.height / 2], `${what}: the lit box's centre is the scroll box's centre`);
+  near(r.width / box()[2], scale, `${what}: pixels per unit`);
+}
+
+test('a selection centres its lit tasks in the scroll box at the largest scale up to full size, not under 11/12; clearing keeps the view, Fit restores the first', () => {
+  const page = live();
+  const { svg, node, box, button, first } = page;
+  assert.ok(svg.getBoundingClientRect().width > RECT.width, 'the diagram is wider than the scroll box');
+  fire(node('DH-6'), 'click');
+  const wide = litBox(svg)[2];
+  assert.ok(wide > RECT.width * 12 / 11, 'the chain is wider than the box at 11/12');
+  centredOnTask(page, 'DH-6', 'DH-6 in a narrow box');
+  // A box a little narrower than the chain: the view zooms out to fit it, between 11/12 and full size.
+  const rect = { left: 10, top: 20, width: wide / 1.04, height: 900 }, roomy = live(FOCUS_TASKS, { allDone: true }, rect);
+  fire(roomy.node('DH-6'), 'click');
+  framesLit(roomy, rect, 1 / 1.04, 'DH-6 in a box 1/1.04 of its width');
+  fire(node('DH-7'), 'click');
+  framesLit(page, RECT, 1, 'DH-7 alone');
+  const kept = svg.getAttribute('viewBox');
+  fire(svg, 'click');
+  assert.equal(svg.getAttribute('viewBox'), kept, 'clearing the selection leaves the view');
+  fire(button('fit'), 'click');
+  assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first view');
+});
 
 test('DH-1481: a chain too tall for the box at 11/12 is drawn at 11/12 with the selected task centred', () => {
   const tasks = Array.from({ length: 30 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Step ${i + 1}`, stage: 'IDEA', dependencies: i ? [`DH-${i}`] : [] }));
@@ -717,17 +723,12 @@ test('DH-1394: the finished cards stand right of the last stage column, lower th
 
 // The view the script sets is the viewBox as the SVG draws it into the scroll box, which shows what overflows the SVG.
 test('DH-1394: selecting a task fits the view to its lit tasks, finished ones included', () => {
-  const { svg, node, box } = live(HISTORY, {});
-  for (const id of ['DH-1', 'DH-2']) assert.ok(node(id), `${id} is in the page`);
-  fire(node('DH-3'), 'click');
-  const r = svg.getBoundingClientRect();
-  for (const id of ['DH-3', 'DH-1', 'DH-2']) {
-    const [x, y] = placeOf(node(id)), h = Number(node(id).querySelector('.node-box').getAttribute('height'));
-    for (const [px, py] of [[x, y], [x + NODE_W, y + h]]) {
-      const [cx, cy] = onScreen(box(), px, py, r);
-      assert.ok(cx >= RECT.left && cx <= RECT.left + RECT.width && cy >= RECT.top && cy <= RECT.top + RECT.height, `${id} corner ${px},${py} is drawn at ${cx},${cy}, outside the scroll box`);
-    }
-  }
+  const rect = { left: 10, top: 20, width: 1400, height: 600 }, page = live(HISTORY, {}, rect);
+  for (const id of ['DH-1', 'DH-2']) assert.ok(page.node(id), `${id} is in the page`);
+  fire(page.node('DH-3'), 'click');
+  for (const id of ['DH-1', 'DH-2']) assert.ok(!page.node(id).classList.contains('faded'), `the finished ${id} is lit`);
+  const b = litBox(page.svg);
+  framesLit(page, rect, Math.min(1, rect.width / b[2], rect.height / b[3]), 'DH-3 with its finished DH-1 and DH-2');
 });
 
 // DH-1442 criterion 2: a chosen task (`?links=1&task=<id>` or `/task/<id>?links=1`) starts selected, its whole path lit.

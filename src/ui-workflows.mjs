@@ -698,6 +698,7 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .catalogue{margin:18px 0 0}.catalogue h2{margin:0 0 10px;font-size:17px}
 table.workflows{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
 table.workflows th,table.workflows td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+table.workflows td{overflow-wrap:normal}
 table.workflows th{font-size:13px;font-weight:650;color:var(--muted);white-space:nowrap}table.workflows td:first-child,table.workflows td.num{white-space:nowrap}
 table.workflows td:nth-child(2){min-width:260px}table.workflows tr:last-child td{border-bottom:0}.wf-link{font-weight:600}
 .wf-about{margin:0 0 10px;font-size:15px}.wf-usual{color:var(--muted)}

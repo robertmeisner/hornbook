@@ -29,19 +29,19 @@
       },
       "grill-risk-r1": {
         "usd": 0.64,
-        "samples": 12
+        "samples": 13
       },
       "synthesize-r1": {
-        "usd": 0.03,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "draft-r2": {
-        "usd": 0.4,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "grill-structure-r2": {
-        "usd": 0.19,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "grill-structure-fresh-r2": {
         "usd": 9999,
@@ -112,7 +112,7 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 2.22,
+        "usd": 2.19,
         "samples": 20
       },
       "fix-r1": {

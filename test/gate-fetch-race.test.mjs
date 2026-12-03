@@ -56,11 +56,11 @@ const gateArgs = (cmd) => {
 // `lock` and fails with their output and git logs. Without `act` neither gate can update a ref (origin unchanged, the ref
 // locked or origin missing), so they cannot race each other. Each log counts only its own gate's fetches.
 const HANDSHAKE_MS = 45000;
-async function startGates(project, act, lock) {
+async function startGates(project, act, lock, extra = {}) {
   const runs = Object.keys(MSG).map((cmd) => ({ cmd, ...gateArgs(cmd) }));
   const release = act ? path.join(tmp(), 'release') : null;
   const procs = runs.map(({ cmd, art, log, full, env }) => {
-    const child = spawn(process.execPath, full, { cwd: project, env: act ? { ...env, HB_TEST_GIT_HOLD: 'fetch', HB_TEST_GIT_RELEASE: release } : env, windowsHide: true });
+    const child = spawn(process.execPath, full, { cwd: project, env: { ...env, ...extra, ...(act && { HB_TEST_GIT_HOLD: 'fetch', HB_TEST_GIT_RELEASE: release }) }, windowsHide: true });
     let status = null, stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
@@ -147,5 +147,23 @@ describe('gate fetch race', () => {
         assert.equal(fs.existsSync(path.join(res.art, OUT[res.cmd])), false);
       }
     } finally { git(p.project, 'remote', 'set-url', 'origin', url); }
+  });
+
+  // DH-1495: test/count-git.mjs answers each gate's first fetch with a lost connection, without running it.
+  test('a fetch whose connection was reset once is fetched again after 1 s and the gate passes', async () => {
+    const p = race();
+    ahead(p);
+    const reset = { HB_TEST_GIT_FAIL_ONCE: 'fetch', HB_TEST_GIT_FAIL_ERR: "fatal: unable to access 'https://github.com/o/r.git/': Recv failure: Connection reset by peer" };
+    for (const res of await startGates(p.project, null, null, reset)) {
+      assert.equal(res.status, 0, res.stderr);
+      // Both gates fetch again after the same wait, so one may also lose a lock race to the other and retry that.
+      const statuses = fetchesOf(res.log).map((l) => l.status);
+      assert.equal(statuses[0], 128, JSON.stringify(statuses));
+      assert.equal(statuses.filter((s) => s === 128).length, 1, JSON.stringify(statuses));
+      assert.equal(statuses.at(-1), 0, JSON.stringify(statuses));
+      if (res.cmd === 'load-task') assert.equal(out(res, res.cmd).id, 'DH-1');
+      else assert.ok(out(res, res.cmd).findings.some((f) => f.finding === 'F1'), JSON.stringify(out(res, res.cmd)));
+    }
+    assert.equal(git(p.project, 'rev-parse', REF), ledgerTip(p.remote));
   });
 });

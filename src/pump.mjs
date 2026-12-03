@@ -55,6 +55,8 @@ const CLAIM_CHANGED = Symbol('claim changed');
 const HELD = Symbol('competing launch');
 const QUOTA = Symbol('quota paced');
 const CONFLICT_RUN = 'hornbook-conflict';
+// The severities that block nothing (DH-1282): a recheck adding only these is confirmed under pumpConfirm (DH-1437).
+const NON_BLOCKING = new Set(['should', 'nit', 'advice']);
 const REFUSED = Symbol('launch refused');
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
@@ -684,9 +686,10 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   }
 
   const quote = (e) => String(e.message).slice(0, 400);
-  // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none needs no judgement: when
-  // this pump's actor is the task's coordinator or a coordinator delegate (the role confirm-recheck takes), it confirms
-  // the proposal by the digest of the read just made. True when confirmed; otherwise why not.
+  // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none but should, nit or advice
+  // findings needs no judgement (DH-1282, DH-1437): when this pump's actor is the task's coordinator or a coordinator
+  // delegate (the role confirm-recheck takes), it confirms the proposal by the digest of the read just made and names each
+  // new finding once in a follow-up: line; the findings stay on their receipts. True when confirmed; otherwise why not.
   const confirmRecheck = async ({ task, run }) => {
     if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
     let roles;
@@ -696,9 +699,11 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     try { out = await io.check(run); } catch (e) { return `it could not be read: ${quote(e)}`; }
     try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
     if (out.verdict !== 'passed' || proposal?.subject !== 'code' || !Array.isArray(proposal.selected) || !Array.isArray(proposal.newFindings)) return 'it has no passed proposal on code';
-    if (proposal.selected.length || proposal.newFindings.length) return `it has ${proposal.selected.length} selected and ${proposal.newFindings.length} new finding(s), which needs judgement`;
+    const found = proposal.newFindings;
+    if (proposal.selected.length || found.some((f) => !NON_BLOCKING.has(f?.severity))) return `it has ${proposal.selected.length} selected and ${found.length} new finding(s), which needs judgement`;
     try { await io.confirm(run, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${quote(e)}`; }
-    say(`confirmed recheck ${run} of ${task} under pumpConfirm: it has no selected and no new finding`);
+    say(`confirmed recheck ${run} of ${task} under pumpConfirm: it has no selected finding and ${found.length ? `${found.length} new should, nit or advice finding(s), named below for a follow-up` : 'no new finding'}`);
+    for (const f of found) tell(`follow-up:${run}:${f.id}`, `follow-up: ${task} ${run} ${f.id} [${f.severity}]: ${String(f.text ?? '').slice(0, 300)}`);
     return true;
   };
   // (e) Under --land, one lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started

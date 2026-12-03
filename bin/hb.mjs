@@ -16,7 +16,7 @@ import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
-import { watch } from '../src/waiting.mjs';
+import { watch, watchAll } from '../src/waiting.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
@@ -249,9 +249,11 @@ const USAGE = `hb <command> [--project dir] [--help]
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
-  watch --as host:name [--max <minutes>] [--every <seconds>]
+  watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
-    prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only
+    prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.
+    With --all it waits on every run in flight instead: one CHANGED: line per run state change, lane lines as
+    NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
@@ -455,7 +457,7 @@ const HELP = {
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
-  watch: 'hb watch --as host:name [--max <minutes>] [--every <seconds>]',
+  watch: 'hb watch --as host:name [--all] [--max <minutes>] [--every <seconds>]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
@@ -504,7 +506,7 @@ const EXAMPLE = {
   guide: 'hb guide',
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
-  watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits)',
+  watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits); hb watch --all --as claude:coordinator --max 120 waits on every run in flight',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
@@ -1553,7 +1555,7 @@ const commands = {
       if (!/^\d*\.?\d+$/.test(opts[flag]) || !(n > 0)) throw new Error(`--${flag} needs a positive number, not "${opts[flag]}"`);
       return n;
     };
-    process.exitCode = await watch(project, { actor, maxMinutes: positive('max', 30), everySeconds: positive('every', 60) });
+    process.exitCode = await (opts.all ? watchAll : watch)(project, { actor, maxMinutes: positive('max', 30), everySeconds: positive('every', 60) });
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

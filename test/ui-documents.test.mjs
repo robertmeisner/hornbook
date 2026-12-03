@@ -441,7 +441,7 @@ test('DH-1477: an index row shows the heading as title, the first sentence as on
   const dir = install(shopFixture(), 'shop');
   const long = `${'A very long opening sentence that goes on '.repeat(6)}and ends here. Second.`;
   commit(dir, {
-    'README.md': '# Readme\n',
+    'README.md': '> [!NOTE]\n> A quote is skipped.\n\n<p align="center"><em>A caption before the heading.</em></p>\n\n# Readme\n\nThe readme opens here. More.\n',
     'docs/guide/runs.md': [
       '---', 'title: front matter is skipped', '---', '<!-- a comment is skipped -->',
       '# Runs and *their* logs', '', '[![CI](https://example.invalid/badge.svg)](https://example.invalid)', '',
@@ -455,6 +455,8 @@ test('DH-1477: an index row shows the heading as title, the first sentence as on
   assert.equal(row(html, 'docs/guide/runs.md'),
     '<span class="doc-title">Runs and their logs</span><span class="doc-summary">Each run keeps its log in the run folder, e.g. here.</span><span class="doc-path">docs/guide/runs.md</span>',
     'the row is title, first sentence and path');
+  assert.equal(row(html, 'README.md'), '<span class="doc-title">Readme</span><span class="doc-summary">The readme opens here.</span><span class="doc-path">README.md</span>',
+    'the summary is the first paragraph under the first heading');
   const cut = /<span class="doc-summary">([^<]*)<\/span>/.exec(row(html, 'docs/guide/long.md'))[1];
   assert.ok(cut.endsWith('…') && cut.length <= 141 && long.startsWith(cut.slice(0, -1)), `a long first sentence is cut to one line: ${cut}`);
   const style = html.match(/<style>([\s\S]*?)<\/style>/)[1];

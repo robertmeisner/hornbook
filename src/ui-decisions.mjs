@@ -3,6 +3,7 @@
 // Nothing here writes: the decision itself stays in the chat. Every value is escaped.
 import { errorView, ledgerToggle, listArgs } from './ui-backlog.mjs';
 import { badge, card, chip, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
+import { firstSentence } from './ui-documents.mjs';
 
 const FOLD_AT = 8;
 // shortcut: local stand-in for DH-1312 child 1's shared fold helper; switch to it once it lands.
@@ -51,12 +52,18 @@ const decisionLink = (project, data, id) => (data.decisions.some((d) => d.id ===
 const relations = (fields) => [['Supersedes', fields.supersedes], ['Partly supersedes', fields.partly_supersedes], ['Superseded by', fields.superseded_by], ['Partly superseded by', fields.partly_superseded_by]]
   .filter(([, id]) => id).map(([label, id]) => [label, text(id)]);
 
+// DH-1477: a card reads date, status, the title as the decision's link and the first sentence of what was decided; the
+// id is small muted text. A missing date or decision text leaves that part out.
 function decisionCard(project, data, d) {
   const f = d.fields;
+  const date = text(f.date);
+  const summary = firstSentence(text(d.sections.decision));
   const links = relations(f).map(([label, id]) => `<span class="relation">${esc(label)} ${decisionLink(project, data, id)}</span>`).join('');
   return card({
-    cls: 'card decision-card', title: text(f.title), tail: links,
-    head: `<a class="task-link" href="${pageBase(project)}/decision/${encodeURIComponent(d.id)}">${esc(d.id)}</a>${chip(text(f.status))}${f.task ? `<span class="claimant">${knownTask(project, data, text(f.task))}</span>` : ''}`,
+    cls: 'card decision-card',
+    titleHtml: `<a class="decision-title" href="${pageBase(project)}/decision/${encodeURIComponent(d.id)}">${esc(text(f.title))}</a>`,
+    head: `${date ? `<time class="decision-date" datetime="${esc(date)}">${esc(date.slice(0, 10))}</time>` : ''}${chip(text(f.status))}${f.task ? `<span class="claimant">${knownTask(project, data, text(f.task))}</span>` : ''}`,
+    tail: `${summary ? `<p class="decision-summary">${esc(summary)}</p>` : ''}<span class="decision-id">${esc(d.id)}</span>${links}`,
   });
 }
 
@@ -97,6 +104,12 @@ ${body}
 }
 
 const DECISIONS_STYLE = `
+.decision-card .decision-date{order:1;font-size:13px;font-weight:650;color:var(--text)}
+.card.decision-card .stage-tag{order:1}
+.decision-card .decision-title{color:var(--text);font-weight:600;text-decoration:none}
+.decision-card .decision-title:hover{color:var(--accent)}
+.decision-card .decision-summary{order:4;flex:1 1 100%;min-width:0;margin:0;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.decision-card .decision-id{order:5;font-size:12px;color:var(--muted)}
 .decision-card .relation{order:5;color:var(--muted);font-size:12px}
 .ledger-more{margin:-6px 0 14px;color:var(--muted);font-size:12px}.ledger-more summary,.fold>summary{cursor:pointer;color:var(--muted)}
 .fold>summary{margin:8px 0;font-size:13px}

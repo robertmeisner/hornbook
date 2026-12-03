@@ -270,6 +270,82 @@ export function headingIds(docs, file) {
   return new Set([...renderMarkdown(text, { docs, key: '', file }).matchAll(/<h[1-6] id="([^"]*)"/g)].map((m) => m[1]));
 }
 
+// ---- Titles and summaries (DH-1477) -------------------------------------------------------------------------------
+
+// Markdown reduced to its words: links keep their label, images and code marks go, emphasis keeps its text.
+const plain = (line) => line.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/(`+)(.+?)\1/g, '$2').replace(/(\*\*|__)(?=\S)(.+?)\1/g, '$2').replace(/\*(?=\S)(.+?)\*/g, '$1')
+  .replace(/(?<![\p{L}\p{N}])_(?=\S)(.+?)_(?![\p{L}\p{N}])/gu, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\s+/g, ' ').trim();
+
+const SUMMARY_CHARS = 140;
+// The first sentence of a text, cut at a word to about 140 characters with an ellipsis when longer.
+const sentence = (text) => {
+  const end = /[.!?]["')\]]*(?=\s+[\p{Lu}\p{N}"'(\[`]|$)/u.exec(text);
+  const first = end ? text.slice(0, end.index + end[0].length) : text;
+  if (first.length <= SUMMARY_CHARS) return first;
+  const cut = first.slice(0, SUMMARY_CHARS);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : cut.length).replace(/[\s,;:]+$/, '')}…`;
+};
+
+// A Markdown text's first heading and the first sentence of the first paragraph under it (or of its first paragraph when
+// none follows a heading), as plain text; '' when it has none. Front matter, comments, fences, headings, rules, tables,
+// lists, quotes and lines of only images are skipped; a line led by a presentational tag loses its tags, as in the reader.
+function outline(text) {
+  const lines = uncomment(String(text ?? '').replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '').split('\n'));
+  let title = '';
+  let first = '';
+  let para = [];
+  // A paragraph ends; true when it is the one under the title, which ends the scan.
+  const close = () => {
+    const words = para.join(' ');
+    para = [];
+    if (!words) return false;
+    if (title) first = words;
+    else first ||= words;
+    return Boolean(title);
+  };
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const fence = FENCE.exec(line);
+    if (fence) {
+      if (close()) break;
+      while (++i < lines.length && !(lines[i].trim().startsWith(fence[1][0].repeat(fence[1].length)) && /^[`~]+\s*$/.test(lines[i].trim())));
+      continue;
+    }
+    const heading = HEADING.exec(line);
+    // A line under-lined with = or - that starts no paragraph is a heading too.
+    const setext = !heading && !para.length && line.trim() && /^ {0,3}(?:=+|-+)\s*$/.test(lines[i + 1] ?? '') ? line : null;
+    if (heading || setext) {
+      if (close()) break;
+      title ||= plain(heading ? heading[2] : setext);
+      if (setext) i += 1;
+      continue;
+    }
+    if (line.includes('|') && (lines[i + 1] ?? '').includes('-') && TABLE_RULE.test(lines[i + 1] ?? '')) {
+      if (close()) break;
+      while (i + 1 < lines.length && lines[i + 1].includes('|')) i += 1;
+      continue;
+    }
+    const words = !line.trim() || RULE.test(line) || ITEM.test(line) || /^ {0,3}>/.test(line) ? '' : plain(PRESENTATIONAL_LEAD.test(line.trim()) ? line.replace(PRESENTATIONAL, '') : line);
+    if (words) para.push(words);
+    else if (close()) break;
+  }
+  close();
+  return { title, summary: first ? sentence(first) : '' };
+}
+
+// The first sentence of a Markdown text as plain text, for a one-line summary (DH-1477; the Decisions view uses it too).
+export const firstSentence = (text) => outline(text).summary;
+
+// Each listed document's title and summary, read once per page from the pinned blobs and kept on its index.
+function outlines(docs, files) {
+  if (!docs.outlines) {
+    const texts = readBlobs(docs, files.map((f) => docs.files.get(f).sha));
+    docs.outlines = new Map(files.map((f, n) => [f, outline(texts[n])]));
+  }
+  return docs.outlines;
+}
+
 // ---- Views -------------------------------------------------------------------------------------------------------
 
 export const DOCS_STYLE = `
@@ -277,12 +353,18 @@ export const DOCS_STYLE = `
 .docs-search input{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
 .docs-search input:focus{border-color:var(--accent)}
 .docs-search button{padding:8px 16px;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:var(--panel);font:inherit;font-weight:600;cursor:pointer}
-.docs-group{max-width:960px;margin:0 0 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+.docs-group{max-width:1200px;margin:0 0 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
 .docs-group h2{margin:0;padding:9px 16px;background:var(--panel-2);border-bottom:1px solid var(--line);font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .docs-list{list-style:none;margin:0;padding:0}
-.doc-row+.doc-row{border-top:1px solid var(--line)}
-.doc-row a{display:block;padding:9px 16px;color:var(--text);font-weight:500;text-decoration:none;word-break:break-word}
-.doc-row a:hover{background:var(--panel-2);color:var(--accent)}
+.docs-list{margin-bottom:-1px}
+.doc-row{min-width:0;border-bottom:1px solid var(--line)}
+.doc-row a{display:flex;flex-direction:column;gap:2px;padding:10px 16px;color:var(--text);text-decoration:none;word-break:break-word}
+.doc-row a:hover{background:var(--panel-2)}
+.doc-row a:hover .doc-title{color:var(--accent)}
+.doc-title{color:var(--text);font-weight:600}
+.doc-summary{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.doc-path{color:var(--muted);font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;opacity:.85}
+@media (min-width:1000px){.docs-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.doc-row:nth-child(odd){border-right:1px solid var(--line)}}
 .docs-hits{list-style:none;margin:0;padding:0;max-width:960px}
 .docs-hit{margin:0 0 10px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .docs-hit a{font-weight:600;text-decoration:none}
@@ -377,10 +459,15 @@ export function documentsView(project, query = '') {
     return `${head}<p class="lead">${found.length} ${found.length === 1 ? 'document matches' : 'documents match'} &ldquo;${escape(q)}&rdquo;${found.length > shown.length ? `; the first ${shown.length} are shown` : ''}.</p>\n<ul class="docs-hits">${shown.join('')}</ul>`;
   }
   if (!docs.files.size) return `${head}<p class="empty">This commit holds no Markdown documents.</p>`;
-  const groups = GROUPS.map(([title], n) => {
-    const files = inGroup(docs, n).filter((f) => !TASK_BOUND(f));
-    return files.length ? `<section class="docs-group"><h2>${title}</h2><ul class="docs-list">${files.map((f) => `<li class="doc-row"><a href="${escape(addressOf(project.key, f))}">${escape(f)}</a></li>`).join('')}</ul></section>` : '';
-  }).join('');
+  const listed = GROUPS.map((_, n) => inGroup(docs, n).filter((f) => !TASK_BOUND(f)));
+  let known = new Map();
+  // A read failure leaves the rows with their file name and path, and the next request reads again.
+  try { known = outlines(docs, listed.flat()); } catch {}
+  const docRow = (f) => {
+    const { title, summary } = known.get(f) ?? {};
+    return `<li class="doc-row"><a href="${escape(addressOf(project.key, f))}"><span class="doc-title">${escape(title || path.posix.basename(f))}</span>${summary ? `<span class="doc-summary">${escape(summary)}</span>` : ''}<span class="doc-path">${escape(f)}</span></a></li>`;
+  };
+  const groups = GROUPS.map(([title], n) => (listed[n].length ? `<section class="docs-group"><h2>${title}</h2><ul class="docs-list">${listed[n].map(docRow).join('')}</ul></section>` : '')).join('');
   return `${head}\n${groups}`;
 }
 

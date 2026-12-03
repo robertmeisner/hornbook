@@ -17,7 +17,7 @@ before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the tes
 const TOPIC_FILES = ['overview', 'getting-started', 'checks', 'tasks', 'landing', 'findings', 'runs',
   // DH-1433: one page per hb ui view, linked in this order after runs.md.
   ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'].map((v) => `ui-${v}`),
-  'parallel', 'roles', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'maintainers'].map((n) => `${n}.md`);
+  'parallel', 'roles', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
 // Anchors that dangled before the guide was split; fixing them is another task.
 const DANGLING = new Set(['#no-tests', '#what-guards-a-codex-step']);
 

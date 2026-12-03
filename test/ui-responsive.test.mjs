@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BOARD_STYLE, boardView } from '../src/ui-board.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
 const project = { key: 'shop', name: 'Shop', ledger: 'abc123', menu: [{ url: 'http://127.0.0.1:6591/', title: 'Docs' }], needsYou: [], agentQueue: [] };
@@ -29,6 +30,21 @@ const narrow = (css) => narrowBlocks(css).join('\n');
 const wideOf = (css) => narrowBlocks(css).reduce((c, b) => c.replace(`@media (max-width:760px){${b}}`, ''), css);
 // Each `selectors{declarations}` rule of a flat block, as [selector list, declarations].
 const rules = (block) => [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.split(',').map((s) => s.trim()), body]);
+// Every `@media <query>{...}` block of a style as { query, body, whole }.
+function mediaBlocks(css) {
+  const out = [];
+  for (const m of css.matchAll(/@media ([^{]+)\{/g)) {
+    let depth = 0;
+    const start = m.index + m[0].length - 1;
+    for (let i = start; i < css.length; i += 1) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}' && (depth -= 1) === 0) { out.push({ query: m[1].trim(), body: css.slice(start + 1, i), whole: css.slice(m.index, i + 1) }); break; }
+    }
+  }
+  return out;
+}
+// The values of one property in the rules naming a selector.
+const values = (block, sel, prop) => rules(block).filter(([sels]) => sels.includes(sel)).map(([, decl]) => new RegExp(`(?:^|;)${prop}:([^;]+)`).exec(decl)?.[1]).filter(Boolean);
 
 test('narrow shell: a menu button before the navigation opens the sidebar content, which a narrow window hides', () => {
   const html = page();
@@ -112,4 +128,20 @@ test('metrics charts: the chart grid track shrinks to a 390 px phone', () => {
   // A bare `minmax(Npx,` floor is fixed; one wrapped as `minmax(min(Npx,100%),` gives way to a narrower box.
   const fixed = tracks.flatMap((t) => [...t.matchAll(/minmax\((\d+)px/g)].map((m) => Number(m[1]))).filter((px) => px > 354);
   assert.deepEqual(fixed, [], 'no chart track has a fixed minimum wider than a phone');
+});
+
+// DH-1441: above 1100 px the Tasks board and the selected task's pane sit side by side, the pane sticky; at 1100 px and
+// below, the breakpoint the list layout already uses, they stack. No other breakpoint touches the pane.
+test('tasks pane: beside the board with a sticky pane, one column at 1100px, and no other pane breakpoint', () => {
+  const css = TASKS_VIEW.style;
+  const blocks = mediaBlocks(css);
+  const wide = blocks.reduce((c, b) => c.replace(b.whole, ''), css);
+  const tracks = values(wide, '.tasks-view.on-board', 'grid-template-columns');
+  assert.equal(tracks.length, 1, 'one on-board column rule');
+  assert.equal(tracks[0].replace(/\([^()]*\)/g, '()').trim().split(/\s+/).length, 2, `two tracks: ${tracks[0]}`);
+  assert.deepEqual(values(wide, '.tasks-view.on-board>.task-pane', 'position'), ['sticky'], 'the pane is sticky');
+  const pane = blocks.filter((b) => /\.task-pane|\.tasks-view/.test(b.body));
+  assert.deepEqual(pane.map((b) => b.query), ['(max-width:1100px)'], 'one pane breakpoint, at 1100px');
+  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board', 'grid-template-columns'), ['1fr'], 'one column at 1100px');
+  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board>.task-pane', 'position'), ['static'], 'a static pane at 1100px');
 });

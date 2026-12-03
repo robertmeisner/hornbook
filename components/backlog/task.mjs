@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
@@ -1201,6 +1201,8 @@ function fastLaneProposalOf(model, t, d, limits, checksNone) {
   });
 }
 
+const shareLine = (h) => `${h.path}: ${h.tasks} READY tasks share it`;
+
 // The full brief of the backlog: the JSON of acceptance point #1, its text and its short form.
 export function briefOf(model) {
   const ordered = byOrdinal(model);
@@ -1227,6 +1229,9 @@ export function briefOf(model) {
   const rows = receiptsInOrder(model);
   const delegations = rows.filter(({ r }) => r.type === 'delegation')
     .map(({ r }) => ({ role: r.role ?? null, delegate: r.delegate ?? null, scope: r.scope ?? null, actor: r.actor?.id ?? null, at: r.at ?? null }));
+  // Path entries more than three READY tasks name: they keep those tasks from being built together (DH-1405).
+  const hotFiles = [...readyPathCounts(model)].filter(([, n]) => n > 3).map(([p, n]) => ({ path: p, tasks: n }))
+    .sort((a, b) => b.tasks - a.tasks || (a.path < b.path ? -1 : 1));
   const runs = rows.filter(({ r }) => r.run !== undefined)
     .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
 
@@ -1244,6 +1249,7 @@ export function briefOf(model) {
     'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage}${n.route ? ' (direct)' : ''} ${n.action}`) : ['  none']),
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
+    ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
     'delegations', ...(delegations.length ? delegations.map((d) => `  ${d.role} ${d.delegate} scope ${d.scope} by ${d.actor} at ${d.at}`) : ['  none']),
   ].join('\n');
@@ -1259,7 +1265,7 @@ export function briefOf(model) {
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
   return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
-    ...(direct.length && { direct }) };
+    ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }) };
 }
 
 // --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
@@ -4246,16 +4252,18 @@ function proposeParallel(opts) {
   // worktree has none); never from the environment, which can be stale or forged.
   const common = commonDir(call.project);
   const running = runningTasks(common && path.basename(common) === '.git' ? path.dirname(common) : call.project);
-  const { max, inFlight, noRun, free, reason, tasks, skipped } = proposeSet(model, actor, n, { ...settings, running });
+  const { max, inFlight, noRun, free, reason, tasks, skipped, heldBack } = proposeSet(model, actor, n, { ...settings, running });
   for (const c of noRun ?? []) out('stderr', `note: ${c.id} claimed by ${c.actor}, no run, quiet for ${c.quietMinutes} min${c.holds ? '' : ' (over 6 hours, so it holds no build place; its claim and paths stay)'}: heartbeat, resume or release it\n`);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
   // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.
   const mismatches = tasks.flatMap((p) => branchMismatches(model, model.tasks.get(p.id)));
   const lines = tasks.map((p) => `${p.id} ${p.title} (unblocks ${p.unblocks}, ${p.priority ?? 'no priority'}, ${(p.chars / 1000).toFixed(1)}k)${p.shared.length ? ` (shares ${p.shared.map((s) => `${s.path} with ${s.with}`).join(', ')})` : ''}`);
   // Nothing proposed: the reason, then why each task was passed over; a task that only missed the cap reads "has no free slot".
-  const text = tasks.length ? [...lines, ...mismatches.map(mismatchText), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
-    : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason))].join('\n');
-  print(opts, { ledger: model.commit, max, inFlight, ...(noRun && { noRun }), free, reason, tasks, skipped, ...(mismatches.length && { mismatches }) }, text);
+  // Then each path entry that held a task back and that READY tasks share (DH-1405).
+  const held = (heldBack ?? []).map(shareLine);
+  const text = tasks.length ? [...lines, ...mismatches.map(mismatchText), ...held, 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
+    : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason)), ...held].join('\n');
+  print(opts, { ledger: model.commit, max, inFlight, ...(noRun && { noRun }), free, reason, tasks, skipped, ...(mismatches.length && { mismatches }), ...(heldBack && { heldBack }) }, text);
 }
 
 function claimPlan(model, id, actor, settings) {

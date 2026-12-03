@@ -29,10 +29,11 @@ test('next --parallel names each path that held READY tasks back and how many RE
   const { project } = hot();
   const p = task(project, ['next', '--parallel', '3', '--json']);
   assert.equal(p.tasks.length, 1);
-  assert.deepEqual(p.heldBack, [{ path: 'src/hot.mjs', tasks: 4 }, { path: 'src/warm.mjs', tasks: 3 }]);
+  // The smaller task, on src/hot.mjs alone, is proposed first, so only src/hot.mjs blocks the others.
+  assert.deepEqual(p.heldBack, [{ path: 'src/hot.mjs', tasks: 4 }]);
   const text = task(project, ['next', '--parallel', '3']);
   assert.match(text, /^src\/hot\.mjs: 4 READY tasks share it$/m);
-  assert.match(text, /^src\/warm\.mjs: 3 READY tasks share it$/m);
+  assert.doesNotMatch(text, /warm\.mjs: /);
 });
 
 test('brief lists the paths more than three READY tasks name, with counts', () => {

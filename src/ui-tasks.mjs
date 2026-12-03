@@ -1,9 +1,9 @@
 // DH-1262: the read-only Tasks view of hb ui. It opens as the stage board (src/ui-board.mjs, DH-1440), with a selected
-// task's detail pane beside it on a wide window and under it at 1100 px and below (DH-1441); `?layout=list` shows the tasks as a compact list grouped by stage, each row with its
-// stable id link, title, stage chip and why it waits, beside one task's detail pane: the selected task, else the first
-// task that needs a person. A task is selected by its stable address `/p/<project>/task/<id>` or by `?task=<id>`; every
-// link on the page goes to `/p/<project>/tasks` and keeps the chosen task, the layout and the Done choice. The
-// list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
+// task's detail pane beside it on a wide window and under it at 1100 px and below (DH-1441); `?layout=list` shows the
+// tasks as a compact list grouped by stage, each row with its id link, title, stage chip and why it waits, beside one
+// task's detail pane: the selected task, else the first task that needs a person. A task is selected by its stable
+// address `/p/<project>/task/<id>` or by `?task=<id>`; every link on the page goes to `/p/<project>/tasks` and keeps the
+// chosen task, the layout and the Done choice. The list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399).
 import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';

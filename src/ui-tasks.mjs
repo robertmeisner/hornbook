@@ -5,20 +5,22 @@
 // address `/p/<project>/task/<id>` or by `?task=<id>`; every link on the page goes to `/p/<project>/tasks` and keeps the
 // chosen task, the layout and the Done choice. The list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
-// reads the newer one (DH-1399).
+// reads the newer one (DH-1399). DH-1442: `?links=1` draws the tasks with their links (src/ui-connections.mjs) in place
+// of the board, from the kept `list --all` read and the Workflows run states.
 import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
-import { FOLD_AT, errorView, fold, listArgs, needsText } from './ui-backlog.mjs';
+import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, criterionLine, escapeHtml as esc, markdown, stableLink } from './ui-components.mjs';
+import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { historyCard } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
-import { taskRuns } from './ui-workflows.mjs';
+import { taskRunStates, taskRuns } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
 
 // A task id is a plain token, never an option or a path.
 const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-const TASKS_STYLE = `${BOARD_STYLE}
+const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
 .tasks-view.on-board{grid-template-columns:minmax(0,1fr) minmax(340px,440px)}
 .board-col{min-width:0}
@@ -79,7 +81,7 @@ function taskPane(project, id, read, ctx) {
   return `<h1>${esc(show.id)} ${esc(show.meta?.title ?? '')}</h1>
 <p class="lead">${esc(show.derived?.stage ?? '')}${show.derived?.condition ? ` (${esc(show.derived.condition)})` : ''}</p>
 ${stableLink(`/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(show.id)}`)}
-<p class="stable"><a class="connections-link" href="/p/${encodeURIComponent(project.key)}/connections?focus=${encodeURIComponent(show.id)}">Connections of ${esc(show.id)}</a></p>
+<p class="stable"><a class="connections-link" href="${esc(tasksHref(project.key, { task: show.id, links: '1' }))}">Connections of ${esc(show.id)}</a></p>
 <div class="detail">
 <section><h2>Description</h2>${text(show.sections?.description ?? '')}</section>
 <section><h2>Open questions</h2>${text(show.sections?.questions || 'No open questions.')}</section>
@@ -110,9 +112,22 @@ export function tasksHref(key, { task = null, list = false, links = null, allDon
 // A task id linking the address `href` builds for it.
 const idLink = (href, id) => `<a class="task-link" href="${esc(href({ task: id }))}">${esc(id)}</a>`;
 
-// The Board and List switch: plain links to this page's address in either layout, the current one marked.
-const layoutSwitch = (href, list) => `<nav class="layout-switch" aria-label="Layout">${[['Board', false], ['List', true]]
-  .map(([label, on]) => `<a href="${esc(href({ list: on }))}"${on === list ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+// The Board, List and Links switch: plain links to this page's address in each layout, the current one marked; Board and
+// List leave the links diagram (DH-1442).
+const layoutSwitch = (href, list, links) => `<nav class="layout-switch" aria-label="Layout">${[['Board', { list: false, links: null }, !list && !links], ['List', { list: true, links: null }, list && !links], ['Links', { list: false, links: '1' }, links]]
+  .map(([label, over, on]) => `<a href="${esc(href(over))}"${on ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+
+// The kept read of every task, DONE and CLOSED included, that the Links layout draws.
+const allArgs = (project) => ['list', '--all', '--ref', project.ledger, '--no-fetch'];
+
+// DH-1442: the Links layout: the tasks and their links in place of the board's columns, under the Tasks heading. runs:
+// the Workflows run states; href: as for tasksView.
+function linksView(project, { read, selected, runs, allDone, href }) {
+  return `<h1>Tasks</h1>
+<p class="lead">Every task of ${esc(project.name)} in a column for its stage, with the links between them.</p>
+${ledgerToggle(project)}
+${linksDiagram(project, { tasks: read(allArgs(project)).tasks ?? [], runs, allDone, selected, href })}`;
+}
 
 // project: { key, name, ledger, needsYou, agentQueue }; read: the list and pane reads, from memory; selected: a task id or
 // null (the first task that needs a person, never an agent's); ctx: the page context the workflow-runs card reads;
@@ -151,9 +166,10 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
 
 // DH-1440: the default layout: the stage board with the selected task's stage-column card marked, and the task's detail
 // pane beside it in one tasks view (DH-1441); with nothing selected, the board alone. dates: the board's creation-date
-// read; href: as for tasksView.
-export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { allDone, ...over }), newer = false }) {
-  const board = boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }) });
+// read; href: as for tasksView; runs: the Workflows run states, which draw the Links layout in place of the board.
+export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { allDone, ...over }), newer = false, runs = null }) {
+  const board = runs ? linksView(project, { read, selected, runs, allDone, href })
+    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }) });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
 <article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx)}</article>
@@ -169,7 +185,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts, in a pane beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board and List switch above shows the tasks as a list by stage instead, each with why it waits, beside the chosen task or the first task that needs a person. The address keeps the chosen task, the layout and the show-all-Done choice, so a copied link opens exactly this view.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts, in a pane beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board, List and Links switch above shows the tasks as a list by stage instead, each with why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null
@@ -179,16 +195,20 @@ export const TASKS_VIEW = {
     // The path wins over `?task=`; a query value that is not a plain id selects nothing.
     const asked = query?.get('task');
     const id = path ?? (asked && PLAIN_ID.test(asked) ? asked : null);
-    const list = query?.get('layout') === 'list';
+    // DH-1442: `links=1` draws the links in place of the board; the list has no links, so it gives way.
+    const links = query?.get('links') === '1';
+    const list = !links && query?.get('layout') === 'list';
     // The list with no id selects the first task that needs a person; the board selects nothing.
     const shown = list ? id ?? project.needsYou?.[0]?.id ?? null : id;
-    const reads = [listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
+    const reads = [links ? allArgs(project) : listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
     // DH-1441: every link keeps the chosen task (not the default one), the layout, a Links value and the Done choice.
     const allDone = query?.get('done') === 'all';
     const at = { task: id, list, links: query?.get('links') ?? null, allDone };
     const href = (over) => tasksHref(project.key, { ...at, ...over });
-    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone, href, dates: () => readCreated(project) };
-    const render = (more) => `${layoutSwitch(href, list)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
+    let runs = null;
+    if (links) try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
+    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project) };
+    const render = (more) => `${layoutSwitch(href, list, links)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
     try {
       return render();
     } catch (e) {

@@ -31,6 +31,13 @@ const hoverOf = (n) => {
 
 const CHECK = /^(.*)-check-r\d+$/;
 const MIN = 1.5; // the Time width, in percent of the chart, of a step with no or a tiny duration
+export const CHAR_WIDTH = 7.2; // px, one character of a bar's 12 px monospace name
+const TEXT_WIDTH = 6.7; // px, one character of the 12 px text beside it (pass, duration)
+const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth, so a rounded width never falls short
+const passOf = (n) => (n.pass ? `pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : n.kind === 'loop' ? 'loop' : '');
+// The px a bar needs to show its name in full: padding, border, icon, name, then a 4 px gap and each other part.
+const minOf = (n, squeezed) => Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+  + [passOf(n), duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -70,11 +77,14 @@ function place(nodes) {
   }
   const cols = Math.max(0, ...level.values()) + 1;
   const wall = plan.wall || 1;
+  // The track (px) makes every Flow bar at least its --min; a Time bar is widened to its --min as a percent of it.
+  const fw = round2(88 / cols), min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed)]));
+  const track = Math.ceil((Math.max(0, ...min.values()) * 100) / fw + 1e-6);
   const pos = new Map(nodes.map((n) => {
-    const tw = Math.max(MIN, (100 * (plan.end.get(n.id) - plan.start.get(n.id))) / wall);
-    return [n.id, { fx: (100 * level.get(n.id)) / cols, fw: 88 / cols, tx: Math.min((100 * plan.start.get(n.id)) / wall, 100 - tw), tw, level: level.get(n.id) }];
+    const tw = Math.max(MIN, (100 * (plan.end.get(n.id) - plan.start.get(n.id))) / wall, up2((min.get(n.id) * 100) / track));
+    return [n.id, { fx: (100 * level.get(n.id)) / cols, fw, tx: Math.min((100 * plan.start.get(n.id)) / wall, 100 - tw), tw, level: level.get(n.id), min: min.get(n.id) }];
   }));
-  return { pos, cols, squeezed, wall: first.wall };
+  return { pos, cols, squeezed, wall: first.wall, track };
 }
 
 const overlap = (a, b, x, w) => a[x] < b[x] + b[w] - 0.01 && b[x] < a[x] + a[w] - 0.01;
@@ -98,64 +108,77 @@ function roundsOf(nodes) {
 // `mode` is 'run' (states drawn) or 'definition' (dashed steps); `consoleUrl` and `runId` link each step to its
 // transcript, and `chips` maps a round number to its result chip ({ text, state }).
 export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = null, chips = new Map() } = {}) {
-  const nodes = graph?.nodes ?? [];
-  if (!nodes.length) return '';
-  const { pos, cols, squeezed, wall } = place(nodes);
+  const all = graph?.nodes ?? [];
+  if (!all.length) return '';
+  // A round that was not needed draws no step; an edge through its steps runs from their nearest drawn ancestors.
+  const rounds = roundsOf(all);
+  const hidden = new Map(rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])));
+  const drawnDeps = (deps, seen = new Set()) => [...new Set(deps.flatMap((d) => {
+    if (!hidden.has(d)) return [d];
+    if (seen.has(d)) return [];
+    seen.add(d);
+    return drawnDeps(hidden.get(d).deps, seen);
+  }))];
+  const nodes = all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) }));
+  const { pos, cols, squeezed, wall, track } = place(nodes);
   const laneOf = (n) => (n.bookkeeping ? 'Gates' : n.lane || 'Steps');
-  const lanes = [...new Set(nodes.map(laneOf))].map((name) => ({ name, rows: [], steps: nodes.filter((n) => laneOf(n) === name) }));
-  // Each lane stacks a step on the first row where it overlaps no other step in either mode.
+  const lanes = [...new Set(nodes.map(laneOf))].map((name) => ({ name, steps: nodes.filter((n) => laneOf(n) === name) }));
+  // Each lane stacks a step, per mode, on the first row where it overlaps no other step in that mode.
   const row = new Map();
   let total = 0;
   for (const lane of lanes) {
+    const taken = { f: [], t: [] };
     for (const n of lane.steps) {
-      const p = pos.get(n.id);
-      let r = lane.rows.findIndex((taken) => !taken.some((q) => overlap(p, q, 'fx', 'fw') || overlap(p, q, 'tx', 'tw')));
-      if (r < 0) { r = lane.rows.length; lane.rows.push([]); }
-      lane.rows[r].push(p);
-      row.set(n.id, { r, at: total + r });
+      const p = pos.get(n.id), at = {};
+      for (const [m, x, w] of [['f', 'fx', 'fw'], ['t', 'tx', 'tw']]) {
+        let r = taken[m].findIndex((list) => !list.some((q) => overlap(p, q, x, w)));
+        if (r < 0) { r = taken[m].length; taken[m].push([]); }
+        taken[m][r].push(p);
+        at[m] = r;
+      }
+      row.set(n.id, { f: at.f, t: at.t, lane: total });
     }
-    lane.at = total;
-    total += lane.rows.length;
+    lane.rows = Math.max(taken.f.length, taken.t.length);
+    total += lane.rows;
   }
   const key = String(runId ?? 'steps').replace(/[^A-Za-z0-9-]/g, '');
   const bar = (n) => {
     const p = pos.get(n.id);
     const time = duration(n.durationMs ?? NaN);
-    const pass = n.pass ? `<span class="pass">pass ${n.pass}${n.max ? ` of ${n.max}` : ''}</span>` : n.kind === 'loop' ? '<span class="pass">loop</span>' : '';
+    const pass = passOf(n) ? `<span class="pass">${passOf(n)}</span>` : '';
     const cut = n.id === squeezed ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
-    const attrs = `class="flow-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${p.level}" title="${esc(hoverOf(n))}" style="--r:${row.get(n.id).r};${posStyle(p)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
+    const attrs = `class="flow-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${p.level}" title="${esc(hoverOf(n))}" style="--rf:${row.get(n.id).f};--rt:${row.get(n.id).t};--min:${p.min}px;${posStyle(p)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
     const body = `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
     const href = consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl) : null;
     return href ? `<a ${attrs} href="${esc(href)}" ${newTab(`${n.id}, ${n.state}: transcript`)}>${body}</a>` : `<div ${attrs}>${body}</div>`;
   };
-  const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows.length}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
+  const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
   // One connector per dependency edge: from the end of the step waited for to the start of the step that waited.
-  const y = (id) => row.get(id).at + 0.5;
-  const path = (a, b, x, w) => { const x1 = a[x] + a[w], x2 = b[x]; return `M${round2(x1)} ${y(a.id)}H${round2((x1 + x2) / 2)}V${y(b.id)}H${round2(x2)}`; };
+  const y = (id, m) => row.get(id).lane + row.get(id)[m] + 0.5;
+  const path = (a, b, m, x, w) => { const x1 = a[x] + a[w], x2 = b[x]; return `M${round2(x1)} ${y(a.id, m)}H${round2((x1 + x2) / 2)}V${y(b.id, m)}H${round2(x2)}`; };
   const edges = nodes.flatMap((n) => n.deps.filter((d) => pos.has(d)).map((d) => {
     const a = { ...pos.get(d), id: d }, b = { ...pos.get(n.id), id: n.id };
-    return `<g class="edge" data-from="${esc(d)}" data-to="${esc(n.id)}"><path class="e-flow" d="${path(a, b, 'fx', 'fw')}"/><path class="e-time" d="${path(a, b, 'tx', 'tw')}"/></g>`;
+    return `<g class="edge" data-from="${esc(d)}" data-to="${esc(n.id)}"><path class="e-flow" d="${path(a, b, 'f', 'fx', 'fw')}"/><path class="e-time" d="${path(a, b, 't', 'tx', 'tw')}"/></g>`;
   })).join('');
-  const rounds = roundsOf(nodes);
   const bands = rounds.filter((r) => r.ran).map((r) => {
     const c = chips.get(r.round);
     return `<div class="band pos w" data-round="${r.round}" style="${posStyle(span(r.steps.map((n) => pos.get(n.id))))}"><span class="band-label">Round ${r.round}${c ? ` ${chip(c.text, `chip round-chip v-${c.state}`)}` : ''}</span></div>`;
   }).join('');
   // One bracket per cycle: its name (from its round check, else `rounds`), its limit and the last round that ran.
-  const names = [...new Set(nodes.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
+  const names = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
   const brackets = (names.length ? names : ['rounds']).map((name) => {
-    const numbers = new Set(nodes.filter((n) => n.round !== null && ((name === 'rounds' && !names.length) || n.id.match(CHECK)?.[1] === name)).map((n) => n.round));
+    const numbers = new Set(all.filter((n) => n.round !== null && ((name === 'rounds' && !names.length) || n.id.match(CHECK)?.[1] === name)).map((n) => n.round));
     const ran = rounds.filter((r) => numbers.has(r.round) && r.ran);
     if (!ran.length) return '';
     const settled = ran.at(-1).round;
     return `<div class="cycle pos w" data-cycle="${esc(name)}" style="${posStyle(span(ran.flatMap((r) => r.steps.map((n) => pos.get(n.id)))))}">${esc(name)} · limit ${Math.max(...numbers)} · settled in round ${settled}</div>`;
   }).join('');
-  const skipped = rounds.filter((r) => r.skipped).map((r) => `<p class="muted round-skip" data-round="${r.round}">Round ${r.round} skipped, not needed</p>`).join('');
+  const skipped = rounds.filter((r) => r.skipped).map((r) => `<p class="muted round-skip" data-round="${r.round}">Round ${r.round} skipped, not needed (${r.steps.length} step${r.steps.length === 1 ? '' : 's'} not drawn)</p>`).join('');
   const id = (m) => `flow-${key}-${m}`;
   return `<div class="flow${mode === 'definition' ? ' definition' : ''}">
 <input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label><input type="radio" class="flow-mode fm-time" name="flow-${key}" id="${id('time')}"><label class="fm-label" for="${id('time')}">Time</label>
 <p class="muted flow-note">Flow: each column is one dependency level. Time: each step starts when the steps it waited for end${wall ? `; wall time ${duration(wall)}` : ''}.</p>
-<div class="flow-scroll"><div class="flow-chart" style="--cols:${cols};--rows:${total}"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>
+<div class="flow-scroll"><div class="flow-chart" style="--cols:${cols};--rows:${total};--track:${track}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>
 ${skipped}</div>`;
 }
 
@@ -169,7 +192,7 @@ export const FLOW_STYLE = `
 .flow-mode:focus-visible+.fm-label{outline:2px solid var(--accent);outline-offset:1px}
 .flow-note{margin:6px 0 8px}
 .flow-scroll{overflow-x:auto;max-width:100%}
-.flow-chart{position:relative;min-width:calc(var(--label) + var(--cols) * 132px)}
+.flow-chart{position:relative;min-width:calc(var(--label) + var(--track))}
 .flow-cycles{position:relative;height:var(--row);margin-left:var(--label)}
 .flow-over{position:absolute;top:var(--row);bottom:0;left:var(--label);right:0}
 .flow-lanes{position:relative;margin-top:var(--row)}
@@ -178,8 +201,9 @@ export const FLOW_STYLE = `
 .lane-track{position:relative;flex:1}
 .flow .pos{position:absolute;left:var(--fx)}.flow .w{width:var(--fw)}
 .fm-time:checked~.flow-scroll .pos{left:var(--tx)}.fm-time:checked~.flow-scroll .w{width:var(--tw)}
-.flow-bar{top:calc(var(--r) * var(--row) + 3px);height:calc(var(--row) - 6px);display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:12px;text-decoration:none;z-index:1}
-.flow-bar .name{font-family:var(--font-mono);font-weight:650;overflow:hidden;text-overflow:ellipsis}
+.flow-bar{top:calc(var(--rf) * var(--row) + 3px);min-width:var(--min);height:calc(var(--row) - 6px);display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:12px;text-decoration:none;z-index:1}
+.fm-time:checked~.flow-scroll .flow-bar{top:calc(var(--rt) * var(--row) + 3px)}
+.flow-bar .name{font-family:var(--font-mono);font-weight:650}
 .flow-bar .pass{color:var(--accent);font-weight:650}.flow-bar .dur{margin-left:auto;color:var(--muted)}
 .flow-bar .gate{display:inline-flex;color:var(--muted)}
 .s-icon{flex:none;width:14px;text-align:center;font-weight:700}

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.mjs';
 import { bench } from '../src/bench.mjs';
+import { replaySetText, selectReplaySet } from '../src/bench-replay-select.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +11,7 @@ import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, groomC
 import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
-import { deliver } from '../src/deliver.mjs';
+import { deliver, deliverBatch } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
@@ -134,6 +135,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     or grow a seeded sample. The report includes regressions, paired results and harness step costs.
     Set HB_CLAUDE_CONFIG_DIR for a Claude subscription login. Costs are list prices on subscriptions.
     docs/guide/benchmark.md
+  bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]
+    list this project's DONE, landed tasks whose accepted change holds test files, for a replay benchmark;
+    writes only --out, which must be outside every git work tree; read only, no model call
+    docs/guide/bench-replay.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
     what is ready and the numbers; read only
@@ -152,6 +157,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
     require typed declarations with hb task set admission declared. --profile picks the allowed provider profile of the
     fresh runs this call starts (default: the first); existing runs keep theirs
+  deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]  build each task to VERIFY one
+    after another, then land the built ones through one lane (hb lane prep, check, land) with one suite run
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
@@ -447,12 +454,13 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
+  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
-  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>]',
+  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land]',
@@ -496,6 +504,7 @@ const EXAMPLE = {
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
+  'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json',
   report: 'hb report --since 2026-11-10',
   clean: 'hb clean (lists; --yes removes)',
   tools: 'hb tools',
@@ -540,22 +549,23 @@ try {
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
-    builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
+    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    max: { type: 'string' }, every: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
-  const benchCommand = argv.includes('bench')
-    && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
+  const benchCommand = (argv.includes('bench') || argv.includes('bench-replay'))
+    && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
+  if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
@@ -569,6 +579,10 @@ const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestio
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
+if (!opts.help && cmd === 'deliver' && opts.batch === true && (args.length < 2 || opts.digest !== undefined)) {
+  console.error(`hb: hb deliver --batch needs two or more task ids${opts.digest !== undefined ? ' and takes no --digest (confirm a weighing with hb deliver <task> --digest)' : ''}; usage: hb deliver --batch <task> <task>... --as host:name`);
+  process.exit(2);
+}
 // hb metrics and hb profile only read, so they skip the project-wide gates and run their own per project below.
 const metricsRead = cmd === 'metrics' || cmd === 'profile';
 if (!plainHelp && !metricsRead) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
@@ -1158,6 +1172,11 @@ const commands = {
     });
     console.log(result.report);
   },
+  'bench-replay'() {
+    if (args.length !== 1 || args[0] !== 'select') throw new Error(`usage: ${HELP['bench-replay']}`);
+    const { out, ...set } = selectReplaySet(project, { classes: opts.classes, limit: opts.limit, seed: opts.seed, out: opts.out });
+    if (opts.json) show(set); else console.log(replaySetText({ ...set, out }));
+  },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
   async report() {
     if (opts['per-task'] && !opts.flow) throw new Error(`usage: ${HELP.report}`);
@@ -1230,10 +1249,20 @@ const commands = {
     console.log(`${manifestName(project)} updated; run hb build to produce a candidate`);
   },
   async deliver() {
-    if (args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
+    if (!opts.batch && args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
+    if (opts.batch) {
+      const batch = await deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, profile: opts.profile });
+      show(batch);
+      for (const l of batch.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
+      if (batch.outcome === 'blocked') {
+        process.exitCode = 1;
+        console.error(`hb: blocked: ${batch.reason}; next: ${batch.nextAction}`);
+      }
+      return;
+    }
     const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile });
     show(result);
     if (result.outcome === 'blocked') {

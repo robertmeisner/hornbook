@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.338.
+Applies to builder 0.12.341.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -81,12 +81,13 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Answering an owner question](guide/tasks.md#answering-an-owner-question)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
-- [`guide/landing.md`](guide/landing.md): the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches and landing on a private workflow remote.
+- [`guide/landing.md`](guide/landing.md): the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch` and landing on a private workflow remote.
   - [Acceptance packet](guide/landing.md#acceptance-packet): the results of the commands the criteria name, run on the integrated head.
   - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)
   - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows), including exact-range review coverage for earlier code findings.
   - [Recording a later landing](guide/landing.md#recording-a-later-landing)
   - [Landing on a protected branch](guide/landing.md#landing-on-a-protected-branch)
+  - [Building and landing a batch with hb deliver --batch](guide/landing.md#building-and-landing-a-batch-with-hb-deliver---batch)
   - [Landing on a private workflow remote](guide/landing.md#landing-on-a-private-workflow-remote)
 - [`guide/findings.md`](guide/findings.md): weighing, rechecking, recording coverage and answering review findings.
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
@@ -118,7 +119,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
 - [`guide/ui-overview.md`](guide/ui-overview.md): the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
 - [`guide/ui-tasks.md`](guide/ui-tasks.md): the Tasks board of stage columns at `/p/<project>/tasks`, its list layout and a task's stable address `/p/<project>/task/<id>`.
-- [`guide/ui-connections.md`](guide/ui-connections.md): the Connections view of parent, dependency and related links, with pan, zoom and path highlighting.
+  - [Links](guide/ui-tasks.md#links): the Links layout of parent, dependency and related links, with pan, zoom and path highlighting.
 - [`guide/ui-documents.md`](guide/ui-documents.md): the read-only, searchable Documents view of the committed Markdown.
 - [`guide/ui-decisions.md`](guide/ui-decisions.md): the read-only Decisions view of the recorded decisions.
 - [`guide/ui-workflows.md`](guide/ui-workflows.md): the Workflows view of active and recorded runs, and each run's page.
@@ -191,6 +192,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Sampling and what it does not prove](guide/benchmark.md#sampling-and-what-it-does-not-prove)
   - [Cost and time](guide/benchmark.md#cost-and-time)
   - [Isolation and what it leaves behind](guide/benchmark.md#isolation-and-what-it-leaves-behind)
+- [`guide/bench-replay.md`](guide/bench-replay.md): choosing the project's own accepted tasks for a replay benchmark with `hb bench-replay select`. [Selecting tasks](guide/bench-replay.md#selecting-tasks)
 - [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)

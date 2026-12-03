@@ -16,8 +16,8 @@ const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); // 
 before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the test root is removed at the end by temp-root.mjs
 const TOPIC_FILES = ['overview', 'getting-started', 'checks', 'tasks', 'landing', 'findings', 'runs',
   // DH-1433: one page per hb ui view, linked in this order after runs.md.
-  ...['overview', 'tasks', 'connections', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'].map((v) => `ui-${v}`),
-  'parallel', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'maintainers'].map((n) => `${n}.md`);
+  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'].map((v) => `ui-${v}`),
+  'parallel', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
 // Anchors that dangled before the guide was split; fixing them is another task.
 const DANGLING = new Set(['#no-tests', '#what-guards-a-codex-step']);
 

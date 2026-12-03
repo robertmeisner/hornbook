@@ -160,11 +160,12 @@ function nextCheck(ctx, e, halfLifeDays) {
   return `${chip('re-test or archive', 'stage-tag flag')} Overdue${when ? ` ${dash(when)}` : `: it was due on ${due}, ${after}`}`;
 }
 
-// DH-1392: a row's short title: no task id, no leading punctuation, cut at the first ' (', ';' or ':', then at 70 characters on a word.
+// DH-1392: a row's short title: no task id, no leading punctuation, cut at the first ' (', ';' or ':', then at 70 characters on a word,
+// marked with '…' (DH-1476).
 // An id takes its possessive with it; shortcut: only upper-case prefixes count, so version names such as gpt-6.2 stay.
 const OPTION_ID = /(?<![\w.-])[A-Z][A-Z0-9]*-\d+(?:['’]s)?(?![\w-]|\.\d)/g;
 const cutAt = (text, n) => (text.length <= n ? text : text.slice(0, text.slice(0, n + 1).lastIndexOf(' ') > 0 ? text.slice(0, n + 1).lastIndexOf(' ') : n)).trimEnd();
-const cut70 = (text) => cutAt(text, 70);
+const cut70 = (text) => (text.length > 70 ? `${cutAt(text, 70)}…` : text);
 function shortTitle(option) {
   const full = String(option);
   const stripped = full.replace(OPTION_ID, '').replace(/^[\s\p{P}]+/u, '');
@@ -232,7 +233,8 @@ ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><u
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
-const item = (titleHtml, whyHtml, refHtml, more = '') => `<li class="imp-item"><div><strong class="imp-title">${titleHtml}</strong><p class="imp-why">${whyHtml}</p>${more}</div><span class="imp-ref">${refHtml}</span></li>`;
+// A null explanation leaves its line out, for a lesson whose cut text is the summary of its fold.
+const item = (titleHtml, whyHtml, refHtml, more = '') => `<li class="imp-item"><div><strong class="imp-title">${titleHtml}</strong>${whyHtml === null ? '' : `<p class="imp-why">${whyHtml}</p>`}${more}</div><span class="imp-ref">${refHtml}</span></li>`;
 const runHref = (ctx, id) => `/p/${ctx.key}/improvements/run/${encodeURIComponent(id)}`;
 
 function suggestionsCard(ctx, j, runs) {
@@ -291,21 +293,26 @@ function lessonsCard(project, ctx, list) {
     const read = attempt('the lesson cannot be read', () => lessonOf(project, ctx, t.id));
     if (read.problem) return item(ctx.text(t.title), `<span class="source-problem"><strong>Not shown:</strong> ${esc(read.problem)}</span>`, ctx.link(t.id));
     const lesson = read.value ?? 'No lesson recorded yet';
-    // DH-1476: about two lines shown; a longer lesson keeps its full text, receipt paths included, in a closed fold.
+    // DH-1476: about two lines shown; a longer lesson's cut text opens the closed fold of its full text, receipt paths included.
     if (lesson.length <= LESSON_AT) return item(ctx.text(t.title), ctx.text(lesson), ctx.link(t.id));
-    return item(ctx.text(t.title), `${ctx.text(cutAt(lesson, LESSON_AT))}…`, ctx.link(t.id), `<details class="imp-lesson"><summary>Full lesson</summary><p>${ctx.text(lesson)}</p></details>`);
+    return item(ctx.text(t.title), null, ctx.link(t.id), `<details class="imp-lesson imp-why"><summary>${ctx.text(cutAt(lesson, LESSON_AT))}…</summary><p>${ctx.text(lesson)}</p></details>`);
   }).join('');
   const more = open.length - MAX_ITEMS;
   return `<section class="imp-card"><h2>Lessons on tasks</h2>${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more > 0 ? `<p class="muted">${more} more open improvement or intake tasks.</p>` : ''}</section>`;
 }
 
+// DH-1476: rows and card items keep to their lines, cut with '…': a row's title and its pairs, an item's title, a suggestion's
+// evidence (the first card) one line each, a reference link 12 characters; the full text is on the card, task or run page.
+// An item's links sit beside its title only, so the text under it takes the card's width; on a phone a row's next check
+// moves up beside its decision and the pairs take the last line, left out when there are none (the card says so), and an
+// item's links take its last line.
 const IMPROVEMENTS_STYLE = `
 .imp-summary{margin:0 0 4px;font-size:15px}.imp-summary strong{font-size:18px}
 .imp-failures{margin:4px 0;font-size:13px}.imp-failures>summary{cursor:pointer}.imp-failures ul{margin:4px 0 0;padding-left:18px}
-.imp-lesson{font-size:12px;color:var(--muted)}.imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:2px 0 0;overflow-wrap:anywhere}
-.opt-group{margin:18px 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.opt-row{border-bottom:1px solid var(--line)}.opt-row>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:8px 4px;cursor:pointer}
-.opt-short{flex:1 1 280px}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
+.imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:4px 0 0;font-size:12px;overflow-wrap:anywhere}
+.opt-group{margin:14px 0 4px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.opt-row{border-bottom:1px solid var(--line)}.opt-row>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:5px 4px;cursor:pointer}
+.opt-short{flex:1 1 280px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-pairs{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-next{white-space:nowrap}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
 .opt-pairs .none,.opt-next{color:var(--muted);font-size:13px}.opt-row[open]>summary{border-bottom:1px dashed var(--line)}.opt-row>.opt-entry{margin:10px 0 14px}
 .opt-entry{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
@@ -319,10 +326,12 @@ const IMPROVEMENTS_STYLE = `
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .imp-items{list-style:none;margin:0;padding:0}
-.imp-item{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.imp-item:last-child{border-bottom:0}
-.imp-title{display:block}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
-.imp-ref{display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
+.imp-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:7px 0;border-bottom:1px solid var(--line)}.imp-item:last-child{border-bottom:0}
+.imp-item>div{display:contents}.imp-item>div>:not(.imp-title){grid-column:1/-1}.imp-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
+.imp-cards>:first-child .imp-why{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.imp-ref{grid-column:2;grid-row:1;display:flex;align-items:baseline;gap:8px;white-space:nowrap}.imp-ref>a{max-width:12ch;overflow:hidden;text-overflow:ellipsis}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
 @media (max-width:900px){.imp-cards{grid-template-columns:1fr}}
+@media (max-width:600px){.opt-row>summary{gap:4px 8px;padding:5px 0}.opt-next{order:1}.opt-pairs{order:2}.opt-pairs:has(>.none){display:none}.imp-item{grid-template-columns:minmax(0,1fr)}.imp-ref{grid-column:1;grid-row:auto}}
 `;
 
 // One read of everything the view and the run detail share.

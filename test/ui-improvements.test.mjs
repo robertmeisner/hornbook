@@ -300,7 +300,7 @@ test('rows: each active entry is one closed row whose summary shows the short ti
   assert.deepEqual(Object.keys(all).sort(), ROW_ENTRIES.map((e) => e.id), 'one row per entry');
   const title = (id) => all[id].summary.match(/<strong class="opt-short">([\s\S]*?)<\/strong>/)?.[1];
   assert.equal(title('O1'), 'Cache the suite between builds', 'a leading task id and its colon are gone');
-  assert.equal(title('O2'), 'Run the groom grill on a smaller model and keep the larger ones for', 'a long option is cut at a word within 70 characters');
+  assert.equal(title('O2'), 'Run the groom grill on a smaller model and keep the larger ones for…', 'a long option is cut at a word within 70 characters and marked');
   assert.equal(title('O3'), '<span class="none" title="No option recorded">—</span>', 'no option is the dash');
   assert.equal(title('O4'), 'Compress context', 'cut at the first " ("');
   assert.equal(title('O5'), 'lanes hold at most 5 tasks', 'an id goes with its possessive');
@@ -392,11 +392,14 @@ test('lessons: a lesson over 160 characters is cut on a word with its task link 
   const tasks = [{ id: 'DH-1', title: 'Long', stage: 'IDEA', labels: ['improvement'] }, { id: 'DH-2', title: 'Short', stage: 'IDEA', labels: ['intake'] }];
   const read = (args) => (args[0] === 'optimise' ? { entries: [] } : args[0] === 'list' ? { tasks } : { sections: { notes: args[1] === 'DH-1' ? `- ${long}` : `- 2026-11-05: ${LESSON}` } });
   const items = section(improvementsView({ key: 'shop', dir: path.join(TEST_TMP, 'no-such-project'), ledger: 'lessons-cut' }, { read }), 'Lessons on tasks').split('<li class="imp-item">').slice(1);
-  const shown = items[0].match(/<p class="imp-why">([^<]*)…<\/p>/)?.[1];
+  // DH-1476 rework: the cut text is the summary that opens the fold, so no separate "Full lesson" line is shown.
+  const shown = items[0].match(/<details class="imp-lesson imp-why"><summary>([^<]*)…<\/summary>/)?.[1];
   assert.ok(shown, 'the long lesson is cut and marked');
   assert.ok(long.startsWith(shown) && shown.length <= 160 && shown.length > 140 && long[shown.length] === ' ', 'its first 160 characters, cut on a word');
-  assert.ok(!outsideDetails(items[0]).includes('receipts/DH-1'), 'the receipt path is not shown before the fold opens');
-  assert.match(items[0], new RegExp(`<details class="imp-lesson"><summary>Full lesson</summary><p>${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</p></details>`), 'the full text sits in a closed fold');
+  assert.equal(items[0].split('<details').length - 1, 1, 'one fold');
+  assert.ok(!items[0].includes('<p class="imp-why">'), 'no second copy of the cut text');
+  assert.ok(!items[0].replace(/<details[\s\S]*<\/details>/, '').includes('receipts/DH-1') && !shown.includes('receipts/DH-1'), 'the receipt path is not shown before the fold opens');
+  assert.match(items[0], new RegExp(`<details class="imp-lesson imp-why"><summary>[^<]*</summary><p>${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</p></details>`), 'the full text sits in a closed fold');
   assert.match(items[0], /href="\/p\/shop\/task\/DH-1"/, 'with its task link');
   assert.match(items[1], new RegExp(`^<div><strong class="imp-title">Short</strong><p class="imp-why">2026-11-05: ${LESSON}</p></div><span class="imp-ref"><a class="task-link" href="/p/shop/task/DH-2">DH-2</a></span></li>`), 'a short lesson renders as before');
 });

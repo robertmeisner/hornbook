@@ -231,7 +231,7 @@ test('the Done group lists its newest 8 rows, counts all 12 and links ?done=all 
   const all = await route(doneTwelve(), ['tasks'], 'layout=list&done=all');
   assert.equal(rows(listOf(all)).length, 12, 'every DONE task has its row');
   assert.match(listOf(all), /<summary>Show 4 more<\/summary>/);
-  assert.ok(!listOf(all).includes('done=all'), 'no link once all are shown');
+  assert.ok(!listOf(all).includes('class="stage-all"'), 'no link once all are shown');
 });
 
 test('the board layout shows the newest 8 Done cards and links ?done=all keeping the task, for any layout but list', async () => {

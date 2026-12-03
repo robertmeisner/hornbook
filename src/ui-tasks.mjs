@@ -9,7 +9,7 @@
 // of the board, from the kept `list --all` read and the Workflows run states.
 import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, criterionLine, escapeHtml as esc, markdown, stableLink } from './ui-components.mjs';
+import { badge, byStage, chip, criterionLine, details, escapeHtml as esc, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { historyCard } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -49,6 +49,16 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-pane .detail code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 5px;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 .task-text pre{overflow:auto;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}.task-text pre code{background:none;border:0;padding:0}
 .task-pane .doc-unlinked{color:var(--muted)}
+.pane-head{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
+.pane-title{margin:0;font-size:22px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.pane-chips{display:flex;flex-wrap:wrap;gap:6px}
+.cond-chip{display:inline-flex;align-items:center;padding:0 8px;border-radius:999px;background:var(--accent-soft);font-size:12px;font-weight:600;white-space:nowrap}
+.pane-facts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
+.fact-label{color:var(--muted)}
+.pane-actions{display:flex;gap:14px;margin:0;font-size:13px}
+.empty-sections,.answered-mark{color:var(--muted);font-size:13px}
+.questions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+details.question>summary{cursor:pointer}
 @media (max-width:1100px){.tasks-view,.tasks-view.on-board{grid-template-columns:1fr}.task-list,.tasks-view.on-board>.task-pane{position:static;max-height:none}}
 `;
 
@@ -66,30 +76,85 @@ const cut = (text, max = REASON_MAX) => (text.length > max ? `${text.slice(0, ma
 const paneArgs = (project, id) => [['show', id], ['findings', id, '--subject', 'code'], ['history', id]]
   .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
 
-// One task's detail as cards: description, open questions, notes, criteria, open findings, review and code-review advice,
-// the history timeline (src/ui-history.mjs) and workflow runs.
-function taskPane(project, id, read, ctx) {
+// DH-1479: task text split into paragraphs at blank lines.
+const paragraphs = (text) => String(text ?? '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+
+// The open questions as a checklist: unanswered ones in full, answered (`- [x]`) ones folded to their first line with an
+// answered mark. Text outside a checklist line, or no checklist at all, renders as written.
+function questionsHtml(key, text) {
+  const items = [];
+  let lead = '';
+  for (const line of String(text).split('\n')) {
+    const m = /^- \[( |x|X)\] (.*)$/.exec(line);
+    if (m) items.push({ answered: m[1] !== ' ', lines: [m[2]] });
+    else if (items.length) items.at(-1).lines.push(line.trim());
+    else lead += `${line}\n`;
+  }
+  if (!items.length) return `<div class="task-text">${markdown(key, text)}</div>`;
+  const body = (item) => unwrap(markdown(key, item.lines.filter(Boolean).join('\n')));
+  const li = (item) => (item.answered
+    ? `<li><details class="question answered"><summary>&#9745; ${esc(cut(item.lines[0], 140))} <span class="answered-mark">answered</span></summary>${body(item)}</details></li>`
+    : `<li class="question">&#9744; ${body(item)}</li>`);
+  return `${lead.trim() ? `<div class="task-text">${markdown(key, lead)}</div>` : ''}<ul class="questions">${items.map(li).join('')}</ul>`;
+}
+
+// The facts row: each fact only when it has a value. href: the page's address with the chosen task replaced.
+function factsRow(project, show, href) {
+  const link = (id) => `<a href="${esc(href({ task: id }))}">${esc(id)}</a>`;
+  const deps = show.meta?.dependencies ?? [];
+  const children = show.derived?.children ?? [];
+  const waits = [...(project.needsYou ?? []), ...(project.agentQueue ?? [])].filter((n) => n.id === show.id).map(needsText);
+  const fact = (label, html) => `<li><span class="fact-label">${esc(label)}</span> ${html}</li>`;
+  const facts = [
+    show.meta?.priority && fact('Priority', esc(show.meta.priority)),
+    show.owner && fact('Owner', esc(show.owner)),
+    show.derived?.claim?.actor?.id && fact('Claimed by', esc(show.derived.claim.actor.id)),
+    show.derived?.parent && fact('Parent', link(show.derived.parent)),
+    children.length && `<li>${children.length} ${children.length === 1 ? 'child' : 'children'}</li>`,
+    deps.length && fact('Depends on', deps.map(link).join(', ')),
+    waits.length && `<li class="fact-waits">${esc(waits.join('; '))}</li>`,
+  ].filter(Boolean);
+  return facts.length ? `<ul class="pane-facts">${facts.join('')}</ul>` : '';
+}
+
+// One task's detail: a header with the id and title, stage and condition chips, a facts row and the Copy link and Links
+// actions; then the description folded after its first paragraph and, each only when not empty, the criteria, open
+// questions, notes folded with their paragraph count, open findings and review and code-review advice, with one muted
+// line naming the empty ones; last the history timeline (src/ui-history.mjs) and workflow runs. href: the page's address
+// with values replaced.
+function taskPane(project, id, read, ctx, href) {
   const [show, code, history] = paneArgs(project, id).map(read);
+  const key = project.key;
   const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
   const advice = show.derived?.advice ?? [];
-  const findings = open.length ? open.map((f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`).join('')
-    : '<li class="empty">No open findings.</li>';
-  const adviceList = advice.length ? advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('') : '<li class="empty">No review advice.</li>';
-  const codeAdvice = (code.advice ?? []).length ? code.advice.map((f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('') : '<li class="empty">No code-review advice.</li>';
-  const criteria = (show.sections?.acceptance ?? []).map((item) => criterionLine(project.key, item)).join('');
-  const text = (value) => `<div class="task-text">${markdown(project.key, value)}</div>`;
-  return `<h1>${esc(show.id)} ${esc(show.meta?.title ?? '')}</h1>
-<p class="lead">${esc(show.derived?.stage ?? '')}${show.derived?.condition ? ` (${esc(show.derived.condition)})` : ''}</p>
-${stableLink(`/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(show.id)}`)}
-<p class="stable"><a class="connections-link" href="${esc(tasksHref(project.key, { task: show.id, links: '1' }))}">Connections of ${esc(show.id)}</a></p>
+  const codeAdvice = code.advice ?? [];
+  const text = (value) => `<div class="task-text">${markdown(key, value)}</div>`;
+  const title = `${show.id} ${show.meta?.title ?? ''}`;
+  const stable = `/p/${encodeURIComponent(key)}/task/${encodeURIComponent(show.id)}`;
+  const [first = '', ...rest] = paragraphs(show.sections?.description);
+  const notes = paragraphs(show.sections?.notes);
+  const criteria = (show.sections?.acceptance ?? []).map((item) => criterionLine(key, item)).join('');
+  const optional = [
+    ['Acceptance criteria', 'acceptance criteria', criteria && `<ul class="criteria">${criteria}</ul>`],
+    ['Open questions', 'open questions', show.sections?.questions && questionsHtml(key, show.sections.questions)],
+    ['Implementation notes', 'implementation notes', notes.length && details(`Show ${notes.length} ${notes.length === 1 ? 'paragraph' : 'paragraphs'} of notes`, text(notes.join('\n\n')))],
+    ['Open findings', 'open findings', open.length && `<ul class="findings">${open.map((f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`],
+    ['Review advice', 'review advice', advice.length && `<ul class="advice">${advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`],
+    ['Code-review advice', 'code-review advice', codeAdvice.length && `<ul class="advice">${codeAdvice.map((f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`],
+  ];
+  const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
+  const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
+  // shortcut: a description whose first block opens an unclosed code fence is not split; it shows whole.
+  const whole = (first.match(/```/g) ?? []).length % 2 === 1;
+  const description = whole || !rest.length ? text(show.sections?.description ?? '') : `${text(first)}${details('Show full description', text(rest.join('\n\n')))}`;
+  return `<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>
+<div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${show.derived?.condition ? chip(show.derived.condition, 'cond-chip') : ''}</div>
+${factsRow(project, show, href)}
+<p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(tasksHref(key, { task: show.id, links: '1' }))}">Links</a></p></header>
 <div class="detail">
-<section><h2>Description</h2>${text(show.sections?.description ?? '')}</section>
-<section><h2>Open questions</h2>${text(show.sections?.questions || 'No open questions.')}</section>
-<section><h2>Implementation notes</h2>${text(show.sections?.notes || 'No notes.')}</section>
-<section><h2>Acceptance criteria</h2><ul class="criteria">${criteria || '<li class="empty">No criteria.</li>'}</ul></section>
-<section><h2>Open findings</h2><ul class="findings">${findings}</ul></section>
-<section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
-<section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
+<section><h2>Description</h2>${description}</section>
+${optional.filter(([, , html]) => html).map(([heading, , html]) => `<section><h2>${heading}</h2>${html}</section>`).join('\n')}
+${emptyLine}
 <section><h2>History</h2>${historyCard(history.history, ctx?.now ?? Date.now())}</section>
 ${taskRuns(project, show.id, ctx)}
 </div>`;
@@ -156,7 +221,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
     const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
     return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
-  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx)
+  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href)
     : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">
 <nav class="task-list" aria-label="Tasks of ${esc(project.name)}">${list || '<p class="empty">No tasks on the ledger.</p>'}</nav>
@@ -172,7 +237,7 @@ export function tasksBoard(project, { read, selected, ctx, dates, allDone = fals
     : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }) });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
-<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx)}</article>
+<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href)}</article>
 </div>`;
 }
 
@@ -185,7 +250,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task's description, open questions, criteria, open findings, review advice and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts, in a pane beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board, List and Links switch above shows the tasks as a list by stage instead, each with why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions; under it the description's first paragraph with the rest folded, the criteria, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; the pane sits beside the board on a window wider than 1100 pixels and under it on a narrower one. The Board, List and Links switch above shows the tasks as a list by stage instead, each with why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null

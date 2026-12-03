@@ -2,7 +2,7 @@
 // mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page address, Help and
 // the console link, and a top bar with the breadcrumb and live counters.
 import { BRAND_MARK } from './ui-brand-mark.mjs';
-import { dash, escapeHtml as escape } from './ui-components.mjs';
+import { dash, escapeHtml as escape, newTab } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 
 // DH-1017: the page's glyphs are drawn inline in code and the logo is embedded as a data address (DH-1314), so it
@@ -219,7 +219,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs.
-  const consoleLink = `<a class="console-link" href="/p/${key}/open/console">${ICONS.console} Archon console</a>`;
+  const consoleLink = `<a class="console-link" href="/p/${key}/open/console" ${newTab('Archon console')}>${ICONS.console} Archon console</a>`;
   // DH-1336: the board's open route starts the project's Backlog.md board on a scratch copy of its pinned ledger.
   const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;

@@ -25,6 +25,8 @@ export const table = (cls, headers, rowsHtml, colgroupHtml = '') => `<table clas
 export const bar = (percent, cls) => `<span class="bar"><span class="fill ${esc(cls)}" style="width:${Number(percent).toFixed(1)}%"></span></span>`;
 export const problems = (lines, label = 'Not shown') => (lines.length ? `<ul class="source-problems" role="alert">${lines.map((l) => `<li class="source-problem"><strong>${esc(label)}:</strong> ${esc(l)}</li>`).join('')}</ul>` : '');
 export const stableLink = (href) => `<p class="stable">Stable link: <a class="stable-link" href="${esc(href)}">${esc(href)}</a></p>`;
+// DH-1396: a link into the Archon console opens in a new tab, so the hb page keeps its place; its name says so.
+export const newTab = (text) => `target="_blank" rel="noopener noreferrer" aria-label="${esc(text)} (opens in a new tab)"`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
 
 // DH-1319: readability helpers. A value never recorded is a dash whose title says why, not words in the cell.

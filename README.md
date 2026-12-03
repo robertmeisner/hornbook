@@ -22,18 +22,18 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 **What you get.**
 
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
-- `hb ui` opens one read-only page for your named projects (each view in detail: [Seeing what is going on](docs/guide/runs.md#seeing-what-is-going-on)):
-  - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects): Needs you cards, runs going now, tasks landed today (8 shown) and each project's Trend, last six weeks
-  - see every task as a compact card in a column for its stage in the Tasks view at `/p/<project>/tasks`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them
+- `hb ui` opens one read-only page for your named projects (each view has its own guide page, linked below; the page as a whole: [Seeing what is going on](docs/guide/runs.md#seeing-what-is-going-on)):
+  - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects): Needs you cards, runs going now, tasks landed today (8 shown) and each project's Trend, last six weeks ([Overview guide page](docs/guide/ui-overview.md))
+  - see every task as a compact card in a column for its stage in the Tasks view at `/p/<project>/tasks`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them ([Tasks guide page](docs/guide/ui-tasks.md))
   - open a task's detail under the board from its stable link `/p/<project>/task/<id>` (or `?task=<id>`), with its card marked on the board; `?layout=list` lists the tasks by stage with why each waits
   - on a phone, open the sidebar with its menu button and see the Tasks board one stage at a time
-  - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path
-  - follow runs in the Workflows view: active and recorded runs in one paged table filtered by task, workflow and verdict, and for each run its summary, step graph, models, tools, log and artifacts
-  - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs`
-  - see the optimisation log in the Improvements view, counts, then rows by decision with before and after numbers that open to the full card, then suggestions and lessons
-  - see the read-only Metrics view of `hb metrics`: five questions for one model cohort, each tile with a six-week trend line and release ticks, a dated build-time chart, tables folded
-  - see the read-only Setup view at `/p/<project>/setup`: the release, component pins with each one's purpose and effect, provider keys as present or missing, step models, settings and roles
-  - read the project's recorded decisions on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat)
+  - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path ([Connections guide page](docs/guide/ui-connections.md))
+  - follow runs in the Workflows view: active and recorded runs in one paged table filtered by task, workflow and verdict, and for each run its summary, step graph, models, tools, log and artifacts ([Workflows guide page](docs/guide/ui-workflows.md))
+  - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs` ([Documents guide page](docs/guide/ui-documents.md))
+  - see the optimisation log in the Improvements view, counts, then rows by decision with before and after numbers that open to the full card, then suggestions and lessons ([Improvements guide page](docs/guide/ui-improvements.md))
+  - see the read-only Metrics view of `hb metrics`: five questions for one model cohort, each tile with a six-week trend line and release ticks, a dated build-time chart, tables folded ([Metrics guide page](docs/guide/ui-metrics.md))
+  - see the read-only Setup view at `/p/<project>/setup`: the release, component pins with each one's purpose and effect, provider keys as present or missing, step models, settings and roles ([Setup guide page](docs/guide/ui-setup.md))
+  - read the project's recorded decisions on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat) ([Decisions guide page](docs/guide/ui-decisions.md))
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way
   - The backlog follows the ledger within a minute and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
 - Ready-made workflows that refine a task, build it, review it, merge a conflicting integration branch into it and land it, with checks between the steps.

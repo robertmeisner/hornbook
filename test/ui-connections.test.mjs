@@ -545,7 +545,7 @@ test('a plain click on a task is prevented and names it in the bar with its Open
 test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Connections diagram', () => {
   assert.match(CONNECTIONS_VIEW.help, /^<strong>Connections<\/strong> draws each task in its stage column/);
   for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
-  for (const file of ['docs/guide/runs.md', 'README.md']) {
+  for (const file of ['docs/guide/ui-connections.md', 'README.md']) {
     const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
     assert.equal(lines.length, 1, `${file} says once that a click highlights the whole path`);
     assert.ok(lines[0].includes('Connections'), `${file}: on the Connections line`);

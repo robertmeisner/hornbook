@@ -149,6 +149,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [What it reads](guide/retro.md#what-it-reads)
   - [What the counts mean](guide/retro.md#what-the-counts-mean)
   - [The report and the proposals](guide/retro.md#the-report-and-the-proposals)
+  - [Filing](guide/retro.md#filing): `hb retro <run-id>` lists the proposals and `--file <n>` files one as an idea task; it never publishes
   - [What it never does](guide/retro.md#what-it-never-does)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.

@@ -60,6 +60,7 @@ import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
+import { retroFile, retroList, retroText } from '../src/retro-file.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -284,6 +285,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   intake github --label <label> --as host:name [--json]
     file the open GitHub issues that carry the label (read with gh) as IDEA tasks
     labelled intake, through hb task intake: once per issue, at most 5 per call
+  retro <run-id> [--file <n> --as host:name] [--json]
+    the numbered proposals of a passed hornbook-retro run; --file files a task or bug proposal as an idea task
+    (a bug labelled hb-bug, with its whole draft), once each; it never publishes and a workflow step cannot file
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
@@ -485,6 +489,7 @@ const HELP = {
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
   intake: 'hb intake github --label <label> --as host:name [--json]',
+  retro: 'hb retro <run-id> [--file <n> --as host:name] [--json]',
   projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
@@ -535,6 +540,7 @@ const EXAMPLE = {
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
   intake: 'hb intake github --label hb-intake --as claude:coordinator',
+  retro: 'hb retro <run-id>, then hb retro <run-id> --file 2 --as claude:coordinator (an optimisation proposal goes to hb task optimise; an hb bug reaches GitHub only on a person\'s approval in chat)',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
@@ -562,7 +568,7 @@ try {
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
-    'give-up': { type: 'string' }, label: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -579,6 +585,7 @@ try {
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
+  if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1259,6 +1266,18 @@ const commands = {
     for (const d of r.duplicates) console.log(`duplicate of ${d.task}: ${d.source}`);
     for (const i of r.invalid) console.log(`invalid event ${i.index}: ${i.reason}`);
     console.log(`read ${r.read} issues; ${r.left} left for the next call`);
+  },
+  // A retrospective's proposals (DH-1460): listed, or one filed as an idea task; nothing is published.
+  retro() {
+    if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.retro}`), { exitCode: 2 });
+    if (opts.file === undefined) {
+      const list = retroList(project, args[0]);
+      return opts.json ? show(list) : console.log(retroText(list));
+    }
+    const r = retroFile(project, args[0], opts.file, { actor: opts.as ?? process.env.HB_ACTOR });
+    if (opts.json) return show(r);
+    console.log(`filed proposal ${r.proposal} (${r.kind}) as ${r.task}${r.labels.length ? `, labelled ${r.labels.join(', ')}` : ''}: ${r.title}`);
+    if (r.kind === 'bug') toStderr(`next: offer ${r.task} to a person in chat; file the GitHub issue only on their approval and record the link and their words in ${r.task}`);
   },
   projects() {
     const rows = projectsList();

@@ -44,7 +44,7 @@ test('criterion 1: the coordinator skill and the playbook split a file that keep
   const files = section(skill, '## Files that keep conflicting');
   present(files, [...SPLIT, 'where hb names'], 'the coordinator section');
   assert.equal(files.trim().split('\n').length, 1, 'the section is one paragraph on one line');
-  assert.equal(skill.split('\n').filter((l) => l.startsWith('- **')).length, 14, 'the fourteen duties stay fourteen');
+  assert.equal(skill.split('\n').filter((l) => l.startsWith('- **')).length, 15, 'the fifteen duties stay fifteen (DH-1460 added the retrospective bug rule)');
   noTaskId(files, 'the coordinator section');
 
   const lines = read(PLAYBOOK).split('\n');

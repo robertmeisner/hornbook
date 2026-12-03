@@ -18,7 +18,7 @@ import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, run, sha256 } from './util.mjs';
-import { loadSensitiveOf, rerunAlone } from './rerun-alone.mjs';
+import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -642,6 +642,7 @@ function hostChecks(project, at, candidate) {
   const added = run('git', ['worktree', 'add', '-q', '--detach', wt, candidate], { cwd: project, allowFail: true, env });
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   let cleanupConfirmed = true;
+  const target = { wt: undefined, cleanupConfirmed: true, ready: false };
   try {
     if (j.checkSetup) {
       cleanupConfirmed = false;
@@ -653,20 +654,43 @@ function hostChecks(project, at, candidate) {
     // Each check gets its own results file under host-checks/<run>; a failed one whose failed test files all pass alone
     // through singleTest counts as passed, as in hb lane check (DH-1397). The rerun notes have no output channel here.
     const singleTest = singleTestOf(project, j.release), folder = path.resolve(dir(project), 'host-checks', j.run);
+    // DH-1420: the file that still fails alone runs once alone at the pinned target, in a worktree made on first need. A
+    // file the target lacks, a target that cannot run it or a pass there leaves the record as it is; the verdict never reads it.
+    const atTarget = (rec, results) => {
+      const id = rec.failedAlone;
+      if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return rec;
+      if (target.wt === undefined) {
+        const twt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
+        target.wt = run('git', ['worktree', 'add', '-q', '--detach', twt, j.target], { cwd: project, allowFail: true, env }).ok ? twt : null;
+        if (!target.wt) fs.rmSync(path.dirname(twt), { recursive: true, force: true });
+        if (target.wt && j.checkSetup) {
+          target.cleanupConfirmed = false;
+          // The target's setup is kept under host-checks/<run> but never replaces j.hostSetup, which keptPass reads.
+          const setup = keptHostSetup(project, j.run, { command: j.checkSetup, cwd: target.wt, candidate: j.target, execution, env });
+          target.cleanupConfirmed = setup.cleanupConfirmed;
+          target.ready = setup.cleanupConfirmed && setup.exitCode === 0 && !setup.timedOut;
+        } else target.ready = !!target.wt;
+      }
+      if (!target.ready) return rec;
+      const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env });
+      return r.passed || r.timedOut ? rec : { ...rec, targetFailure: { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 } };
+    };
     return Object.entries(j.checks).map(([name, command]) => {
       fs.mkdirSync(folder, { recursive: true });
       const results = path.join(folder, `results-${randomBytes(8).toString('hex')}.json`);
       const settle = (rec) => {
         let log;
         try { log = fs.readFileSync(path.join(project, rec.output), 'utf8'); } catch { return rec; }
-        return rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env });
+        const out = rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env });
+        return out.exitCode !== 0 && out.failedAlone ? atTarget(out, results) : out;
       };
       return keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env: { ...env, HB_TEST_RESULTS: results }, release: j.release, results, settle });
     });
   } finally {
-    if (cleanupConfirmed) {
-      git(project, 'worktree', 'remove', '--force', wt);
-      fs.rmSync(path.dirname(wt), { recursive: true, force: true });
+    for (const [w, confirmed] of [[wt, cleanupConfirmed], [target.wt, target.cleanupConfirmed]]) {
+      if (!w || !confirmed) continue;
+      git(project, 'worktree', 'remove', '--force', w);
+      fs.rmSync(path.dirname(w), { recursive: true, force: true });
     }
   }
 }
@@ -793,7 +817,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const checks = kept ?? sourceChecks(project, j, candidate) ?? hostChecks(project, at, candidate);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
-    if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}`).join(', ')}`);
+    const onTarget = (c) => (c.targetFailure ? `; ${c.targetFailure.id} also fails alone on ${j.integration} at ${c.targetFailure.target.slice(0, 12)}, so the target needs the fix` : '');
+    if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}${onTarget(c)}`).join(', ')}`);
     // The pins, inside the lock, immediately before the update.
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);
     const pushedBefore = PUSHED.includes(from);

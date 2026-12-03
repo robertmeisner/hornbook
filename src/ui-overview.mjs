@@ -94,7 +94,7 @@ table.ov-table .task-link{font-weight:650;text-decoration:none}
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> shows waiting decisions, active runs and tasks landed today, the first 8 shown and the rest folded, and in <strong>Trend, last six weeks</strong> each project\'s weekly Median lead time and First-pass build rate for the cohort its Metrics dashboard opens on.',
+  help: '<strong>Overview</strong> shows waiting decisions, the runs in progress (from Archon\'s run list, with or without a console) and tasks landed today, the first 8 shown and the rest folded, and in <strong>Trend, last six weeks</strong> each project\'s weekly Median lead time and First-pass build rate for the cohort its Metrics dashboard opens on.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
   route: ({ project, parts, ctx, projects, read, metrics, signal }) => {
     if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal);

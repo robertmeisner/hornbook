@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.340 bf1e5c129f17f5f4bf80606a98076d9601a4b4ef507fb63d1f57bc547999c645
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.341 193dadd3dfa0455be3b06bf41f8a2c672888af6bffd468ea5e4be093cc0b73c6
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -164,7 +164,7 @@ nodes:
         - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
         - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
         - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-        - Wait on an event instead of polling with new processes.
+        - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
         - Split test files by concern. Share no state between files.
         - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
         - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -337,7 +337,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-      - Wait on an event instead of polling with new processes.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -451,7 +451,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 2.3
+    maxBudgetUsd: 2.28
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -563,7 +563,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-      - Wait on an event instead of polling with new processes.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -736,7 +736,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-      - Wait on an event instead of polling with new processes.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -951,7 +951,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-      - Wait on an event instead of polling with new processes.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1124,7 +1124,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-      - Wait on an event instead of polling with new processes.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1340,7 +1340,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-      - Wait on an event instead of polling with new processes.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1513,7 +1513,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-      - Wait on an event instead of polling with new processes.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a failed parse of child output shows status, stdout and stderr.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1575,7 +1575,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.340 bf1e5c129f17f5f4bf80606a98076d9601a4b4ef507fb63d1f57bc547999c645
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.341 193dadd3dfa0455be3b06bf41f8a2c672888af6bffd468ea5e4be093cc0b73c6
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

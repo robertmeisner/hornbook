@@ -78,6 +78,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [One actor who holds every role](guide/tasks.md#one-actor-who-holds-every-role)
     - [Filing outside events](guide/tasks.md#filing-outside-events): `hb intake github` files labelled open GitHub issues, and `hb task intake` any outside event, as inert IDEA tasks labelled intake, the text quoted as data, once per source and at most 5 per call.
     - [Closing an idea](guide/tasks.md#closing-an-idea)
+    - [Answering an owner question](guide/tasks.md#answering-an-owner-question)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
 - [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows, protected branches and landing on a private workflow remote.

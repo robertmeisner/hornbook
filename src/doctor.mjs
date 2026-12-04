@@ -671,19 +671,19 @@ export function printNextSteps(items, note = null, write = console.log) {
 
 // `home`, `versionOf` and `external` are injected by tests: the user's home, the RTK version reader, and the Archon, Claude
 // and Codex queries that would start those programs.
-// The `load:` warning (DH-1452), information only: the 15-minute load average above the core count while a run is in
-// flight, so a check that fails or times out may have failed from load. The runs are read only when the load is above the
-// cores; null (an unreadable run list) counts as none in flight.
+// The `load:` warning (DH-1452), information only: the 15-minute load average above the core count while a run is running
+// or paused, so a check that fails or times out may have failed from load. The runs are read only when the load is above
+// the cores, from the saved run listings (DH-1515); null (an unreadable run list) counts as none.
 export function loadWarning({ load15, cores, running }) {
   if (!Number.isFinite(load15) || !(cores > 0) || load15 <= cores) return null;
   const n = running();
   if (!(n > 0)) return null;
-  return `load: the 15-minute load average is ${Math.round(load15 * 10) / 10} on ${cores} cores while ${n} run${n === 1 ? ' is' : 's are'} in flight; a check that fails or times out now may have failed from load rather than from a defect`;
+  return `load: the 15-minute load average is ${Math.round(load15 * 10) / 10} on ${cores} cores while ${n} run${n === 1 ? ' is' : 's are'} running or paused; a check that fails or times out now may have failed from load rather than from a defect`;
 }
 
 export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date() } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins } = external;
-  const { load = () => ({ load15: os.loadavg()[2], cores: os.cpus().length }), running = () => runsInProgress(project) } = external;
+  const { load = () => ({ load15: os.loadavg()[2], cores: os.cpus().length }), running = () => runsInProgress(project, { fresh: false, listings: external.listings }) } = external;
   probe ??= doctorProbe(project, env, { home, versionOf });
   if (auth || plugins) probe = { ...probe, ...(auth && { auth }), ...(plugins && { plugins }) };
   const active = readActive(project);

@@ -21,13 +21,17 @@ const row = () => {
 
 test('AC 1: the checklist row says a refusal naming the target means the target needs the fix, and how to launch again', () => {
   const text = row();
-  for (const phrase of ['check-failed', 'integration target', 'target needs the fix', 'hb run hornbook-integrate --task', '--close', 'target-moved']) assert.ok(text.includes(phrase), phrase);
-  // `hb run --check` is named only to close the old run or to say it refuses `target-moved`, never as the retry.
-  const sentences = text.split(/(?<=[.;])\s+/);
-  for (const command of text.match(/`hb run --check[^`]*`/g) ?? []) {
-    const sentence = sentences.find((s) => s.includes(command));
-    assert.ok(command.includes('--close') || /refuses `target-moved`/.test(sentence), `${command} is not offered as the retry`);
-  }
+  for (const phrase of ['check-failed', 'integration target', 'target needs the fix', 'hb run hornbook-integrate --task', '--close']) assert.ok(text.includes(phrase), phrase);
+});
+
+// DH-1521: a plain check of the old run reruns the whole suite and refuses `check-failed` before it compares tips, so the
+// row closes the old run instead of promising `target-moved`.
+test('DH-1521: the row closes the old run with --close and never says a plain check of it refuses target-moved', () => {
+  const text = row();
+  const commands = text.match(/`hb run --check[^`]*`/g) ?? [];
+  assert.ok(commands.length > 0, 'the row names how to close the old run');
+  for (const command of commands) assert.ok(command.includes('--close'), `${command} closes the old run`);
+  assert.doesNotMatch(text, /target-moved/, 'the row does not promise a target-moved refusal');
 });
 
 test('AC 2: the checklist row is project-neutral', () => {

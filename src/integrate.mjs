@@ -601,7 +601,7 @@ export function singleTestOf(project, release) {
 // One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>. `settle`, when
 // given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
 // DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
-// of a lane suite) with the record. It is diagnostic: no gate, reuse or proof reads it.
+// of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` (DH-1455).
 export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null }) {
   const { exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run, env });
   const { folder, id, output } = keepOutput(project, run, outputBytes);
@@ -615,7 +615,8 @@ export function keptHostCheck(project, run, { name, command, cwd, candidate, exe
 // Whether kept host-check records are a complete pass of `checks` at `candidate` under `execution` that can stand for a
 // new run: the release still configures exactly these check commands, and there is one passed record per check, in
 // order, each with its retained log still matching its recorded hash. It trusts what the host itself wrote into the
-// project's git-ignored integration folder in the state folder: the records and the logs.
+// project's git-ignored integration folder in the state folder: the records and the logs. A lane's afterFix record marked
+// `timing.wholeSuite` ran the whole of its check, so it stands for that check under the changed command (DH-1455).
 export function keptPass(project, run, records, { checks, candidate, release, execution }) {
   const list = Object.entries(checks ?? {});
   if (!list.length || !execution || !Array.isArray(records) || records.length !== list.length) return false;
@@ -624,7 +625,7 @@ export function keptPass(project, run, records, { checks, candidate, release, ex
   if (!validSetup(command)) return false;
   return records.every((c, i) => {
     if (!keptSetup(project, run, c?.setup, { command, candidate, execution })) return false;
-    if (c?.name !== list[i][0] || c.command !== list[i][1] || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
+    if (c?.name !== list[i][0] || (c.command !== list[i][1] && !(c.timing?.tier === 'afterFix' && c.timing.wholeSuite === true)) || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
     if (typeof c.output !== 'string' || !hostLog(project, run).test(c.output)) return false;
     try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
   });

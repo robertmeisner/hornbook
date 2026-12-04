@@ -163,8 +163,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]
     each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
     --per-task gives each task's minutes in each stage and its person wait instead
-  clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
-    them; task branches and run records and logs are always kept
+  clean [--archive] [--yes] [--json]    list merged run branches and finished run worktrees; --yes removes
+    them; task branches and run records and logs are always kept. --archive also takes a DONE or CLOSED task's
+    worktree kept only for its own commits, changes or an unfinished journal, and a no-run Archon worktree: it saves a
+    bundle and a diff in .hornbook/archive/<date>/ before removing the worktree, and leaves its branch
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -483,7 +485,7 @@ const HELP = {
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
   'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
-  clean: 'hb clean [--yes] [--json]',
+  clean: 'hb clean [--archive] [--yes] [--json]',
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
@@ -535,7 +537,7 @@ const EXAMPLE = {
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
   'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json, then hb bench-replay run --set ../replay/replay-set.json --work ../replay/work --batch 1, then hb bench-replay report --work ../replay/work',
   report: 'hb report --since 2026-11-10',
-  clean: 'hb clean (lists; --yes removes)',
+  clean: 'hb clean (lists; --yes removes; hb clean --archive --yes also archives and removes finished tasks\' stray worktrees)',
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
@@ -581,7 +583,7 @@ try {
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
-    limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
+    limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
@@ -1267,8 +1269,8 @@ const commands = {
     else process.stdout.write(renderReport(data));
   },
   clean() {
-    const r = opts.yes ? cleanRemove(project, { print: opts.json ? undefined : (s) => console.log(s) })
-      : { ...cleanPlan(project), removed: [], failed: [] };
+    const r = opts.yes ? cleanRemove(project, { archive: opts.archive, print: opts.json ? undefined : (s) => console.log(s) })
+      : { ...cleanPlan(project, { archive: opts.archive }), removed: [], failed: [] };
     if (opts.json) show(r);
     else if (!opts.yes) console.log(formatClean(r));
     if (r.failed.length) process.exitCode = 1;

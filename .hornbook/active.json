@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.365",
-  "content": "37a092e09a5b76f1e5ba17289d7047092def9bbcde71a825ab34d128bf3877e0",
-  "lockFingerprint": "ed0ac4cf1a368bb5fa1da12a89d9d38ad5375e07065802ab48a82358495d4ca2",
+  "release": "hornbook-0.12.366",
+  "content": "95fc688f52a3307441565857cf3eef11ace940af3c5b37af3abb5a31cc90d969",
+  "lockFingerprint": "0b1227cd19fd183204c1db0ad002749f8f4c371df2769fa49d34d25253c494c8",
   "builder": {
-    "version": "0.12.365",
-    "fingerprint": "4e9867cee12b3a499f1f55dde89cd0ce61cee93aebcd1ade54fd5f9a8811933c",
-    "hostFingerprint": "af098320a8531b233dd59a1601cd3f52e6adf8a96a7b0a6ed015339290363e25",
+    "version": "0.12.366",
+    "fingerprint": "3acc0bf4a9537590f4bdd12271bf098c389923555bcceeadd55a86b6deaf9514",
+    "hostFingerprint": "1810bdbb3a9e07d3dbf18fcb1f798ddada4ff491376dcb01a9c54e97d48efef9",
     "revision": null,
-    "sourceContent": "9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8",
-    "source": "files:9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8"
+    "sourceContent": "46c5eb11a6d30755bd8e183459162601f0c2ef39d092eee580d3de5793267f30",
+    "source": "files:46c5eb11a6d30755bd8e183459162601f0c2ef39d092eee580d3de5793267f30"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -29,11 +29,11 @@
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 0.59,
+        "usd": 0.6,
         "samples": 20
       },
       "grill-risk-r1": {
-        "usd": 0.57,
+        "usd": 0.69,
         "samples": 14
       },
       "synthesize-r1": {
@@ -100,7 +100,7 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.24,
+        "usd": 1.25,
         "samples": 20
       }
     },
@@ -143,11 +143,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.365",
-    "fingerprint": "4e9867cee12b3a499f1f55dde89cd0ce61cee93aebcd1ade54fd5f9a8811933c",
+    "version": "0.12.366",
+    "fingerprint": "3acc0bf4a9537590f4bdd12271bf098c389923555bcceeadd55a86b6deaf9514",
     "revision": null,
-    "source": "files:9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8",
-    "sourceContent": "9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8"
+    "source": "files:46c5eb11a6d30755bd8e183459162601f0c2ef39d092eee580d3de5793267f30",
+    "sourceContent": "46c5eb11a6d30755bd8e183459162601f0c2ef39d092eee580d3de5793267f30"
   },
   "previous": null,
   "history": []

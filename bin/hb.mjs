@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -916,6 +916,13 @@ function refreshProfileCosts(before) {
   } catch (e) { console.error(`docs/costs-profiles.md was not refreshed: ${e.message.split('\n')[0]}`); }
 }
 
+// DH-1503: the milliseconds of an `hb run --check` by phase, printed as one stderr line under HB_CHECK_TIMING=1.
+let checkTiming = null;
+function timed(phase, fn) {
+  const start = performance.now();
+  try { return fn(); } finally { if (checkTiming) checkTiming[phase] += performance.now() - start; }
+}
+
 // DH-688: a run whose verdict was just recorded gives back its worktree, branch and baseline checkouts, unless something
 // unpushed or uncommitted is in them; one stderr line per item, and the exit code stays the check's.
 function retire(r) {
@@ -1499,10 +1506,13 @@ const commands = {
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
+    if (opts.check) checkTiming = { record: 0, costRecord: 0, retire: 0 };
+    const recordStart = performance.now();
     const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery }));
+    if (checkTiming) checkTiming.record = performance.now() - recordStart;
     if (r.operatorStop) return showOperatorStop(r);
-    const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
+    const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify)) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
@@ -1544,11 +1554,11 @@ const commands = {
       if (r.verdict !== 'running' && r.tokens && !r.stepBoundary) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
-        const c = recoveryCosts ?? updateCostRecord(project);
+        const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project));
         if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
         else if (c.error) console.error(`cost record not updated: ${c.error}`);
       }
-      retire(r);
+      timed('retire', () => retire(r));
       if (r.recorded?.refused || delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
       return;
     }
@@ -1589,7 +1599,7 @@ const commands = {
       if (caps) console.error(caps);
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
-      const c = recoveryCosts ?? updateCostRecord(project);
+      const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project));
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);
     };
@@ -1610,7 +1620,7 @@ const commands = {
     suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
-    retire(r);
+    timed('retire', () => retire(r));
     const delivery = r.recorded?.delivery;
     if (r.recorded?.refused) {
       console.error(`run ${r.run} recording refused (verdict ${r.verdict}): ${r.recorded.refused}\nfix the cause and retry: hb run --check ${r.run} --as <you>`);
@@ -1925,5 +1935,8 @@ if (asked) {
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;
     }
+  } finally {
+    const line = checkTiming && checkTimingLine(checkTiming);
+    if (line) console.error(line);
   }
 }

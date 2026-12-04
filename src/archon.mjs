@@ -5497,6 +5497,11 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
   }, lockMs);
 }
 
+// DH-1503: the stderr line `hb run --check` prints under HB_CHECK_TIMING=1, from the milliseconds of its phases; a phase
+// the check did not reach is 0. Without the variable there is no line.
+export const checkTimingLine = ({ record = 0, costRecord = 0, retire = 0 }, env = process.env) => (env.HB_CHECK_TIMING === '1'
+  ? `check timing: record ${Math.round(record)} ms, cost record ${Math.round(costRecord)} ms, retire ${Math.round(retire)} ms` : null);
+
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the
 // child window on Windows and is the call the static WindowsHide check audits. Every other option the caller gives,
 // such as the detached process group the hub ends on stop, is forwarded.

@@ -12,7 +12,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { engineListings, startRunsListing } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
@@ -62,6 +62,7 @@ function fixture({ aStatus = 'completed' } = {}) {
   };
   pin(B);
   writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  writeFile(path.join(project, '.harness/.gitignore'), HARNESS_GITIGNORE);
   const aRows = rows('a', aStatus, project);
   writeFile(path.join(root, `runs-${A}.json`), JSON.stringify({ runs: aRows, total: aRows.length }));
   writeFile(path.join(root, `runs-${B}.json`), JSON.stringify({ runs: rows('b', 'completed', project), total: 1 }));
@@ -84,6 +85,9 @@ test('an idle unselected home is read once over two listings, the selected home 
     assert.equal(second.find((l) => l.version === A).home, f.base);
     assert.equal(f.calls(A), 1, "A's home is read once");
     assert.equal(f.calls(B), 2, "the selected home is read on every listing");
+    // The saved listing holds local paths and is ignored like the other state records, so the checkout stays clean.
+    assert.ok(fs.existsSync(path.join(f.project, '.harness/engine-listings.json')));
+    execFileSync('git', ['check-ignore', '-q', '.harness/engine-listings.json'], { cwd: f.project, windowsHide: true });
     // The activation guard asks for a fresh read: every home live.
     engineListings(f.project, { fresh: true });
     assert.equal(f.calls(A), 2, 'a fresh listing reads the unselected home live');

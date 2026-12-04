@@ -95,8 +95,10 @@ export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(
     }
     if (!entries.length || !patch) return { reason: 'empty or unreadable diff' };
     if (source.files > limits.maxFiles || source.lines > limits.maxLines) return { reason: `diff exceeds the fast lane source cap of ${limits.maxFiles} files and ${limits.maxLines} lines` };
-    if (support.files > limits.maxSupportFiles || support.lines > limits.maxSupportLines) return { reason: `diff exceeds the fast lane support cap of ${limits.maxSupportFiles} files and ${limits.maxSupportLines} lines` };
-    return { files: entries.length, lines: source.lines + support.lines, source, support, digest: createHash('sha256').update(JSON.stringify([base, head, patch])).digest('hex') };
+    // A support overage is reviewed tests and docs: the coordinator or PO may attest it with a reason (DH-1534).
+    const supportOver = support.files > limits.maxSupportFiles || support.lines > limits.maxSupportLines
+      ? `diff exceeds the fast lane support cap of ${limits.maxSupportFiles} files and ${limits.maxSupportLines} lines` : undefined;
+    return { files: entries.length, lines: source.lines + support.lines, source, support, digest: createHash('sha256').update(JSON.stringify([base, head, patch])).digest('hex'), ...(supportOver && { supportOver }) };
   } catch {
     return { reason: 'cannot read diff' };
   }

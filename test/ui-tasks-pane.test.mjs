@@ -243,3 +243,18 @@ test('long criterion: a 900-character criterion shows about 200 characters and f
   assert.match(folds[0], /^<details class="[^"]*"><summary>Show all<\/summary>[^]*Long-Criterion-End/, 'a closed Show all holds the rest');
   assert.equal(shortLi, criterionLine('shop', short), 'the short criterion is unchanged');
 });
+
+// DH-1518 rejection: five folded criteria fit one 844 px phone screen, so a criterion's lead is about 120 characters,
+// and a lead never ends inside an inline code span (no stray backtick shows).
+test('long criterion: the lead is about 120 characters and never cuts inside an inline code span', () => {
+  const start = `Crit-Lead-Start ${'word '.repeat(18)}then run \`hb run --resume --save-everything-now\` and`;
+  assert.ok(start.indexOf('`') < 119 && start.lastIndexOf('`') > 119, 'the 120-character cut falls inside the code span');
+  const long = { checked: false, text: longText(start, 'Crit-Lead-End') };
+  const section = /<section><h2>Acceptance criteria<\/h2>([\s\S]*?)<\/section>/.exec(pane(showOf({ sections: { acceptance: [long] } })))?.[1] ?? '';
+  const [li] = section.match(/<li\b[^>]*>[^]*?<\/li>/g) ?? [];
+  const shown = visibleText(li);
+  assert.ok(shown.includes('Crit-Lead-Start'), `the start shows: ${shown}`);
+  assert.ok(shown.length <= 2 + 125, `the checkbox and at most about 120 characters show: ${shown.length} ${shown}`);
+  assert.ok(!shown.includes('`'), `no stray backtick from a cut code span: ${shown}`);
+  assert.equal(itemFolds(li).length, 1, 'the rest folds behind Show all');
+});

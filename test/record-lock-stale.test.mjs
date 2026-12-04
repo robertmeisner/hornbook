@@ -1,0 +1,77 @@
+// DH-1538: a git lock file a killed process left beside a run's record ref (refs/hb/record/<run>) no longer blocks the
+// record lock forever: withRecordLock removes one older than 60 seconds and names a younger one when it refuses, and the
+// test helper clearRecordLocks fails at its deadline naming the ref and the lock file instead of looping.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
+import { clearRecordLocks } from './run-detach-helpers.mjs';
+import { withRecordLock } from '../src/archon.mjs';
+
+const restoreKill = installDeadPid();
+after(restoreKill);
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+const RUN = '00000000-0000-4000-8000-000000000538';
+const REF = `refs/hb/record/${RUN}`;
+
+// A repository whose record ref names an ended holder on this machine, with a packed-refs.lock of the given age.
+function staleRepo(lockAgeMs) {
+  const repo = fs.mkdtempSync(path.join(TEST_TMP, 'record-lock-stale-'));
+  git(repo, 'init', '-q');
+  const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', windowsHide: true, input: `${JSON.stringify({ host: os.hostname(), pid: DEAD_PID, token: 't', at: new Date().toISOString() })}\n` }).trim();
+  git(repo, 'update-ref', REF, sha);
+  const lock = path.join(repo, '.git', 'packed-refs.lock');
+  fs.writeFileSync(lock, '');
+  const when = new Date(Date.now() - lockAgeMs);
+  fs.utimesSync(lock, when, when);
+  // Removing the lock and the ref lets a helper still looping from a failed case end.
+  const cleanup = () => { fs.rmSync(lock, { force: true }); try { git(repo, 'update-ref', '-d', REF); } catch { /* already gone */ } fs.rmSync(repo, { recursive: true, force: true }); };
+  return { repo, lock, cleanup };
+}
+
+const guard = (promise, ms) => {
+  let timer;
+  return Promise.race([promise, new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`did not return within ${ms} ms`)), ms); })]).finally(() => clearTimeout(timer));
+};
+
+test('clearRecordLocks fails at its deadline naming the ref and the lock file it could not get past', async () => {
+  const s = staleRepo(120000);
+  try {
+    await assert.rejects(guard(clearRecordLocks(s.repo, { waitMs: 2000 }), 10000), (err) => {
+      assert.ok(err.message.includes(REF), err.message);
+      assert.ok(err.message.includes('packed-refs.lock'), err.message);
+      return true;
+    });
+  } finally { s.cleanup(); }
+});
+
+test('withRecordLock removes a lock file older than 60 seconds, says so once, takes the lock and runs', async () => {
+  const s = staleRepo(120000);
+  try {
+    const said = [];
+    let ran = false;
+    await withRecordLock(s.repo, RUN, () => { ran = true; }, { waitMs: 5000, pollMs: 20, say: (m) => said.push(m) });
+    assert.ok(ran, 'the function ran under the lock');
+    assert.equal(fs.existsSync(s.lock), false, 'the stale lock file is removed');
+    assert.equal(said.length, 1, said.join('\n'));
+    assert.ok(said[0].includes(s.lock), said[0]);
+    assert.equal(git(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/hb/record'), '', 'the lock is released');
+  } finally { s.cleanup(); }
+});
+
+test('withRecordLock refuses naming a lock file younger than 60 seconds and leaves it in place', async () => {
+  const s = staleRepo(1000);
+  try {
+    let ran = false;
+    await assert.rejects(withRecordLock(s.repo, RUN, () => { ran = true; }, { waitMs: 300, pollMs: 20, say: () => {} }), (err) => {
+      assert.ok(err.message.includes(s.lock), err.message);
+      return true;
+    });
+    assert.equal(ran, false);
+    assert.ok(fs.existsSync(s.lock), 'a young lock file is left in place');
+  } finally { s.cleanup(); }
+});

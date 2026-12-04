@@ -4410,9 +4410,9 @@ const HELP = `usage: task.mjs <command> [args]
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   reads [--json] [--no-fetch] -- <read> [-- <read>]...
-                                       read only: several reads (list, who, verify, brief, start, goals show, history, show,
-                                       status, report) in one process on one ledger model; prints {"results": [{args,
-                                       status, stdout, stderr}]}, each what that read alone prints; --no-fetch adds it to each
+                                       read only: several reads (list, who, verify, brief, start, goals show, optimise list,
+                                       history, show, status, report) in one process on one ledger model; prints {"results":
+                                       [{args, status, stdout, stderr}]}, each what that read alone prints; --no-fetch adds it to each
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
@@ -4630,7 +4630,7 @@ const BUSY = { stdout: '', stderr: 'task: another call is in progress\n', status
 
 // reads: the read commands after each `--`, run one after another in this process. Each is its own call, so it prints what
 // it prints alone; the batch keeps one ledger model for their commit (DH-1369). A read that fails does not stop the others.
-const BATCH_READS = new Set(['list', 'who', 'verify', 'brief', 'start', 'goals show', 'history', 'show', 'status', 'report']);
+const BATCH_READS = new Set(['list', 'who', 'verify', 'brief', 'start', 'goals show', 'optimise list', 'history', 'show', 'status', 'report']);
 function reads(args, options = {}) {
   const groups = [[]];
   for (const a of args) if (a === '--') groups.push([]); else groups.at(-1).push(a);

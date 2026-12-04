@@ -2,7 +2,7 @@
 
 ## For maintainers of this guide
 
-In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change. A test fails when the builder version in `package.json` changes and the "Applies to builder" line above was not revisited, or when an `hb` command is described nowhere. `test/workflows-doc.test.mjs` fails when a workflow has no section in [docs/workflows.md](../workflows.md), or when that page's node tables and the workflow's YAML disagree.
+In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates this guide (and [the features page](features.md) where it lists the feature) in the same change; the README changes only when its value summary, its pictures or its Quickstart change. A test fails when the builder version in `package.json` changes and the "Applies to builder" line above was not revisited, or when an `hb` command is described nowhere. `test/workflows-doc.test.mjs` fails when a workflow has no section in [docs/workflows.md](../workflows.md), or when that page's node tables and the workflow's YAML disagree.
 
 New hornbook-task reviews return blockers and advice separately. Blockers route the run to repair and independent recheck; advice stays visible by receipt and ID in `hb task findings <id> --subject code --json` without entering adjudication. Should and nit findings of existing reviews are advice too; one an adjudication already accepted still needs its repair evidence. The recorder checks the output contract of the run's own release, including when an older run is checked later.
 

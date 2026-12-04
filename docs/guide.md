@@ -5,7 +5,7 @@
 
 Applies to builder 0.12.375.
 
-The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
+The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [how-it-works picture](assets/readme-how-it-works.svg), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg); the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all five diagrams; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
 ## Moving from legacy names
 
@@ -47,6 +47,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [The people on a task](guide/overview.md#the-people-on-a-task)
     - [Where things run](guide/overview.md#where-things-run)
     - [Where work goes: branches and releases](guide/overview.md#where-work-goes-branches-and-releases)
+- [`guide/features.md`](guide/features.md): every feature in one place, with the task stages and the architecture.
+  - [What you get](guide/features.md#what-you-get)
+  - [How work moves](guide/features.md#how-work-moves)
+  - [How it fits together](guide/features.md#how-it-fits-together)
 - [`guide/getting-started.md`](guide/getting-started.md): install it in a new project or one that already has code.
   - [Getting started](guide/getting-started.md#getting-started)
     - [A clone of hb for one project](guide/getting-started.md#a-clone-of-hb-for-one-project) covers running hb by path and updating it by tag without a global install, the PATH warning it still gets, and the tag-based recovery when it is older than a release's builder.

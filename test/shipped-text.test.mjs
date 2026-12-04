@@ -95,7 +95,7 @@ test('an inherited hb:default workflow is changed through a workflow of the proj
 test('AGENTS.md keeps its documentation and cost rules and states this repository\'s two rules', () => {
   const text = read('AGENTS.md');
   present(text, [
-    'A change people can see updates `docs/guide.md` and the README in the same change.',
+    'A change people can see updates `docs/guide.md` (and `docs/guide/features.md` where it lists the feature) in the same change; the README changes only when its value summary, its pictures or its Quickstart change.',
     'the coordinator regenerates `docs/costs.md`',
   ], 'AGENTS.md');
   const rules = section(text, '## Test files and shipped workflows');

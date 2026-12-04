@@ -206,17 +206,17 @@ function engineRig() {
   const evidence = path.join(base, 'seeded.jsonl');
   return { tool, evidence, run: (wanted, fn) => withEnv({ ARCHON_HOME: base, NODE_OPTIONS: `--require="${shim}"`, VALIDATE_PROVIDERS: wanted, VALIDATE_EVIDENCE: evidence }, fn) };
 }
-function withEnv(values, fn) {
+async function withEnv(values, fn) {
   const saved = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
   Object.assign(process.env, values);
-  try { return fn(); } finally {
+  try { return await fn(); } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
 }
-const withTmp = (fn) => {
+const withTmp = async (fn) => {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
   const saved = Object.fromEntries(['TEMP', 'TMP', 'TMPDIR'].map((v) => [v, process.env[v]]));
-  try { for (const v of Object.keys(saved)) process.env[v] = tmp; return fn(); }
+  try { for (const v of Object.keys(saved)) process.env[v] = tmp; return await fn(); }
   finally { for (const [v, value] of Object.entries(saved)) { if (value === undefined) delete process.env[v]; else process.env[v] = value; } }
 };
 const pinned = (releaseDir, tool) => {
@@ -232,7 +232,7 @@ test('profile rendering: both valid variants pass validation, only the conventio
   assert.equal('providerProfiles' in readJson(path.join(baseline.dir, 'release.json')), false);
   assert.equal(providerProfileFacts(readJson(path.join(baseline.dir, 'release.json')), baseline.dir, PARSER), null);
   pinned(baseline.dir, rig.tool);
-  const baseResult = withTmp(() => rig.run('claude', () => validateRelease(baseline.dir, (cmd, args, opts) => run(cmd, args, opts))));
+  const baseResult = await withTmp(() => rig.run('claude', () => validateRelease(baseline.dir, (cmd, args, opts) => run(cmd, args, opts))));
   const baseValidation = results(baseResult, 'archon validate ');
   assert.deepEqual(baseValidation.map((r) => r.name), ['archon validate fixture-bash', 'archon validate fixture-flow']);
   assert.ok(baseValidation.every((r) => r.ok), JSON.stringify(baseValidation));
@@ -266,7 +266,7 @@ test('profile rendering: both valid variants pass validation, only the conventio
   const installed = path.join(valid.dir, 'archon/hornbook');
   assert.deepEqual(fs.readdirSync(installed).sort(), ['.shared', 'fixture-bash', 'fixture-flow']);
   pinned(valid.dir, rig.tool);
-  const validResult = withTmp(() => rig.run('claude,codex', () => validateRelease(valid.dir, (cmd, args, opts) => run(cmd, args, opts))));
+  const validResult = await withTmp(() => rig.run('claude,codex', () => validateRelease(valid.dir, (cmd, args, opts) => run(cmd, args, opts))));
   const profileSteps = results(validResult, 'archon validate first/').concat(results(validResult, 'archon validate second/'));
   assert.deepEqual(profileSteps.map((r) => r.name), [
     'archon validate first/fixture-bash', 'archon validate first/fixture-flow',
@@ -283,7 +283,7 @@ test('profile rendering: both valid variants pass validation, only the conventio
   };
   const failing = await build(project({ providerProfiles: failingPolicy(), agents: ['claude', 'codex'], edit: resumeEdit }));
   pinned(failing.dir, rig.tool);
-  const failingResult = withTmp(() => rig.run('claude,codex', () => withEnv({ VALIDATE_FAIL_TEXT: 'engine-sentinel' }, () => validateRelease(failing.dir, (cmd, args, opts) => run(cmd, args, opts)))));
+  const failingResult = await withTmp(() => rig.run('claude,codex', () => withEnv({ VALIDATE_FAIL_TEXT: 'engine-sentinel' }, () => validateRelease(failing.dir, (cmd, args, opts) => run(cmd, args, opts)))));
   const named = results(failingResult, 'archon validate ').find((r) => r.name === 'archon validate second/fixture-flow');
   assert.ok(named && named.ok === false, JSON.stringify(failingResult.results));
   assert.match(named.detail, /engine check failed for fixture-flow/);
@@ -333,14 +333,14 @@ test('profile providers: the scratch setup seeds the deduplicated union from the
   const rig = engineRig();
   const baseline = await build(project());
   pinned(baseline.dir, rig.tool);
-  withTmp(() => rig.run('claude', () => validateRelease(baseline.dir, (cmd, args, opts) => run(cmd, args, opts))));
+  await withTmp(() => rig.run('claude', () => validateRelease(baseline.dir, (cmd, args, opts) => run(cmd, args, opts))));
   const before = fs.readFileSync(rig.evidence, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(before.length > 0);
   for (const line of before) assert.deepEqual(line.seeded, ['claude'], 'the baseline seeds the conventional provider only');
 
   const profiled = await build(project({ providerProfiles: POLICY(), agents: ['claude', 'codex', 'pi'] }));
   pinned(profiled.dir, rig.tool);
-  withTmp(() => rig.run('claude,codex,pi', () => validateRelease(profiled.dir, (cmd, args, opts) => run(cmd, args, opts))));
+  await withTmp(() => rig.run('claude,codex,pi', () => validateRelease(profiled.dir, (cmd, args, opts) => run(cmd, args, opts))));
   const after = fs.readFileSync(rig.evidence, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).slice(before.length);
   assert.ok(after.length > 0);
   for (const line of after) assert.deepEqual(line.seeded, ['claude', 'codex', 'pi'], 'the union is deduplicated and comes from the checked roster');
@@ -348,7 +348,7 @@ test('profile providers: the scratch setup seeds the deduplicated union from the
   const tampered = path.join(profiled.dir, 'release.json');
   const original = readJson(tampered);
   writeJson(tampered, { ...original, providerProfiles: { ...original.providerProfiles, profiles: original.providerProfiles.profiles.slice(0, 1) } });
-  const refused = withTmp(() => rig.run('claude,codex,pi', () => validateRelease(profiled.dir, (cmd, args, opts) => run(cmd, args, opts))));
+  const refused = await withTmp(() => rig.run('claude,codex,pi', () => validateRelease(profiled.dir, (cmd, args, opts) => run(cmd, args, opts))));
   assert.ok(refused.results.some((r) => r.name === 'provider profiles' && r.ok === false), JSON.stringify(refused.results));
   writeJson(tampered, original);
 });
@@ -369,7 +369,7 @@ test('profile validation keeps ambient credentials out of the profiled Claude pr
     calls.push({ cmd, args, env: opts.env });
     return { ok: true, status: 0, stdout: args.includes('stream-json') ? JSON.stringify({ subtype: 'init', plugins: [] }) : '', stderr: '' };
   };
-  withEnv({ ANTHROPIC_API_KEY: 'synthetic-ambient', DEEPSEEK_API_KEY: 'synthetic-ambient', ANTHROPIC_BASE_URL: 'https://example.invalid' },
+  await withEnv({ ANTHROPIC_API_KEY: 'synthetic-ambient', DEEPSEEK_API_KEY: 'synthetic-ambient', ANTHROPIC_BASE_URL: 'https://example.invalid' },
     () => withTmp(() => validateRelease(built.dir, runCommand)));
   // The session probe is the call that gets an environment; the plugin validate call inherits the caller's.
   const probes = calls.filter((c) => c.cmd === 'claude' && c.env);
@@ -380,4 +380,49 @@ test('profile validation keeps ambient credentials out of the profiled Claude pr
     assert.equal(probe.env.ANTHROPIC_BASE_URL, undefined);
     assert.ok(probe.env.CLAUDE_CONFIG_DIR, 'the probe runs on its own disposable config folder');
   }
+});
+
+// DH-1531: profile variants are validated beside other checks, each in its own copy of the disposable project.
+test('profile validation: each variant sees its own bytes while other validations are in flight, and the project keeps its own render', async () => {
+  const rig = engineRig();
+  const built = await build(project({ providerProfiles: POLICY(), agents: ['claude', 'codex', 'pi'] }));
+  pinned(built.dir, rig.tool);
+  const release = readJson(path.join(built.dir, 'release.json'));
+  const bin = toolPath('archon', rig.tool);
+  const installed = (cwd, workflow) => path.join(cwd, '.archon/workflows/hornbook', workflow, `${workflow}.yaml`);
+  const conventional = (workflow) => fs.readFileSync(path.join(built.dir, 'archon/hornbook', workflow, `${workflow}.yaml`), 'utf8');
+  const expected = [
+    ...Object.keys(release.gates).map((workflow) => ({ label: workflow, workflow, bytes: conventional(workflow) })),
+    ...providerProfileFacts(release, built.dir, PARSER).profiles.flatMap((profile) => Object.keys(profile.variants).map((workflow) => ({
+      label: `${profile.id}/${workflow}`, workflow, bytes: fs.readFileSync(path.join(built.dir, 'provider-profiles', profile.id, `${workflow}.yaml`), 'utf8'),
+    }))),
+  ];
+  assert.ok(expected.length > Object.keys(release.gates).length, 'the release carries profile variants');
+  const calls = [];
+  let inFlight = 0;
+  const runCommand = async (cmd, args) => {
+    if (cmd !== bin) return { ok: true, status: 0, stdout: '', stderr: '' };
+    const cwd = args[args.indexOf('--cwd') + 1], workflow = args[2];
+    const call = { cwd, workflow, start: fs.readFileSync(installed(cwd, workflow), 'utf8') };
+    calls.push(call);
+    inFlight++;
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+    call.others = inFlight - 1;
+    call.end = fs.readFileSync(installed(cwd, workflow), 'utf8');
+    // The disposable project's own file stays the conventional render while variants are validated.
+    call.project = fs.readFileSync(installed(calls[0].cwd, workflow), 'utf8');
+    inFlight--;
+    return { ok: true, status: 0, stdout: '', stderr: '' };
+  };
+  const result = await withTmp(() => validateRelease(built.dir, runCommand));
+  assert.deepEqual(calls.map((c) => c.workflow), expected.map((e) => e.workflow));
+  calls.forEach((call, i) => {
+    assert.equal(call.start, expected[i].bytes, `${expected[i].label} starts on its own bytes`);
+    assert.equal(call.end, expected[i].bytes, `${expected[i].label} keeps its own bytes while others run`);
+    assert.equal(call.project, conventional(call.workflow), `the project's ${call.workflow} is unchanged during ${expected[i].label}`);
+  });
+  const variants = calls.slice(Object.keys(release.gates).length);
+  assert.ok(variants.some((c) => c.others > 0), 'variant validations overlap others');
+  assert.equal(new Set(variants.map((c) => c.cwd).concat(calls[0].cwd)).size, variants.length + 1, 'each variant runs in its own copy of the project');
+  assert.deepEqual(results(result, 'archon validate ').map((r) => r.name), expected.map((e) => `archon validate ${e.label}`));
 });

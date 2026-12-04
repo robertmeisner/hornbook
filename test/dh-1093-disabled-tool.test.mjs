@@ -180,7 +180,7 @@ test('AC 4: the release check\'s Archon step gives the same refusal for a disabl
   try {
     for (const v of vars) process.env[v] = tmp;
     assert.equal(os.tmpdir(), tmp);
-    ({ results } = validateRelease(rel));
+    ({ results } = await validateRelease(rel));
   } finally {
     for (const [v, value] of Object.entries(previous)) { if (value === undefined) delete process.env[v]; else process.env[v] = value; }
   }

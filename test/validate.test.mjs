@@ -22,13 +22,13 @@ process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 const TMP_VARS = ['TEMP', 'TMP', 'TMPDIR'];
 
 // validateRelease makes its disposable project in os.tmpdir(), so each call gets a fresh folder under TEST_TMP.
-function validate(releaseDir, runCommand) {
+async function validate(releaseDir, runCommand) {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
   const previous = Object.fromEntries(TMP_VARS.map((v) => [v, process.env[v]]));
   try {
     for (const v of TMP_VARS) process.env[v] = tmp;
     assert.equal(os.tmpdir(), tmp);
-    return validateRelease(releaseDir, runCommand);
+    return await validateRelease(releaseDir, runCommand);
   } finally {
     for (const [v, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[v];
@@ -101,7 +101,7 @@ const before = Object.fromEntries(TMP_VARS.map((v) => [v, process.env[v]]));
 const restored = () => assert.deepEqual(Object.fromEntries(TMP_VARS.map((v) => [v, process.env[v]])), before);
 
 test('a release that pins no Archon tool fails validation saying so', async () => {
-  const { ok, results } = validate(await built());
+  const { ok, results } = await validate(await built());
   restored();
   assert.equal(ok, false);
   assert.ok(results.some((r) => r.name === 'install and verify' && r.ok), JSON.stringify(results));
@@ -115,7 +115,7 @@ test('a release that pins an Archon tool missing from the store reports it is no
   const rel = await built();
   const file = path.join(rel, 'release.json');
   writeJson(file, { ...readJson(file), tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: 'archon' } } } });
-  const { ok, results } = validate(rel);
+  const { ok, results } = await validate(rel);
   restored();
   assert.equal(ok, false);
   assert.deepEqual(results.filter((r) => r.name.startsWith('archon validate')), [
@@ -143,7 +143,7 @@ async function builtWithPlugin() {
 
 test('claude missing from the PATH fails every claude step with one named cause', async () => {
   const rel = await builtWithPlugin();
-  const { results } = validate(rel, missing('ENOENT', 'spawn claude ENOENT'));
+  const { results } = await validate(rel, missing('ENOENT', 'spawn claude ENOENT'));
   restored();
   const steps = results.filter((r) => r.name.startsWith('claude '));
   assert.deepEqual(steps.map((r) => r.name), ['claude plugin validate hb-sample', 'claude session loads plugins and hooks']);
@@ -153,7 +153,7 @@ test('claude missing from the PATH fails every claude step with one named cause'
 });
 
 test('another start error names the system error and the same advice', async () => {
-  const { results } = validate(await builtWithPlugin(), missing('EACCES', 'spawn claude EACCES'));
+  const { results } = await validate(await builtWithPlugin(), missing('EACCES', 'spawn claude EACCES'));
   restored();
   const steps = results.filter((r) => r.name.startsWith('claude '));
   assert.equal(steps.length, 2);
@@ -177,7 +177,7 @@ test('validation seeds the provider a step mapping names, not only the default p
   });
   let result;
   try {
-    result = validate(await builtWithMappedProvider());
+    result = await validate(await builtWithMappedProvider());
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
@@ -187,4 +187,54 @@ test('validation seeds the provider a step mapping names, not only the default p
   const seen = fs.readFileSync(evidence, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(seen.length > 0, 'the engine validated at least one workflow');
   for (const { seeded } of seen) assert.deepEqual(seeded, ['codex', 'claude'], JSON.stringify(seen));
+});
+
+// DH-1531: the independent checks run up to 4 at a time and report what a one-at-a-time runner reports.
+test('plugin and workflow validations overlap, at most 4 at a time, with the sequential results', async () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'parallel-'));
+  fs.cpSync(FIXTURE, dir, { recursive: true, filter: (src) => path.resolve(src) !== GOLDEN });
+  const manifest = readJson(path.join(dir, 'harness.json'));
+  for (const name of ['alpha', 'beta', 'gamma']) {
+    writeJson(path.join(dir, `plugins/${name}/.claude-plugin/plugin.json`), { name, version: '1.0.0' });
+    manifest.components[name] = { kind: 'plugin', source: { type: 'local', path: `plugins/${name}` } };
+  }
+  writeJson(path.join(dir, 'harness.json'), manifest);
+  const rel = (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
+  const tool = { version: 'dh-1531', bin: { [PLATFORM]: EXE } };
+  fs.mkdirSync(path.dirname(toolPath('archon', tool)), { recursive: true });
+  fs.writeFileSync(toolPath('archon', tool), 'stand-in: the fake runner never starts it\n');
+  const file = path.join(rel, 'release.json');
+  const release = readJson(file);
+  writeJson(file, { ...release, tools: { archon: tool } });
+  assert.ok(release.plugins.length >= 2 && Object.keys(release.gates).length >= 2, JSON.stringify([release.plugins, release.gates]));
+
+  // One answer per call, the same for both runners: hb-beta and fixture-flow fail, so failures keep their place too.
+  const answer = (cmd, args) => {
+    if (args.includes('stream-json')) return { ok: true, status: 0, stdout: JSON.stringify({ subtype: 'init', plugins: [{ source: 'hb-alpha@skills-dir' }] }), stderr: '' };
+    const bad = args.some((a) => a.endsWith('hb-beta') || a === 'fixture-flow');
+    return { ok: !bad, status: bad ? 1 : 0, stdout: bad ? `rejected ${path.basename(args[2])}` : '', stderr: '' };
+  };
+  const sequential = await validate(rel, (cmd, args) => answer(cmd, args));
+
+  const events = [];
+  let inFlight = 0, most = 0;
+  const kind = (cmd, args) => (cmd === 'claude' ? (args[0] === 'plugin' ? 'plugin' : 'session') : 'workflow');
+  const concurrent = await validate(rel, async (cmd, args) => {
+    const call = { kind: kind(cmd, args), start: events.length };
+    events.push(call);
+    most = Math.max(most, ++inFlight);
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+    inFlight--;
+    call.end = events.length;
+    events.push({ ended: call });
+    return answer(cmd, args);
+  });
+  restored();
+  const calls = events.filter((e) => e.kind);
+  const overlap = (k) => calls.filter((c) => c.kind === k).some((a, i, all) => all.some((b, j) => j !== i && a.start < b.end && b.start < a.end));
+  assert.ok(overlap('plugin'), `two plugin validations overlap: ${JSON.stringify(calls)}`);
+  assert.ok(overlap('workflow'), `two workflow validations overlap: ${JSON.stringify(calls)}`);
+  assert.ok(most <= 4, `at most 4 calls in flight, saw ${most}`);
+  assert.deepEqual(concurrent, sequential);
+  assert.equal(sequential.ok, false);
 });

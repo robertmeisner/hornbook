@@ -3121,7 +3121,8 @@ const CONFLICT_HANDOFF = 'conflict-handoff.json';
 const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
 
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
-// conflicted in conflict.json. stdout is exactly `clean` or `conflict`, which the resolve step's `when:` compares.
+// conflicted in conflict.json, with the files the integration side renamed or copied a conflicted file's lines into as
+// `carried` (DH-1494). stdout is exactly `clean` or `conflict`, which the resolve step's `when:` compares.
 async function conflictPrepare(outDir, message) {
   if (!outDir) die('usage: conflict-prepare <run artifacts folder> <message>');
   const task = fullMessage(message).trim().split(/\s+/)[0];
@@ -3143,9 +3144,27 @@ async function conflictPrepare(outDir, message) {
     die(`merging ${ref} failed with no conflicted file: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
   }
   const state = conflicted.length ? 'conflict' : 'clean';
-  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted });
+  const carried = conflicted.length ? carriedFiles(head, theirs, conflicted) : [];
+  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted, carried });
   console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}` : 'no conflict'}`);
   console.log(state);
+}
+
+// The files the integration side renamed or copied a conflicted file's lines into since the merge base, by git's rename
+// and copy detection; a block too small for it is not found and ends as a hand-off.
+function carriedFiles(head, theirs, conflicted) {
+  const base = gitOut('merge-base', head, theirs);
+  const r = base && git('diff', '-z', '--name-status', '-M30%', '-C30%', '--find-copies-harder', base, theirs);
+  if (!r || r.status !== 0) return [];
+  const f = r.stdout.split('\0');
+  const carried = new Set();
+  for (let i = 0; i < f.length - 1;) {
+    if (/^[RC]/.test(f[i])) {
+      if (conflicted.includes(f[i + 1]) && !conflicted.includes(f[i + 2])) carried.add(f[i + 2]);
+      i += 3;
+    } else i += 2;
+  }
+  return [...carried].sort();
 }
 
 // A line git writes as a conflict marker. A resolved file may hold no more of them than either side already did.
@@ -3153,7 +3172,7 @@ const MARKER_LINE = /^(?:<{7}|>{7}|\|{7})(?: |$)|^={7}$/;
 const markerCount = (text) => (text ?? '').split(/\r?\n/).filter((l) => MARKER_LINE.test(l)).length;
 const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); return r.status === 0 ? r.stdout : null; };
 
-// The finish gate: refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted,
+// The finish gate: refuses a resolution that leaves conflict markers, changes a file neither conflicted nor carried,
 // leaves a merged tree whose release files do not match the release origin/<integration> holds (DH-1364) or fails the
 // project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and committing
 // nothing; otherwise the merge is committed with parents [task head, integration head].
@@ -3162,14 +3181,16 @@ async function conflictFinish(outDir) {
   let c;
   try { c = readJson(path.join(outDir, CONFLICT_FILE)); } catch { die(`${CONFLICT_FILE} is missing: the prepare step did not run`); }
   let resolvedTree = null;
-  const refuse = (reason) => {
+  const carried = c.carried ?? [];
+  const refuse = (reason, failedCheck) => {
     if (gitOut('rev-parse', 'HEAD') !== c.head) git('reset', '-q', '--soft', c.head);
     // The refused resolution stays readable in the hand-off's diff; the worktree goes back to the task head.
     const diff = resolvedTree ? git('diff', '--binary', c.head, resolvedTree) : null;
     if (diff?.status === 0) fs.writeFileSync(path.join(outDir, 'conflict-resolution.diff'), diff.stdout);
     git('reset', '-q', '--hard', c.head);
     writeJson(path.join(outDir, CONFLICT_HANDOFF), {
-      reason, task: c.task, head: c.head, theirs: c.theirs, integration: c.integration, ref: c.ref, conflicted: c.conflicted, resolvedTree,
+      reason, task: c.task, head: c.head, theirs: c.theirs, integration: c.integration, ref: c.ref, conflicted: c.conflicted, carried, resolvedTree,
+      ...failedCheck,
       ...(diff?.status === 0 && { resolution: 'conflict-resolution.diff' }),
       next: `coordinator: merge ${c.ref} into hb/task/${c.task} by hand or change the task; nothing was committed`,
     });
@@ -3180,11 +3201,11 @@ async function conflictFinish(outDir) {
   if (git('add', '-A').status !== 0) refuse('cannot stage the resolution');
   resolvedTree = gitOut('write-tree');
   if (!resolvedTree) refuse('the resolution cannot be written as a tree: a conflict is still unmerged');
-  // git's own merge result (markers included) is the reference: only the conflicted files may differ from it.
+  // git's own merge result (markers included) is the reference: only the conflicted and carried files may differ from it.
   const merged = git('merge-tree', '--write-tree', c.head, c.theirs).stdout.split('\n')[0].trim();
   const changed = (gitOut('diff', '--name-only', '--no-renames', merged, resolvedTree) ?? '').split('\n').filter(Boolean);
-  const outside = changed.filter((f) => !c.conflicted.includes(f));
-  if (outside.length) refuse(`the resolution changes files git did not report as conflicted: ${outside.join(', ')}`);
+  const outside = changed.filter((f) => !c.conflicted.includes(f) && !carried.includes(f));
+  if (outside.length) refuse(`the resolution changes files git did not report as conflicted nor list as carried: ${outside.join(', ')}`);
   const marked = c.conflicted.filter((f) => markerCount(blobText(resolvedTree, f)) > Math.max(markerCount(blobText(c.head, f)), markerCount(blobText(c.theirs, f))));
   if (marked.length) refuse(`conflict markers remain in ${marked.join(', ')}`);
   const subject = `Merge ${c.ref} into hb/task/${c.task} (hornbook-conflict)`;
@@ -3202,18 +3223,19 @@ async function conflictFinish(outDir) {
   if (problem) refuse(`the merged tree fails the release check: ${problem}`);
   console.log(`merged tree holds harness ${release}`);
   const failed = await conflictChecks(outDir, c);
-  if (failed) refuse(failed);
+  if (failed) refuse(failed.reason, failed.check && { check: failed.check, output: failed.output });
   console.log(`merged ${c.ref} into hb/task/${c.task}: ${gitOut('rev-parse', 'HEAD')}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
 }
 
 // The project's checks on the committed merge: the afterFix tier when the contract has one, else the quick tier (or the
-// single checks list). The changed tier runs what changed since the integration head. Returns a refusal reason or null.
+// single checks list). The changed tier runs what changed since the integration head. Returns null, or the refusal
+// `reason` with, for a failed check, its `check` (name, command, log file name) and the last 40 lines of its `output`.
 async function conflictChecks(outDir, c) {
   if (notApplicable(outDir, 'conflict-finish')) return null;
   const tiers = tierConfig();
   const config = tiers ? (tiers.afterFix ?? tiers.quick) : readJson(`${SHARED}/checks.json`);
   const list = Object.entries(config ?? {});
-  if (!list.length) return `no check command is set in ${manifestName(process.cwd())}`;
+  if (!list.length) return { reason: `no check command is set in ${manifestName(process.cwd())}` };
   let budget = {};
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
   const seconds = checkLimit(budget);
@@ -3226,20 +3248,23 @@ async function conflictChecks(outDir, c) {
     if (checkSetup) {
       const res = await runCheck('check-setup', checkSetup, process.env, seconds);
       fs.writeFileSync(path.join(outDir, 'conflict-check-setup.log'), `${res.stdout ?? ''}${res.stderr ?? ''}`);
-      if (res.status !== 0) return `check setup failed (${checkSetup.join(' ')}); see conflict-check-setup.log`;
+      if (res.status !== 0) return { reason: `check setup failed (${checkSetup.join(' ')}); see conflict-check-setup.log` };
     }
     const results = [];
     let failed = null;
     for (const [name, command] of list) {
       const slot = await admitHeavyCheck(outDir);
       const recorded = await runRecorded(name, command, env, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
-      if (!recorded) return `check ${name} was stopped`;
+      if (!recorded) return { reason: `check ${name} was stopped` };
       const { res, durationMs, log, text } = recorded;
       results.push({ name, command, exitCode: res.status, timedOut: !!res.timedOut, durationMs, log, head: gitOut('rev-parse', 'HEAD') });
       console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
       if (res.status !== 0) {
         console.log(text.slice(-2000));
-        failed = `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`;
+        failed = {
+          reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`,
+          check: { name, command, log: path.basename(log) }, output: text.trimEnd().split('\n').slice(-40).join('\n'),
+        };
         break;
       }
     }

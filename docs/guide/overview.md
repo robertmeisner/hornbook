@@ -121,7 +121,7 @@ flowchart TD
 - **hornbook-adjudicate:** exists to weigh review findings so only real defects stop a task.
 - **hornbook-recheck:** exists to confirm that a repaired task or code head fixes what was found.
 - **hornbook-task:** exists to build a claimed task and review it in a loop on its own branch.
-- **hornbook-conflict:** exists to merge the integration branch into a task branch that conflicts with it, with an agent resolving only the conflicted files.
+- **hornbook-conflict:** exists to merge the integration branch into a task branch that conflicts with it, with an agent resolving the conflicted files and the `carried` files the other side moved their code into.
 - **hornbook-integrate:** exists to merge checked work into the integration branch and record that it was verified.
 - **hornbook-retro:** exists to write a read-only delivery retrospective of the last seven days against the seven before, with proposals the coordinator decides on; see [delivery retrospective](retro.md).
 - **hornbook-selftest:** exists to check that the installed release and its workflows still run.

@@ -230,8 +230,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     (only with failover: true); --release-custody gives the held run back to its own recovery
   run hornbook-conflict --task ID --as host:name
     merge the integration branch into a claimed task branch that conflicts with it; an agent
-    resolves only the conflicted files, the finish gate refuses markers, other files or failing
-    checks with a coordinator hand-off, and a passed run is delivered to hb/task/ID as a build is
+    resolves the conflicted files and the files their code moved into, the finish gate refuses
+    markers, other files or failing checks with a coordinator hand-off, and a passed run is
+    delivered to hb/task/ID as a build is
   run hornbook-integrate --task ID --as host:name
     merge a VERIFY task in a worktree; the host checks it, updates
     the integration branch and records the verify receipt. Only the

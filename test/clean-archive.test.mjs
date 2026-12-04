@@ -41,7 +41,8 @@ const archiveDir = (now) => statePath(project, 'archive', now.toISOString().slic
 // A worktree on a new branch at main, by the path git lists, as Archon records it.
 function worktree(branch, dir = path.join(TEST_TMP, 'wt', branch.replaceAll('/', '-'))) {
   git(project, 'worktree', 'add', '-q', '-b', branch, dir, 'main');
-  return git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).at(-1);
+  const real = fs.realpathSync(dir);
+  return git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((l) => fs.realpathSync(l) === real);
 }
 // Archon's run list and hb's verdicts: [{ n, dir, status, verdict, message }].
 function setRuns(runs) {

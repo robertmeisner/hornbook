@@ -866,6 +866,16 @@ export function versionContinues(model, id, from, to = model.tasks.get(id)?.vers
   return pathReachable(model, task, countedReceipts(model, id).valid, from).has(to);
 }
 
+// The earlier versions from which `to`, the task's version by default, is reached across counted path-change and
+// role-change receipts: the versions a run pinned before such a change still continues on.
+export function continuingVersions(model, id, to = model.tasks.get(id)?.version) {
+  const task = model.tasks.get(id);
+  if (!task || !to) return [];
+  const { valid } = countedReceipts(model, id);
+  const froms = new Set(valid.filter((r) => continuityHolds(model, task, r)).map((r) => r.from));
+  return [...froms].filter((v) => v !== to && pathReachable(model, task, valid, v).has(to));
+}
+
 // The reviewers' mechanical observations a person reads before deciding READY: those of the last Grill's version and of
 // every task recheck of the current version, each with what it means. They are information and never block.
 export function taskObservations(model, id) {

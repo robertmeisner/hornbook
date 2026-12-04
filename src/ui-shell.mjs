@@ -67,6 +67,8 @@ h1,h2{font-family:var(--font-title)}
 a{color:var(--accent)}
 a:hover{text-decoration-thickness:2px}
 button:hover,select:hover{border-color:var(--accent)}
+.control{min-height:32px;padding:5px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel);color:var(--text);font:inherit}
+button.control{padding:5px 14px;border-color:var(--accent);background:var(--accent);color:var(--panel);font-weight:600;cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--line:var(--band-line);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
@@ -96,8 +98,7 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .breadcrumb a{color:var(--muted);text-decoration:none}
 .breadcrumb [aria-current]{color:var(--text);font-weight:600}
 .counters{display:flex;flex-wrap:wrap;gap:8px}
-.topbar-end{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-.theme-switch{display:inline-flex;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2)}
+.theme-switch{display:inline-flex;align-self:flex-start;margin:8px 10px 0;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2)}
 .theme-switch button{padding:2px 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .theme-switch button:hover{color:var(--text)}
 .theme-switch button[aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:var(--shadow)}
@@ -195,7 +196,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:nowrap;padding:10px 14px}.breadcrumb{min-width:0}.counters{flex:none;flex-wrap:nowrap;gap:6px}.main{padding:18px}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only.
@@ -271,11 +272,12 @@ ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : 
 <a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${consoleLink}
 ${boardLink}
+${THEME_SWITCH}
 </footer>
 </div>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="topbar-end"><div class="counters">${counters}</div>${THEME_SWITCH}</div></header>
+<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
 ${notice ? releaseBanner(notice) : ''}<main class="main">${content}</main>
 </div>
 </div>

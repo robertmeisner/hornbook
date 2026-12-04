@@ -32,7 +32,8 @@ Green leads and coral marks only trouble.
 - **Dark** keeps the same roles on a deep green-black ground (`#0b1714`) with light text (`#e9f1ee`), a bright green
   (`#2bb39a`), lime `#c9ec9a` on `#1e3a2c` for done, coral `#ff8a76` for trouble and amber `#f0c36a` for waiting; the
   band is a deeper green.
-- **Three modes.** The theme switch (DH-1381) offers Light, Dark and System. Light, and System on a light computer, use
+- **Three modes.** The theme switch (DH-1381) offers Light, Dark and System; it sits in the sidebar footer, behind the
+  Menu button on a narrow window (DH-1471). Light, and System on a light computer, use
   the light tokens (`:root`, `:root[data-theme=light]`); Dark, and System on a dark computer, use the dark tokens
   (`:root[data-theme=dark]` and the `prefers-color-scheme: dark` block, which hold the same values).
 
@@ -91,6 +92,9 @@ image file is used.
 
 ## States
 
+- **Controls**: a form's text inputs, selects and buttons carry the shared `.control` class from the shell's base style
+  (DH-1471): 32px tall, `--line` border, `--radius-sm` corners and `--panel` ground; a `button.control` is filled with
+  `--accent`. No view leaves a browser-default control.
 - **Hover**: a link's underline thickens; nav rows and list rows take the `--panel-2` background (`--band-soft` in the
   sidebar); cards rise to `--elev-2` with an accent border; buttons and selects take an accent border.
 - **Focus**: every focusable element shows a 2px `--accent` outline with a 2px offset (`:focus-visible`); in the sidebar

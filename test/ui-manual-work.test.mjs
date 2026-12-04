@@ -68,7 +68,7 @@ test('Overview, Tasks, a task, Decisions, a decision, Documents and Help link th
     ['/p/shop/overview', '<h1>Overview</h1>', 'overview#overview', [['Needs you', 'overview#needs-you'], ['Running now', 'overview#running-now'], ['Landed today <span class="badge">0</span>', 'overview#landed-today'], ['Trend, last six weeks', 'overview#trend-last-six-weeks']]],
     ['/p/shop/tasks', '<h1>Tasks</h1>', 'tasks#stage-columns', []],
     ['/p/shop/task/DH-1', '<h2 class="pane-title"[^>]*>DH-1 Task 1</h2>', 'tasks#a-tasks-page', [['Description', 'tasks#description'], ['Open questions', 'tasks#open-questions'], ['Acceptance criteria', 'tasks#acceptance-criteria'], ['Open findings', 'tasks#open-findings'], ['Review advice', 'tasks#review-advice'], ['History', 'tasks#history']]],
-    ['/p/shop/decisions', '<h1>Decisions <span class="badge">shop</span></h1>', 'decisions#decisions', [['Project decisions', 'decisions#project-decisions']]],
+    ['/p/shop/decisions', '<h1>Decisions</h1>', 'decisions#decisions', [['Project decisions', 'decisions#project-decisions']]],
     [`/p/shop/decision/${decision}`, '<h1>A choice</h1>', 'decisions#a-decision', []],
     ['/p/shop/docs', '<h1>Documents <span class="badge">1</span></h1>', 'documents#the-index', []],
     ['/p/shop/docs?q=guide', '<h1>Documents <span class="badge">1</span></h1>', 'documents#search', []],

@@ -1,0 +1,52 @@
+// DH-1501: tests that start the UI exercise every view through src/ui.mjs or the startUi helper and import no view
+// module, so the changed tier selects them when a src/ui-*.mjs view module changes, and not for their UI start alone.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { changedSelection } from './run-suite.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const git = (cwd, ...args) => {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+
+// One git repository for the file: a UI entry, a view module, a test that imports the entry, one that calls the start
+// helper, one that imports the view module and an unrelated source module with its own test.
+const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ui-start-'));
+const write = (name, text) => {
+  fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+  fs.writeFileSync(path.join(dir, name), text);
+};
+write('src/ui.mjs', "import './ui-decisions.mjs';\nexport const openUi = () => 1;\n");
+write('src/ui-decisions.mjs', 'export const decisions = 1;\n');
+write('src/other.mjs', 'export const other = 1;\n');
+write('test/ui-page-helpers.mjs', "import { openUi } from '../src/ui.mjs';\nexport const startUi = () => openUi();\n");
+write('test/ui-entry.test.mjs', "import { openUi } from '../src/ui.mjs';\nopenUi();\n");
+write('test/ui-start.test.mjs', "import { startUi } from './ui-page-helpers.mjs';\nstartUi(null, [], {});\n");
+write('test/ui-decisions.test.mjs', "import { decisions } from '../src/ui-decisions.mjs';\n");
+write('test/other.test.mjs', "import { other } from '../src/other.mjs';\n");
+git(dir, 'init', '-q');
+git(dir, 'add', '-A');
+git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
+const base = git(dir, 'rev-parse', 'HEAD');
+const change = (name, text, message) => {
+  git(dir, 'checkout', '-q', base);
+  write(name, text);
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', message);
+};
+
+test('a view module change selects the tests that start the UI, within the cap', () => {
+  change('src/ui-decisions.mjs', 'export const decisions = 2;\n', 'change a view module');
+  const selection = changedSelection(base, dir);
+  assert.deepEqual(selection.files, ['test/ui-decisions.test.mjs', 'test/ui-entry.test.mjs', 'test/ui-start.test.mjs']);
+  assert.equal(selection.capped, false);
+});
+
+test('a change outside the UI modules does not select a test for its UI start alone', () => {
+  change('src/other.mjs', 'export const other = 2;\n', 'change another module');
+  assert.deepEqual(changedSelection(base, dir).files, ['test/other.test.mjs']);
+});

@@ -288,6 +288,9 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   return { files, union, imported, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
 }
 
+// Whether --changed runs the whole suite for a changedSelection value: an unusable base or diff, or a capped selection.
+export const ranWholeSuite = (selection) => !selection || selection.capped;
+
 // The changed suite files alone; null keeps the whole-suite fallback for an unusable base.
 export function changedTests(base, cwd = process.cwd()) {
   return changedSelection(base, cwd)?.files ?? null;
@@ -463,7 +466,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
   }
-  const files = quick ? QUICK : selection === undefined ? args : selection && !selection.capped ? selection.union : [];
+  const files = quick ? QUICK : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
   const problem = argumentProblem(args);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
@@ -475,6 +478,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(problem ?? REFUSAL);
     process.exit(2);
   }
+  // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455).
+  if (selection !== undefined && ranWholeSuite(selection) && process.env.HB_CHANGED_WHOLE_SUITE) fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'the whole suite ran\n');
   const cores = os.availableParallelism();
   // One slot of the machine-wide heavy-check limit for the whole run, unless an admitted check already runs this one (DH-1241).
   const admission = await loadAdmission();

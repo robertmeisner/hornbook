@@ -62,7 +62,7 @@ Answer a material question in the chat with the coordinator, who records your an
 
 ### What it shows
 
-The numbered criteria the delivered change must meet, each with its checked or open mark. The first five show; the rest fold behind Show N more criteria.
+The numbered criteria the delivered change must meet, each with its checked or open mark. The first five show; the rest fold behind Show N more criteria. A criterion longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all.
 
 ### The rule
 
@@ -76,7 +76,7 @@ Read them to know what done means for this task. When you accept or reject a res
 
 ### What it shows
 
-The findings that still hold the task back, each with its severity, the receipt it came from and its text. The first three show; the rest fold behind Show N more findings.
+The findings that still hold the task back, each with its severity, the receipt it came from and its text. The first three show; the rest fold behind Show N more findings. A finding longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all.
 
 ### The rule
 
@@ -90,7 +90,7 @@ An open finding says why a task is not moving. The coordinator repairs or decide
 
 ### What it shows
 
-The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items.
+The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items. An item longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all.
 
 ### The rule
 

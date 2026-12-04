@@ -160,7 +160,8 @@ test('a view card links the manual page its view declares, and the Manual card h
   const cards = cardsOf((await page.get('/p/shop/help')).body);
   const views = buildViews([view]);
   const fixture = cards[views.findIndex((v) => v.id === 'fixture')] ?? '';
-  assert.match(fixture, /<a class="how-link" href="\/p\/shop\/manual\/index">How this works<\/a>/, 'the fixture card links its manual page');
+  // The link names the page's title heading (`# The hb ui manual`), so every How this works link names a heading.
+  assert.match(fixture, /<a class="how-link" href="\/p\/shop\/manual\/index#the-hb-ui-manual">How this works<\/a>/, 'the fixture card links its manual page at its title');
   const manual = cards[views.findIndex((v) => v.id === 'manual')] ?? '';
   assert.equal((manual.match(/href="\/p\/shop\/manual[/"]/g) ?? []).length, 1, 'the Manual card links only its own view');
   assert.ok(!manual.includes('how-link'), 'the Manual card carries no How this works link');

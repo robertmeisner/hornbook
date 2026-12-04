@@ -325,7 +325,10 @@ export function engineListings(project, { limit = 1000, timeout = LIST_MS, relea
 // says which other status needs a call, so a large idle home answers in one short call. `total` is the sum of the three
 // counts, so a short answer stays short. An answer without counts is from an Archon that does not filter: the home is
 // read whole. A failed call leaves the listing null. Nothing is saved: a holding-only list is not the home's listing.
+// An unselected home that answers with no such run adds nothing, so it is left out before usedListings, whose check of
+// installed releases hashes their files (seconds under load).
 const HOLDING_STATUSES = ['running', 'pending', 'paused'];
+const holdsNone = (e) => !e.selected && e.listing?.runs?.length === 0 && e.listing.total === 0;
 export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } = {}) {
   return usedListings(project, listingEntries(project).map((entry) => {
     const read = (args) => archonTry(entry.bin, project, args, timeout, listEnv(entry));
@@ -342,7 +345,7 @@ export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } =
       runs = runs.concat(more.runs);
     }
     return { ...entry, listing: { runs, total: HOLDING_STATUSES.reduce((n, s) => n + counts[s], 0), scopeFallback: first.scopeFallback } };
-  }));
+  }).filter((e) => !holdsNone(e)));
 }
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list

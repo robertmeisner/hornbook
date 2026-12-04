@@ -139,14 +139,20 @@ function taskPane(project, id, read, ctx, href) {
   const criteria = acceptance.length && criteriaList(acceptance.slice(0, 5))
     + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more criteria`, criteriaList(acceptance.slice(5))) : '');
   const how = (anchor) => howLink(key, 'tasks', anchor);
+  // DH-1512: a findings or advice list shows its first 3 items and folds the rest, so the section fits a phone screen.
+  const folded = (items, cls, [one, many], line) => {
+    const list = (part) => `<ul class="${cls}">${part.map(line).join('')}</ul>`;
+    const more = items.length - 3;
+    return items.length && list(items.slice(0, 3)) + (more > 0 ? details(`Show ${more} more ${more === 1 ? one : many}`, list(items.slice(3))) : '');
+  };
   // [heading, its name on the empty line, its HTML, its manual section]
   const optional = [
     ['Acceptance criteria', 'acceptance criteria', criteria, 'acceptance-criteria'],
     ['Open questions', 'open questions', show.sections?.questions && questionsHtml(key, show.sections.questions), 'open-questions'],
     ['Implementation notes', 'implementation notes', notes.length && details(`Show ${notes.length} ${notes.length === 1 ? 'paragraph' : 'paragraphs'} of notes`, text(notes.join('\n\n')))],
-    ['Open findings', 'open findings', open.length && `<ul class="findings">${open.map((f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`, 'open-findings'],
-    ['Review advice', 'review advice', advice.length && `<ul class="advice">${advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`, 'review-advice'],
-    ['Code-review advice', 'code-review advice', codeAdvice.length && `<ul class="advice">${codeAdvice.map((f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('')}</ul>`, 'review-advice'],
+    ['Open findings', 'open findings', folded(open, 'findings', ['finding', 'findings'], (f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`), 'open-findings'],
+    ['Review advice', 'review advice', folded(advice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`), 'review-advice'],
+    ['Code-review advice', 'code-review advice', folded(codeAdvice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`), 'review-advice'],
   ];
   const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
   const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';

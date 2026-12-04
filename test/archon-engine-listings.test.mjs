@@ -5,7 +5,7 @@
 // Fake engines: this Node executable placed in the tool store per version, with a --require shim that answers
 // `workflow runs` from a file and counts each call per version.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -17,7 +17,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const EXE = path.basename(process.execPath);
-const A = '0.14.0', B = '0.17.1';
+const A = '0.14.0', B = '0.17.1', C = '0.16.0';
 
 const SHIM = `const fs = require('fs'), path = require('path');
 if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
@@ -35,8 +35,9 @@ const toolFor = (version) => ({ version, bin: { [PLATFORM]: EXE }, assets: { [PL
 const rows = (prefix, status, origin) => [{ id: `${prefix}-1`, workflow_name: 'hornbook-task', status, metadata: { workflow_source: { origin } } }];
 
 // A project whose active release pins B and whose history used A: A's home holds one finished run, its run folder dated
-// in the past so a new run folder always moves the mark.
-function fixture({ aStatus = 'completed' } = {}) {
+// in the past so a new run folder always moves the mark. `third` adds a second unselected home C whose run is this
+// project's. `aTotal` sets the total A's list reports (above its one row: a short list).
+function fixture({ aStatus = 'completed', third = false, aTotal = 1 } = {}) {
   const previous = { HB_HOME: process.env.HB_HOME, ARCHON_HOME: process.env.ARCHON_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, EL_ROOT: process.env.EL_ROOT };
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'engine-listings-'));
   const base = path.join(root, 'archon-base');
@@ -55,6 +56,10 @@ function fixture({ aStatus = 'completed' } = {}) {
   const past = new Date('2026-01-01T00:00:00Z');
   fs.utimesSync(runs, past, past);
   for (const v of [A, B]) placeStandIn(path.join(store, 'tools/archon', v, EXE));
+  if (third) {
+    fs.mkdirSync(engineHome(C, { ARCHON_HOME: base }), { recursive: true });
+    placeStandIn(path.join(store, 'tools/archon', C, EXE));
+  }
   const pin = (version) => {
     const release = `project-${version}`;
     writeJson(path.join(project, '.harness/releases', release, 'release.json'), { id: release, gates: {}, tools: { archon: toolFor(version) }, archon: { provider: 'claude' }, components: { archon: { enabled: true } } });
@@ -64,7 +69,8 @@ function fixture({ aStatus = 'completed' } = {}) {
   writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(project, '.harness/.gitignore'), HARNESS_GITIGNORE);
   const aRows = rows('a', aStatus, project);
-  writeFile(path.join(root, `runs-${A}.json`), JSON.stringify({ runs: aRows, total: aRows.length }));
+  writeFile(path.join(root, `runs-${A}.json`), JSON.stringify({ runs: aRows, total: aTotal }));
+  if (third) writeFile(path.join(root, `runs-${C}.json`), JSON.stringify({ runs: rows('c', 'completed', project), total: 1 }));
   writeFile(path.join(root, `runs-${B}.json`), JSON.stringify({ runs: rows('b', 'completed', project), total: 1 }));
   const calls = (v) => { try { return fs.readFileSync(path.join(root, `calls-${v}`), 'utf8').length; } catch { return 0; } };
   const restore = () => {
@@ -134,5 +140,68 @@ test('startRunsListing starts no child for a home answered from its saved listin
     }
     assert.equal(f.calls(A), 1, "A's binary runs once");
     assert.equal(f.calls(B), 2, "B's binary runs on every listing");
+  } finally { f.restore(); }
+});
+
+const savedFile = (f) => path.join(f.project, '.harness/engine-listings.json');
+const savedKeys = (f) => Object.keys(JSON.parse(fs.readFileSync(savedFile(f), 'utf8')));
+
+// DH-1522: one saved listing per home, read with the largest limit, answers every smaller or equal limit.
+test('a home read with limit 100000 and then 1000 keeps one saved entry and is read live once', () => {
+  const f = fixture();
+  try {
+    engineListings(f.project, { limit: 100000 });
+    const second = engineListings(f.project, { limit: 1000 });
+    assert.deepEqual(idsOf(second), ['a-1', 'b-1']);
+    assert.equal(f.calls(A), 1, 'the smaller limit is answered from the larger saved listing');
+    assert.deepEqual(savedKeys(f), [f.base], 'one entry for the home');
+  } finally { f.restore(); }
+});
+
+test('a short saved listing does not answer a larger limit, which reads live and replaces it', () => {
+  const f = fixture({ aTotal: 5 });
+  try {
+    engineListings(f.project, { limit: 1000 });
+    engineListings(f.project, { limit: 100000 });
+    assert.equal(f.calls(A), 2, 'a short listing lacks runs a larger limit returns');
+    const saved = JSON.parse(fs.readFileSync(savedFile(f), 'utf8'));
+    assert.deepEqual(Object.keys(saved), [f.base]);
+    assert.equal(saved[f.base].limit, 100000);
+  } finally { f.restore(); }
+});
+
+test('a call over two unselected homes parses the saved file once', () => {
+  const f = fixture({ third: true });
+  try {
+    engineListings(f.project);
+    let parses = 0;
+    const readSaved = (file) => { parses += 1; return JSON.parse(fs.readFileSync(file, 'utf8')); };
+    const listings = engineListings(f.project, { readSaved });
+    assert.deepEqual(idsOf(listings), ['a-1', 'b-1', 'c-1']);
+    assert.equal(f.calls(A), 1);
+    assert.equal(f.calls(C), 1, 'both unselected homes are answered from the saved file');
+    assert.equal(parses, 1);
+  } finally { f.restore(); }
+});
+
+test('a saved file in the old per-limit format answers nothing and is replaced by per-home entries', () => {
+  const f = fixture();
+  try {
+    // The old format, with the marks a read would take now, so only its format keeps it from answering.
+    const marks = [[f.runs, fs.statSync(f.runs).mtimeMs]];
+    const old = { marks, listing: { runs: rows('old', 'completed', f.project), total: 1 } };
+    writeJson(savedFile(f), { [`1000 ${f.base}`]: old, [`100000 ${f.base}`]: old });
+    assert.deepEqual(idsOf(engineListings(f.project)), ['a-1', 'b-1']);
+    assert.equal(f.calls(A), 1, 'the old entry answers nothing');
+    assert.deepEqual(savedKeys(f), [f.base], 'only the new per-home entry stays');
+  } finally { f.restore(); }
+});
+
+test("the saved file's temporary write files are git-ignored", () => {
+  const f = fixture();
+  try {
+    const tmp = '.harness/engine-listings.json.1.ab.tmp';
+    const out = spawnSync('git', ['check-ignore', tmp], { cwd: f.project, encoding: 'utf8', windowsHide: true });
+    assert.equal(out.stdout.trim(), tmp);
   } finally { f.restore(); }
 });

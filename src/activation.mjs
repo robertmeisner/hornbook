@@ -67,8 +67,9 @@ export function activationBlockers(project, { list } = {}) {
 
 // How many of this project's runs are running or paused (the runs activationBlockers reads, with its this-project filter
 // and leftover exclusion), or null when the list cannot be read: hb says how many finish on the release they started on.
-export function runsInProgress(project, { list } = {}) {
-  const { count, unreadable } = scanRuns(project, { list });
+// fresh: false lets an informational count use saved listings (DH-1515); listings replaces engineListings in tests.
+export function runsInProgress(project, { list, fresh, listings } = {}) {
+  const { count, unreadable } = scanRuns(project, { list, fresh, listings });
   return unreadable === null && count !== null ? count : null;
 }
 
@@ -90,7 +91,7 @@ export function runsHolding(project, { list } = {}) {
   return { ids, unreadable };
 }
 
-function scanRuns(project, { list } = {}) {
+function scanRuns(project, { list, fresh = true, listings = engineListings } = {}) {
   const ids = [];
   const held = launchesInProgress(project).map(({ name, pid }) => `a run is being launched by process ${pid} and Archon has not named it yet (log: ${stateRel(project, name)}). Look at that log: run this command again once it names the run or the process has ended; if the launch is stuck, end process ${pid}; if that process is not an hb launch, the log is left from an old launch, so move it out of ${stateRel(project)}`);
   let entries;
@@ -100,8 +101,9 @@ function scanRuns(project, { list } = {}) {
     entries = [{ home: null, selected: true, listing }];
   } else {
     try {
-      // Both known homes: a paused run in the legacy home still holds an activation after cutover (DH-1152). Read live, never from a saved listing (DH-1500).
-      entries = engineListings(project, { limit: 100000, timeout: 30000, fresh: true });
+      // Both known homes: a paused run in the legacy home still holds an activation after cutover (DH-1152). The gate reads
+      // live, never from a saved listing (DH-1500).
+      entries = listings(project, { limit: 100000, timeout: 30000, fresh });
     } catch (e) {
       // hb starts runs only through the active release's installed Archon; any other failure is not a pass.
       if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null, count: null, ids };

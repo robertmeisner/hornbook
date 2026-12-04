@@ -62,7 +62,7 @@ Answer a material question in the chat with the coordinator, who records your an
 
 ### What it shows
 
-The numbered criteria the delivered change must meet, each with its checked or open mark. The first five show; the rest fold behind Show N more criteria. A criterion longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all.
+The numbered criteria the delivered change must meet, each with its checked or open mark. The first five show; the rest fold behind Show N more criteria. A criterion longer than 200 characters shows its first sentence, or else its first 120 characters, never stopping inside a code span, and folds the full text behind Show all, so five folded criteria fit one phone screen.
 
 ### The rule
 

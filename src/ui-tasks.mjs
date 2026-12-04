@@ -74,14 +74,19 @@ function waitingReason(task, waiting) {
 // At most `max` characters; a longer text is cut and ends in an ellipsis. The full text is only in the detail pane.
 const cut = (text, max = REASON_MAX) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
-// DH-1518: an item text longer than ITEM_MAX shows its first sentence, or else its first ITEM_MAX characters, and its
+// DH-1518: an item text longer than ITEM_MAX shows its first sentence, or else its first `max` characters, and its
 // full text behind a closed Show all on the item, which hides the shown start while open. render: text to HTML.
+// A lead never ends inside an inline code span, so no stray backtick shows.
 const ITEM_MAX = 200;
-function itemText(text, render = esc) {
+const CRITERION_LEAD = 120; // five folded criteria fit one 844 px phone screen
+const openCode = (text) => (text.match(/`/g) ?? []).length % 2 === 1;
+function itemText(text, render = esc, max = ITEM_MAX) {
   const full = String(text ?? '');
   if (full.length <= ITEM_MAX) return render(full);
   const sentence = /^[\s\S]+?[.!?](?=\s)/.exec(full)?.[0];
-  const lead = sentence && sentence.length <= ITEM_MAX ? sentence : cut(full, ITEM_MAX);
+  let part = full.slice(0, max - 1);
+  if (openCode(part)) part = part.slice(0, part.lastIndexOf('`'));
+  const lead = sentence && sentence.length <= max && !openCode(sentence) ? sentence : `${part.trimEnd()}…`;
   return `<span class="item-lead">${render(lead)}</span><details class="more item-more"><summary>Show all</summary>${render(full)}</details>`;
 }
 
@@ -148,7 +153,7 @@ function taskPane(project, id, read, ctx, href) {
   const notes = paragraphs(show.sections?.notes);
   // DH-1507: the first 5 criteria show; the rest fold so the card stays within a phone screen. DH-1518: a long one folds too.
   const acceptance = show.sections?.acceptance ?? [];
-  const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item, itemText(item.text, (t) => unwrap(markdown(key, t))))).join('')}</ul>`;
+  const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item, itemText(item.text, (t) => unwrap(markdown(key, t)), CRITERION_LEAD))).join('')}</ul>`;
   const criteria = acceptance.length && criteriaList(acceptance.slice(0, 5))
     + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more criteria`, criteriaList(acceptance.slice(5))) : '');
   const how = (anchor) => howLink(key, 'tasks', anchor);

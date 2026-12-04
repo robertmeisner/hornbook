@@ -438,7 +438,7 @@ test('dashboard tiles: five labelled tiles of the busiest cohort, each its repor
   await withPage(t, dashReader(), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     const top = dash(body);
-    assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a [^>]*class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the cohort with the most runs is named');
+    assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort">How this works<\/a><a [^>]*class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the cohort with the most runs is named');
     const labels = [...top.matchAll(/<span class="tile-label">([^<]+)<\/span>/g)].map((m) => m[1]);
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Suite time']);
     const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span><span class="meta">/)[1];
@@ -697,7 +697,7 @@ const threeCohorts = () => {
 const threeReader = () => fakeReader((args) => (args.includes('--view') ? providerReport() : threeCohorts()));
 // The closed fold right under the Measures heading.
 const measuresFold = (body) => {
-  const got = body.slice(body.indexOf('<h2 class="all-measures">')).match(/^<h2 class="all-measures">Measures<\/h2>\s*<details([^>]*)>([\s\S]*?)<\/details>/);
+  const got = body.slice(body.indexOf('<h2 class="all-measures">')).match(/^<h2 class="all-measures">Measures<\/h2><a class="how-link" href="\/p\/shop\/manual\/metrics#the-measure-tables">How this works<\/a>\s*<details([^>]*)>([\s\S]*?)<\/details>/);
   assert.ok(got, 'a fold follows the Measures heading');
   return { attrs: got[1], inner: got[2] };
 };
@@ -776,7 +776,7 @@ test('dashboard questions: the cohort panel bars each cohort by its own runs and
     assert.match(panel, /class="finding">[^<]*claude\/claude-opus-5-5 · effort high[^<]*most runs|class="finding">[^<]*most runs[^<]*claude\/claude-opus-5-5 · effort high/i);
     assert.ok(!/\b8\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
     const steps = panelOf(top, 'bar-chart');
-    assert.match(steps, /<h3>Median wall time per workflow step<\/h3><p class="question">Where does the time go\?<\/p>/);
+    assert.match(steps, /<h3>Median wall time per workflow step<\/h3><a class="how-link" href="\/p\/shop\/manual\/metrics#the-build-time-chart">How this works<\/a><p class="question">Where does the time go\?<\/p>/);
     assert.match(steps, /class="finding">[^<]*implement[^<]*10 min/);
   });
 });

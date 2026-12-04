@@ -8,7 +8,7 @@ import { deliveryRetroSetting, readProjectManifest } from './manifest.mjs';
 import { manifestName } from './names.mjs';
 import { journalRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { retroList } from './retro-file.mjs';
-import { chip, escapeHtml as esc, problems } from './ui-components.mjs';
+import { chip, escapeHtml as esc, howLink, problems } from './ui-components.mjs';
 
 const HOUR = 3600000;
 const KEYS = ['everyHours', 'everyAccepted', 'everyLanded', 'off'];
@@ -93,7 +93,7 @@ export function retroSection(project, { read, now = Date.now() }) {
       proposals = `<h3>Proposals of ${esc(f.run)}</h3>${items.length ? `<ul>${items.join('')}</ul>` : '<p class="empty">No proposals.</p>'}`;
     } catch (e) { f.problems.push(oneLine(e)); }
   }
-  return `<section class="imp-card imp-retro"><h2>Delivery retrospective</h2>${problems(f.problems)}<dl class="opt-facts">${rows.map(([dt, dd]) => `<dt>${dt}</dt><dd>${dd}</dd>`).join('')}</dl>${proposals}</section>`;
+  return `<section class="imp-card imp-retro"><h2>Delivery retrospective</h2>${howLink(project.key, 'improvements', 'delivery-retrospective')}${problems(f.problems)}<dl class="opt-facts">${rows.map(([dt, dd]) => `<dt>${dt}</dt><dd>${dd}</dd>`).join('')}</dl>${proposals}</section>`;
 }
 
 function safeName(dir) {

@@ -10,7 +10,7 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, bar, chip, escapeHtml as esc, newTab, stableLink, table } from './ui-components.mjs';
+import { badge, bar, chip, escapeHtml as esc, howLink, newTab, stableLink, table } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources } from './ui-run-detail.mjs';
@@ -417,7 +417,7 @@ function runPanel(project, { title, row, summary }) {
   const fold = skipped.length ? `<details class="t-skipped"><summary>${skipped.length} skipped</summary><ul>${skipped.map((n) => `<li>${esc(n.id)}</li>`).join('')}</ul></details>` : '';
   const facts = [['Workflow', row?.workflow ? esc(row.workflow) : dash('no workflow name recorded')], ['Current step', esc(summary ? summary.step : 'not read')],
     ['Elapsed', row?.elapsed ? esc(row.elapsed) : dash(row?.elapsedWhy ?? 'no start or end time recorded')], ['Verdict', verdictChip(row?.verdict)], ['Task', taskLink(project, row?.task)]];
-  return `<aside class="run-panel" data-panel="${esc(row?.run ?? '')}"><h2>${esc(title)}</h2><dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+  return `<aside class="run-panel" data-panel="${esc(row?.run ?? '')}"><h2>${esc(title)}</h2>${howLink(project.key, 'workflows', 'the-run-panel')}<dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
 <h3>Step timings</h3>${nodes.length ? `${bars ? `<ul class="timings">${bars}</ul>` : ''}${fold}` : '<p class="muted">No step timings: the step graph was not read.</p>'}</aside>`;
 }
 
@@ -473,10 +473,10 @@ function split(table, panel, graph) {
 const runSplit = (panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div>`;
 // The run's step graph as the lane chart (DH-1424); every step is drawn, bookkeeping steps as diamonds. On a run page
 // (`page`, DH-1425) the run header and time block lead it, a bar opens its step's card and the selected step's card sits beside it.
-function graphSection(drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
+function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
   const card = page?.step ? renderStepCard(summary.graph, page.step, links) : '';
-  return `<section class="graph-section"><h2>Step graph</h2>${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}${card}</div>
+  return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}${card}</div>
 ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
 }
 
@@ -532,7 +532,7 @@ function catalogue(project, defs, figures) {
 <td class="num">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td>${esc(usualText(figures.get(d.name)))}</td></tr>`;
   const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
     : '<p class="empty">No workflows are installed in this project.</p>';
-  return `<section class="catalogue"><h2>Available workflows</h2>${body}</section>`;
+  return `<section class="catalogue"><h2>Available workflows</h2>${howLink(project.key, 'workflows', 'available-workflows')}${body}</section>`;
 }
 
 async function workflowsView(project, ctx, query) {
@@ -551,10 +551,10 @@ async function workflowsView(project, ctx, query) {
   const outOfRange = list.f.page > 1 && !list.shown.length;
   const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, first?.run.id);
   const table = `${filterForm(project, list)}${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length)}${outOfRange ? '' : empty}`;
-  return `<h1>Workflows ${badge(project.name)}</h1>
+  return `<h1>Workflows ${badge(project.name)}</h1>${howLink(project.key, 'workflows', 'the-run-list')}
 <p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
 ${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
-${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}
+${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(project, first, first.summary, ctx, first.run.id)) : table}
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
 }
 
@@ -575,7 +575,7 @@ function definitionView(project, ctx, name) {
   return `${head}
 ${aboutLine(found.definition.about, figures)}
 <p class="muted">Read from <code>${esc(found.file)}</code>. Steps are dashed: this is the plan, not a run.</p>
-<section class="graph-section"><h2>Step graph</h2>${renderFlow({ nodes }, 'definition', { runId: `def-${name}` })}</section>
+<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'reading-any-workflows-graph-and-describing-your-steps')}${renderFlow({ nodes }, 'definition', { runId: `def-${name}` })}</section>
 <section class="runs-section def-steps"><h2>Steps</h2><ol class="def-list">${steps}</ol></section>`;
 }
 
@@ -628,13 +628,13 @@ async function runView(project, ctx, id, q, query) {
   const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
   const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `${runHref(project, id)}?step=${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
-  const graph = graphSection(drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
+  const graph = graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
   const status = first?.verdict ?? found?.status ?? inProgress?.status;
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
-<h1>${esc(heading)}${status ? ` ${badge(word(status))}` : ''}</h1>
+<h1>${esc(heading)}${status ? ` ${badge(word(status))}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
 ${aboutLine(drawn.definition?.about, usual)}
 <p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
 <p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
@@ -723,7 +723,7 @@ table.workflows td:nth-child(2){min-width:260px}table.workflows tr:last-child td
 // DH-1229's Workflows view (DH-1256): it reads the console and the journal through the page context. A run the listing
 // does not hold throws `No such run.`, which the request handler answers with 404.
 export const WORKFLOWS_VIEW = {
-  id: 'workflows', label: 'Workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE,
+  id: 'workflows', label: 'Workflows', manual: 'workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
   help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn.',
   route: async ({ project, parts, query, ctx }) => {

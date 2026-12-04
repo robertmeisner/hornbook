@@ -1,0 +1,75 @@
+# Metrics
+
+The Metrics view shows how fast and how well delivery goes for one model [cohort](glossary.md#cohort), beside the previous period and over six weeks. It opens at `/p/<project>/metrics` on the last seven days; the Period selector offers 7, 14 or 30 days, and `?since=` and `?until=` set any range. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+
+The page is read-only and computes no measure: every figure is what `hb metrics --json` reports. It only sets a value beside the previous period's to say lower, higher or same.
+
+## The model cohort
+
+### What it shows
+
+The Cohort line names the cohort the dashboard shows: its models, providers and efforts. The other cohorts that ran, and the shown cohort's key, sit behind a closed Other cohorts toggle. Which cohort did the work? draws one bar per cohort that ran, with its run count, for the eight busiest.
+
+### The rule
+
+A cohort is the provider, model, model class and effort of every step of a run. Figures are reported per cohort and never pooled, so two models are never mixed by accident. The dashboard opens on the cohort with the most runs in the period, unless the address names another with `?cohort=`. A cohort ran when the period holds a row for it and its run count is neither zero nor empty.
+
+### How to use it
+
+Choose a cohort to read its figures; name it when you raise a figure with the coordinator. To compare models on purpose, use the Effort ladder, Class ladder or Provider tabs, which set different setups side by side and say so.
+
+## The headline tiles
+
+### What it shows
+
+Five tiles: Median lead time, First-pass build rate, Median review rounds, Cost per task and Suite time. Three answer a question above the figure (Are builds faster? Do more pass first time? Are they cheaper?) with a finding under it: the current and previous value and the word lower, higher or same. Each tile names its sample size.
+
+### The rule
+
+Each tile reads one figure of the report for the shown cohort: lead time and cost per task from the report's headline, first-pass rate and review rounds from the cohort's whole-cohort row. Suite time is the project's own full-suite time and belongs to no cohort. A value the report leaves empty reads missing and is never shown as zero; a previous period with no figure reads `no earlier data` and gives no word.
+
+### How to use it
+
+Read the three questions first. A higher lead time or cost, or a lower first-pass rate, is a reason to look at the step chart and the measure tables for the step behind it. Judge a change by its sample size: a figure from two runs says little.
+
+## The six-week trend and release ticks
+
+### What it shows
+
+A small line under each tile with its value for each of the last six weeks, and one finding under the line: the change from the first to the last week with a value, as lower, higher or same with its percent of the first value, and how many of the six weeks had a value. A thin vertical tick marks each week a release was activated in; hover it for the release and day.
+
+### The rule
+
+When the page starts it reads `hb metrics --json` three more times, for two-week spans ending tomorrow, and each tile plots the same figure for the shown cohort in each week. A week whose read is pending or failed, or in which the cohort has no value, is a gap in the line, never a zero. With fewer than two weeks with a value the finding gives no direction. While a read is pending the page says so and refreshes itself.
+
+### How to use it
+
+Look for a change in the line right after a release tick: it points at the release that caused it. A steady line with one bad week is noise; a turn that lasts is worth a task.
+
+## The build-time chart
+
+### What it shows
+
+Median build time per day: the shown cohort's median [build](glossary.md#build) time for each day of the period as a solid line with a dot per day, and the previous period as a dashed line with rings. A dashed marker stands on each day of the five newest releases, which are listed by name and day under the chart. Beside it, Median wall time per workflow step draws the longest build steps, with the longest named above them.
+
+### The rule
+
+The days are UTC days. A day with no build of this cohort has no point, and the legend says on how many days the cohort built. When the previous period had no builds of the cohort, it has no line and its legend says so. Releases older than the newest five are counted, not drawn.
+
+### How to use it
+
+Compare the solid line with the dashed one to see whether builds got slower or faster than before, and check the release markers around a change. The step chart answers where the time goes: the longest step is the first place to save time.
+
+## The measure tables
+
+### What it shows
+
+Under Measures, one closed fold holds the measure tables for the shown cohort: each measure with its scope, current and previous value and its source, grouped by kind, five rows each with a link to the whole table. The periods and the cohorts found in only one period are named above them.
+
+### The rule
+
+The rows are the report's rows, as reported: value, sample size, coverage and the files the report read. Whole-cohort rows come first. A measure that involves no model work sits in a group labelled as not a cohort, and `?cohort=none`, `unknown` or `mixed` shows such a group. Tool-call and component measures are left to `hb metrics`.
+
+### How to use it
+
+Open the fold when a tile or chart raises a question and you need the measure behind it. Copy the table's link to share exactly that table for the same period.

@@ -10,7 +10,7 @@ import { archonBase } from './archon-home.mjs';
 import { isInsideDir } from './evidence.mjs';
 import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, normalizeArchonStep, readArchonLog, readClaudeStep, resolveStepBinding } from './metrics-tools.mjs';
 import { checkoutOf } from './report.mjs';
-import { chip, escapeHtml as esc, table } from './ui-components.mjs';
+import { chip, escapeHtml as esc, howLink, table } from './ui-components.mjs';
 import { bareFileName } from './util.mjs';
 
 export const DETAIL_LIMITS = { entries: 2000, text: 20000, files: 2000, fileBytes: 4 << 20, depth: 64 };
@@ -401,7 +401,7 @@ export function runDetail(project, id, { row, readRecord, q = '', full = false, 
   const named = namedArtifacts(detail, sources);
   const attached = [...named].filter(([rel]) => listing.files.has(rel));
   const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: it holds no steps, bindings or tool totals.</p>`;
-  return `<section class="run-detail" id="steps"><h2>Steps</h2>${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
+  return `<section class="run-detail" id="steps"><h2>Steps</h2>${howLink(project.key, 'workflows', 'a-runs-steps')}${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
 ${logSection(detail, q, full)}${artifactsSection(project, id, listing, named, now)}`;
 }
 

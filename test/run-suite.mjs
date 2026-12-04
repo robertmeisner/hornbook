@@ -276,8 +276,16 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
       }
     }
   }
+  // DH-1501: tests that start the UI reach every view through src/ui.mjs or the startUi helper, not the view module.
+  const viewChanged = roots.some((f) => /^src\/ui(?:-[^/]+)?\.mjs$/.test(f));
+  if (viewChanged) roots.push('src/ui.mjs');
   const imported = roots.length ? [...directTests(cwd, roots)].sort() : [];
   for (const file of imported) selected.add(file);
+  if (viewChanged) {
+    for (const file of mjsFiles(cwd, 'test').filter(testFile)) {
+      if (/\bstartUi\(/.test(fs.readFileSync(path.join(cwd, file), 'utf8'))) selected.add(file);
+    }
+  }
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);

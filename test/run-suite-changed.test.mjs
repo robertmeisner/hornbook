@@ -29,6 +29,9 @@ write('test/ui-entry.test.mjs', "import { openUi } from '../src/ui.mjs';\nopenUi
 write('test/ui-start.test.mjs', "import { startUi } from './ui-page-helpers.mjs';\nstartUi(null, [], {});\n");
 write('test/ui-decisions.test.mjs', "import { decisions } from '../src/ui-decisions.mjs';\n");
 write('test/other.test.mjs', "import { other } from '../src/other.mjs';\n");
+// Two unrelated tests keep the three UI tests within the two-thirds cap.
+write('test/pad-a.test.mjs', '\n');
+write('test/pad-b.test.mjs', '\n');
 git(dir, 'init', '-q');
 git(dir, 'add', '-A');
 git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');

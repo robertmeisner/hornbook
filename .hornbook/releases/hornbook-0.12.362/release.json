@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.361",
+  "id": "hornbook-0.12.362",
   "name": "hornbook",
-  "version": "0.12.361",
-  "content": "d3bf01683966d822aaeff84ead3912024d1b0104e87889e4271eb5a8196ed28f",
-  "lockFingerprint": "20e2dd8f837ad7cb7bb8206c0d88f936bdc7ed71ebb3a291df3f491224b4d800",
+  "version": "0.12.362",
+  "content": "ea4bcc49c06c392ce96709f84be27099282fa9c36763e10ec71fa6d5cf8a98a6",
+  "lockFingerprint": "f917117a038bd88648094a2bc937a430259bd395024558a55d232dca568a11ab",
   "builder": {
-    "version": "0.12.361",
-    "fingerprint": "9aa2eeba610b41dff97e86dc919fea718f48f4c09ba29c4a1df0e15ff219e1e3",
-    "hostFingerprint": "170cf1660fca33d9091bf6fd93dd1cb3da05163a126cfc8821d222d38b932d70",
+    "version": "0.12.362",
+    "fingerprint": "a6e560e6a72e0d99a695edad67b7127fb6fa0172d6d5de2c883fe038e738a0b6",
+    "hostFingerprint": "6fcc9bd9c412034b03f93fe8d7a872787791de5b2d94d6cd539ed9c4c967aa96",
     "revision": null,
-    "sourceContent": "bbb92576463fd0eb4f6acaca017d22ea5402c880ada79bcee519fdb1eb46eec3",
-    "source": "files:bbb92576463fd0eb4f6acaca017d22ea5402c880ada79bcee519fdb1eb46eec3"
+    "sourceContent": "a79b754d186d523fd704c89df64f63a5611b763a7ae98a1adee5233e91556592",
+    "source": "files:a79b754d186d523fd704c89df64f63a5611b763a7ae98a1adee5233e91556592"
   },
   "components": {
     "archon": {
@@ -106,7 +106,7 @@
     "workflows": {
       "kind": "workflows",
       "enabled": true,
-      "version": "local-50f381862e3a",
+      "version": "local-d1c7b795d25b",
       "license": "project",
       "description": "Workflows is the set of Archon workflows the harness ships: groom, task, adjudicate, recheck, conflict, integrate, retro and self-test.",
       "rationale": "The harness uses them as the fixed routes for refining, building, reviewing and landing work, each with its own checks.",

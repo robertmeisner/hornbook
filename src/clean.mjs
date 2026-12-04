@@ -152,6 +152,25 @@ function tempInUse(dir) {
   return null;
 }
 
+// Removes the hb-lane-check-* folders in tmp whose owner record names a process that is gone, keeping one whose owner
+// lives, whose record is unreadable or absent, or that holds an unconfirmed setup cleanup (DH-1533). Returns the removed
+// folders and never throws; a stale worktree registration it leaves is listed by hb clean.
+export function sweepLaneCheckTemps(tmp = os.tmpdir()) {
+  const removed = [];
+  let names;
+  try { names = fs.readdirSync(tmp); } catch { return removed; }
+  for (const name of names) {
+    if (!name.startsWith('hb-lane-check-')) continue;
+    const dir = path.join(tmp, name);
+    try {
+      if (tempOwnerLive(dir) !== null || fs.readdirSync(dir).some((f) => /^setup-.+\.json$/.test(f))) continue;
+      fs.rmSync(dir, { recursive: true, force: true });
+      removed.push(dir);
+    } catch { /* another sweep or its owner changed it; the next sweep or hb clean sees it again */ }
+  }
+  return removed;
+}
+
 // A checkout with modified or untracked files is kept: hb clean removes nothing by force.
 export function dirty(dir) {
   const st = git(dir, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');

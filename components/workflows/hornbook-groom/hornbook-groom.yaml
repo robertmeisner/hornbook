@@ -22,7 +22,6 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs load-task "$ARTIFACTS_DIR" "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs groom-facts "$ARTIFACTS_DIR"
 
-  # Runs beside split-state, the context pack and the drafter; check-proposal, and so the reviewers, wait for it (DH-1402).
   - id: baseline-check # hb:gate
     # hb:about Runs the project checks on the task baseline and records failing ones as red, so reviewers know what was broken before the task.
     # hb:lane Prepare

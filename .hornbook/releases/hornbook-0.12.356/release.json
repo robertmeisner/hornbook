@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.355",
+  "id": "hornbook-0.12.356",
   "name": "hornbook",
-  "version": "0.12.355",
-  "content": "baca3d6c63a30721dfa5480e129432b970e5ab62c9c48f0c94e28ee709bdd334",
+  "version": "0.12.356",
+  "content": "1ec0484efaa3059147d7f7c367b599776cc82cae588bd32bc79821e295158374",
   "lockFingerprint": "abca64277b81006f76f4f65634b578679d35896393ee2d5cb49b50a07e2779cc",
   "builder": {
-    "version": "0.12.355",
-    "fingerprint": "70fa1b177e35fdbfae914ac417615509dc6e4fe1ff2827a7830a922cd9656f53",
-    "hostFingerprint": "2597bf3fc9d59b30d82d1a0d8ad38e2966daa25704208f01e557a30a8ab465c6",
+    "version": "0.12.356",
+    "fingerprint": "0f9a60937698dda97901c931b16e096657b473d45ff9dfa5e9ab948e198dbb41",
+    "hostFingerprint": "cce46432c8b3ebb3af29bdd6ba21aed08d090f0e891eabc01e0c4adbcbbbe94e",
     "revision": null,
-    "sourceContent": "b68b584f38369e3b1ca22152fcfe727945c44cbdf59b57c9c466ae1eb97a573d",
-    "source": "files:b68b584f38369e3b1ca22152fcfe727945c44cbdf59b57c9c466ae1eb97a573d"
+    "sourceContent": "163d84e24a2abf4befc3c8ec24333f67c575fb81f9f39c6c31ca50e967d651a8",
+    "source": "files:163d84e24a2abf4befc3c8ec24333f67c575fb81f9f39c6c31ca50e967d651a8"
   },
   "components": {
     "archon": {
@@ -442,13 +442,13 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 985,
-        "seconds": 1916,
+        "runs": 986,
+        "seconds": 1915,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 897,
-        "seconds": 750,
+        "runs": 901,
+        "seconds": 748,
         "usd": null
       },
       "hornbook-selftest": {
@@ -462,7 +462,7 @@
         "usd": null
       },
       "hornbook-recheck": {
-        "runs": 320,
+        "runs": 321,
         "seconds": 331,
         "usd": null
       },
@@ -494,14 +494,14 @@
         "usd": 5.78
       },
       "M": {
-        "tasks": 431,
+        "tasks": 432,
         "seconds": 3060,
-        "usd": 10.22
+        "usd": 10.2
       },
       "L": {
-        "tasks": 222,
+        "tasks": 223,
         "seconds": 4740,
-        "usd": 23.26
+        "usd": 23.13
       },
       "XL": {
         "tasks": 66,
@@ -529,12 +529,12 @@
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 0.6,
+        "usd": 0.61,
         "samples": 20
       },
       "grill-risk-r1": {
         "usd": 0.7,
-        "samples": 13
+        "samples": 14
       },
       "synthesize-r1": {
         "usd": 0.03,
@@ -600,7 +600,7 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.35,
+        "usd": 1.34,
         "samples": 20
       }
     },

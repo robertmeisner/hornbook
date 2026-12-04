@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { needsText } from '../src/ui-backlog.mjs';
+import { criterionLine } from '../src/ui-components.mjs';
 import { TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
 
 const WAITING = { id: 'DH-5', outcome: 'PO approval', result: 'Pane title', waitsOn: 'human:robert' };
@@ -198,4 +199,47 @@ test('findings: 4 open findings show 3 and fold 1 behind Show 1 more finding', (
   assert.equal(folds.length, 1, `one fold: ${section}`);
   assert.match(folds[0], /^<details class="more"><summary>Show 1 more finding<\/summary>/, 'a closed fold reads Show 1 more finding');
   assert.deepEqual(markers(listItems(folds[0], 'finding')), ['Finding-4-Marker'], 'the fold holds the 4th');
+});
+
+// DH-1518: a long advice item, finding or criterion shows its first sentence or first 200 characters and folds the rest
+// behind a closed `Show all` on that item; a short one shows as before.
+const visibleText = (html) => outsideDetails(html).replace(/<[^>]+>/g, '').replace(/&#?\w+;/g, '_').replace(/\s+/g, ' ').trim();
+const itemFolds = (li) => li.match(/<details\b[^>]*>[^]*?<\/details>/g) ?? [];
+const longText = (start, end) => {
+  const text = `${start} ${'lorem ipsum dolor '.repeat(60)}`.slice(0, 900 - end.length - 1);
+  return `${text} ${end}`;
+};
+
+test('long advice: a 900-character advice item shows about 200 characters and its receipt and folds the rest behind Show all; a 60-character one shows whole', () => {
+  const long = longText('Long-Advice-Start opens the item. Then', 'Long-Advice-End');
+  const short = 'Short-Advice-Marker reads in one line on any phone screen.'.padEnd(60, '.');
+  assert.equal(long.length, 900);
+  assert.equal(short.length, 60);
+  const review = sectionOf(pane(showOf({ derived: { advice: [{ receipt: 'g.json', id: 'A1', text: long }, { receipt: 'g.json', id: 'A2', text: short }] } })), 'Review advice');
+  const [longLi, shortLi] = listItems(review, 'advice-item');
+  const shown = visibleText(longLi);
+  assert.ok(shown.startsWith('advice') && shown.includes('g.json#A1') && shown.includes('Long-Advice-Start'), `severity, receipt and the start show: ${shown}`);
+  assert.ok(shown.length <= 'advice g.json#A1 '.length + 205, `at most about 200 characters show: ${shown.length}`);
+  assert.ok(!shown.includes('Long-Advice-End'), 'the end is folded');
+  const folds = itemFolds(longLi);
+  assert.equal(folds.length, 1, `one fold on the item: ${longLi}`);
+  assert.match(folds[0], /^<details class="[^"]*"><summary>Show all<\/summary>[^]*Long-Advice-End/, 'a closed Show all holds the rest');
+  assert.ok(!shortLi.includes('<details'), `no fold on the short item: ${shortLi}`);
+  assert.ok(visibleText(shortLi).endsWith(short), 'the short item shows whole');
+});
+
+test('long criterion: a 900-character criterion shows about 200 characters and folds the rest behind Show all; a short one is unchanged', () => {
+  const long = { checked: false, text: longText('Long-Criterion-Start `node --test` renders', 'Long-Criterion-End') };
+  const short = { checked: true, text: 'Short-Criterion-Marker `code` stays as it was.' };
+  assert.equal(long.text.length, 900);
+  const section = /<section><h2>Acceptance criteria<\/h2>([\s\S]*?)<\/section>/.exec(pane(showOf({ sections: { acceptance: [long, short] } })))?.[1] ?? '';
+  const [longLi, shortLi] = section.match(/<li\b[^>]*>[^]*?<\/li>/g) ?? [];
+  const shown = visibleText(longLi);
+  assert.ok(shown.includes('Long-Criterion-Start'), `the start shows: ${shown}`);
+  assert.ok(shown.length <= 2 + 205, `the checkbox and at most about 200 characters show: ${shown.length}`);
+  assert.ok(!shown.includes('Long-Criterion-End'), 'the end is folded');
+  const folds = itemFolds(longLi);
+  assert.equal(folds.length, 1, `one fold on the item: ${longLi}`);
+  assert.match(folds[0], /^<details class="[^"]*"><summary>Show all<\/summary>[^]*Long-Criterion-End/, 'a closed Show all holds the rest');
+  assert.equal(shortLi, criterionLine('shop', short), 'the short criterion is unchanged');
 });

@@ -13,6 +13,9 @@ import { engineHome } from '../src/archon-home.mjs';
 import { statePath } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
+// Each apply starts the backlog script in a new Node process; the compile cache lets every start after the first reuse
+// its compiled modules instead of compiling them again (DH-1530).
+process.env.NODE_COMPILE_CACHE ??= path.join(TEST_TMP, 'compile-cache');
 const project = path.join(TEST_TMP, 'shop');
 const remote = path.join(TEST_TMP, 'remote.git');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
@@ -113,7 +116,9 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   // Doctor lists by hand only what it cannot check; a sign-in, a trust or the instruction files are next steps or
   // warnings while unmet. The Claude trust is unknown only when Claude Code's plugin list cannot be read.
   const external = { spend: () => ({}), projects: () => [] };
-  const manualWith = (plugins) => doctor(project, { external, probe: { ...doctorProbe(project), onPath: () => true, plugins } }).manual;
+  // One probe for both reads: its CLI, sign-in and origin answers are read once, and only the plugin list differs.
+  const probe = { ...doctorProbe(project), onPath: () => true };
+  const manualWith = (plugins) => doctor(project, { external, probe: { ...probe, plugins } }).manual;
   assert.deepEqual(manualWith(() => null), ["cannot be checked from here: a person confirms once that Claude Code's workspace trust prompt was accepted in this folder"]);
   assert.deepEqual(manualWith(() => [{ id: 'hb-core@skills-dir', enabled: true }]), []);
   assert.equal(fs.readFileSync(statePath(project, 'active.json'), 'utf8'), history);

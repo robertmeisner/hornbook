@@ -141,16 +141,14 @@ export function validateReceipt(r) {
 
 // --- model ---
 
-// The shapes of the parsed store's entries (DH-1513): a task file's parsed form and version, a receipt's sha256 and problems.
+// The shapes of the parsed store's entries (DH-1513): a task file's version, a receipt's sha256 and problems. A task file is
+// still parsed on every build: keeping its parsed form made the store 13 times larger and a read no faster (DH-1513 record).
 const HASH = /^[0-9a-f]{64}$/;
-const metaValue = (v) => typeof v === 'string' || Number.isFinite(v) || (Array.isArray(v) && v.every((x) => typeof x === 'string'));
-const storedTask = (e) => HASH.test(e.v) && typeof e.t.body === 'string' && typeof e.t.meta.id === 'string' && e.t.meta.id !== ''
-  && Object.values(e.t.meta).every(metaValue) && Object.keys(e.t.sections).length === Object.keys(SECTIONS).length
-  && Object.entries(SECTIONS).every(([k, s]) => (s.list ? Array.isArray(e.t.sections[k]) && e.t.sections[k].every((x) => typeof x.checked === 'boolean' && typeof x.text === 'string') : typeof e.t.sections[k] === 'string'));
+const storedTask = (e) => HASH.test(e.v);
 const storedReceipt = (e) => HASH.test(e.h) && Array.isArray(e.p) && e.p.every((x) => typeof x === 'string');
 
 // With a parsed store (lib/cache.mjs parsedStore) and the blob id of each file name, a task file or receipt whose blob the
-// store holds is not parsed, versioned, validated or hashed again, and one it lacks is computed and put. The model is the same.
+// store holds is not versioned, validated or hashed again, and one it lacks is computed and put. The model is the same.
 export function buildModel(files, order, store = null, blobs = null) {
   const tasks = new Map();
   const receipts = new Map();
@@ -180,14 +178,14 @@ export function buildModel(files, order, store = null, blobs = null) {
       else if (/^tasks\/[^/]+\.md$/.test(name)) {
         const blob = store && blobs?.get(name);
         const hit = blob ? store.get(blob, storedTask) : undefined;
-        const task = hit?.t ?? parseTask(text);
+        const task = parseTask(text);
         const id = task.meta.id;
         if (!id) throw new Error('no id');
         if (tasks.has(id)) errors.push(`duplicate id ${id}: ${tasks.get(id).file}, ${name}`);
         else {
           const version = hit?.v ?? taskVersion(task);
           tasks.set(id, { id, file: name, raw: text, ...task, version });
-          if (blob && !hit) store.put(blob, { v: version, t: task });
+          if (blob && !hit) store.put(blob, { v: version });
         }
       } else if (/^receipts\/[^/]+\/[^/]+\.json$/.test(name)) {
         const data = JSON.parse(text);

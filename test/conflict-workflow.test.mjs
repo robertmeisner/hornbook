@@ -174,17 +174,18 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   assert.match(resolve, /taskChanged/, 'the resolve prompt names the files the task changed (DH-1508)');
 });
 
-// DH-1509: a resolver that never ran the finish gate's checks merged two texts into one over-long doc line and the
-// finish gate refused; the prompt makes it run that tier on the merged tree and repair what it may edit before it answers.
-test('the resolve prompt runs the finish gate check tier before answering and repairs failures in files it may edit', () => {
+// DH-1509 found that a resolver that never ran the tests reading a merged doc broke one; DH-1514 bounds that check:
+// the resolver runs only the covering test files, one at a time, never a suite-sized tier (the finish gate runs those
+// under the heavy-check slot), and repairs a failure at most 3 rounds before it hands off.
+test('the resolve prompt runs the covering test files one at a time, never a tier, and repairs at most 3 rounds', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
   const resolve = yaml.slice(yaml.indexOf('- id: resolve'), yaml.indexOf('- id: final-gate'));
-  assert.match(resolve, /check-tiers\.json/);
-  assert.match(resolve, /"afterFix" tier, else its "quick" tier/);
-  assert.match(resolve, /HB_CHANGED_BASE/);
-  assert.match(resolve, /Before you answer, run the checks the finish gate runs/);
-  assert.match(resolve, /fails in a conflicted or carried file, repair that file and run the failing check again/);
-  assert.match(resolve, /cannot fix/);
+  assert.match(resolve, /run, one file at a time, the test files that cover each file you changed, including the tests that read their text/);
+  assert.match(resolve, /Never run a whole check tier, a configured check command, `npm test` or `node --test` without a file/);
+  assert.doesNotMatch(resolve, /check-tiers\.json|checks\.json|"afterFix"|"quick"|HB_CHANGED_BASE/);
+  assert.doesNotMatch(resolve, /until it passes|run the checks the finish gate runs/);
+  assert.match(resolve, /at most 3 repair rounds/);
+  assert.match(resolve, /after 3 rounds[^\n]*name the check and the file in your answer/);
 });
 
 // DH-1364: the release check moves from the final gate's `verify` (which names the run's release, the stale branch's) to

@@ -25,6 +25,8 @@ import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, task
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { readProjectManifest } from './manifest.mjs';
+import { ownCheckout } from './source-release.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
@@ -142,7 +144,8 @@ export function launchOutcomes(project) {
 //   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub) -> a promise
 //   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
-//   (closedLaneConflicts), optional and none without it
+//   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
+//   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
@@ -792,6 +795,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   }
 
   async function landing() {
+    // A failed release after a landing holds every later lane of this pump until it is started again (DH-1529).
+    if (memo.releaseHold) return;
     // The tasks a lane left out with a conflict get their repair once origin holds what they conflict with: after the
     // lane landed, or at once when no task joined it (the conflict is with origin itself).
     const conflicted = (...results) => {
@@ -900,6 +905,31 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);
     conflicted(prep, rebuilt);
     await repairConflicts();
+    // DH-1529: in hb's own source checkout, under pump.release, the landing ends with the release of what it landed, so
+    // no next lane starts on the old release and the drift check hands over to the new hb once it is active.
+    try {
+      if (!io.release || !io.releaseOn?.()) return;
+      const steps = await io.release(landed.integration);
+      for (const s of steps.filter((x) => String(x.detail).startsWith('NEEDS COORDINATOR: '))) say(s.detail);
+      const up = steps.find((x) => x.step === 'upgrade');
+      say(`hb release after the landing of ${ids.join(' ')}: ${up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ')}`);
+    } catch (e) {
+      memo.releaseHold = true;
+      need('release:hold', `hb release after the landing of ${ids.join(' ')} failed: ${String(e.message).slice(0, 800)}; this pump prepares no further lane: fix the cause, then start the pump again`);
+    }
+  }
+}
+
+// True when the pump releases after each landing: hb's own source checkout whose manifest sets pump.release to true.
+export const pumpReleaseOn = (project, own = ownCheckout) => own(project) && readProjectManifest(project)?.pump?.release === true;
+
+// Brings the checkout's integration branch up to origin's, fast-forward only, as hb release requires; a HEAD on another
+// branch is left for the release's own preflight to refuse. Throws git's output.
+export function syncIntegration(project, branch) {
+  if (git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD').stdout.trim() !== branch) return;
+  for (const args of [['fetch', '--quiet', 'origin', branch], ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']]) {
+    const r = git(project, ...args);
+    if (!r.ok) throw new Error(`git ${args.join(' ')}: ${(r.stderr || r.stdout).trim().slice(-600)}`);
   }
 }
 
@@ -1131,6 +1161,16 @@ export function projectIo(project, actor) {
     recordOutcome: (row) => appendRunsLine(project, row),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
     retro: () => readRetroFacts(project),
+    releaseOn: () => pumpReleaseOn(project),
+    // hb release itself, as a process of its own so cycles go on beside it; its steps, or a throw naming its failed steps.
+    async release(branch) {
+      syncIntegration(project, branch);
+      const r = await runAsync(process.execPath, [HB, 'release', '--bump', 'patch', '--as', actor, '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
+      let out;
+      try { out = JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+      if (out.ok !== true) throw new Error((out.steps ?? []).filter((x) => x.status === 'failed').map((x) => `${x.step}: ${x.detail}`).join('; ') || reason(r));
+      return out.steps;
+    },
   };
 }
 

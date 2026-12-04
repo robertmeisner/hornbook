@@ -74,8 +74,12 @@ test('an entry of the wrong shape is a miss, and the store keeps only the blobs 
   const { files, order, blobs } = ledger(VALID);
   const file = path.join(tmp(), 'parsed.json');
   const plain = buildModel(files, order);
+  const warm = parsedStore(file);
+  buildModel(files, order, warm, blobs);
+  warm.save(blobs.values());
+  const { entries } = JSON.parse(fs.readFileSync(file, 'utf8'));
   const wrong = { [blobs.get(VALID[0][0])]: { v: 5 }, [blobs.get(VALID[2][0])]: { h: 'x', p: 'none' }, ['f'.repeat(40)]: { h: 'a'.repeat(64), p: [] } };
-  fs.writeFileSync(file, JSON.stringify({ entries: wrong }));
+  fs.writeFileSync(file, JSON.stringify({ entries: { ...entries, ...wrong } }));
   const store = counted(file);
   assert.deepEqual(buildModel(files, order, store, blobs), plain);
   assert.deepEqual([store.puts, store.hits], [2, 2]);
@@ -93,6 +97,7 @@ const storeFile = (p) => {
   return found[0];
 };
 const dropResults = (p) => {
+  if (!fs.existsSync(cacheRoot(p))) return;
   for (const d of fs.readdirSync(cacheRoot(p))) for (const f of fs.readdirSync(path.join(cacheRoot(p), d))) if (/^result-/.test(f)) fs.rmSync(path.join(cacheRoot(p), d, f));
 };
 const status = (p) => { dropResults(p); const res = run(p, ['status', 'DH-1'], { env: ENV }); assert.equal(res.status, 0, res.stderr); return res.stdout; };

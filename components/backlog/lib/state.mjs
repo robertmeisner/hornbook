@@ -141,7 +141,17 @@ export function validateReceipt(r) {
 
 // --- model ---
 
-export function buildModel(files, order) {
+// The shapes of the parsed store's entries (DH-1513): a task file's parsed form and version, a receipt's sha256 and problems.
+const HASH = /^[0-9a-f]{64}$/;
+const metaValue = (v) => typeof v === 'string' || Number.isFinite(v) || (Array.isArray(v) && v.every((x) => typeof x === 'string'));
+const storedTask = (e) => HASH.test(e.v) && typeof e.t.body === 'string' && typeof e.t.meta.id === 'string' && e.t.meta.id !== ''
+  && Object.values(e.t.meta).every(metaValue) && Object.keys(e.t.sections).length === Object.keys(SECTIONS).length
+  && Object.entries(SECTIONS).every(([k, s]) => (s.list ? Array.isArray(e.t.sections[k]) && e.t.sections[k].every((x) => typeof x.checked === 'boolean' && typeof x.text === 'string') : typeof e.t.sections[k] === 'string'));
+const storedReceipt = (e) => HASH.test(e.h) && Array.isArray(e.p) && e.p.every((x) => typeof x === 'string');
+
+// With a parsed store (lib/cache.mjs parsedStore) and the blob id of each file name, a task file or receipt whose blob the
+// store holds is not parsed, versioned, validated or hashed again, and one it lacks is computed and put. The model is the same.
+export function buildModel(files, order, store = null, blobs = null) {
   const tasks = new Map();
   const receipts = new Map();
   const errors = [];
@@ -168,11 +178,17 @@ export function buildModel(files, order) {
         versionRaw.set(version, text);
       }
       else if (/^tasks\/[^/]+\.md$/.test(name)) {
-        const task = parseTask(text);
+        const blob = store && blobs?.get(name);
+        const hit = blob ? store.get(blob, storedTask) : undefined;
+        const task = hit?.t ?? parseTask(text);
         const id = task.meta.id;
         if (!id) throw new Error('no id');
         if (tasks.has(id)) errors.push(`duplicate id ${id}: ${tasks.get(id).file}, ${name}`);
-        else tasks.set(id, { id, file: name, raw: text, ...task, version: taskVersion(task) });
+        else {
+          const version = hit?.v ?? taskVersion(task);
+          tasks.set(id, { id, file: name, raw: text, ...task, version });
+          if (blob && !hit) store.put(blob, { v: version, t: task });
+        }
       } else if (/^receipts\/[^/]+\/[^/]+\.json$/.test(name)) {
         const data = JSON.parse(text);
         // A type this hb does not know was written by a newer hb (a rollback across the release that added it): the receipt
@@ -181,15 +197,18 @@ export function buildModel(files, order) {
           newer.push(`${name}: receipt type ${data.type} is not known to this hb (written by a newer hb); it is not counted`);
           continue;
         }
-        const problems = validateReceipt(data);
+        const blob = store && TYPES.has(data.type) && blobs?.get(name);
+        const hit = blob ? store.get(blob, storedReceipt) : undefined;
+        const problems = hit?.p ?? validateReceipt(data);
         if (problems.length) errors.push(`${name}: ${problems.join(', ')}`);
         const pos = order.get(name) ?? { index: seq++, commit: null };
         const list = receipts.get(data.task) ?? [];
         // hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
         // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
         // (empty when it names none, so the ledger commit is never taken for it).
-        list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
+        list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file: name, order: pos.index, commit: pos.commit, hash: hit?.h ?? sha256(text) });
         receipts.set(data.task, list);
+        if (blob && !hit) store.put(blob, { h: list.at(-1).hash, p: problems });
       }
     } catch (e) {
       const diagnostic = `${name}: ${e.message}`;

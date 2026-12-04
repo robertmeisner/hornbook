@@ -126,6 +126,8 @@ if (process.argv.includes('--supervise')) {
   if (sub === 'abandon' && !has('abandon.keep')) set(id, 'cancelled');
   // resume: the same run id leaves its terminal state and keeps going, as Archon's blocking resume does.
   if (sub === 'resume') {
+    // resume.copy names a file this resume copies to resume.copied as it starts, so a test sees what it found then.
+    if (has('resume.copy')) fs.copyFileSync(fs.readFileSync(f('resume.copy'), 'utf8'), f('resume.copied'));
     if (has('resume.unknown')) { fs.writeSync(2, 'Error: Workflow run not found\\n'); process.exit(1); }
     const s = state();
     const r = s.runs.find((x) => x.id === id);

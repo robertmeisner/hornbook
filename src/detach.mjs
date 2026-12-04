@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -325,6 +325,8 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
   const timing = { ...TIMING, ...overrides };
   return withRecordLock(project, runId, async () => {
     const prep = prepareRecovery(project, { mode, runId, actor });
+    // DH-1524: the resumed run's home may keep its marks, so its saved listing must not answer for it later.
+    if (mode === 'resume') forgetSavedListing(project);
     const workflow = prep.detail.workflow_name;
     if (prep.claudeLine) console.error(prep.claudeLine);
     const attempt = lastAttemptOf(project, runId) + 1;

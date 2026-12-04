@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { engineListings, startRunsListing } from '../src/archon.mjs';
+import { engineListings, forgetSavedListing, startRunsListing } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -203,5 +203,35 @@ test("the saved file's temporary write files are git-ignored", () => {
     const tmp = '.harness/engine-listings.json.1.ab.tmp';
     const out = spawnSync('git', ['check-ignore', tmp], { cwd: f.project, encoding: 'utf8', windowsHide: true });
     assert.equal(out.stdout.trim(), tmp);
+  } finally { f.restore(); }
+});
+
+// DH-1524: a resumed run appends to existing files, so its home's marks may stay; a resume forgets the saved listing of
+// the home it works in (the selected one), and the next listing reads that home live once it is unselected again.
+test("forgetSavedListing drops the selected home's saved entry, so a resumed run reads running once its home is unselected", () => {
+  const f = fixture({ aStatus: 'failed' });
+  try {
+    engineListings(f.project);
+    assert.equal(engineListings(f.project).find((l) => l.version === A).listing.runs[0].status, 'failed');
+    assert.equal(f.calls(A), 1, "A's failed run is answered from the saved listing");
+    // A's release is activated and its run resumed: the run reads running, and A's run-start marks stay as they were.
+    f.pin(A);
+    writeFile(path.join(path.dirname(f.base), `runs-${A}.json`), JSON.stringify({ runs: rows('a', 'running', f.project), total: 1 }));
+    forgetSavedListing(f.project);
+    assert.deepEqual(savedKeys(f), [], "only A's entry was saved, and it is gone");
+    f.pin(B);
+    assert.equal(engineListings(f.project).find((l) => l.version === A).listing.runs[0].status, 'running');
+    assert.equal(f.calls(A), 2, 'A is read live');
+  } finally { f.restore(); }
+});
+
+test('forgetSavedListing changes nothing and throws nothing for a missing or unreadable saved file', () => {
+  const f = fixture();
+  try {
+    forgetSavedListing(f.project);
+    assert.equal(fs.existsSync(savedFile(f)), false);
+    writeFile(savedFile(f), '{ not json');
+    forgetSavedListing(f.project);
+    assert.equal(fs.readFileSync(savedFile(f), 'utf8'), '{ not json');
   } finally { f.restore(); }
 });

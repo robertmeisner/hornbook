@@ -279,6 +279,19 @@ function saveListing(project, entry, limit, marks, listing) {
     writeJsonAtomic(file, kept);
   } catch { /* a state folder that cannot be written only loses the saving */ }
 }
+// DH-1524: drops the saved listing of the selected home, the one a resume works in. A resumed run appends to files that
+// already exist, so the home's marks may not move, and its old saved entry would answer once the home is unselected
+// again. A missing, unreadable or non-object file, or one without the entry, is left as it is.
+export function forgetSavedListing(project) {
+  try {
+    const file = statePath(project, SAVED_LISTINGS);
+    const all = readSavedListings(file);
+    const home = listingEntries(project)[0].home;
+    if (!all || typeof all !== 'object' || Array.isArray(all) || !Object.hasOwn(all, home)) return;
+    delete all[home];
+    writeJsonAtomic(file, all);
+  } catch { /* a missing or unreadable saved file changes nothing */ }
+}
 // Each entry with its marks and, when one answers, its saved listing. `fresh` reads every home live. The saved file is
 // parsed once per call, and only when an unselected home may be answered from it.
 function withSaved(project, entries, limit, fresh, readSaved = readSavedListings) {

@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkRun, journalLines, lastAttemptOf, runRoute } from '../src/archon.mjs';
 import { recoverRun } from '../src/detach.mjs';
+import { engineHome } from '../src/archon-home.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
@@ -430,6 +431,25 @@ describe('refusals land before anything is written or started', () => {
     assert.deepEqual(started[0].attempt, 1);
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
     assert.equal(lastAttemptOf(p, r.run), 1);
+  });
+
+  // DH-1524: a resume appends to files that already exist, so the home's run-start marks may not move and a saved
+  // listing of it would keep showing the run as failed once the home is unselected again.
+  test("--resume removes the active engine home's saved listing before Archon starts and keeps the other homes'", async () => {
+    await fresh();
+    flag('resume.completes');
+    const r = sourceRun();
+    const listings = path.join(p, '.harness/engine-listings.json');
+    const other = path.join(root, 'other-home');
+    const entry = { marks: [], limit: 1000, listing: { runs: [{ id: r.run, status: 'failed' }], total: 1 } };
+    fs.writeFileSync(listings, JSON.stringify({ [engineHome('test')]: entry, [other]: entry }));
+    fs.writeFileSync(path.join(STATE, 'resume.copy'), listings);
+    try {
+      await recover('resume', r.run);
+      await within(() => fs.existsSync(path.join(STATE, 'resume.copied')), 'the resumed Archon to copy the saved listings');
+      assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(STATE, 'resume.copied'), 'utf8'))), [other], 'Archon starts after the entry is gone');
+      assert.deepEqual(JSON.parse(fs.readFileSync(listings, 'utf8')), { [other]: entry });
+    } finally { fs.rmSync(listings, { force: true }); }
   });
 }
 

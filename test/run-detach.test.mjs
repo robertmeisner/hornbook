@@ -49,7 +49,8 @@ const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-const gates = { 'hornbook-selftest': ['x'] };
+// The task workflows some tests launch are installed too: hb run refuses a name the release does not install (DH-1456).
+const gates = { 'hornbook-selftest': ['x'], 'hornbook-groom': ['x'], 'hornbook-task': ['x'] };
 const facts = writeWorkflows(relDir, gates);
 installWorkflows(p, relDir);
 const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
@@ -738,7 +739,7 @@ function deliveryProject() {
   const preexisting = Object.fromEntries(walk(path.join(project, '.harness/bin'))
     .map((file) => [`.harness/bin/${file}`, hashFile(path.join(project, '.harness/bin', file))]));
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
-  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin', '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml');
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin', '.archon/workflows/hornbook');
   git(project, 'commit', '-qm', 'activate test release');
   git(project, 'push', '-q', 'origin', 'main');
   return project;

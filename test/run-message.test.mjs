@@ -635,7 +635,8 @@ test('#6 both routes refuse before any Archon process or file write', () => {
   // prepareRun refuses through the installed route before any file or Archon process.
   assert.throws(() => prepareRun(w, 'w', 'x'.repeat(RUN_MESSAGE_LIMIT + 1), { noWorktree: true }), (e) => e.message.startsWith(`the run message is ${RUN_MESSAGE_LIMIT + 1} characters, over the 200,000-character limit; split the task`));
   assert.throws(() => prepareRun(cmd, 'cmd', 'x'.repeat(COMMAND_LINE_LIMIT + 1), { noWorktree: true }), (e) => e.message.startsWith(`the run message is ${COMMAND_LINE_LIMIT + 1} characters, over the 24,000-character limit: cmd`));
-  assert.throws(() => prepareRun(cmd, 'absent', 'x'.repeat(COMMAND_LINE_LIMIT + 1), { noWorktree: true }), (e) => e.message.startsWith(`the run message is ${COMMAND_LINE_LIMIT + 1} characters, over the 24,000-character limit: absent`));
+  // A name the release does not install is refused before its message is read (DH-1456).
+  assert.throws(() => prepareRun(cmd, 'absent', 'x'.repeat(COMMAND_LINE_LIMIT + 1), { noWorktree: true }), (e) => e.message.startsWith('absent is not a workflow of the active release'));
   assert.throws(() => prepareRun(w, 'w', 'Run message: hello\nbody', { noWorktree: true }), (e) => e.message.startsWith('a run message line may not start with "Run message:"'));
   assert.throws(() => prepareRun(cmd, 'cmd', 'body\nRun message: hi', { noWorktree: true }), (e) => e.message.startsWith('a run message line may not start with "Run message:"'));
   // Nothing was written or started.

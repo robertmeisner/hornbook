@@ -60,6 +60,9 @@
     "dayTokens": 1000000000000
   },
   "implementMaxTries": 15,
+  "pump": {
+    "release": true
+  },
   "release": {
     "checks": {
       "release-sensitive": "npm test -- test/backlog.test.mjs test/legacy-names.test.mjs test/rule-contexts.test.mjs test/probe.test.mjs test/dh-787-cli-first-run.test.mjs test/dh-787-doctor-first-run.test.mjs test/dh-787-required-fields.test.mjs test/dh-787-setup-messages.test.mjs"

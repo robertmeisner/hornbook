@@ -6,6 +6,8 @@ Drafters and reviewers of a backlog task use these meanings.
 
 - **Acceptance criteria:** A criterion names a check a person can run: the command or the stated inspection, and the result expected before the change and after it, red then green for a change and pass at both for a prerequisite. A criterion that cannot be a command states the observation that settles it, and one that names neither expected result is a should finding for the grills, which run no command to establish it.
 
+- **Speed targets:** a criterion about speed never makes a build pass or stop on a wall-clock threshold, because a shared, loaded machine cannot show a time reliably. It states either a count that does not depend on load (processes started, files or bytes read, calls made, or time on an injected clock) as a red-then-green check, or a measurement record the build writes to a named file under the run's artifacts (the median of at least three repeats before and after the change, each with the machine's load at that time) that the coordinator inspects.
+
 - **baseline:** the revision used for grooming. Use a literal Git branch name or a revision that resolves locally to a commit.
 - **integration:** the literal branch name on the project's selected workflow remote that receives the work: `origin` by default, or the private remote the project's `workflowRemote` names, in a release that supports that route. The claim records the exact commit at the fetched integration head when work starts, so treat movement of the integration branch before the claim as expected.
 - **environment:** where the acceptance checks run.

@@ -61,6 +61,8 @@ nodes:
           # hb:about The drafter writes or repairs the task proposal from the task, the context pack and the previous round's findings.
           # hb:lane Drafter
           hb_resume: previous
+          # Round 1 drafts beside the baseline (DH-1402); later rounds wait for it, so a failed baseline starts no more drafts (DH-1520).
+          hb_later_after: [baseline-check]
           systemPrompt: {{policy}}
           #hb-claude plugins: {{workflowPlugins}}
           #hb-claude skills: [hb-guide]

@@ -138,13 +138,16 @@ function baselineInUse(dir, runs) {
   return other ? `it records no run, and ${baselineOf(dir)} run ${other.id} is ${other.status}` : null;
 }
 
-// Why a temporary worktree may still be in use, or null: its folder's owner lives on this host, or the folder has no
-// owner record and is younger than 6 hours. A registration whose folder is gone has nothing left to use.
+// Why a temporary worktree may still be in use, or null: its folder's owner lives on this host, it holds a setup result
+// file, or the folder has no owner record and is younger than 6 hours. A registration whose folder is gone has nothing left to use.
 function tempInUse(dir) {
   const folder = path.dirname(dir);
   if (!exists(folder)) return null;
   const pid = tempOwnerLive(folder);
   if (pid) return `in use by pid ${pid}`;
+  // A lane check or integration that could not confirm its setup cleanup keeps its worktree and leaves this file (DH-1516).
+  const setup = fs.readdirSync(folder).find((f) => /^setup-.+\.json$/.test(f));
+  if (setup) return `its check setup cleanup is unconfirmed (${setup} is beside it)`;
   if (pid === undefined && Date.now() - fs.statSync(folder).mtimeMs < NO_OWNER_MS) return 'it has no owner record and its folder is younger than 6 hours';
   return null;
 }

@@ -110,3 +110,28 @@ test('markTempOwner writes this process as the owner of a fresh folder', () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'owner.json'), 'utf8')), { pid: process.pid, host: os.hostname() });
   assert.equal(util.tempOwnerLive(folder), process.pid);
 });
+
+// A lane check or integration that cannot confirm its setup cleanup keeps the worktree and leaves setup-<id>.json
+// beside it (DH-1516): hb clean keeps it registered and on disk, and says why.
+test('a leftover holding a setup result file is kept with the unconfirmed setup cleanup as its reason', () => {
+  const wt = leftover('hb-lane-check-', { pid: exitedPid, host: os.hostname() });
+  const result = path.join(path.dirname(wt), 'setup-x.json');
+  fs.writeFileSync(result, '{}');
+  fs.utimesSync(path.dirname(wt), hoursAgo(7), hoursAgo(7));
+  const plan = cleanPlan(project);
+  assert.ok(!find(plan.remove, wt), 'listed for removal');
+  assert.match(find(plan.keep, wt)?.reason ?? '', /setup cleanup.*unconfirmed|unconfirmed.*setup cleanup/);
+  cleanRemove(project);
+  assert.ok(git(project, 'worktree', 'list', '--porcelain').includes(wt), 'unregistered');
+  assert.ok(fs.existsSync(wt) && fs.existsSync(result), 'folder or result file removed');
+});
+
+test('a leftover whose owner exited and with no setup result file is still removed', () => {
+  const wt = leftover('hb-integrate-', { pid: exitedPid, host: os.hostname() });
+  fs.utimesSync(path.dirname(wt), hoursAgo(7), hoursAgo(7));
+  assert.ok(find(cleanPlan(project).remove, wt));
+  const result = cleanRemove(project);
+  assert.deepEqual(result.failed.filter((i) => i.path === wt), []);
+  assert.ok(!fs.existsSync(path.dirname(wt)));
+  assert.ok(!git(project, 'worktree', 'list', '--porcelain').includes(wt));
+});

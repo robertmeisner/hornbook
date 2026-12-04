@@ -115,6 +115,7 @@ details.more[open]>summary{margin-bottom:6px}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
 th{overflow-wrap:normal}
+td{overflow-wrap:break-word}
 td .task-link{white-space:nowrap;overflow-wrap:normal}
 h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px}
 h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}

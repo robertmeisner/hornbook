@@ -36,7 +36,7 @@ export const MANUAL_VIEW = {
   help: '<strong>Manual</strong> explains what each part of this page means, with a glossary of the words it uses.',
   // DH-1463: a link follows its heading as a sibling, so the heading shrinks to its text and the link sits beside it;
   // the task pane's title keeps its line clamp and the link takes the next row of its header.
-  style: '.how-link{margin-left:8px;font-size:12px;font-weight:500;letter-spacing:0;vertical-align:middle}:is(h1,h2,h3):not(.pane-title):has(+.how-link){display:inline-block}.pane-head>.how-link{margin-left:0;align-self:flex-start}',
+  style: '.how-link{margin-left:8px;font-size:12px;font-weight:500;letter-spacing:0;vertical-align:middle;white-space:nowrap}:is(h1,h2,h3):not(.pane-title):has(+.how-link){display:inline-block}.pane-head>.how-link{margin-left:0;align-self:flex-start}',
   keepOnSwitch: true,
   route: ({ project, parts }) => (parts[2] === 'manual' && parts.length <= 4 ? manualPage(project.key, parts[3] ?? 'index') : null),
 };

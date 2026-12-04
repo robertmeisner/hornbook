@@ -816,14 +816,17 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       need(`land:lane:${lane.lane}`, `lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and this pump never touches it; hb lane status prints its next step`);
       return;
     }
-    // A task whose lane failed waits, held, until its reviewed head changes.
+    // A task whose lane failed waits, held, until its reviewed head changes; a task the prep left out waits until its
+    // reviewed head or its fast-lane state changes, so a recorded diff attestation lets it join the next lane (DH-1519).
     const holds = (memo.landHeld ??= new Map());
+    const fastState = (s) => JSON.stringify([s?.fastLane?.eligible ?? null, s?.fastLane?.reason ?? null]);
     const set = [];
     for (const { id, condition } of verifying) {
       // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
       if (set.length >= LANE || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
-        if (readStatus(id)?.reviewedHead === holds.get(id)) continue;
+        const held = holds.get(id), s = readStatus(id);
+        if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) continue;
         holds.delete(id);
       }
       if (mine(id, 'its landing')) set.push(id);
@@ -835,11 +838,11 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       if (String(e.message).includes(ACTIVATION_NOT_COMMITTED)) { tell(`land:activation:${e.message}`, `hb lane prep ${set.join(' ')} waits: ${quote(e)}; this pump tries again each cycle`); return; }
       need(`land:prep:${set.join(' ')}:${e.message}`, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
     const heads = new Map((prep.steps ?? []).map((s) => [s.task, s.reviewedHead]));
-    const hold = (ids) => { for (const id of ids) holds.set(id, heads.get(id) ?? readStatus(id)?.reviewedHead ?? null); };
+    const hold = (ids) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null }); };
     const left = set.filter((id) => !heads.has(id));
     if (left.length) {
-      hold(left);
-      need(`land:left:${left.join(' ')}:${left.map((id) => readStatus(id)?.reviewedHead).join(' ')}`, `${left.join(' ')} could not join the lane and wait until their reviewed head changes: ${(prep.lines ?? []).filter((l) => left.some((id) => l.startsWith(`${id}: `))).join('; ') || 'hb lane prep gave no reason'}`);
+      for (const id of left) { const s = readStatus(id); holds.set(id, { head: s?.reviewedHead ?? null, fast: fastState(s) }); }
+      need(`land:left:${left.join(' ')}:${left.map((id) => `${holds.get(id).head}${holds.get(id).fast}`).join(' ')}`, `${left.join(' ')} could not join the lane and wait until their reviewed head or fast-lane state changes: ${(prep.lines ?? []).filter((l) => left.some((id) => l.startsWith(`${id}: `))).join('; ') || 'hb lane prep gave no reason'}`);
     }
     const ids = [...heads.keys()];
     const drop = async (what) => {

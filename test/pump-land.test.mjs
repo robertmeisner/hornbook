@@ -24,8 +24,9 @@ const ONLY = 'no PO approval for the current version';
 // `paused` names the tasks at VERIFY whose condition is PAUSED (DH-1338). With `held`, each check stays pending until
 // release() is called (DH-1362); `preps` holds what each prep answers in turn before the ordinary answer (an Error is
 // thrown as its refusal). DH-1437: `stages` overrides a task's stage (VERIFY by default) and `conflicts` is the pump's
-// read of the closed lanes, for the recheck after a conflict repair.
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null } = {}) {
+// read of the closed lanes, for the recheck after a conflict repair. DH-1519: `fastLanes` maps a task to the fastLane
+// its status shows; a test changes it between cycles, as a recorded diff attestation does.
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {} } = {}) {
   const calls = [], lines = [], rechecks = [], pending = [];
   const latest = new Map(), confirmed = new Set();
   let round = 0;
@@ -33,7 +34,7 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
   let current = lane, readied = false;
   const status = (id) => (approval && id === approval.id
     ? { stage: 'REFINING', condition: null, gates: [{ into: 'READY', ok: false, reasons: approval.reasons ?? [ONLY] }], open: { task: approval.findings ?? [], code: [], owed: [] }, fastLane: approval.fastLane ?? null }
-    : { stage: stages[id] ?? 'VERIFY', condition: null, reviewedHead: heads[id], gates: [], open: { task: [], code: [], owed: [] }, fastLane: null });
+    : { stage: stages[id] ?? 'VERIFY', condition: null, reviewedHead: heads[id], gates: [], open: { task: [], code: [], owed: [] }, fastLane: fastLanes[id] ?? null });
   const io = {
     runs: () => runs,
     recorded: () => new Map(),
@@ -97,7 +98,7 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     if (wait) await result.landing;
     return result;
   };
-  return { io, memo, calls, lines, cycle, release: () => { for (const settle of pending.splice(0)) settle(); }, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')),
+  return { io, memo, calls, lines, cycle, fastLanes, release: () => { for (const settle of pending.splice(0)) settle(); }, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')),
     flow: () => calls.filter((c) => /^(lane|confirm )/.test(c) && c !== 'lane status'), confirmedLines: () => lines.filter((l) => l.startsWith('confirmed recheck ')),
     followUps: () => lines.filter((l) => l.startsWith('follow-up: ')) };
 }
@@ -461,4 +462,27 @@ test('projectIo runs hb lane beside the pump: a refusal is a rejected promise ca
   assert.doesNotThrow(() => { answer = io.lane('status'); });
   assert.ok(answer instanceof Promise, 'lane answers a promise');
   await assert.rejects(answer, (e) => e instanceof Error && e.message.length > 0 && !/^exited /.test(e.message));
+});
+
+// DH-1519: a task left out for a missing diff attestation is held on its reviewed head and its attestation state, so a
+// recorded attestation (same head) lets it join the next lane; a task held after failed checks still waits for a new head.
+const STALE = 'diff attestation missing or stale';
+test('a task left out for a missing diff attestation joins the next lane once the attestation is recorded', async () => {
+  const p = project({ preps: [{ ok: true, steps: [], missing: [], lines: [`DH-1: ${STALE}`] }], fastLanes: { 'DH-1': { selected: true, eligible: false, reason: STALE } } });
+  await p.cycle(true);
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane drop'], 'unchanged head and attestation: still held');
+  p.fastLanes['DH-1'] = { selected: true, eligible: true, reason: null };
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane drop', 'lane prep DH-1', 'lane check', 'lane land']);
+});
+
+test('a task held after its lane\'s checks failed is not offered again with an unchanged head, whatever its attestation', async () => {
+  const p = project({ checks: [{ ok: false, suspects: ['DH-1'], lines: [] }], fastLanes: { 'DH-1': { selected: true, eligible: false, reason: STALE } } });
+  await p.cycle(true);
+  p.fastLanes['DH-1'] = { selected: true, eligible: true, reason: null };
+  await p.cycle(true);
+  p.fastLanes['DH-1'] = null;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane drop']);
 });

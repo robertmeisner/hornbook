@@ -20,7 +20,7 @@
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 1.18,
+        "usd": 1.15,
         "samples": 20
       },
       "grill-structure-r1": {
@@ -33,15 +33,15 @@
       },
       "synthesize-r1": {
         "usd": 0.03,
-        "samples": 8
+        "samples": 7
       },
       "draft-r2": {
         "usd": 0.47,
-        "samples": 8
+        "samples": 7
       },
       "grill-structure-r2": {
         "usd": 0.23,
-        "samples": 8
+        "samples": 7
       },
       "grill-structure-fresh-r2": {
         "usd": 9999,
@@ -49,7 +49,7 @@
       },
       "grill-risk-r2": {
         "usd": 0.27,
-        "samples": 6
+        "samples": 5
       },
       "grill-risk-fresh-r2": {
         "usd": 9999,
@@ -102,7 +102,7 @@
     "hornbook-retro": {
       "report": {
         "usd": 0.42,
-        "samples": 6
+        "samples": 7
       }
     },
     "hornbook-selftest": {},
@@ -112,7 +112,7 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 1.19,
+        "usd": 1.34,
         "samples": 20
       },
       "fix-r1": {

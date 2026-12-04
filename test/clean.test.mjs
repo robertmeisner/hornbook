@@ -719,7 +719,9 @@ describe('hb clean --yes removes exactly what it listed', () => {
     // The code passes no force flag: the expected-commit lease of the origin delete is the only one. Its only file
     // writes are origin's hb/backlog lock and its release.
     const src = fs.readFileSync(path.join(ROOT, 'src/clean.mjs'), 'utf8');
-    for (const bad of ["'--force'", "'-f'", "'-D'", "'gc'", "'prune'", 'isolation', 'fs.rm', 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
+    for (const bad of ["'--force'", "'-f'", "'-D'", "'gc'", "'prune'", 'isolation', 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
+    // DH-1499: its only deletions are a removed temp worktree's owner record and its emptied folder, never recursive.
+    assert.deepEqual(src.match(/fs\.rm\w*\([^\n]*?\)(?=[;)])/g), ["fs.rmSync(path.join(folder, 'owner.json'), { force: true })", 'fs.rmdirSync(folder)']);
     assert.equal(src.match(/--force-with-lease/g).length, 1);
     const writes = src.split('\n').filter((l) => /fs\.(?:writeFileSync|unlinkSync)/.test(l));
     assert.equal(writes.length, 2, writes.join('\n'));

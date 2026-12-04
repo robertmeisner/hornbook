@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, allRunsJson, archonBin, archonEnv, gone, isOperatorStop, operatorStops, runHomeFor } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, gone, isOperatorStop, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -85,7 +85,8 @@ function archonRuns(project) {
 // lines do not count, so an unchecked detached run keeps its worktree. A groom that Archon failed only for refused
 // proposals a later round repaired is recorded passed with its outcome (DH-801); it reads 'repaired' here, because it
 // is still a failed run in Archon and retires like a blocked one. A failed run recorded interrupted (stopped from outside,
-// DH-1191) retires like a blocked one too, but an interrupted line never checks a completed run (DH-1201).
+// DH-1191) retires like a blocked one too, but an interrupted line never checks a completed run (DH-1201). So does a
+// failed run that hb run --retire settled with a complete retired line (DH-1542); a retired line never checks a completed run.
 function verdicts(project) {
   const file = statePath(project, 'runs.jsonl');
   const out = new Map();
@@ -94,10 +95,11 @@ function verdicts(project) {
     let r;
     try { r = JSON.parse(line); } catch { continue; }
     if (r?.run && ['passed', 'blocked', 'interrupted'].includes(r.verdict)) out.set(r.run, r.verdict === 'passed' && r.outcome === 'refusal-repaired' ? 'repaired' : r.verdict);
+    else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
   }
   return out;
 }
-const failedRecorded = (verdict) => verdict === 'blocked' || verdict === 'repaired' || verdict === 'interrupted';
+const failedRecorded = (verdict) => ['blocked', 'repaired', 'interrupted', 'retired'].includes(verdict);
 
 // Why Archon's record of a run does not prove no owner process is active, or null when it does. An absent owner is
 // safe, as it is for Archon's own abandon; another host, another uid or a live pid keeps the checkout.
@@ -425,7 +427,7 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
       if (ev?.problem) return ev.problem;
       if (r.status === 'cancelled') return null;
       if (r.status === 'failed') return failedRecorded(checked.get(r.id)) ? ownerProblem(r) : `run ${r.id} is failed and hb has not recorded a blocked verdict; run hb run --check ${r.id}`;
-      if (r.status === 'completed') return checked.has(r.id) && checked.get(r.id) !== 'interrupted' ? null : `hb has not checked run ${r.id}; run hb run --check ${r.id}`;
+      if (r.status === 'completed') return checked.has(r.id) && !['interrupted', 'retired'].includes(checked.get(r.id)) ? null : `hb has not checked run ${r.id}; run hb run --check ${r.id}`;
       return `run ${r.id} is ${r.status}`;
     };
     const unsafe = used.map(problem).find(Boolean);

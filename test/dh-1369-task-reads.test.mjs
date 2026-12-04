@@ -67,7 +67,7 @@ test('reads', () => {
   const refused = run(project, ['reads', '--json', '--', 'list', '--json', '--', 'release', 'DH-1', '--reason', 'r', '--as', 'codex:w1']);
   assert.equal(refused.status, 1);
   assert.equal(refused.stdout, '');
-  assert.match(refused.stderr, /^task: reads runs only list, who, verify, brief, start, goals show, history, show, status, report; refused: release DH-1/);
+  assert.match(refused.stderr, /^task: reads runs only list, who, verify, brief, start, goals show, optimise list, history, show, status, report; refused: release DH-1/);
   assert.match(run(project, ['reads', '--', 'claim', 'DH-1', '--as', 'codex:w2']).stderr, /refused: claim DH-1/);
   assert.equal(task(project, ['who', '--json', '--no-fetch']).claims[0].actor.id, 'codex:w1');
   // An agent session not yet oriented may run it, as every other read.
@@ -123,7 +123,7 @@ test('fallback', () => {
     log.setMode(mode);
     assert.deepEqual(answers(), batched, mode);
     assert.deepEqual(log.starts().map((a) => a.slice(0, 2).join(' ')), [
-      'reads --json', 'brief --json', 'list --all', 'list --json', 'start --json',
+      'reads --json', 'brief --json', 'list --all', 'list --json', 'start --json', 'optimise list',
       'reads --json', 'list --json', 'who --json', 'verify --ref',
       'reads --json', 'list --all', 'history --json', 'brief --json',
     ], mode);

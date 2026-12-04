@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { MODEL_CLASSES } from './model-classes.mjs';
-import { chip, details, escapeHtml as esc, problems, table } from './ui-components.mjs';
+import { chip, details, escapeHtml as esc, howLink, problems, table } from './ui-components.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
@@ -212,7 +212,7 @@ function defaultView(project, report, params, only, dashboard = () => '', asked 
   const change = p.cohortChange ?? {};
   const list = (items) => (items?.length ? items.map((k) => `<code>${esc(k)}</code>`).join(', ') : 'none');
   const title = shown ? cohortLabel(shown, p.cohorts?.find((c) => c.key === shown)).title : null;
-  return `${dashboard(p)}<h2 class="all-measures">Measures</h2><details class="measures-fold"><summary>${title ? `Measure tables for ${esc(title)}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
+  return `${dashboard(p)}<h2 class="all-measures">Measures</h2>${howLink(project.key, 'metrics', 'the-measure-tables')}<details class="measures-fold"><summary>${title ? `Measure tables for ${esc(title)}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
 <p class="stable">Cohorts only in the current period: ${list(change.onlyCurrent)}. Only in the previous period: ${list(change.onlyPrevious)}.</p>
 ${sourcesLine(p.coverage)}
 ${shown ? cohortSection(report, p, shown, full) : '<p class="empty">No cohort ran in this period.</p>'}</details>
@@ -300,7 +300,8 @@ const known = (v) => typeof v === 'number' && Number.isFinite(v);
 const shown = (v, format) => (known(v) ? esc(FORMATS[format](v)) : '<span class="gap">missing</span>');
 const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === undefined;
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const panel = (cls, title, body) => `<section class="dash-panel ${cls}"><h3>${esc(title)}</h3>${body}</section>`;
+// `how` is the panel's "How this works" link, right after its heading (DH-1464).
+const panel = (cls, title, body, how = '') => `<section class="dash-panel ${cls}"><h3>${esc(title)}</h3>${how}${body}</section>`;
 
 // The real cohorts (those the report lists) that ran in the current window, most runs first, ties by key order, each with its whole-cohort
 // `runs.count` value (null when the report gives none). A cohort ran when the window holds a row for it and its
@@ -344,8 +345,9 @@ const TILES = [
   { label: 'Suite time', get: suiteRow, format: 'duration', project: true },
 ];
 
-function tiles(p, key, trend) {
-  return `<div class="dash-tiles">${TILES.map((t) => {
+// how: the manual link for an anchor; the tiles and their trend have no heading, so one line above them links both.
+function tiles(p, key, trend, how) {
+  return `<p class="dash-how">Headline tiles${how('the-headline-tiles')}<span class="sep" aria-hidden="true">·</span>Six-week trend and release ticks${how('the-six-week-trend-and-release-ticks')}</p><div class="dash-tiles">${TILES.map((t) => {
     const stat = t.get(p.current, key);
     const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
     return `<div class="tile">${t.question ? `<span class="tile-question">${esc(t.question)}</span>` : ''}<span class="tile-label">${esc(t.label)}</span><span class="tile-value">${shown(stat?.value, t.format)}</span><span class="meta">${esc(note)}</span>${t.question ? finding(stat, t.get(p.previous, key), t.format) : ''}${trend.read ? trendLine(t, trend, key) : ''}</div>`;
@@ -391,7 +393,7 @@ function weeks(reads) {
     .map(({ r, at }) => ({ r, at, week: weekOf(at) })).filter((m) => m.week >= 0);
   const names = pending.length > 1 ? `${pending.slice(0, -1).join(', ')} and ${pending.at(-1)}` : pending[0];
   const waiting = pending.length ? `${REFRESH}<p class="trend-note">The trend is being read for the weeks ${esc(names)}; this page refreshes itself.</p>` : '';
-  return { list, marks, read: list.some((w) => w.window), note: waiting + failed.join('') };
+  return { list, marks, read: list.some((w) => w.window), note: waiting + failed.join(''), pending: pending.length > 0, failed: failed.join('') };
 }
 
 // The first-to-last change of the weeks with a value: a direction word and its size in percent of the first value.
@@ -420,21 +422,38 @@ function trendLine(t, { list, marks }, key) {
 }
 
 // DH-1438: one project's six-week trend for the Overview, from the reads the Metrics view keeps. The cohort is the one the
-// dashboard opens on in the default report; the three weekly reads are those the page start made (DH-1474). Answers `{ title, figures: [{ label, html }], note }`, or `{ line, pending }` when no figure can be drawn.
+// dashboard opens on in the default report; the three weekly reads are those the page start made (DH-1474). Answers `{ title, figures: [{ label, html }], note }`, or `{ line }` when no figure can be drawn.
+// DH-1470: `pending` marks a 7-day report or a weekly read still running; the Overview then draws a placeholder, so the
+// answer carries only the refresh tag and no sentence (the Metrics view keeps its own note).
 const OVERVIEW_TILES = TILES.filter((t) => t.label === 'Median lead time' || t.label === 'First-pass build rate');
 export function overviewTrend(project, read, now, signal) {
   const entry = cached(project, read, [], signal);
-  if (!entry.done) return { pending: true, line: `${REFRESH}<p class="trend-note">The 7-day report is being read; this page refreshes itself.</p>` };
+  if (!entry.done) return { pending: true, line: REFRESH };
   const got = outcome(entry);
   const p = got.value?.projects?.[0];
   const key = p ? dashCohort(p) : null;
   if (!key) return { line: `<p class="trend-note"><span class="gap">missing</span> ${esc(got.problem ?? 'No model cohort ran in the last 7 days, so there is no trend to draw.')}</p>` };
   const trend = weeks(trendReads(project, read, now, signal));
+  const title = cohortLabel(key, p.cohorts?.find((c) => c.key === key)).title;
+  if (trend.pending) return { pending: true, title, figures: [], note: REFRESH + trend.failed };
   const figures = trend.read ? OVERVIEW_TILES.map((t) => ({ label: t.label, html: trendLine(t, trend, key) })) : [];
-  return { title: cohortLabel(key, p.cohorts?.find((c) => c.key === key)).title, figures, note: trend.note };
+  return { title, figures, note: trend.note };
 }
 
-function lineChart(p, key) {
+// DH-1470: the Overview's first-pass build rate and cost per task for the last 7 days, from the default report the trend
+// reads, for the cohort the dashboard opens on. Answers `{ pending: true }` while it is read, else `{ rate, cost }` as HTML,
+// a gap when the read failed or no cohort ran. A failure is left for the trend to name, so it is not dropped here.
+const HEADLINE_TILES = ['First-pass build rate', 'Cost per task'].map((label) => TILES.find((t) => t.label === label));
+export function overviewHeadline(project, read, signal) {
+  const entry = cached(project, read, [], signal);
+  if (!entry.done) return { pending: true };
+  const p = entry.error ? null : entry.value?.projects?.[0];
+  const key = p ? dashCohort(p) : null;
+  const [rate, cost] = HEADLINE_TILES.map((t) => shown(key ? t.get(p.current, key)?.value : null, t.format));
+  return { rate, cost };
+}
+
+function lineChart(p, key, how = '') {
   const days = p.current?.headline?.[key]?.buildDays ?? [];
   const before = p.previous?.headline?.[key]?.buildDays ?? [];
   const n = Math.round((Date.parse(p.current?.until) - Date.parse(p.current?.since)) / DAY_MS);
@@ -444,7 +463,7 @@ function lineChart(p, key) {
   const built = days.filter((d) => known(d.value)).length;
   const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days${esc(dates(p.current))}</span><span class="dashed">Previous ${esc(n)} days${esc(dates(p.previous))}${hadBuilds ? '' : ': no builds of this cohort'}</span></p><p class="meta">Builds on ${esc(built)} of ${esc(n)} days</p>`;
   const values = [...days, ...before.slice(0, days.length)].map((d) => d.value).filter(known);
-  if (!values.length) return panel('line', 'Median build time per day', `<p class="empty">No build in this period</p>`);
+  if (!values.length) return panel('line', 'Median build time per day', `<p class="empty">No build in this period</p>`, how);
   const [W, H, L, R, T, B] = [560, 230, 64, 28, 14, 28];
   const max = Math.max(...values);
   const x = (i) => L + (days.length > 1 ? (i * (W - L - R)) / (days.length - 1) : (W - L - R) / 2);
@@ -470,22 +489,22 @@ function lineChart(p, key) {
   const list = newest.length ? `<ul class="release-list">${newest.map((r) => `<li>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(new Date(r.at).toISOString().slice(0, 10)))}</li>`).join('')}</ul>` : '';
   const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} more in this period</p>` : '';
   const svg = `<div class="line-plot"><svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${grid}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg><div class="axes" aria-hidden="true">${yLabels}${xLabels}</div></div>`;
-  return panel('line', 'Median build time per day', `${legend}${svg}${list}${earlier}`);
+  return panel('line', 'Median build time per day', `${legend}${svg}${list}${earlier}`, how);
 }
 
 // DH-1483: a bar is HTML whose width is its share of the row less the value's room, so its text keeps its CSS size.
 const barRow = (cls, share, value) => `<span class="bar-row"><span class="${cls}" style="--w:${share.toFixed(3)}"></span><span class="value">${value}</span></span>`;
 
-function barChart(p, key) {
+function barChart(p, key, how = '') {
   const rows = (p.current?.rows ?? []).filter((r) => r.measureId === 'timing.step.ms' && r.cohort === key && known(r.value) && r.dimensions?.workflow === 'hornbook-task'
     && Object.keys(r.dimensions).length === 2 && Object.hasOwn(r.dimensions, 'node')).sort((a, b) => b.value - a.value).slice(0, 6);
   const question = '<p class="question">Where does the time go?</p>';
-  if (!rows.length) return panel('bars', 'Median wall time per workflow step', `${question}<p class="empty">No step time reported</p>`);
+  if (!rows.length) return panel('bars', 'Median wall time per workflow step', `${question}<p class="empty">No step time reported</p>`, how);
   // Each step name on its own line above its bar, so a long name is never cut by a fixed label column.
   const max = rows[0].value || 1;
   const bars = rows.map((r) => `<li><span class="axis">${esc(r.dimensions.node)}</span>${barRow('bar', r.value / max, esc(duration(r.value)))}</li>`).join('');
   const longest = `<p class="finding">Longest step: ${esc(rows[0].dimensions.node)}, ${esc(duration(rows[0].value))}.</p>`;
-  return panel('bars', 'Median wall time per workflow step', `${question}${longest}<ol class="bar-chart" aria-label="Median wall time per workflow step">${bars}</ol>`);
+  return panel('bars', 'Median wall time per workflow step', `${question}${longest}<ol class="bar-chart" aria-label="Median wall time per workflow step">${bars}</ol>`, how);
 }
 
 // A cohort's name in two short lines: its models, then each setup's provider and effort (one pair per setup, joined by
@@ -500,7 +519,7 @@ const BARS = 8;
 const runsText = (runs) => (runs === null ? 'no run count' : `${runs} run${runs === 1 ? '' : 's'}`);
 // One bar per cohort that ran, each its own run count, for the BARS busiest; the rest are named with their run counts in
 // one closed fold. No total across cohorts is drawn.
-function cohortChart(p) {
+function cohortChart(p, how = '') {
   const ran = ranCohorts(p);
   const entryOf = (key) => p.cohorts?.find((c) => c.key === key);
   const name = (key) => cohortLabel(key, entryOf(key)).title;
@@ -513,7 +532,7 @@ function cohortChart(p) {
   const top = ran[0];
   const line = known(top?.runs) ? `<p class="finding">Most runs: ${esc(name(top.key))} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
   const fold = rest.length ? `<details class="cohort-fold"><summary>${rest.length} more cohorts</summary><ul class="cohort-rest">${rest.map((c) => `<li>${esc(name(c.key))} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul></details>` : '';
-  return panel('cohorts', 'Which cohort did the work?', `${line}<ol class="cohort-chart" aria-label="Runs per cohort">${bars}</ol>${fold}`);
+  return panel('cohorts', 'Which cohort did the work?', `${line}<ol class="cohort-chart" aria-label="Runs per cohort">${bars}</ol>${fold}`, how);
 }
 
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
@@ -552,12 +571,13 @@ function dashboard(project, p, when, asked, compare, trend) {
   const more = others.length
     ? `<details class="cohort-more"><summary>Other cohorts (${others.length})</summary><div class="cohort-links">${others.map(link).join('')}</div>${keyLine}</details>`
     : `<details class="cohort-more"><summary>Cohort key</summary>${keyLine}</details>`;
-  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div>${tiles(p, key, weeks(trend))}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${cohortChart(p)}${compare}`;
+  const how = (anchor) => howLink(project.key, 'metrics', anchor);
+  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div>${tiles(p, key, weeks(trend), how)}<div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
 }
 
 async function metricsPage(project, query, read, signal, now) {
   const when = periodOf(query, now);
-  const head = (body) => `<h1>Metrics</h1>
+  const head = (body) => `<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
 <p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period and over six weeks.</p>
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same, and gives each tile's change over six weekly reports as lower, higher or same with its percent of the first week.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. The last seven days are read when the page starts and refreshed in the background every ${esc(Math.round(REFRESH_MS / 60000))} minutes; another period is read on its first request and kept until the page restarts.</p>`)}
@@ -624,6 +644,10 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .dash-panel{margin:0 0 14px}
 .dash-charts .dash-panel{margin:0}
 .dash-panel h3{margin:0 0 4px;font-size:15px}
+.dash-panel>.how-link{margin:0 0 6px;align-self:flex-start}
+.picker a.how-link,.picker a.how-link:hover{margin:0 4px 0 0;padding:0;border:0;background:none;color:var(--accent);font-size:12px;font-weight:500}
+.dash-how{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 8px;font-size:13px;color:var(--muted)}
+.dash-how .how-link{margin-left:4px}.dash-how .sep{margin:0 6px}
 .dash-panel svg{width:100%;height:auto}
 .line-plot{position:relative;margin:0 0 14px 1.5em}
 .line-plot svg{display:block}
@@ -686,6 +710,7 @@ const ICON = '<svg class="icon metrics" viewBox="0 0 16 16" width="15" height="1
 export const METRICS_VIEW = {
   id: 'metrics',
   label: 'Metrics',
+  manual: 'metrics',
   icon: ICON,
   help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing.',
   style: STYLE,

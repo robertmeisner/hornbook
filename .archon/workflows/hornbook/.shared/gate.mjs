@@ -2343,11 +2343,12 @@ function routedFetch(fail, id) {
 }
 
 const refLock = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/ref-lock.mjs'))).href);
-// A fetch that loses a ref-lock race with another git process in this repository is tried again, as hb task does.
+// A fetch that loses a ref-lock race with another git process in this repository, or its connection, is tried again,
+// as hb task does.
 async function fetchRefs(fail, refspec, id) {
   if (routeRefs()) return routedFetch(fail, id);
-  const { isLockRace, lockRetry, LOCK_ATTEMPTS } = await refLock();
-  const res = lockRetry(() => { const r = git('fetch', '-q', 'origin', refspec); return { ok: r.status === 0, err: (r.stderr ?? '').trim() }; });
+  const { isLockRace, lockRetry, LOCK_ATTEMPTS, netRetry } = await refLock();
+  const res = netRetry(() => lockRetry(() => { const r = git('fetch', '-q', 'origin', refspec); return { ok: r.status === 0, err: (r.stderr ?? '').trim() }; }));
   if (!res.ok) die(isLockRace(res.err) ? `${fail} after ${LOCK_ATTEMPTS} attempts: ${res.err}` : `${fail}: ${res.err}`);
 }
 
@@ -3265,12 +3266,12 @@ async function taskNotes(outDir) {
   if (!pinned?.id) return null;
   let text, task = null;
   try {
-    const { lockRetry } = await refLock();
+    const { lockRetry, netRetry } = await refLock();
     // On a private route the task script's own read below fetches the ledger through the verified destination.
-    const fetched = routeRefs() ? { ok: true } : lockRetry(() => {
+    const fetched = routeRefs() ? { ok: true } : netRetry(() => lockRetry(() => {
       const r = spawnHidden('git', ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { encoding: 'utf8', timeout: 60000 });
       return { ok: r.status === 0, err: (r.stderr ?? '').trim() || r.error?.message || 'git fetch failed' };
-    });
+    }));
     if (!fetched.ok) throw new Error(`cannot fetch the ledger: ${fetched.err}`);
     const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', pinned.id, ...(routeRefs() ? [] : ['--ref', 'origin/hb/backlog']), '--json'], { encoding: 'utf8', timeout: 60000, ...(routeRefs() && { env: { ...process.env, HB_FETCH_WINDOW: '0' } }) });
     if (res.status !== 0) throw new Error(`cannot load ${pinned.id}: ${(res.stderr ?? '').trim() || res.error?.message}`);

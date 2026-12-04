@@ -9,14 +9,14 @@ import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { activeRelease, allRunsJson, archonBin, archonEnv, gone, isOperatorStop, operatorStops, runHomeFor } from './archon.mjs';
-import { exists, git, run, storeDir } from './util.mjs';
+import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const KINDS = ['worktree', 'baseline-checkout', 'branch', 'origin-branch'];
+const KINDS = ['worktree', 'baseline-checkout', 'temp-worktree', 'branch', 'origin-branch'];
 // A baseline check works in a detached checkout at <temporary folder>/hb-groom-baseline-<run id>-<random>/checkout (a
 // groom) or hb-baseline-<run id>-<random>/checkout (a task run) and removes it when it ends; a run that was cancelled
 // or killed leaves it behind, still registered as a worktree. The value is the workflow that makes each.
@@ -25,6 +25,12 @@ const baselineOf = (dir) => Object.entries(BASELINES).find(([prefix]) => path.ba
 // Only a checkout under the system temporary folder counts, by its own name or the one its links resolve to.
 const underTemp = (dir) => [os.tmpdir(), (() => { try { return fs.realpathSync(os.tmpdir()); } catch { return os.tmpdir(); } })()].some((tmp) => inside(dir, tmp));
 const isBaseline = (wt) => !wt.branch && !wt.bare && path.basename(wt.path) === 'checkout' && baselineOf(wt.path) !== null && underTemp(wt.path);
+// hb lane check, hb integrate and an acceptance packet run each check in a detached worktree at
+// <temporary folder>/<prefix><random>/wt and remove it when they end; a kill leaves it registered (DH-1499).
+const TEMPS = ['hb-lane-check-', 'hb-integrate-', 'hb-acceptance-'];
+const isTemp = (wt) => !wt.branch && !wt.bare && path.basename(wt.path) === 'wt' && TEMPS.some((p) => path.basename(path.dirname(wt.path)).startsWith(p)) && underTemp(wt.path);
+// Longer than the longest default check limit (2.5 hours), for a folder an older release made without an owner record.
+const NO_OWNER_MS = 6 * 3600 * 1000;
 // How a listed worktree will be retired, kept out of the item so its JSON shape stays the same: { mode, run, evidence }.
 const RETIRE = new WeakMap();
 
@@ -130,6 +136,17 @@ function baselineInUse(dir, runs) {
   }
   const other = runs.find((r) => currentWorkflow(r.workflow_name) === baselineOf(dir) && going(r));
   return other ? `it records no run, and ${baselineOf(dir)} run ${other.id} is ${other.status}` : null;
+}
+
+// Why a temporary worktree may still be in use, or null: its folder's owner lives on this host, or the folder has no
+// owner record and is younger than 6 hours. A registration whose folder is gone has nothing left to use.
+function tempInUse(dir) {
+  const folder = path.dirname(dir);
+  if (!exists(folder)) return null;
+  const pid = tempOwnerLive(folder);
+  if (pid) return `in use by pid ${pid}`;
+  if (pid === undefined && Date.now() - fs.statSync(folder).mtimeMs < NO_OWNER_MS) return 'it has no owner record and its folder is younger than 6 hours';
+  return null;
 }
 
 // A checkout with modified or untracked files is kept: hb clean removes nothing by force.
@@ -444,6 +461,18 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
     remove.push(item);
   }
 
+  // Temporary worktrees a killed check left: detached, hb's own folder name, no run uses them.
+  for (const wt of others.filter((w) => isTemp(w) && !byPath.has(key(w.path)) && !heldReason(holds, w.path, w.branch))) {
+    const present = exists(wt.path);
+    const reason = (inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory' : null)
+      ?? tempInUse(wt.path) ?? (present ? dirty(wt.path) : null);
+    const item = { kind: 'temp-worktree', name: wt.path, reason, path: wt.path, branch: null, sha: wt.sha, bytes: null };
+    if (reason) { keep.push(item); continue; }
+    item.bytes = present ? size(wt.path) : 0;
+    item.reason = `temporary worktree a stopped check left; ${present ? `${mb(item.bytes)} MB` : 'its folder is gone'}`;
+    remove.push(item);
+  }
+
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
     if (!CANDIDATE.test(name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
@@ -470,7 +499,7 @@ export function formatClean({ remove, keep, removed = [], failed = [] }) {
   const bytes = sum('worktree');
   return [
     ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' }))]).map((i) => line(i.verb, i)),
-    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}; keep ${keep.length} items`,
+    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}; keep ${keep.length} items`,
     ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
 }
@@ -508,6 +537,11 @@ function changed(project, item) {
     const wt = now.find((w) => key(w.path) === key(item.path));
     if (!wt || !isBaseline(wt) || wt.sha !== item.sha) return 'moved or changed checkout since the listing';
     try { return baselineInUse(item.path, archonRuns(project)) ?? (exists(item.path) ? dirty(item.path) : null); } catch (e) { return e.message; }
+  }
+  if (item.kind === 'temp-worktree') {
+    const wt = now.find((w) => key(w.path) === key(item.path));
+    if (!wt || !isTemp(wt) || wt.sha !== item.sha) return 'moved or changed checkout since the listing';
+    return tempInUse(item.path) ?? (exists(item.path) ? dirty(item.path) : null);
   }
   if (item.kind === 'worktree') {
     const wt = now.find((w) => key(w.path) === key(item.path));
@@ -642,11 +676,16 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
           ? (retire?.mode === 'abandon' ? abandonRun(project, retire.run, item.path)
             : retire?.mode === 'integration' || !item.branch ? git(project, 'worktree', 'remove', item.path)
               : run(archonBin(project), ['complete', item.branch], { env: archonEnv(activeRelease(project)), cwd: project, allowFail: true }))
-          : item.kind === 'baseline-checkout' ? git(project, 'worktree', 'remove', item.path)
+          : item.kind === 'baseline-checkout' || item.kind === 'temp-worktree' ? git(project, 'worktree', 'remove', item.path)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);
         if (!r.ok) why = tail(r) || `exited ${r.status}`;
-        else if ((item.kind === 'worktree' || item.kind === 'baseline-checkout') && exists(item.path)) why = 'still present after removal';
+        else if (['worktree', 'baseline-checkout', 'temp-worktree'].includes(item.kind) && exists(item.path)) why = 'still present after removal';
+        else if (item.kind === 'temp-worktree') {
+          // Only its owner record and the emptied folder go, never recursively.
+          const folder = path.dirname(item.path);
+          try { fs.rmSync(path.join(folder, 'owner.json'), { force: true }); if (exists(folder)) fs.rmdirSync(folder); } catch (e) { why = `removed the worktree but not its folder: ${e.message}`; }
+        }
       }
       if (why) {
         failed.push({ ...item, reason: why });

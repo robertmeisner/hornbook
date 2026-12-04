@@ -1,6 +1,6 @@
 name: hornbook-conflict
-# hb:about Merges the integration branch into a task branch that no longer merges cleanly, and has one fresh agent resolve the conflicted files and the files their code was moved into. The coordinator starts it with hb run hornbook-conflict, or hb pump --land starts it for a lane that ended in a conflict. It produces one checked merge commit on the task branch; a recheck of that head is a separate run.
-description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted and, as carried, the files the integration side renamed or copied their lines into; only on a conflict does one fresh agent resolve those files. The finish gate refuses a resolution that leaves conflict markers, changes a file neither conflicted nor carried, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
+# hb:about Merges the integration branch into a task branch that no longer merges cleanly, and has one fresh agent resolve it in the conflicted files, the files their code moved into and the task's changed files. The coordinator starts it with hb run hornbook-conflict, or hb pump --land for a lane that ended in a conflict. It produces one checked merge commit; a recheck of that head is a separate run.
+description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
@@ -13,44 +13,46 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
 
-  # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files and the carried files.
+  # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files, the carried files and the task's changed files (taskChanged).
   - id: prepare
-    # hb:about Fetches the integration branch, refuses a dirty worktree or a branch that already holds it, starts the merge and lists the conflicted and carried files.
+    # hb:about Fetches the integration branch, refuses a dirty worktree or a branch that already holds it, starts the merge and lists the conflicted, carried and task-changed files.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs conflict-prepare "$ARTIFACTS_DIR" "$ARGUMENTS"
 
-  # One fresh agent, only when git left a conflict. It edits the conflicted and carried files; the finish gate judges and commits.
+  # One fresh agent, only when git left a conflict. It edits the conflicted, carried and task-changed files; the finish gate judges and commits.
   - id: resolve
-    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted files, and the carried files the other side moved their code into, so each keeps both sides' intent, without committing.
+    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted, carried and, where main's change reaches them, task-changed files so each keeps both sides' intent, without committing.
     # hb:lane Resolver
     depends_on: [prepare]
     when: "$prepare.output == 'conflict'"
     context: fresh
     systemPrompt: {{policy}}
     prompt: |
-      You have no earlier context. A merge of the task's integration branch into its task branch is in progress in this worktree and git left conflicts. Read $ARTIFACTS_DIR/conflict.json: "task" is the task id, "head" the task branch head (ours), "theirs" the integration head (origin/<integration>) and "conflicted" the files git left conflicted and "carried" the files the integration side renamed or copied a conflicted file's lines into (git's rename and copy detection). The conflicted and carried files are the only files you may change.
+      You have no earlier context. A merge of the task's integration branch into its task branch is in progress in this worktree and git left conflicts. Read $ARTIFACTS_DIR/conflict.json: "task" is the task id, "head" the task branch head (ours), "theirs" the integration head (origin/<integration>) and "conflicted" the files git left conflicted and "carried" the files the integration side renamed or copied a conflicted file's lines into (git's rename and copy detection) and "taskChanged" the files the task branch changed since the merge base. The conflicted, carried and taskChanged files are the only files you may change.
 
       For each conflicted file, read both sides (git show <head>:<file>, git show <theirs>:<file>, the merge base with git merge-base <head> <theirs>, and git log <base>..<theirs> -- <file> for what the other side meant) and write a resolution that keeps the intent of both: the task's change and the integration branch's change. Remove every conflict marker you resolve. When a file was deleted on one side, decide from both sides' intent whether it stays.
 
       When the integration side moved the conflicted code into a carried file, the task's change must be carried into that file too: git merged it cleanly with the old text, so compare it with the task's change (git diff <base> <head> -- <conflicted file>) and apply that change there. Leave a carried file unchanged when it does not hold the code the task changed.
 
-      Do not commit, stage, merge, rebase, reset, stash or abort; do not edit any other file, including tests; do not push. You may run the closest tests to check your resolution, one file at a time.
+      Edit a taskChanged file that is neither conflicted nor carried only for one of two reasons. When the task moved the conflicted code into a file of its own and the integration side changed it where it was, carry the integration side's change (git diff <base> <theirs> -- <conflicted file>) into the task's moved text. When a task test, merged cleanly, pins exact output or behaviour that the integration side's intended change altered, update its expected value to the new output that change produces. Never weaken an assertion: do not remove, skip or loosen one, and do not change a test to hide a fault in the code. Leave every other taskChanged file as git merged it.
 
-      Before you answer, run the checks the finish gate runs, on the merged tree in this worktree: when .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once first; then run each command of the "afterFix" tier, else its "quick" tier, of .archon/workflows/hornbook/.shared/check-tiers.json (without that file, each command of .archon/workflows/hornbook/.shared/checks.json), with HB_CHANGED_BASE set to <theirs> as the gate sets it. When a check fails in a conflicted or carried file, repair that file and run the failing check again until it passes. If the project's runner refuses a command in this step, run the test files that cover each file you changed, including the tests that read their text, instead. Hand off only a failure you cannot fix in the files you may change: name the check and the file in your answer.
+      Do not commit, stage, merge, rebase, reset, stash or abort; do not edit any other file; do not push. You may run the closest tests to check your resolution, one file at a time.
 
-      If a resolution would change what either side's task does, rather than combine the two, leave that file's conflict markers in place and say why in your answer: the finish gate then commits nothing and hands the merge to the coordinator. The finish gate also refuses a resolution that changes a file outside "conflicted" and "carried" or fails the project's checks.
+      Before you answer, run the checks the finish gate runs, on the merged tree in this worktree: when .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once first; then run each command of the "afterFix" tier, else its "quick" tier, of .archon/workflows/hornbook/.shared/check-tiers.json (without that file, each command of .archon/workflows/hornbook/.shared/checks.json), with HB_CHANGED_BASE set to <theirs> as the gate sets it. When a check fails in a conflicted or carried file, repair that file and run the failing check again until it passes; the same holds for a taskChanged file under the two reasons above. If the project's runner refuses a command in this step, run the test files that cover each file you changed, including the tests that read their text, instead. Hand off only a failure you cannot fix in the files you may change: name the check and the file in your answer.
 
-      End with a short summary: each conflicted and carried file and how you resolved it, or why you left it.
+      If a resolution would change what either side's task does, rather than combine the two, leave that file's conflict markers in place and say why in your answer: the finish gate then commits nothing and hands the merge to the coordinator. The finish gate also refuses a resolution that changes a file outside "conflicted", "carried" and "taskChanged" or fails the project's checks.
+
+      End with a short summary: each conflicted, carried and taskChanged file you changed or left conflicted, and how you resolved it, or why you left it.
 
   # Runs after a skipped resolve too (a clean merge). Commits the merge or refuses with conflict-handoff.json.
   # conflict-finish checks the merged tree against the release origin/<integration> holds, not this run's release, so hb
   # run starts this workflow on a task branch one release behind when the branch's own copy carries the line below.
   # hb:conflict-merged-release-check
   - id: final-gate # hb:gate
-    # hb:about Stages the resolution, refuses edits outside the conflicted and carried files or leftover conflict markers, and commits the merge.
+    # hb:about Stages the resolution, refuses edits outside the conflicted, carried and task-changed files or leftover conflict markers, and commits the merge.
     # hb:lane Gates
     depends_on: [prepare, resolve]
     trigger_rule: all_done

@@ -1,7 +1,7 @@
 // DH-1360: hornbook-conflict merges origin/<integration> into a task branch in the run's worktree. The prepare gate
 // merges and lists the conflicted files, the resolve agent step runs only on a conflict, and the finish gate refuses a
-// resolution that leaves markers, changes a file neither conflicted nor carried or fails the check command; otherwise
-// it commits the two-parent merge. Offline: origin is a local bare repository; the "agent" is the test writing files.
+// resolution that leaves markers, changes a file not conflicted, carried nor changed by the task or fails the check
+// command; otherwise it commits the two-parent merge. Offline: origin is a local bare repository; the "agent" is the test writing files.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,11 +17,12 @@ const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = { name: 't', email: 't@t' };
 // The run worktree's release files, untracked as a run's generated folders are; each branch's tracked ledger lists them.
 // The afterFix check fails, naming the file, only on a tree whose a.txt or moved.txt holds BROKEN; the quick tier must
-// not be used when an afterFix tier exists, so it always fails. When .hornbook/suite-fails names a test file, the afterFix
+// not be used when an afterFix tier exists, so it always fails. It also fails when out.test.txt exists and does not pin
+// out.txt's text, as a task test pinning exact output does (DH-1508). When .hornbook/suite-fails names a test file, the afterFix
 // check also fails naming that file in its HB_TEST_RESULTS, as a suite with one load-sensitive test does (DH-1510).
 const TIERS = JSON.stringify({
   quick: { quick: 'node -e "process.exit(1)"' }, full: { test: 'node -e "process.exit(1)"' },
-  afterFix: { changed: `node -e "const fs=require('fs');const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(fs.readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}let t;try{t=fs.readFileSync('.hornbook/suite-fails','utf8').trim()}catch{}if(t){fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:t,status:'failed'}]));console.error('suite fails '+t);process.exit(1)}"` },
+  afterFix: { changed: `node -e "const fs=require('fs');const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(fs.readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}try{if(fs.readFileSync('out.test.txt','utf8')!==fs.readFileSync('out.txt','utf8')){console.error('out.test.txt pins another output');process.exit(1)}}catch{}let t;try{t=fs.readFileSync('.hornbook/suite-fails','utf8').trim()}catch{}if(t){fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:t,status:'failed'}]));console.error('suite fails '+t);process.exit(1)}"` },
   singleTest: ['node', '{test}'],
 });
 const REF_LOCK = path.join(root, 'components/backlog/lib/ref-lock.mjs');
@@ -99,6 +100,41 @@ function buildMoved() {
 
 const movedTemplate = buildMoved();
 
+// DH-1508 (DH-1488 causes B and C): origin where main fixes block line 4 of a.txt in place and changes out.txt, while
+// hb/task/DH-4 moves the block into its new moved.txt and hb/task/DH-5 rewrites line 4 and adds out.test.txt pinning the
+// old out.txt. Either way git reports only a.txt as conflicted; moved.txt and out.test.txt merge cleanly, stale.
+function buildTaskSide() {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-task-side-'));
+  const seed = path.join(dir, 'seed');
+  fs.mkdirSync(seed);
+  const write = (f, t) => fs.writeFileSync(path.join(seed, f), t);
+  const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); };
+  const block = (fourth) => [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `block line ${i}${i === 4 ? ` ${fourth}` : ''}\n`).join('');
+  gitIn(seed, 'init', '-q', '-b', 'main');
+  write('a.txt', `head one\nhead two\n${block('BROKEN')}tail one\n`);
+  write('out.txt', 'old output\n');
+  fs.mkdirSync(path.join(seed, '.hornbook'));
+  write('.hornbook/ledger.json', ledgerText('rel-B'));
+  commit('base');
+  gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-4');
+  write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
+  write('moved.txt', `moved header\n${block('BROKEN')}`);
+  commit('DH-4 moves the block');
+  gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-5', 'main');
+  write('a.txt', `head one\nhead two\n${block('BROKEN task')}tail one\n`);
+  write('out.test.txt', 'old output\n');
+  commit('DH-5 work and its test');
+  gitIn(seed, 'checkout', '-q', 'main');
+  write('a.txt', `head one\nhead two\n${block('fixed')}tail one\n`);
+  write('out.txt', 'new output\n');
+  commit('main fixes the block and changes the output');
+  const origin = path.join(dir, 'origin.git');
+  gitIn(dir, 'clone', '-q', '--bare', seed, origin);
+  return { origin };
+}
+
+const taskSideTemplate = buildTaskSide();
+
 // The run's worktree: a clone of origin on the task branch, with the gate's shared files and the state folder's
 // ref-lock helper excluded from git, as a run's generated folders are.
 function run(task, origin = template.origin) {
@@ -135,6 +171,7 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   assert.match(yaml, /gate\.mjs conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
   assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /trigger_rule: all_done[\s\S]*gate\.mjs conflict-finish "\$ARTIFACTS_DIR"[\s\S]*gate\.mjs commits "\$ARTIFACTS_DIR"/);
   assert.match(resolve, /carried/, 'the resolve prompt names the carried files (DH-1494)');
+  assert.match(resolve, /taskChanged/, 'the resolve prompt names the files the task changed (DH-1508)');
 });
 
 // DH-1509: a resolver that never ran the finish gate's checks merged two texts into one over-long doc line and the
@@ -232,7 +269,7 @@ for (const [name, act, reason, more] of [
     r.write('a.txt', 'a.txt task\na.txt main\na.txt two\n');
     r.write('b.txt', 'b.txt main\nb.txt two\n');
     r.write('c.txt', 'c.txt changed by the agent\n');
-  }, /not report(ed)? as conflicted.*c\.txt/],
+  }, /not conflicted, carried nor changed by the task: c\.txt/, (handoff) => assert.deepEqual(handoff.taskChanged, ['a.txt', 'b.txt'])],
   ['fails the check command', (r) => {
     r.write('a.txt', 'a.txt BROKEN\na.txt two\n');
     r.write('b.txt', 'b.txt main\nb.txt two\n');
@@ -321,6 +358,58 @@ test('carried: a conflicted block main moved into a new file is listed as carrie
   assert.match(r.git('show', 'HEAD:moved.txt'), /block line 4 fixed/);
   assert.doesNotMatch(r.git('show', 'HEAD:moved.txt'), /BROKEN/);
   assert.equal(r.git('status', '--porcelain'), '');
+});
+
+// DH-1508 cause B: the task moved the block into moved.txt and main fixed it in place; the resolver carries main's fix
+// into the task's moved text, and the finish gate accepts the file the task changed.
+test('task moved the block: the task\'s new file is listed in taskChanged, and a resolution editing it is committed', () => {
+  const r = run('DH-4', taskSideTemplate.origin);
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  r.write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
+  r.write('moved.txt', fs.readFileSync(path.join(r.repo, 'moved.txt'), 'utf8').replace('line 4 BROKEN', 'line 4 fixed'));
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  assert.match(r.git('show', 'HEAD:moved.txt'), /block line 4 fixed/);
+  assert.equal(r.git('status', '--porcelain'), '');
+  const c = JSON.parse(fs.readFileSync(path.join(r.out, 'conflict.json'), 'utf8'));
+  assert.deepEqual(c.conflicted, ['a.txt']);
+  assert.deepEqual(c.carried, []);
+  assert.deepEqual(c.taskChanged, ['a.txt', 'moved.txt']);
+});
+
+// DH-1508 cause C: main changed out.txt, which the task's cleanly merged out.test.txt pins; the resolver updates the pin.
+test('task test pins changed output: the resolver\'s edit to the task\'s clean-merged test is committed', () => {
+  const r = run('DH-5', taskSideTemplate.origin);
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  assert.equal(fs.readFileSync(path.join(r.repo, 'out.test.txt'), 'utf8'), 'old output\n', 'git merged the stale pin cleanly');
+  r.write('a.txt', fs.readFileSync(path.join(r.repo, 'a.txt'), 'utf8').replace(/<{7}[^]*>{7}[^\n]*\n/, 'block line 4 fixed task\n'));
+  r.write('out.test.txt', 'new output\n');
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  assert.equal(r.git('show', 'HEAD:out.test.txt'), 'new output');
+  assert.equal(r.git('status', '--porcelain'), '');
+  const c = JSON.parse(fs.readFileSync(path.join(r.out, 'conflict.json'), 'utf8'));
+  assert.deepEqual(c.conflicted, ['a.txt']);
+  assert.deepEqual(c.taskChanged, ['a.txt', 'out.test.txt']);
+});
+
+// DH-1508: out.txt only main changed, so it is neither conflicted, carried nor changed by the task.
+test('other file: an edit to a file outside conflicted, carried and taskChanged is refused with a hand-off', () => {
+  const r = run('DH-4', taskSideTemplate.origin);
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  r.write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
+  r.write('moved.txt', fs.readFileSync(path.join(r.repo, 'moved.txt'), 'utf8').replace('line 4 BROKEN', 'line 4 fixed'));
+  r.write('out.txt', 'output changed by the agent\n');
+  const fin = r.finish();
+  assert.equal(fin.status, 1, fin.stdout);
+  assert.match(fin.stderr, /not conflicted, carried nor changed by the task: out\.txt$/m);
+  assert.equal(r.git('rev-parse', 'HEAD'), r.head, 'nothing was committed');
+  const handoff = r.handoff();
+  assert.match(handoff.reason, /out\.txt$/);
+  assert.deepEqual(handoff.taskChanged, ['a.txt', 'moved.txt']);
+  assert.match(handoff.next, /coordinator/);
 });
 
 test('prepare refuses a task branch that already holds origin/main', () => {

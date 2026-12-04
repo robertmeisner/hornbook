@@ -250,10 +250,10 @@ function suggestionsCard(ctx, j, runs) {
     const run = `<a class="${r.task ? 'run-ref' : 'task-link'}" href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`;
     return item(ctx.text(s.change), ctx.text(s.evidence), r.task ? `${ctx.link(r.task)}${run}` : run);
   }).join('');
-  // Every other run that left something keeps a link to its page, retrospective-only runs included.
+  // Every other run that left something keeps a link to its page, retrospective-only runs included, in one closed counted fold (DH-1492).
   const linked = new Set(shown.map((x) => x.r.id));
   const others = runs.filter((r) => r.left && !linked.has(r.id)).map((r) => `<a href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`);
-  return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<p class="muted">Other runs: ${others.join(', ')}</p>` : ''}</section>`;
+  return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<details class="imp-failures muted"><summary>${others.length} other ${others.length === 1 ? 'run' : 'runs'}</summary><p>${others.join(', ')}</p></details>` : ''}</section>`;
 }
 
 // The newest dated line of a task's Implementation Notes that is a lesson, not a goal-fit or PO-answer record.

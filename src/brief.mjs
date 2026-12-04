@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, todaySpend } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -179,13 +179,6 @@ export function runList(client) {
   return rows;
 }
 
-function taskOf(run) {
-  const message = String(run.user_message ?? '').trim();
-  const named = message.match(/Backlog task (\S+)/);
-  if (named) return named[1];
-  return message ? message.split(/\s+/)[0] : null;
-}
-
 export function elapsed(start, now) {
   const [a, b] = [Date.parse(start), Date.parse(now)];
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
@@ -206,10 +199,14 @@ function decisionOf(r, client) {
   return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>`, since: wait.waitingSince ?? null };
 }
 
-export const activeRow = (r, now, client) => ({
+// A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision: it is stale and is retired.
+const staleRunOf = (r, finished) => (r.status === 'paused' && finished?.has(taskOf(r))
+  ? { stale: true, next: `hb run --retire ${r.id} --as <you> --reason "<why>"` } : null);
+
+export const activeRow = (r, now, client, finished = null) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
-  ...decisionOf(r, client),
+  ...(staleRunOf(r, finished) ?? decisionOf(r, client)),
 });
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
@@ -608,10 +605,14 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const release = part(() => releaseOf(project, route));
   const active = release.unavailable ? null : release.id;
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
+  const finished = finishedTasks(read);
+  // --retire cannot change Archon's status, so a retired paused run is left out here.
+  const retired = listErr ? null : checkedRuns(project);
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
-      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now, client)),
-    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished: finishedTasks(read) })),
+      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status) && !(r.status === 'paused' && retired.get(r.id)?.verdict === 'retired'))
+        .map((r) => activeRow(r, now, client, finished)),
+    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
   // Local state only, so it reads the same with or without the fetch.
   const lane = part(() => laneWaiting(project));
@@ -723,7 +724,9 @@ const waiting = (since, now) => ` waiting ${elapsed(since, now) ?? 'unknown'}`;
 function activeRows(active, now) {
   const unavailable = unavailableRows(active);
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
-  return active.map((r) => (r.decision
+  return active.map((r) => (r.stale
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: its task is DONE or CLOSED; next: ${r.next}`
+    : r.decision
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
     : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`));
 }

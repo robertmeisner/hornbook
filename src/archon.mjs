@@ -3459,10 +3459,20 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   };
 }
 
+// The task a run works on: the id after "Backlog task" in its message, else the message's first word, else null.
+export function taskOf(run) {
+  const message = String(run.user_message ?? '').trim();
+  const named = message.match(/Backlog task (\S+)/);
+  if (named) return named[1];
+  return message ? message.split(/\s+/)[0] : null;
+}
+
 // Retire a settled run whose recorded artifacts are gone, so the brief stops asking for a check that cannot work. The
 // journal line says only what is true: no verdict, no run record, no invented outcome. A readable provenance.json means
-// the run can still be checked, so the call refuses toward hb run --check instead.
-export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
+// the run can still be checked, so the call refuses toward hb run --check instead, unless that check cannot verify the
+// run's release (runRelease, as checkRun reads it); the line's reason then quotes why. A paused run whose task is DONE or
+// CLOSED is retired too, without the Archon read: its supervisor may be gone, and nothing is left to decide (DH-1532).
+export function retireSettledRun(project, { runId, actor, reason, runs, stageOf = (task) => taskScript(project, ['show', task, '--json']).derived?.stage } = {}) {
   const id = String(runId ?? '');
   const by = String(actor ?? '').trim();
   const why = String(reason ?? '').trim();
@@ -3470,7 +3480,8 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
   if (!why) throw new Error('--retire needs --reason "<why>": the reason the result cannot be inspected; nothing recorded');
   const run = (Array.isArray(runs) ? runs : []).find((r) => r.id === id);
   if (!run) throw new Error(`run ${id || '(none)'} is not one of this project's runs; nothing recorded`);
-  if (!TERMINAL_RUN.includes(run.status)) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run can be retired; nothing recorded`);
+  const paused = run.status === 'paused';
+  if (!TERMINAL_RUN.includes(run.status) && !paused) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, or a paused run of a DONE or CLOSED task, can be retired; nothing recorded`);
   for (const row of journalLines(project)) {
     if (row.run !== id) continue;
     const settled = settledRunLine(row);
@@ -3479,16 +3490,30 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
       ? `run ${id} is already retired; nothing recorded`
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
   }
+  if (paused) {
+    const task = taskOf(run);
+    let stage = null;
+    if (task) {
+      try { stage = stageOf(task); } catch (e) { throw new Error(`run ${id} is paused and its task ${task} cannot be read (${String(e.message).split('\n')[0]}); nothing recorded`); }
+    }
+    if (stage !== 'DONE' && stage !== 'CLOSED') throw new Error(`run ${id} is paused, not settled: its task ${task ?? '(none)'} is ${stage ?? 'unknown'}, and only a paused run of a DONE or CLOSED task can be retired; nothing recorded`);
+    const line = { run: id, workflow: run.workflow_name ?? run.workflow ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+    appendRunsLine(project, line);
+    return line;
+  }
   let detail;
   try { detail = withRunHome(project, id, () => archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS)); }
   catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing recorded`); }
   if (!detail?.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
   const artifacts = runArtifacts(detail, id);
   const provenance = (() => { try { return readJson(path.join(artifacts, 'provenance.json'), null); } catch { return null; } })();
+  let problems = [];
   if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
-    throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
+    const checked = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+    if (checked.release) throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
+    problems = checked.problems;
   }
-  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: problems.length ? `${why} (hb run --check cannot verify its release: ${problems.join('; ')})` : why, by, retiredAt: new Date().toISOString() };
   appendRunsLine(project, line);
   return line;
 }

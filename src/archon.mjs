@@ -4472,7 +4472,9 @@ async function answerRunInHome(project, runId, actor, {
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
   const status = taskScript(project, ['show', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
-  if (String(status?.version ?? '').slice(0, 12) !== pinned.version.slice(0, 12)) {
+  // A verified path-only or role-only change since the pause keeps the run answerable (DH-1482, `continuesFrom`).
+  const versions = [String(status?.version ?? '').slice(0, 12), ...(Array.isArray(status?.continuesFrom) ? status.continuesFrom : [])];
+  if (!versions.includes(pinned.version.slice(0, 12))) {
     throw new Error(`${pinned.id} moved to another version since run ${runId} was pinned to ${pinned.version.slice(0, 12)}; nothing recorded`);
   }
   const decisions = Array.isArray(status.interpretations) ? status.interpretations : [];

@@ -280,11 +280,12 @@ const withSaved = (project, entries, limit, fresh) => entries.map((entry) => {
 // Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
 // never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run, and an
 // idle unselected home is answered from its saved listing unless `fresh`. `list` (tests) answers for one home.
-export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false } = {}) {
+// `selectedListing`, when given, is the selected home's list a caller has just read with the same arguments.
+export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing } = {}) {
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh).map(({ entry, marks, saved }) => {
     if (saved) return { ...entry, listing: saved };
-    const listing = archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
+    const listing = (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
     saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
   }));
@@ -2883,13 +2884,16 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
+  // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
+  // instead of asking Archon again (DH-1493).
+  const answered = (args) => guardedTaskLaunch?.listings?.get(JSON.stringify(args));
   if (kind === 'hornbook-task') {
     const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
     if (warning) console.error(warning);
   }
   // The run starts in the selected engine's home; a row from the other known home still counts for the day's spend.
-  const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout });
+  const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout, selectedListing: answered(['workflow', 'runs', '--limit', '1000']) });
   const selectedListing = listings.find((e) => e.selected)?.listing;
   if (!Array.isArray(selectedListing?.runs)) throw new Error('Archon did not answer with this project\'s run list; nothing launched');
   const listing = selectedListing;

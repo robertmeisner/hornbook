@@ -1709,6 +1709,18 @@ test('a reviewed fast lane hands off to diff inspection before integration', asy
   assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
+// DH-1534: a support-cap overage within the source cap is attested with a reason, not sent to the full route.
+test('a reviewed fast lane over the support cap hands off to an attestation with a reason', async () => {
+  const reason = 'diff exceeds the fast lane support cap of 6 files and 600 lines';
+  const f = fixture({ fastLane: { selected: true, eligible: false, attestable: true, reason } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'attestation-required');
+  assert.match(result.reason, /support cap/);
+  assert.match(result.nextAction, /hb task fast-lane-diff DH-1/);
+  assert.match(result.nextAction, /--reason/);
+  assert.deepEqual(f.calls, ['hornbook-task']);
+});
+
 test('a passing fast lane review with advice directs the coordinator to adjudication', async () => {
   const f = fixture({ fastLane: { selected: true } });
   let reviewed = false;

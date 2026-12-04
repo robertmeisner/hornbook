@@ -2701,7 +2701,7 @@ const commands = {
     };
     if (opts.attest === undefined && opts.digest === undefined) {
       const { d, base, result } = inspect(load(opts));
-      return print(opts, { ...result, base, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head}; digest ${x.digest}. Attest only if no change affects schema, authentication, contracts or safety. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest} --as <coordinator-or-po>`);
+      return print(opts, { ...result, base, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head} (${x.source.files} source files, ${x.source.lines} lines; ${x.support.files} support files, ${x.support.lines} lines); digest ${x.digest}.${x.supportOver ? ` The ${x.supportOver.replace('diff exceeds the', 'diff is over the')}; the support cap may be passed by an attestation with --reason "<why>", the source cap cannot.` : ''} Attest only if no change affects schema, authentication, contracts or safety. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest}${x.supportOver ? ' --reason "<why>"' : ''} --as <coordinator-or-po>`);
     }
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
@@ -2709,7 +2709,9 @@ const commands = {
       const roles = [...(model.receipts.get('*') ?? []), ...valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may attest the diff');
       if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
-      return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base, head: d.reviewedHead, digest: result.digest, attestation: 'eligible' }, actor, 'coordinator')] };
+      const reason = typeof opts.reason === 'string' ? opts.reason.trim() : '';
+      if (result.supportOver && !reason) throw refuse(`${result.supportOver}; attest the overage with --reason "<why>"`);
+      return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base, head: d.reviewedHead, digest: result.digest, attestation: 'eligible', ...(reason && { reason }) }, actor, 'coordinator')] };
     });
     print(opts, { id, ledger: res.commit }, `Diff attested for ${id}; continue with hb deliver ${id} --as <coordinator>.`);
   },
@@ -4472,8 +4474,9 @@ const HELP = `usage: task.mjs <command> [args]
   fast-lane <id> --attest observable | --attest signs | --full
                                        coordinator or PO selects after inspecting criteria (observable), selects an eligible
                                        proposal under auto (signs), or returns to the full route
-  fast-lane-diff <id> [--attest eligible --digest SHA256]
-                                       inspect the reviewed diff, then attest its eligible contents and exact digest
+  fast-lane-diff <id> [--attest eligible --digest SHA256 [--reason "<why>"]]
+                                       inspect the reviewed diff, then attest its eligible contents and exact digest; a
+                                       support-cap overage needs --reason, a source-cap overage cannot be attested
   set parallel.max|integration|fastLane|maxRunChars <value> [--channel "<why>"]
                                        backlog-wide settings in the ledger's hb.json; a person, the owner (an agent owner
                                        default) or a ledger-wide owner delegate changes every setting; an agent passes --channel

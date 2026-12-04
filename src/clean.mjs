@@ -45,7 +45,7 @@ function newest(dir, top = true) {
       const p = path.join(dir, e.name);
       t = Math.max(t, fs.lstatSync(p).mtimeMs, e.isDirectory() ? newest(p, false) : -Infinity);
     }
-    return Math.max(t, top ? -Infinity : fs.lstatSync(dir).mtimeMs);
+    return Math.max(t, fs.lstatSync(dir).mtimeMs);
   } catch { return t; }
 }
 // How a listed worktree will be retired, kept out of the item so its JSON shape stays the same: { mode, run, evidence },

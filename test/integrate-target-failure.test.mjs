@@ -57,6 +57,8 @@ async function refused(p, mode, flaky = []) {
   assert.deepEqual([originMain(p), verifies(p).length], [before, 0]);
   return { j, target: before, record: j.hostChecks?.[0] ?? null };
 }
+// DH-1452: a check-failed refusal ends each failed check with the one-minute load its record holds, rounded to one decimal.
+const atLoad = (n) => (Number.isFinite(n) ? ` at load ${Math.round(n * 10) / 10}` : '');
 // The check worktrees (hb-integrate- folders under the system temporary folder) git still lists for the project.
 const tmpWorktrees = (p) => git(p.project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree '))
   .map((l) => l.slice(9)).filter((w) => path.basename(path.dirname(w)).startsWith('hb-integrate-'));
@@ -65,7 +67,7 @@ test('a file that fails alone on the candidate and on the target', async () => {
   const p = prepared();
   const { j, target, record } = await refused(p, '1');
   assert.equal(j.target, target);
-  assert.equal(j.refusal.message, `check test exited 1; ${FLAKY} also fails alone on main at ${target.slice(0, 12)}, so the target needs the fix`);
+  assert.equal(j.refusal.message, `check test exited 1${atLoad(record.loadAverage)}; ${FLAKY} also fails alone on main at ${target.slice(0, 12)}, so the target needs the fix`);
   assert.deepEqual([record.targetFailure.id, record.targetFailure.target], [FLAKY, target]);
   assert.ok(Number.isFinite(record.targetFailure.durationMs));
   assert.match(record.targetFailure.outputSha256, /^[0-9a-f]{64}$/);
@@ -81,12 +83,12 @@ test('a file that passes alone on the target, or that the target does not contai
   // Fails alone only where the task's change is present: the candidate.
   const passing = prepared();
   const a = await refused(passing, 'candidate');
-  assert.equal(a.j.refusal.message, 'check test exited 1');
+  assert.equal(a.j.refusal.message, `check test exited 1${atLoad(a.record.loadAverage)}`);
   assert.equal(a.record.targetFailure, undefined);
   // The file exists only in the candidate worktree, so it is never run at the target.
   const absent = prepared({ onTarget: false });
   const b = await refused(absent, '1', [FLAKY]);
-  assert.equal(b.j.refusal.message, 'check test exited 1');
+  assert.equal(b.j.refusal.message, `check test exited 1${atLoad(b.record.loadAverage)}`);
   assert.equal(b.record.targetFailure, undefined);
   assert.equal(alone().length, 1, 'only the candidate ran the file alone');
 });
@@ -94,7 +96,7 @@ test('a file that passes alone on the target, or that the target does not contai
 test('the target worktree cannot run it', async () => {
   const p = prepared({ checkSetup: targetSetupFails });
   const { j, record } = await refused(p, '1');
-  assert.equal(j.refusal.message, 'check test exited 1');
+  assert.equal(j.refusal.message, `check test exited 1${atLoad(record.loadAverage)}`);
   assert.equal(record.targetFailure, undefined);
   assert.equal(j.hostSetup.exitCode, 0, 'the candidate setup stays the recorded one');
   assert.equal(alone().length, 1, 'the target never ran the file');

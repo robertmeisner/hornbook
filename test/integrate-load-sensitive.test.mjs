@@ -43,6 +43,8 @@ async function run(p, suite) {
   process.env.FAKE_SUITE = JSON.stringify(suite);
   try { return await integrate(p); } finally { delete process.env.FAKE_SUITE; }
 }
+// DH-1452: a check-failed refusal ends each failed check with the one-minute load its record holds, rounded to one decimal.
+const atLoad = (n) => (Number.isFinite(n) ? ` at load ${Math.round(n * 10) / 10}` : '');
 const onlyJournal = (p) => { const [name] = journalFiles(p); return journal(p, name.replace('.json', '')); };
 
 test('a host check that fails only on a file that passes alone counts as passed, names it load-sensitive and records it in the verify receipt (DH-1397)', async () => {
@@ -70,7 +72,7 @@ test('a file that also fails alone still refuses check-failed, leaves main uncha
   process.env.FAKE_ALONE_FAIL = '1';
   try { assert.equal(await refusal(run(p, failing(FLAKY))), 'check-failed'); } finally { delete process.env.FAKE_ALONE_FAIL; }
   const j = onlyJournal(p);
-  assert.equal(j.refusal.message, 'check test exited 1');
+  assert.equal(j.refusal.message, `check test exited 1${atLoad(j.hostChecks[0].loadAverage)}`);
   assert.equal(originMain(p), before);
   assert.equal(verifies(p).length, 0);
 });
@@ -81,7 +83,8 @@ test('no singleTest, an invalid results list or more than 20 failed files start 
     const { p } = prepared({ tiers });
     const before = originMain(p);
     assert.equal(await refusal(run(p, suite)), 'check-failed', JSON.stringify(suite));
-    assert.equal(onlyJournal(p).refusal.message, 'check test exited 1');
+    const j = onlyJournal(p);
+    assert.equal(j.refusal.message, `check test exited 1${atLoad(j.hostChecks[0].loadAverage)}`);
     assert.deepEqual([alone(), originMain(p), verifies(p).length], [[], before, 0]);
   }
 });

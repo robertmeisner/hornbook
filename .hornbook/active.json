@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.370",
-  "content": "2018e84e3325989bb57e5b0dc2846c311a0895d8f226296220ccc158345828e2",
+  "release": "hornbook-0.12.371",
+  "content": "a7d075d940afdd55066ba0cab11a5c3ac1badec950103d1c14497ac4bd41f95b",
   "lockFingerprint": "c495c331a3ac8088524cf4053a52215ce2925e283167b5a00f6179eee9096e50",
   "builder": {
-    "version": "0.12.370",
-    "fingerprint": "48d09370f3cbb05b13ec58066270faee58b870bf5f4b4d0c06f7967777b6c829",
-    "hostFingerprint": "613907372cf9b860264703af25fa2bc90908983ef0f3ce246a9385d73766aec9",
+    "version": "0.12.371",
+    "fingerprint": "e3f9d46c59d076b25376b5531c60d54e398ef09fa643aa4d66e19bea313cedc1",
+    "hostFingerprint": "161e581a849781da92da4de2509ef6214ee6d5175717817f77db1933d5e4949e",
     "revision": null,
-    "sourceContent": "26fb3643abacb4b51803c844f6600d8af04f2b178a3f399e650da55d81f20c3e",
-    "source": "files:26fb3643abacb4b51803c844f6600d8af04f2b178a3f399e650da55d81f20c3e"
+    "sourceContent": "b0bd3d67c11422bf2e2f14c6ae16366d641562e4afc12eef225a26f4481f89ea",
+    "source": "files:b0bd3d67c11422bf2e2f14c6ae16366d641562e4afc12eef225a26f4481f89ea"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -29,32 +29,32 @@
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 0.6,
+        "usd": 0.59,
         "samples": 20
       },
       "grill-risk-r1": {
-        "usd": 0.69,
-        "samples": 12
+        "usd": 0.57,
+        "samples": 11
       },
       "synthesize-r1": {
         "usd": 0.03,
-        "samples": 6
+        "samples": 5
       },
       "draft-r2": {
         "usd": 0.39,
-        "samples": 6
+        "samples": 5
       },
       "grill-structure-r2": {
-        "usd": 0.26,
-        "samples": 6
+        "usd": 0.23,
+        "samples": 5
       },
       "grill-structure-fresh-r2": {
         "usd": 9999,
         "samples": 0
       },
       "grill-risk-r2": {
-        "usd": 0.4,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "grill-risk-fresh-r2": {
         "usd": 9999,
@@ -143,11 +143,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.370",
-    "fingerprint": "48d09370f3cbb05b13ec58066270faee58b870bf5f4b4d0c06f7967777b6c829",
+    "version": "0.12.371",
+    "fingerprint": "e3f9d46c59d076b25376b5531c60d54e398ef09fa643aa4d66e19bea313cedc1",
     "revision": null,
-    "source": "files:26fb3643abacb4b51803c844f6600d8af04f2b178a3f399e650da55d81f20c3e",
-    "sourceContent": "26fb3643abacb4b51803c844f6600d8af04f2b178a3f399e650da55d81f20c3e"
+    "source": "files:b0bd3d67c11422bf2e2f14c6ae16366d641562e4afc12eef225a26f4481f89ea",
+    "sourceContent": "b0bd3d67c11422bf2e2f14c6ae16366d641562e4afc12eef225a26f4481f89ea"
   },
   "previous": null,
   "history": []

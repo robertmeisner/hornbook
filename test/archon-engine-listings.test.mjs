@@ -84,6 +84,9 @@ test('an idle unselected home is read once over two listings, the selected home 
     assert.equal(second.find((l) => l.version === A).home, f.base);
     assert.equal(f.calls(A), 1, "A's home is read once");
     assert.equal(f.calls(B), 2, "the selected home is read on every listing");
+    // The activation guard asks for a fresh read: every home live.
+    engineListings(f.project, { fresh: true });
+    assert.equal(f.calls(A), 2, 'a fresh listing reads the unselected home live');
   } finally { f.restore(); }
 });
 

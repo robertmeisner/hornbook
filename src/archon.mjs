@@ -228,12 +228,66 @@ const usedListings = (project, listed) => listed.filter((e) => e.selected || eng
 // A run list is bounded: killed at this, which fails it.
 const LIST_MS = 120000;
 
+// DH-1500: an unselected home is answered from the listing saved at its last live read while its run-start marks (the
+// mtimes of each workspace's run, worktree and log folders) are unchanged and every saved run is finished. Reading an
+// old engine's home costs seconds and starts its background server, so an idle one is read once, not on every list.
+const FINISHED = new Set(['completed', 'failed', 'cancelled']);
+const SAVED_LISTINGS = 'engine-listings.json';
+function runMarks(home) {
+  const marks = [];
+  const names = (dir) => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
+  const workspaces = path.join(home, 'workspaces');
+  for (const owner of names(workspaces)) {
+    for (const repo of names(path.join(workspaces, owner))) {
+      for (const leaf of ['artifacts/runs', 'worktrees', 'logs']) {
+        const dir = path.join(workspaces, owner, repo, leaf);
+        try { marks.push([dir, fs.statSync(dir).mtimeMs]); } catch { /* not created */ }
+      }
+    }
+  }
+  return marks;
+}
+const savedKey = (entry, limit) => `${limit} ${entry.home}`;
+// The saved listing that answers this entry now, or null: the selected home, a moved mark, an unfinished saved run, or
+// no or an unreadable saved listing reads live.
+function savedListing(project, entry, limit, marks) {
+  if (entry.selected) return null;
+  let saved;
+  try { saved = readJson(statePath(project, SAVED_LISTINGS), {})[savedKey(entry, limit)]; } catch { return null; }
+  const runs = saved?.listing?.runs;
+  if (!Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
+  return runs.every((r) => FINISHED.has(r?.status)) ? saved.listing : null;
+}
+// Saves an unselected home's live answer with the marks read before that read, so a run that starts during the read moves
+// a mark past the saved one. A lost race between two writers only costs a later live read.
+function saveListing(project, entry, limit, marks, listing) {
+  if (entry.selected || !Array.isArray(listing?.runs)) return;
+  try {
+    const file = statePath(project, SAVED_LISTINGS);
+    let all = {};
+    try { all = readJson(file, {}); } catch { /* unreadable: replaced */ }
+    if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
+    all[savedKey(entry, limit)] = { marks, listing };
+    writeJsonAtomic(file, all);
+  } catch { /* a state folder that cannot be written only loses the saving */ }
+}
+// Each entry with its marks and, when one answers, its saved listing. `fresh` reads every home live.
+const withSaved = (project, entries, limit, fresh) => entries.map((entry) => {
+  const marks = entry.selected ? null : runMarks(entry.home);
+  return { entry, marks, saved: fresh || entry.selected ? null : savedListing(project, entry, limit, marks) };
+});
+
 // Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
-// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run.
-// `list` (tests) answers for one home.
-export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list } = {}) {
+// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run, and an
+// idle unselected home is answered from its saved listing unless `fresh`. `list` (tests) answers for one home.
+export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false } = {}) {
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
-  return usedListings(project, listingEntries(project, release).map((entry) => ({ ...entry, listing: archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)) })));
+  return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh).map(({ entry, marks, saved }) => {
+    if (saved) return { ...entry, listing: saved };
+    const listing = archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
+    saveListing(project, entry, limit, marks, listing);
+    return { ...entry, listing };
+  }));
 }
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
@@ -267,9 +321,11 @@ export function allRunsListing(project, { limit = 1000 } = {}) {
 export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = {}) {
   let entries, dir, children;
   try {
-    entries = listingEntries(project);
+    entries = withSaved(project, listingEntries(project), limit, false);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-runs-'));
-    children = entries.map((entry, i) => {
+    // A home answered from its saved listing starts no child.
+    children = entries.map(({ entry, saved }, i) => {
+      if (saved) return null;
       const out = path.join(dir, `${i}.json`);
       const env = listEnv(entry);
       const child = spawn(process.execPath, [path.join(builderRoot, 'src/runs-list-child.mjs'), JSON.stringify([entry.bin, listArgs(limit), timeout, out])], { cwd: project, env, ...startEnv(env), stdio: 'ignore', windowsHide: true });
@@ -286,7 +342,12 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = 
       try {
         // The child's answer read as archonTry reads one; a child that wrote none gives no answer.
         const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
-        result = { value: mergeListings(usedListings(project, entries.map((entry, i) => ({ ...entry, listing: answer(children[i].out) })))) };
+        result = { value: mergeListings(usedListings(project, entries.map(({ entry, marks, saved }, i) => {
+          if (saved) return { ...entry, listing: saved };
+          const listing = answer(children[i].out);
+          saveListing(project, entry, limit, marks, listing);
+          return { ...entry, listing };
+        }))) };
       } catch (error) { result = { error }; }
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -294,12 +355,12 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = 
     return result.value;
   };
   return {
-    async wait() { await Promise.all(children.map((c) => c.closed)); return finish(); },
+    async wait() { await Promise.all(children.filter(Boolean).map((c) => c.closed)); return finish(); },
     take() {
       // shortcut: a child that dies without writing is waited for until the bound; a crash of node itself is that rare.
       const end = Date.now() + timeout + 15000;
       const pause = new Int32Array(new SharedArrayBuffer(4));
-      for (const { out } of children) while (!exists(out) && Date.now() < end) Atomics.wait(pause, 0, 0, 20);
+      for (const { out } of children.filter(Boolean)) while (!exists(out) && Date.now() < end) Atomics.wait(pause, 0, 0, 20);
       return finish();
     },
   };

@@ -15,7 +15,7 @@ import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOu
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
-import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList } from './rerun-alone.mjs';
+import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
@@ -404,7 +404,7 @@ export function laneCheck(project) {
       }
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true;
+      let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null;
       try {
         outIn(lfs, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -456,6 +456,22 @@ export function laneCheck(project) {
           records.push(ran ?? check(name, command, 'full'));
           if (failure !== null) break;
         }
+        // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
+        // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
+        // made leaves the name match below to decide.
+        const file = records.find((r) => r.failedAlone)?.failedAlone;
+        if (file && singleTest && !k && steps.length > 1) {
+          fs.mkdirSync(hostFolder, { recursive: true });
+          const fails = (commit) => {
+            if (!git(wt, 'checkout', '-q', '--detach', commit).ok) throw new Error('checkout');
+            if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
+            return !soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env }).passed;
+          };
+          try {
+            if (fails(steps[0].base)) bisect = { file, base: steps[0].base };
+            else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
+          } catch { /* the name match decides */ }
+        }
       } finally {
         const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };
         if (removed.ok) fs.rmSync(dir, { recursive: true, force: true });
@@ -469,10 +485,14 @@ export function laneCheck(project) {
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
       if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
-      // The suspects: tasks whose own merged patch touches a file the failing output names.
+      // The suspects: the first merge that fails the file run alone (none when it fails at the base), else the tasks whose
+      // own merged patch touches a file the failing output names.
       // shortcut: matches the repository-relative path as written in the output; a reporter that prints only base names
       // finds no suspect, and the batch is halved instead.
-      const suspects = failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
+      const suspects = bisect ? (bisect.task ? [bisect.task] : [])
+        : failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
+      if (bisect) lines.push(bisect.task ? `bisected: ${bisect.file} passes alone at the lane's base and fails first at the merge of ${bisect.task} (${short(bisect.merge)})`
+        : `bisected: ${bisect.file} already fails alone at the lane's base ${short(bisect.base)}; the failure predates the lane, so no task of the lane is named`);
       // Each suspect's claimant and the route that repairs it, printed and never started (DH-1291). A lane's task is at
       // VERIFY, which hb run hornbook-task refuses, so the route sends it back first (DH-1444).
       for (const id of suspects) {
@@ -486,7 +506,8 @@ export function laneCheck(project) {
         : k ? `the checks failed on ${short(candidate)}, which ${on(lane)} already holds, so the lane cannot be split; fix the cause and run hb lane check again, or give each task's receipt up with hb lane drop --give-up <task> --as <coordinator>`
         : lane.steps.length === 1 ? 'the checks failed on the lane head ' + short(candidate) + '; nothing is pushed. ' + singletonFailureAdvice(lane.steps[0].task)
         : `the checks failed on the lane head ${short(candidate)}; nothing is pushed. ${suspects.length && suspects.length < lane.steps.length
-          ? `The failing output names files that ${suspects.join(' ')} changed; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
+          ? `${bisect ? `${bisect.file} fails first at the merge of ${bisect.task}` : `The failing output names files that ${suspects.join(' ')} changed`}; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
+          : bisect ? `${bisect.file} already fails at the lane's base, so a split does not remove the failure; next: fix the cause on the target and run hb lane check again`
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
       return { ok, head: candidate, checks: records, suspects, lines };
     });

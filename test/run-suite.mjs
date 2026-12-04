@@ -78,7 +78,7 @@ const QUICK_NAMES = [
   'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump',
   // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
   'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
-  'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
+  'run-builder', 'run-release', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
   'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
@@ -276,8 +276,16 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
       }
     }
   }
+  // DH-1501: tests that start the UI reach every view through src/ui.mjs or the startUi helper, not the view module.
+  const viewChanged = roots.some((f) => /^src\/ui(?:-[^/]+)?\.mjs$/.test(f));
+  if (viewChanged) roots.push('src/ui.mjs');
   const imported = roots.length ? [...directTests(cwd, roots)].sort() : [];
   for (const file of imported) selected.add(file);
+  if (viewChanged) {
+    for (const file of mjsFiles(cwd, 'test').filter(testFile)) {
+      if (/\bstartUi\(/.test(fs.readFileSync(path.join(cwd, file), 'utf8'))) selected.add(file);
+    }
+  }
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);

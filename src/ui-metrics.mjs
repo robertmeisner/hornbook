@@ -391,7 +391,7 @@ function weeks(reads) {
     .map(({ r, at }) => ({ r, at, week: weekOf(at) })).filter((m) => m.week >= 0);
   const names = pending.length > 1 ? `${pending.slice(0, -1).join(', ')} and ${pending.at(-1)}` : pending[0];
   const waiting = pending.length ? `${REFRESH}<p class="trend-note">The trend is being read for the weeks ${esc(names)}; this page refreshes itself.</p>` : '';
-  return { list, marks, read: list.some((w) => w.window), note: waiting + failed.join('') };
+  return { list, marks, read: list.some((w) => w.window), note: waiting + failed.join(''), pending: pending.length > 0, failed: failed.join('') };
 }
 
 // The first-to-last change of the weeks with a value: a direction word and its size in percent of the first value.
@@ -420,18 +420,35 @@ function trendLine(t, { list, marks }, key) {
 }
 
 // DH-1438: one project's six-week trend for the Overview, from the reads the Metrics view keeps. The cohort is the one the
-// dashboard opens on in the default report; the three weekly reads are those the page start made (DH-1474). Answers `{ title, figures: [{ label, html }], note }`, or `{ line, pending }` when no figure can be drawn.
+// dashboard opens on in the default report; the three weekly reads are those the page start made (DH-1474). Answers `{ title, figures: [{ label, html }], note }`, or `{ line }` when no figure can be drawn.
+// DH-1470: `pending` marks a 7-day report or a weekly read still running; the Overview then draws a placeholder, so the
+// answer carries only the refresh tag and no sentence (the Metrics view keeps its own note).
 const OVERVIEW_TILES = TILES.filter((t) => t.label === 'Median lead time' || t.label === 'First-pass build rate');
 export function overviewTrend(project, read, now, signal) {
   const entry = cached(project, read, [], signal);
-  if (!entry.done) return { pending: true, line: `${REFRESH}<p class="trend-note">The 7-day report is being read; this page refreshes itself.</p>` };
+  if (!entry.done) return { pending: true, line: REFRESH };
   const got = outcome(entry);
   const p = got.value?.projects?.[0];
   const key = p ? dashCohort(p) : null;
   if (!key) return { line: `<p class="trend-note"><span class="gap">missing</span> ${esc(got.problem ?? 'No model cohort ran in the last 7 days, so there is no trend to draw.')}</p>` };
   const trend = weeks(trendReads(project, read, now, signal));
+  const title = cohortLabel(key, p.cohorts?.find((c) => c.key === key)).title;
+  if (trend.pending) return { pending: true, title, figures: [], note: REFRESH + trend.failed };
   const figures = trend.read ? OVERVIEW_TILES.map((t) => ({ label: t.label, html: trendLine(t, trend, key) })) : [];
-  return { title: cohortLabel(key, p.cohorts?.find((c) => c.key === key)).title, figures, note: trend.note };
+  return { title, figures, note: trend.note };
+}
+
+// DH-1470: the Overview's first-pass build rate and cost per task for the last 7 days, from the default report the trend
+// reads, for the cohort the dashboard opens on. Answers `{ pending: true }` while it is read, else `{ rate, cost }` as HTML,
+// a gap when the read failed or no cohort ran. A failure is left for the trend to name, so it is not dropped here.
+const HEADLINE_TILES = ['First-pass build rate', 'Cost per task'].map((label) => TILES.find((t) => t.label === label));
+export function overviewHeadline(project, read, signal) {
+  const entry = cached(project, read, [], signal);
+  if (!entry.done) return { pending: true };
+  const p = entry.error ? null : entry.value?.projects?.[0];
+  const key = p ? dashCohort(p) : null;
+  const [rate, cost] = HEADLINE_TILES.map((t) => shown(key ? t.get(p.current, key)?.value : null, t.format));
+  return { rate, cost };
 }
 
 function lineChart(p, key) {

@@ -358,10 +358,12 @@ test('Trend, last six weeks: a default report with no cohort that ran gives one 
 
 // A project over a fake report (`needsYou`, `done`), a kept task list titling the landed tasks and Archon's run list
 // answering `runs`; `render(all)` draws its Overview (`all`: All projects over `others` too).
+const RUNS = new WeakMap();
 function inProcess(key, { needsYou = [], done = [], runs = [], metrics = noMetrics } = {}) {
   const project = { key, name: key, ledger: 'abc', needsYou, done, dir: path.join(TEST_TMP, 'ui-overview-none') };
+  RUNS.set(project, runs);
   const read = async () => ({ tasks: done.map((d) => ({ ...d, title: `Title ${d.id}` })) });
-  const ctx = { now: T0, ownRuns: async () => ({ runs }) };
+  const ctx = { now: T0, ownRuns: async (p) => ({ runs: RUNS.get(p) ?? [] }) };
   const render = (all = false, others = []) => OVERVIEW_VIEW.route({ project, parts: all ? ['overview'] : ['p', key, 'overview'], ctx, projects: [project, ...others], read, metrics });
   return { project, render };
 }

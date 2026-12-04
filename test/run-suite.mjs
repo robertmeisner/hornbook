@@ -50,11 +50,11 @@ export function suiteArgs({ cores, active, limit, timeoutMs = TEST_TIMEOUT_MS, f
 const QUICK_NAMES = [
   'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
   'archon-gitconfig-stale', 'archon-gitconfig', 'backlog-additive', 'backlog-authority-claimed',
-  'backlog-candidate-recheck', 'backlog-delegation-guard',
+  'backlog-candidate-recheck',
   'backlog-fetch-window', 'backlog-guard-checkout', 'backlog-guard',
   'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
-  'backlog-optimisation-race', 'backlog-optimisation-release', 'backlog-optimisation',
-  'backlog-priority', 'backlog-readjudicate', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog',
+  'backlog-optimisation-race',
+  'backlog-priority', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog',
   // DH-846 requires the CI workflow text test in quick; it reads two files with fs and ran in about 0.1 s solo on 2026-11-17.
   'ci-workflow',
   'continuation', 'costs',

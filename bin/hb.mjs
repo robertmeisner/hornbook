@@ -1148,8 +1148,8 @@ const commands = {
     if (opts.json) show(result);
     else printDiff(result);
   },
-  validate() {
-    const r = validateRelease(path.resolve(args[0]));
+  async validate() {
+    const r = await validateRelease(path.resolve(args[0]));
     show(r);
     if (!r.ok) process.exitCode = 1;
   },

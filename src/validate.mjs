@@ -11,7 +11,10 @@ import { workflowLayout } from './names.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { install, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
-import { git, readJson, run, sha256 } from './util.mjs';
+import { git, readJson, runAsync, sha256 } from './util.mjs';
+
+// The checks validation runs at once: each is a separate CLI process, and more would only crowd a busy machine.
+const PARALLEL = 4;
 
 const inside = (file, dir) => {
   const rel = path.relative(dir, file);
@@ -78,8 +81,22 @@ function startFailure(program, error) {
   return `${title}: ${what}; ${install}, or run hb from a shell that has ${program} on the PATH`;
 }
 
+// Runs each thunk, at most `limit` at a time, and gives each one's { value } or { error } in input order.
+async function pool(thunks, limit = PARALLEL) {
+  const out = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < thunks.length) {
+      const i = next++;
+      try { out[i] = { value: await thunks[i]() }; } catch (error) { out[i] = { error }; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, thunks.length) }, worker));
+  return out;
+}
+
 // Plugins and SessionStart hooks run before authentication, so an empty config needs no account.
-function loadInClaude(dir, release, runCommand) {
+async function loadInClaude(dir, release, runCommand) {
   const config = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-claude-'));
   try {
     const trusted = fs.realpathSync.native(dir).replaceAll('\\', '/');
@@ -88,7 +105,7 @@ function loadInClaude(dir, release, runCommand) {
     // A profiled candidate is checked by references alone (DH-1169): the probe keeps no ambient credential, routing or
     // model override, so a real account can never reach it.
     if (release.providerProfiles) for (const key of CLAUDE_STRIPPED) delete env[key];
-    const res = runCommand('claude', ['-p', 'x', '--output-format', 'stream-json', '--verbose', '--include-hook-events', '--max-turns', '1'], { cwd: dir, env, allowFail: true });
+    const res = await runCommand('claude', ['-p', 'x', '--output-format', 'stream-json', '--verbose', '--include-hook-events', '--max-turns', '1'], { cwd: dir, env, allowFail: true });
     if (res.error) {
       const cause = startFailure('claude', res.error);
       return { problems: [cause], cause };
@@ -105,16 +122,20 @@ function loadInClaude(dir, release, runCommand) {
   }
 }
 
-// Validates a candidate in a disposable project, so the active harness is never involved.
-export function validateRelease(releaseDir, runCommand = run) {
+// Validates a candidate in a disposable project, so the active harness is never involved. The checks after install
+// do not depend on each other, so they run PARALLEL at a time and report in their fixed order.
+export async function validateRelease(releaseDir, runCommand = runAsync) {
   const release = readJson(path.join(releaseDir, 'release.json'));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-validate-'));
+  const tmp = os.tmpdir();
+  const dir = fs.mkdtempSync(path.join(tmp, 'hb-validate-'));
   // The candidate is validated on its own pinned engine and a disposable home seeded with its verified providers, so
   // the live home and the other engine's store are never opened by the candidate.
-  const archonDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-validate-archon-'));
+  const archonDir = fs.mkdtempSync(path.join(tmp, 'hb-validate-archon-'));
   const archonEnvironment = { ...archonEnv(release), ARCHON_HOME: archonDir };
+  const copies = [];
   const results = [];
-  const step = (name, ok, detail = '', cause) => results.push({ name, ok, detail: String(detail).trim().slice(-600), ...(cause && { cause }) });
+  const result = (name, ok, detail = '', cause) => ({ name, ok, detail: String(detail).trim().slice(-600), ...(cause && { cause }) });
+  const step = (...args) => results.push(result(...args));
   try {
     git(dir, 'init', '-q');
     // An ESM host is the harder case: plugin .js files inherit its module type.
@@ -122,50 +143,72 @@ export function validateRelease(releaseDir, runCommand = run) {
     install(dir, releaseDir);
     const drift = verify(dir);
     step('install and verify', drift.length === 0, drift.join(', '));
-    for (const plugin of release.plugins) {
-      const res = runCommand('claude', ['plugin', 'validate', path.join(dir, '.claude/skills', plugin.dir)], { allowFail: true });
-      const cause = res.error && startFailure('claude', res.error);
-      step(`claude plugin validate ${plugin.dir}`, res.ok, cause || (res.ok ? '' : res.stdout + res.stderr), cause);
-    }
-    if (release.plugins.length) {
-      const load = loadInClaude(dir, release, runCommand);
-      step('claude session loads plugins and hooks', load.problems.length === 0, load.problems.join('; '), load.cause);
-    }
-    // The provider set comes from the checked bundle: the hashed authority is verified against release.json and each
-    // variant's bytes and facts before any provider is seeded.
-    let profiles = null;
-    if (release.providerProfiles) {
-      try { profiles = providerProfileFacts(release, releaseDir, { checkGateRules, checkSessionRules, parseNodes }); }
-      catch (err) { step('provider profiles', false, err.message); }
-    }
-    if (!release.tools?.archon) step('archon validate', false, 'the release pins no Archon tool; add an archon tool component to the manifest');
-    else if (toolInstalled('archon', release.tools.archon)) {
-      seedProviders(release, archonDir, profiles);
-      const bin = toolPath('archon', release.tools.archon);
-      const validateWorkflow = (name, label) => {
-        const res = run(bin, ['validate', 'workflows', name, '--cwd', dir], { allowFail: true, env: archonEnvironment });
-        const clean = res.ok && !/\bWARN(ING)?\b/.test(res.stdout + res.stderr);
-        step(`archon validate ${label}`, clean, clean ? '' : res.stdout + res.stderr);
-      };
-      for (const workflow of Object.keys(release.gates)) validateWorkflow(workflow, workflow);
-      // Each variant is validated in the disposable project with the pinned engine, under its own profile name, so a
-      // render that fails the engine's check names the profile rather than the conventional workflow.
-      for (const profile of profiles?.profiles ?? []) {
-        for (const workflow of Object.keys(profile.variants ?? {})) {
-          const target = path.join(dir, workflowLayout(dir).installed, workflow, `${workflow}.yaml`);
-          const variant = path.join(releaseDir, 'provider-profiles', profile.id, `${workflow}.yaml`);
-          let saved;
-          try { saved = fs.readFileSync(target); fs.copyFileSync(variant, target); }
-          catch (err) { step(`archon validate ${profile.id}/${workflow}`, false, err.message); continue; }
-          try { validateWorkflow(workflow, `${profile.id}/${workflow}`); } finally { fs.writeFileSync(target, saved); }
-        }
+    // Each check gives its result; a fixed one is a check that needs no command.
+    const checks = [];
+    const fixed = (...args) => { const r = result(...args); checks.push(() => r); };
+    try {
+      for (const plugin of release.plugins) {
+        checks.push(async () => {
+          const res = await runCommand('claude', ['plugin', 'validate', path.join(dir, '.claude/skills', plugin.dir)], { allowFail: true });
+          const cause = res.error && startFailure('claude', res.error);
+          return result(`claude plugin validate ${plugin.dir}`, res.ok, cause || (res.ok ? '' : res.stdout + res.stderr), cause);
+        });
       }
-    } else step('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run hb tools');
+      if (release.plugins.length) {
+        checks.push(async () => {
+          const load = await loadInClaude(dir, release, runCommand);
+          return result('claude session loads plugins and hooks', load.problems.length === 0, load.problems.join('; '), load.cause);
+        });
+      }
+      // The provider set comes from the checked bundle: the hashed authority is verified against release.json and each
+      // variant's bytes and facts before any provider is seeded.
+      let profiles = null;
+      if (release.providerProfiles) {
+        try { profiles = providerProfileFacts(release, releaseDir, { checkGateRules, checkSessionRules, parseNodes }); }
+        catch (err) { fixed('provider profiles', false, err.message); }
+      }
+      if (!release.tools?.archon) fixed('archon validate', false, 'the release pins no Archon tool; add an archon tool component to the manifest');
+      else if (toolInstalled('archon', release.tools.archon)) {
+        seedProviders(release, archonDir, profiles);
+        const bin = toolPath('archon', release.tools.archon);
+        const validateWorkflow = (name, label, cwd = dir) => checks.push(async () => {
+          const res = await runCommand(bin, ['validate', 'workflows', name, '--cwd', cwd], { allowFail: true, env: archonEnvironment });
+          const clean = res.ok && !/\bWARN(ING)?\b/.test(res.stdout + res.stderr);
+          return result(`archon validate ${label}`, clean, clean ? '' : res.stdout + res.stderr);
+        });
+        for (const workflow of Object.keys(release.gates)) validateWorkflow(workflow, workflow);
+        // Each variant is validated with the pinned engine in its own copy of the disposable project, under its own
+        // profile name, so a render that fails the engine's check names the profile rather than the conventional
+        // workflow, and no other check sees its file. The copies are made before any check starts.
+        for (const profile of profiles?.profiles ?? []) {
+          for (const workflow of Object.keys(profile.variants ?? {})) {
+            const label = `${profile.id}/${workflow}`;
+            try {
+              const copy = fs.mkdtempSync(path.join(tmp, 'hb-validate-variant-'));
+              copies.push(copy);
+              fs.cpSync(dir, copy, { recursive: true });
+              const target = path.join(copy, workflowLayout(copy).installed, workflow, `${workflow}.yaml`);
+              fs.accessSync(target);
+              fs.copyFileSync(path.join(releaseDir, 'provider-profiles', profile.id, `${workflow}.yaml`), target);
+              validateWorkflow(workflow, label, copy);
+            } catch (err) { fixed(`archon validate ${label}`, false, err.message); }
+          }
+        }
+      } else fixed('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run hb tools');
+    } catch (err) {
+      // A setup failure is reported where it happened, after the results of the checks before it.
+      checks.push(() => { throw err; });
+    }
+    for (const { value, error } of await pool(checks)) {
+      if (error) throw error;
+      results.push(value);
+    }
   } catch (err) {
     step('validation', false, err.message);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(archonDir, { recursive: true, force: true });
+    for (const copy of copies) fs.rmSync(copy, { recursive: true, force: true });
   }
   return { release: release.id, ok: results.every((r) => r.ok), results };
 }

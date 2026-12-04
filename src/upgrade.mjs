@@ -236,7 +236,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const refusal = ['minor', 'major'].includes(bump) && goalReviewRefusal(bump, readGoals(project));
     if (refusal) throw new Error(refusal);
     const built = await build(project, { bump });
-    const validation = validate(built.dir);
+    const validation = await validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
       const diagnostics = failed.map((f) => `${f.name}: ${[f.detail, f.cause].filter((s, i, all) => s && all.indexOf(s) === i).join('; ') || 'failed'}`).join('; ');

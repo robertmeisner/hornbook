@@ -470,7 +470,8 @@ export function laneCheck(project) {
         if (file && singleTest && !k && steps.length > 1) {
           fs.mkdirSync(hostFolder, { recursive: true });
           const fails = (commit) => {
-            if (!git(wt, 'checkout', '-q', '--detach', commit).ok) throw new Error('checkout');
+            // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
+            if (!run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env }).ok) throw new Error('checkout');
             if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
             return !soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env }).passed;
           };

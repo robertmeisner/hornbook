@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { git } from './backlog-helpers.mjs';
 import { fixture } from './lane-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
@@ -14,7 +15,10 @@ process.env.HB_HEAVY_CHECKS = '0';
 // A file every commit of the lane holds; the fake singleTest takes it as its test file.
 const FILE = 'app.mjs';
 
-function lane({ single = true } = {}) {
+// With `lfs`, the release runs lfs as pointers and the lane's base makes every task's src/dh-N/DH-N.txt LFS-filtered;
+// after the prep merges, the repository's required smudge filter fails unless GIT_LFS_SKIP_SMUDGE=1, as git-lfs with no
+// LFS store does (DH-1517).
+function lane({ single = true, lfs = false } = {}) {
   const p = fixture({ third: true });
   const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
   fs.writeFileSync(path.join(rel, 'suite.cjs'), `const fs = require('fs');
@@ -36,8 +40,25 @@ process.exit(fail ? 1 : 0);
   fs.mkdirSync(proc, { recursive: true });
   process.env.HB_TEST_PROC_ROOT = proc;
   process.env.BISECT_LOG = path.join(p.root, 'bisect.log');
+  if (lfs) {
+    fs.writeFileSync(path.join(shared, 'lfs.json'), JSON.stringify({ runs: 'pointers' }));
+    fs.writeFileSync(path.join(p.project, '.gitattributes'), '*.txt filter=lfs diff=lfs merge=lfs -text\n');
+    git(p.project, 'add', '.gitattributes');
+    git(p.project, 'commit', '-qm', 'LFS-filtered task files');
+    git(p.project, 'push', '-q', 'origin', 'main');
+  }
   const prep = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
+  if (lfs) {
+    const filter = path.join(p.root, 'lfs-filter.cjs'), cmd = (mode) => `"${process.execPath.replaceAll('\\', '/')}" "${filter.replaceAll('\\', '/')}" ${mode}`;
+    fs.writeFileSync(filter, `const input = require('fs').readFileSync(0);
+if (process.argv[2] === 'smudge' && process.env.GIT_LFS_SKIP_SMUDGE !== '1') { console.error('no LFS store'); process.exit(1); }
+process.stdout.write(input);
+`);
+    git(p.project, 'config', 'filter.lfs.smudge', cmd('smudge'));
+    git(p.project, 'config', 'filter.lfs.clean', cmd('clean'));
+    git(p.project, 'config', 'filter.lfs.required', 'true');
+  }
   return { p, prep };
 }
 const runs = () => (fs.existsSync(process.env.BISECT_LOG) ? fs.readFileSync(process.env.BISECT_LOG, 'utf8').trim().split('\n') : []);
@@ -56,6 +77,18 @@ test('the first failing merge is the suspect', () => {
   assert.ok(lines[0].includes(FILE) && lines[0].includes('DH-2') && lines[0].includes(merge), lines[0]);
   // The rerun at the lane head, then the base, DH-1's merge and DH-2's merge; DH-3's merge is not run.
   assert.deepEqual(runs(), [FILE, FILE, FILE, FILE]);
+});
+
+test('the bisect checks out each commit with the release lfs environment', () => {
+  const { p, prep } = lane({ lfs: true });
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, false, checked.lines.join('\n'));
+  // Without GIT_LFS_SKIP_SMUDGE the checkout of DH-1's merge fails and the name match names DH-1 and DH-3.
+  assert.deepEqual(checked.suspects, ['DH-2'], checked.lines.join('\n'));
+  const merge = prep.steps.find((s) => s.task === 'DH-2').merge.slice(0, 12);
+  const lines = bisected(checked);
+  assert.equal(lines.length, 1, checked.lines.join('\n'));
+  assert.ok(lines[0].includes(FILE) && lines[0].includes('DH-2') && lines[0].includes(merge), lines[0]);
 });
 
 test('a failure that predates the lane', () => {

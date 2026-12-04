@@ -478,6 +478,28 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
   });
 });
 
+test('DH-1456: a name the release has no workflow for is refused before any supervisor or Archon process', async (t) => {
+  const w = launchWorld(['demo']);
+  const runLogs = () => fs.readdirSync(path.join(w.project, '.harness')).filter((name) => name.startsWith('last-run-'));
+  await t.test('hb run status abc123 is refused with a hint', () => {
+    fs.rmSync(w.marker, { force: true });
+    const result = w.invoke(['status', 'abc123']);
+    const output = result.stdout + result.stderr;
+    assert.equal(fs.existsSync(w.marker), false, `Archon was invoked: ${output}`);
+    assert.deepEqual(runLogs(), [], `a supervisor was started: ${output}`);
+    assert.notEqual(result.status, 0, output);
+    assert.match(result.stderr.split(/\r?\n/)[0], /^hb: status is not a workflow of the active release\b/);
+    for (const hint of ['hb runs recent', 'hb run --check', 'hb brief']) assert.ok(result.stderr.includes(hint), `${hint} missing: ${output}`);
+  });
+  await t.test('a workflow the release installs is not refused and reaches Archon', () => {
+    fs.rmSync(w.marker, { force: true });
+    const payload = path.join(w.root, 'demo-payload.txt');
+    const result = w.invoke(['demo', 'a note', '--no-worktree'], { HB_PAYLOAD: payload });
+    assert.doesNotMatch(result.stderr, /is not a workflow of the active release/);
+    assert.ok(fs.existsSync(payload), result.stdout + result.stderr);
+  });
+});
+
 test('DH-1065: an admitted legacy workflow name gets the positional task hint', () => {
   const w = launchWorld(['harness-task'], OLD_WORKFLOW_LAYOUT);
   for (const mode of [[], ['--preflight']]) {

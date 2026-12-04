@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.364",
-  "content": "ecbb2f3b7dd0f1df718cc765aed2002ac9488db3144ddf268ef9195ceaf7c0f1",
+  "release": "hornbook-0.12.365",
+  "content": "37a092e09a5b76f1e5ba17289d7047092def9bbcde71a825ab34d128bf3877e0",
   "lockFingerprint": "ed0ac4cf1a368bb5fa1da12a89d9d38ad5375e07065802ab48a82358495d4ca2",
   "builder": {
-    "version": "0.12.364",
-    "fingerprint": "fff515984cb2108916838c83d37c6d3245531e24675c3fa1b0b300132e0f0904",
-    "hostFingerprint": "4629d32d0af06916c33b9feed9464064ba465d8fc4fe59900edc2c657f714e3d",
+    "version": "0.12.365",
+    "fingerprint": "4e9867cee12b3a499f1f55dde89cd0ce61cee93aebcd1ade54fd5f9a8811933c",
+    "hostFingerprint": "af098320a8531b233dd59a1601cd3f52e6adf8a96a7b0a6ed015339290363e25",
     "revision": null,
-    "sourceContent": "ea78206c891a6eea6fa1e986200eb532293197e95036591b5c1c9638a738a8c2",
-    "source": "files:ea78206c891a6eea6fa1e986200eb532293197e95036591b5c1c9638a738a8c2"
+    "sourceContent": "9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8",
+    "source": "files:9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -29,11 +29,11 @@
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 0.61,
+        "usd": 0.59,
         "samples": 20
       },
       "grill-risk-r1": {
-        "usd": 0.7,
+        "usd": 0.57,
         "samples": 14
       },
       "synthesize-r1": {
@@ -143,11 +143,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.364",
-    "fingerprint": "fff515984cb2108916838c83d37c6d3245531e24675c3fa1b0b300132e0f0904",
+    "version": "0.12.365",
+    "fingerprint": "4e9867cee12b3a499f1f55dde89cd0ce61cee93aebcd1ade54fd5f9a8811933c",
     "revision": null,
-    "source": "files:ea78206c891a6eea6fa1e986200eb532293197e95036591b5c1c9638a738a8c2",
-    "sourceContent": "ea78206c891a6eea6fa1e986200eb532293197e95036591b5c1c9638a738a8c2"
+    "source": "files:9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8",
+    "sourceContent": "9a6988aa648f0eb006929add7ba1a3ece0c93c89c9ecc207b1c31961573048d8"
   },
   "previous": null,
   "history": []

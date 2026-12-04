@@ -1,0 +1,83 @@
+// DH-1536: the README leads with what Hornbook gives a team, in pictures and plain words, and keeps its feature list
+// short; the feature detail lives in docs/guide/features.md.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
+const README = read('README.md');
+
+// The lines under `## <title>` up to the next heading of any level, or null when there is no such heading.
+function section(text, title) {
+  const lines = text.split('\n');
+  const at = lines.indexOf(`## ${title}`);
+  if (at === -1) return null;
+  const end = lines.findIndex((line, i) => i > at && /^#{1,6} /.test(line));
+  return lines.slice(at + 1, end === -1 ? undefined : end);
+}
+const bullets = (lines) => lines.filter((line) => /^\s*[-*] /.test(line));
+
+// The repository-relative target (with its #anchor) of every relative link in a Markdown file.
+function links(file) {
+  return [...read(file).matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]).filter((t) => !/^[a-z][a-z0-9+.-]*:/i.test(t)).map((t) => {
+    const [rel, anchor] = t.split('#');
+    const to = rel ? path.relative(ROOT, path.resolve(ROOT, path.dirname(file), rel)).split(path.sep).join('/') : file;
+    return anchor === undefined ? to : `${to}#${anchor}`;
+  });
+}
+
+test('What you get is a heading with at most eight one-line bullets of at most 200 characters', () => {
+  const lines = section(README, 'What you get');
+  assert.ok(lines, 'README.md has a `## What you get` heading');
+  const items = bullets(lines);
+  assert.ok(items.length >= 1 && items.length <= 8, `${items.length} bullets`);
+  for (const line of items) assert.ok(line.length <= 200, `${line.length} characters: ${line.slice(0, 80)}`);
+  assert.deepEqual(lines.filter((line) => line.trim() && !items.includes(line)), [], 'every line of the list is a bullet of its own');
+});
+
+test('the README shows the three pictures, and every image under docs/assets has alt text of 40 characters or more', () => {
+  for (const name of ['readme-how-it-works', 'readme-before-after', 'readme-hb-ui']) {
+    const file = `docs/assets/${name}.svg`;
+    assert.ok(README.includes(file), `README.md references ${file}`);
+    assert.ok(fs.existsSync(path.join(ROOT, file)), `${file} exists`);
+  }
+  const images = [
+    ...[...README.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)].map((m) => ({ alt: m[1], src: m[2] })),
+    ...[...README.matchAll(/<img\b[^>]*>/g)].map(([tag]) => ({ alt: /\balt="([^"]*)"/.exec(tag)?.[1] ?? '', src: /\bsrc="([^"]*)"/.exec(tag)?.[1] ?? '' })),
+  ].filter((image) => image.src.startsWith('docs/assets/'));
+  assert.ok(images.length >= 5, `${images.length} images under docs/assets`);
+  for (const { alt, src } of images) assert.ok(alt.length >= 40, `${src}: alt text of ${alt.length} characters`);
+});
+
+// The link targets of the What you get bullets at the claim baseline f7aa0ccf76a0 (`git show <baseline>:README.md`).
+const BASELINE_TARGETS = [
+  'docs/guide/runs.md#seeing-what-is-going-on', 'docs/guide/ui-overview.md', 'docs/guide/ui-tasks.md', 'docs/guide/ui-tasks.md#links',
+  'docs/guide/ui-workflows.md', 'docs/guide/ui-documents.md', 'docs/guide/ui-improvements.md', 'docs/guide/ui-metrics.md',
+  'docs/guide/ui-setup.md', 'docs/guide/ui-decisions.md', 'docs/guide/ui-manual.md', 'docs/guide/models.md#context-compaction-in-steps',
+  'docs/guide/models.md', 'docs/guide/runs.md#model-cohorts-and-cross-cohort-views', 'docs/guide/runs.md#measuring-task-flow-from-ledger-history',
+  'docs/guide/runs.md#comparing-local-run-counts', 'docs/guide/runs.md#time-spent-on-checks-and-workflow-steps',
+  'docs/guide/runs.md#tool-and-harness-component-use', 'docs/guide/runs.md#delivery-quality-from-recorded-builds-and-reviews',
+  'docs/guide/runs.md#comparing-before-and-after-a-recorded-change', 'docs/guide/runs.md#profiling-a-task', 'docs/guide.md#subscription-quota',
+  'docs/guide/checks.md', 'docs/guide/retro.md', 'docs/guide/roles.md#the-optimisation-log', 'docs/guide/runs.md',
+];
+
+test('every link of the old feature list is kept on the features page or in the README, and the guide links the page', () => {
+  assert.ok(fs.existsSync(path.join(ROOT, 'docs/guide/features.md')), 'docs/guide/features.md exists');
+  const kept = new Set([...links('docs/guide/features.md'), ...links('README.md')]);
+  assert.deepEqual(BASELINE_TARGETS.filter((target) => !kept.has(target)), []);
+  assert.ok(links('docs/guide.md').some((target) => target.startsWith('docs/guide/features.md')), 'docs/guide.md links docs/guide/features.md');
+});
+
+test('each value point under Why a team uses it ends with its source and date, and a cited path exists', () => {
+  const lines = section(README, 'Why a team uses it');
+  assert.ok(lines, 'README.md has a `## Why a team uses it` heading');
+  const items = bullets(lines);
+  assert.ok(items.length >= 3 && items.length <= 4, `${items.length} value points`);
+  for (const line of items) {
+    const m = /source: `([^`]+)`, (\d{4}-\d{2}-\d{2})$/.exec(line);
+    assert.ok(m, `ends with its source and date: ${line.slice(0, 80)}`);
+    if (!/^hb /.test(m[1])) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `${m[1]} exists`);
+  }
+});

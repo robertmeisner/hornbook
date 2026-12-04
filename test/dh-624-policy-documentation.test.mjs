@@ -41,13 +41,14 @@ test('documentation duty remains project-neutral in the release', async () => {
     assert.ok(prompts.length, name);
     for (const prompt of prompts) { assert.ok(prompt.includes(bullet)); assert.ok(!prompt.includes(old)); }
   }
-  assert.match(read(path.join(root, 'AGENTS.md')), /A change people can see updates `docs\/guide\.md` and the README in the same change/);
+  // DH-1536: the rule is narrowed; the README changes only with its value summary, pictures or Quickstart.
+  assert.match(read(path.join(root, 'AGENTS.md')), /A change people can see updates `docs\/guide\.md` \(and `docs\/guide\/features\.md` where it lists the feature\) in the same change; the README changes only when its value summary, its pictures or its Quickstart change\./);
   for (const file of ['docs/readme-reference.md', 'docs/guide.md', path.join(release.dir, 'skills/hb-guide/guide.md')]) {
     const text = path.basename(file) === 'guide.md' ? guideText(path.dirname(path.resolve(root, file))) : read(path.resolve(root, file));
     assert.match(text, /shipped documentation duty is project-neutral; the Hornbook builder repository's own rule to update `docs\/guide\.md` and the README is in its `AGENTS\.md`/);
     if (file !== 'docs/readme-reference.md') {
-      assert.match(text, /In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change/);
-      assert.doesNotMatch(text, /^Any change people can see.*updates this guide and the README/m);
+      assert.match(text, /In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates this guide \(and \[the features page\]\(features\.md\) where it lists the feature\) in the same change; the README changes only when its value summary, its pictures or its Quickstart change\./);
+      assert.doesNotMatch(text, /updates this guide and the README/);
     }
   }
 });

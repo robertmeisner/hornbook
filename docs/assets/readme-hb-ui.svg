@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 380" width="740" height="380" role="img" aria-labelledby="title">
+  <title id="title">A drawn schematic of the hb ui Tasks view: a sidebar of views with Tasks selected, a top bar with the Board, List and Links switch, and the board, where each task is a card in a column for its stage after the Needs you and With agents columns.</title>
+  <style>
+    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1b2a41 }
+    .heading { font-size: 17px; font-weight: 700 }
+    .stage, .node { fill: #1b2a41; stroke: #7a4e22; stroke-width: 2 }
+    .stage-label, .node-label { fill: #f8f1e1; font-weight: 700; text-anchor: middle }
+    .stage-label { font-size: 13px; letter-spacing: 0.5px }
+    .node-label { font-size: 15px }
+    .shared, .full { fill: #efe3c6; stroke: #b08d57; stroke-width: 1.5 }
+    .fast { fill: #f8f1e1; stroke: #7a4e22; stroke-width: 1.5; stroke-dasharray: 5 3 }
+    .tag { font-weight: 700; fill: #7a4e22 }
+    .gate { font-style: italic; fill: #7a4e22; font-weight: 600 }
+    .link { stroke: #7a4e22; stroke-width: 2; fill: none }
+    .frame { fill: #f8f1e1; stroke: #b08d57; stroke-width: 1.5 }
+    .side { fill: #1b2a41 }
+    .side-on { fill: #b08d57 }
+    .side-title, .side-label { fill: #f8f1e1 }
+    .side-title { font-size: 14px; font-weight: 700 }
+    .on { fill: #1b2a41; font-weight: 700 }
+    .bar, .column { fill: #efe3c6 }
+    .col-label { font-size: 11px; font-weight: 700; fill: #1b2a41 }
+    .card { fill: #f8f1e1; stroke: #b08d57; stroke-width: 1 }
+    .line { fill: #efe3c6 }
+  </style>
+  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7a4e22"/></marker></defs>
+  <rect x="1" y="1" width="738" height="378" rx="14" fill="#f8f1e1" stroke="#b08d57" stroke-width="2"/>
+  <text x="16" y="34" class="heading"><tspan x="16" dy="0">hb ui, the Tasks view (a drawing, not a screenshot)</tspan></text>
+  <rect class="frame" x="16" y="50" width="708" height="290" rx="8"/>
+  <rect class="side" x="16" y="50" width="120" height="290" rx="8"/>
+  <text x="30" y="76" class="side-title"><tspan x="30" dy="0">Hornbook</tspan></text>
+  <text x="30" y="100" class="side-label"><tspan x="30" dy="0">Overview</tspan></text>
+  <rect class="side-on" x="22" y="112" width="108" height="24" rx="5"/>
+  <text x="30" y="128" class="side-label on"><tspan x="30" dy="0">Tasks</tspan></text>
+  <text x="30" y="156" class="side-label"><tspan x="30" dy="0">Documents</tspan></text>
+  <text x="30" y="184" class="side-label"><tspan x="30" dy="0">Decisions</tspan></text>
+  <text x="30" y="212" class="side-label"><tspan x="30" dy="0">Workflows</tspan></text>
+  <text x="30" y="240" class="side-label"><tspan x="30" dy="0">Metrics</tspan></text>
+  <text x="30" y="268" class="side-label"><tspan x="30" dy="0">Setup</tspan></text>
+  <text x="30" y="296" class="side-label"><tspan x="30" dy="0">Improvements</tspan></text>
+  <rect class="bar" x="136" y="50" width="588" height="34"/>
+  <text x="148" y="72" class="tag"><tspan x="148" dy="0">project / Tasks</tspan></text>
+  <text x="574" y="72" class="gate"><tspan x="574" dy="0">Board</tspan></text>
+  <text x="624" y="72" class="gate"><tspan x="624" dy="0">List</tspan></text>
+  <text x="674" y="72" class="gate"><tspan x="674" dy="0">Links</tspan></text>
+  <rect class="column" x="148" y="96" width="106.4" height="232" rx="6"/>
+  <text x="156" y="116" class="col-label"><tspan x="156" dy="0">Needs you</tspan></text>
+  <rect class="card" x="154" y="128" width="94.4" height="44" rx="5"/>
+  <text x="162" y="145"><tspan x="162" dy="0">Task card</tspan></text>
+  <rect class="line" x="162" y="154" width="66.4" height="6" rx="3"/>
+  <rect class="card" x="154" y="180" width="94.4" height="44" rx="5"/>
+  <text x="162" y="197"><tspan x="162" dy="0">Task card</tspan></text>
+  <rect class="line" x="162" y="206" width="66.4" height="6" rx="3"/>
+  <rect class="column" x="262.4" y="96" width="106.4" height="232" rx="6"/>
+  <text x="270.4" y="116" class="col-label"><tspan x="270.4" dy="0">With agents</tspan></text>
+  <rect class="card" x="268.4" y="128" width="94.4" height="44" rx="5"/>
+  <text x="276.4" y="145"><tspan x="276.4" dy="0">Task card</tspan></text>
+  <rect class="line" x="276.4" y="154" width="66.4" height="6" rx="3"/>
+  <rect class="column" x="376.8" y="96" width="106.4" height="232" rx="6"/>
+  <text x="384.8" y="116" class="col-label"><tspan x="384.8" dy="0">READY</tspan></text>
+  <rect class="card" x="382.8" y="128" width="94.4" height="44" rx="5"/>
+  <text x="390.8" y="145"><tspan x="390.8" dy="0">Task card</tspan></text>
+  <rect class="line" x="390.8" y="154" width="66.4" height="6" rx="3"/>
+  <rect class="card" x="382.8" y="180" width="94.4" height="44" rx="5"/>
+  <text x="390.8" y="197"><tspan x="390.8" dy="0">Task card</tspan></text>
+  <rect class="line" x="390.8" y="206" width="66.4" height="6" rx="3"/>
+  <rect class="card" x="382.8" y="232" width="94.4" height="44" rx="5"/>
+  <text x="390.8" y="249"><tspan x="390.8" dy="0">Task card</tspan></text>
+  <rect class="line" x="390.8" y="258" width="66.4" height="6" rx="3"/>
+  <rect class="column" x="491.20000000000005" y="96" width="106.4" height="232" rx="6"/>
+  <text x="499.20000000000005" y="116" class="col-label"><tspan x="499.20000000000005" dy="0">IMPLEMENTING</tspan></text>
+  <rect class="card" x="497.20000000000005" y="128" width="94.4" height="44" rx="5"/>
+  <text x="505.20000000000005" y="145"><tspan x="505.20000000000005" dy="0">Task card</tspan></text>
+  <rect class="line" x="505.20000000000005" y="154" width="66.4" height="6" rx="3"/>
+  <rect class="card" x="497.20000000000005" y="180" width="94.4" height="44" rx="5"/>
+  <text x="505.20000000000005" y="197"><tspan x="505.20000000000005" dy="0">Task card</tspan></text>
+  <rect class="line" x="505.20000000000005" y="206" width="66.4" height="6" rx="3"/>
+  <rect class="column" x="605.6" y="96" width="106.4" height="232" rx="6"/>
+  <text x="613.6" y="116" class="col-label"><tspan x="613.6" dy="0">REVIEW</tspan></text>
+  <rect class="card" x="611.6" y="128" width="94.4" height="44" rx="5"/>
+  <text x="619.6" y="145"><tspan x="619.6" dy="0">Task card</tspan></text>
+  <rect class="line" x="619.6" y="154" width="66.4" height="6" rx="3"/>
+  <text x="16" y="364" class="gate"><tspan x="16" dy="0">More stage columns follow to the right: VERIFY, ACCEPTANCE and DONE.</tspan></text>
+</svg>

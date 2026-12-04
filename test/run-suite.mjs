@@ -146,13 +146,20 @@ const TEXT_READERS = [
   // Relative link destinations outside the pages enumerated above.
   [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
   [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
+  // DH-1536: the README's pictures, which readme-graphics regenerates and readme-shape requires.
+  [/^docs\/assets\/readme-(?:how-it-works|before-after|hb-ui)\.svg$/, 'guide-links readme-quickstart readme-shape'],
+  [/^docs\/assets\/readme-(?:architecture|workflow)\.svg$/, 'readme-quickstart'],
+  ['scripts/readme-graphics.mjs', 'readme-quickstart'],
   [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],
   [/^fixtures\/(?:go-checks|python-checks)(?:\/|$)/, 'guide-links'],
   // hornbook-text checks the legacy state/store spelling in these docs and in shipped text families.
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
   [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-schema-validation'],
-  ['README.md', 'dh-1293-doc-lines model-sets platform-support readme-quickstart step-cap trial-fixture ui-connections uninstall-records'],
+  ['README.md', 'model-sets platform-support readme-quickstart readme-shape step-cap trial-fixture uninstall-records'],
+  // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
+  [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
+  ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
   ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
     'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-rounds ' +
     'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],

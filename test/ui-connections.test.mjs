@@ -582,11 +582,11 @@ test('a plain click on a task is prevented and names it in the bar with its Open
   assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
 });
 
-test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
+test('Help and the guide describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
   assert.ok(TASKS_VIEW.style.includes(LINKS_STYLE), 'the Tasks page carries the diagram style');
   assert.match(TASKS_VIEW.help, /^<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/);
   for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path', 'toolbar', 'fills the window', '11 px', 'frames']) assert.ok(TASKS_VIEW.help.includes(word), `Help names ${word}`);
-  for (const file of ['docs/guide/ui-tasks.md', 'README.md']) {
+  for (const file of ['docs/guide/ui-tasks.md', 'docs/guide/features.md']) { // DH-1536: the README's feature list moved to features.md
     const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
     assert.equal(lines.length, 1, `${file} says once that a click highlights the whole path`);
     assert.ok(lines[0].includes('Links'), `${file}: on the Tasks Links line`);

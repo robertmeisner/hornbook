@@ -18,10 +18,11 @@ const DOCS = {
       '`ui.menu`', '`/api/health`', '`N need you`', 'All projects Overview at `/overview`', '](ui-overview.md)',
       'it stops only a console it started itself'],
   },
-  'README.md': {
+  // DH-1536: the README's feature list moved to docs/guide/features.md, its links rewritten to resolve from docs/guide/.
+  'docs/guide/features.md': {
     lead: '`hb ui` opens one read-only page',
     limit: 260,
-    // The README cuts one sentence at its clauses, which open with a verb, so a view is named in its bullet's lead clause.
+    // The feature list cuts one sentence at its clauses, which open with a verb, so a view is named in its bullet's lead clause.
     leadClause: true,
     views: ['Overview', 'Tasks', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
     phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?links=1`',
@@ -95,15 +96,15 @@ test('each view has its own guide page with its text', () => {
   }
 });
 
-test("README's hb ui item names each view in one bullet that links its page", () => {
-  const { lead, nested } = item('README.md');
+test("the features page's hb ui item names each view in one bullet that links its page", () => {
+  const { lead, nested } = item('docs/guide/features.md');
   assert.match(lead, /own guide page/, 'the lead line points at the pages');
   for (const view of VIEWS) {
-    const link = `](docs/guide/ui-${view}.md)`;
+    const link = `](ui-${view}.md)`;
     const bullets = nested.filter((line) => line.includes(link));
-    assert.equal(bullets.length, 1, `README.md: one hb ui bullet links ${link}`);
+    assert.equal(bullets.length, 1, `docs/guide/features.md: one hb ui bullet links ${link}`);
     const words = bullets[0].replace(/\[[^\]]*\]\([^)]*\)/g, '');
-    assert.match(words, new RegExp(`\\b${view}\\b`, 'i'), `README.md: the bullet linking ${link} names the ${title(view)} view`);
+    assert.match(words, new RegExp(`\\b${view}\\b`, 'i'), `docs/guide/features.md: the bullet linking ${link} names the ${title(view)} view`);
   }
 });
 

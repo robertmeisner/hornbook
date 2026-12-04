@@ -875,6 +875,16 @@ test('task-fields states the build-step limits, the draft prompt has the documen
   }
 });
 
+test('task-fields says a speed criterion states a load-independent count or an inspected measurement record, never a wall-clock threshold', () => {
+  const fieldLines = fs.readFileSync(path.join(repoRoot, 'components/workflows/.shared/task-fields.md'), 'utf8').split('\n');
+  const bullet = fieldLines.find((l) => l.startsWith('- **Speed targets:**'));
+  assert.ok(bullet, 'task-fields has the speed bullet');
+  for (const s of [
+    'never makes a build pass or stop on a wall-clock threshold', 'a count that does not depend on load', 'as a red-then-green check',
+    'a measurement record the build writes', 'the median of at least three repeats before and after the change', 'that the coordinator inspects',
+  ]) assert.ok(bullet.includes(s), s);
+});
+
 test('the README and the guide say which rounds are recorded and what a mismatch does', () => {
   for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' ');

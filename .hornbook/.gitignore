@@ -20,5 +20,5 @@ checks/
 task-context/
 replaced/
 probe-history.jsonl
-engine-listings.json
+engine-listings.json*
 run-attribution.json*

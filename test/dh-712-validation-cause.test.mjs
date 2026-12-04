@@ -40,7 +40,7 @@ test('a failed upgrade leaves .harness/.gitignore and every tracked file as it w
 // DH-1531: validateRelease is asynchronous, so upgrade reads the result its validate step promises.
 test('a validation that promises a failing result refuses the upgrade and names the cause', async () => {
   const dir = project();
-  const step = { name: 'claude plugin validate hb-x', ok: false, detail: 'C', cause: 'claude is missing' };
+  const step = { name: 'claude plugin validate hb-x', ok: false, detail: 'claude is missing', cause: 'claude is missing' };
   const failed = await upgrade(dir, { validate: async () => ({ ok: false, results: [step] }) });
   assert.equal(failed.activated, false);
   assert.deepEqual(failed.failed, [step]);

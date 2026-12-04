@@ -1140,6 +1140,36 @@ for (const remaining of [0.5, 0]) {
   });
 }
 
+// DH-1493 AC1: the printed summary of a detached launch says where its time went; only the shape is checked, never a time.
+test('the printed detached summary carries the time of each launch phase', async (t) => {
+  t.after(cleanup);
+  const { result } = await sessionLaunch(t);
+  assert.equal(result.run, UUID, JSON.stringify(result));
+  assert.deepEqual(Object.keys(result.timing ?? {}).sort(), ['confirmMs', 'nameMs', 'prepareMs']);
+  for (const [key, ms] of Object.entries(result.timing)) assert.ok(Number.isSafeInteger(ms) && ms >= 0, `${key}: ${ms}`);
+});
+
+// DH-1493 AC2: a detached task launch asks Archon for each run list once before it starts the run.
+test('a detached task launch reads no identical run list twice before the run starts', async (t) => {
+  const project = deliveryProject();
+  t.after(cleanup);
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  // The stand-in carries no task message, so the confirmation is cut short once the run is named.
+  const realNow = performance.now.bind(performance);
+  let start;
+  t.mock.method(performance, 'now', () => {
+    if (start === undefined) return (start = realNow());
+    return calls('run').length ? start + FAST.confirmMs - 0.5 : start;
+  });
+  await launchDetached(project, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
+  const all = calls();
+  const first = all.findIndex((a) => a[0] === 'run');
+  assert.ok(first > 0, JSON.stringify(all));
+  const lists = all.slice(0, first).filter((a) => a[0] === 'runs').map((a) => JSON.stringify(a));
+  assert.deepEqual(lists.filter((a, i) => lists.indexOf(a) !== i), [], lists.join('\n'));
+});
+
 test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
   const project = deliveryProject();
   t.after(cleanup);

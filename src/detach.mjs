@@ -134,14 +134,21 @@ function startSupervisor(project, env, log) {
 export async function launchDetached(project, workflow, message, opts = {}) {
   const id = launchTaskId(workflow, opts.task, message);
   if (!id) return startDetached(project, workflow, message, opts);
-  const inventory = (timeout = () => undefined) => taskLaunchInventory(project, id, (dir, args) => archonJson(dir, args, timeout()));
+  const inventory = (timeout = () => undefined, keep) => taskLaunchInventory(project, id, (dir, args) => {
+    const answer = archonJson(dir, args, timeout());
+    keep?.set(JSON.stringify(args), answer);
+    return answer;
+  });
   let release;
   try {
     // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
     release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor, 'launch');
     const guard = { id, inventory, release };
     guard.check = () => {
-      const state = resolveTaskLaunch(project, id, opts.actor, inventory);
+      // The run lists this check reads, by arguments: the preparation that follows reuses them (DH-1493). Reads after
+      // naming go through `inventory` itself and are always fresh.
+      guard.listings = new Map();
+      const state = resolveTaskLaunch(project, id, opts.actor, () => inventory(undefined, guard.listings));
       if (state.pending) throw deferredLaunch(state.pending);
       const conflict = matchingTaskRun(state.rows, id, opts.actor);
       if (conflict) throw deferredLaunch(conflict.reason);
@@ -156,6 +163,9 @@ export async function launchDetached(project, workflow, message, opts = {}) {
 
 async function startDetached(project, workflow, message, opts, guardedTaskLaunch) {
   const timing = { ...TIMING, ...opts.timing };
+  // Where the launch's time goes, printed with `started` (DH-1493): before the supervisor starts, until Archon names the
+  // run, and until the named run is confirmed.
+  const began = performance.now();
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const prep = prepareRun(project, workflow, message, { ...opts, launchId: launch, guardedTaskLaunch });
   if (prep.noWork) return { noWork: prep.noWork };
@@ -197,8 +207,9 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     throw e;
   }
   let exited = null;
+  const spawned = performance.now();
   // The deadline bounds every wait and read: none starts after it, and none runs past it.
-  const deadline = performance.now() + timing.confirmMs;
+  const deadline = spawned + timing.confirmMs;
   // Until the supervisor writes its pid line it has taken neither folder; a supervisor that never started, or exited
   // before that line, leaves them to this launcher. A stager that exits cleanly may still have a supervisor starting, so
   // the folders are kept until the confirmation deadline.
@@ -273,6 +284,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     if (performance.now() >= deadline) return fail('no confirmation within 5 minutes');
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
+  const named = performance.now();
   for (;;) {
     const remaining = deadline - performance.now();
     const timeout = Math.floor(Math.min(timing.readMs, remaining));
@@ -293,8 +305,11 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);
       if (!namesTask(detail, opts.task)) return fail(`the run named does not carry task ${opts.task}`, line.run);
       if (prep.launch) settleLaunch(project, prep.launch, line.run);
+      const ms = (from, to) => Math.max(0, Math.round(to - from));
+      const confirmed = performance.now();
       return { started: { run: line.run, workflow, status: detail.status, launch, log, ...(prep.boundary && { stepBoundary: true }),
-        wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: supervisorPidIn(log) };
+        wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}`,
+        timing: { prepareMs: ms(began, spawned), nameMs: ms(spawned, named), confirmMs: ms(named, confirmed) } }, supervisorPid: supervisorPidIn(log) };
     }
     await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
   }

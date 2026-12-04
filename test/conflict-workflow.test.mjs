@@ -136,6 +136,19 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   assert.match(resolve, /carried/, 'the resolve prompt names the carried files (DH-1494)');
 });
 
+// DH-1509: a resolver that never ran the finish gate's checks merged two texts into one over-long doc line and the
+// finish gate refused; the prompt makes it run that tier on the merged tree and repair what it may edit before it answers.
+test('the resolve prompt runs the finish gate check tier before answering and repairs failures in files it may edit', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const resolve = yaml.slice(yaml.indexOf('- id: resolve'), yaml.indexOf('- id: final-gate'));
+  assert.match(resolve, /check-tiers\.json/);
+  assert.match(resolve, /"afterFix" tier, else its "quick" tier/);
+  assert.match(resolve, /HB_CHANGED_BASE/);
+  assert.match(resolve, /Before you answer, run the checks the finish gate runs/);
+  assert.match(resolve, /fails in a conflicted or carried file, repair that file and run the failing check again/);
+  assert.match(resolve, /cannot fix/);
+});
+
 // DH-1364: the release check moves from the final gate's `verify` (which names the run's release, the stale branch's) to
 // conflict-finish, which checks the merged tree against the release origin/<integration> holds. The marker line tells
 // hb run's preflight that a behind branch's own workflow carries that check.

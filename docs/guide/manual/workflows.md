@@ -1,0 +1,103 @@
+# Workflows
+
+The Workflows view shows the runs of this checkout's workflows: which ran, how they ended, where the time and cost went, and every workflow installed in the project. It opens at `/p/<project>/workflows`, one run at `/p/<project>/workflows/run/<run id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+
+## The run list
+
+### What it shows
+
+One row per run: the task, the workflow with when it started or settled, the round and step, the elapsed time, the verdict, the tokens and the cost. Active runs come first, then the recorded runs, newest first, 25 to a page; the first 8 rows show and the rest fold behind Show N more. A filter form above the table narrows it by task, workflow and verdict.
+
+### The rule
+
+A settled run's verdict, time, tokens and cost come from the project's run journal (`runs.jsonl` in the state folder) and the run record its row names; an active run's come from the Archon console, for the newest five active runs. A value that was never recorded is a dash; hover it for the reason. A cost of zero is shown as a dash too, since an unmetered step is recorded as zero. With no console started, one quiet line says that live runs are not shown, and the recorded rows stay.
+
+### How to use it
+
+Filter by task to see every [build](glossary.md#build), [groom](glossary.md#groom) or [landing](glossary.md#landing) run of one task, and open a run for its steps. A Blocked or Failed verdict is where to look first; a run's page says at which step and why. Controls such as resume or cancel stay in Archon.
+
+## The run panel
+
+### What it shows
+
+The panel beside a run's graph, headed by the run's task: its workflow, current step, elapsed time, verdict and task, then Step timings, one bar per step that ran, its width proportional to the step's duration. The skipped steps fold into one `N skipped` line.
+
+### The rule
+
+The facts come from the same row as the run list. The bars come from the step graph's steps: each step's recorded duration, the longest step drawing the full width. A step with no recorded duration shows a dash.
+
+### How to use it
+
+Read the longest bar first: that step is where the run spent its time. Compare it with the same step in other runs of the workflow before asking the coordinator to change its model, effort or checks.
+
+## The step graph
+
+### What it shows
+
+The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with a status icon, its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with a result chip such as `1 blocker` or `approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. Bookkeeping steps are small diamonds in the Gates lane.
+
+### The rule
+
+The graph follows the workflow's installed definition and the run's record, so a new step or round needs no change to the page. A step the record does not name is pending. A round that was not needed draws no bar and is one line under the chart. The Flow switch places each bar in the column of its dependency level; Time starts each bar where the steps it waited for end and sizes it by its duration. A step that took over half the run is drawn shorter, with a `≈` break mark and its real duration as its label. On a narrow screen the chart becomes an ordered list, one item per Flow column.
+
+### How to use it
+
+Hover a bar for its duration, cost and kind of step, and the reason when it was skipped, failed or waits. On a run's page a bar opens that step's card beside the chart: its description, runner, times, cost and tokens, and the steps it waited for and led to. A highlighted bar is the step that failed, stopped or waits for an answer; start there.
+
+## A run's page
+
+### What it shows
+
+One run: its workflow and verdict as the title, the workflow's description with its usual time and cost, one line saying what the run is for and where it stands (such as `Build of DH-1308: passed · round 2 · 7 of 10 steps done`), and its verdict, duration, cost and task in plain words. Above the graph a header leads with how the run ended, then the wall time, the model time, the cost and the time its parallel steps saved; Where the time went lists each lane's share of the step time.
+
+### The rule
+
+The verdict is Hornbook's recorded verdict, else Archon's status. The round is the highest round a step ran in, and the steps done are the completed steps of all its steps. The wall time is the run record's start to end, else an active run's time since it started; the model time adds up the AI steps' durations, and the cost adds up the steps' costs.
+
+### How to use it
+
+Read the summary line and the header for the outcome, then the run panel and the graph for where it went. The run id and the stable link sit in a toggle for sharing. The Workflows breadcrumb leads back to the list.
+
+## A run's steps
+
+### What it shows
+
+Under the graph, Steps lists each model step with its provider, model and effort, its tool calls, failed calls and tool time, then the run's totals. Each step unfolds to its tools, its calls and the hooks, skills and plugins it used, with the artifacts it wrote. Log holds the run's entries in time order, with a search, and Artifacts lists the run's files with their size, time and step.
+
+### The rule
+
+Everything here is read from the run's own recorded sources: the artifacts folder the run journal names, the run's Archon log and the Claude sessions its run record names. The bound value is what the release asked for and the reported value what the step said it used; `differs` marks a mismatch. A source that cannot be read is named, never counted as zero.
+
+### How to use it
+
+Use it to find out why a step was slow or failed: open the step, look at its failed calls and its longest tools, and search the log for the message. A model that differs from the bound one is worth a note to the coordinator.
+
+## Available workflows
+
+### What it shows
+
+Every workflow installed in the project, shipped with hb or the project's own: its name, its description, its source, its number of steps and its usual time and cost. A name opens the workflow's own page with its step graph and a numbered list of its steps.
+
+### The rule
+
+The rows come from the definitions under `.archon/workflows/`: the active Hornbook pack's are Shipped and any other folder's are Project. The description is the file's top `# hb:about` line, else `no description`; the usual time and cost come from the run journal. A file that cannot be read keeps its row and names the problem.
+
+### How to use it
+
+Open a workflow to see its plan before you start it: which steps run, in which lanes, with which model and effort. Workflows are started with `hb run` and changed in their files; the page only reads.
+
+## Reading any workflow's graph and describing your steps
+
+The step graph reads every workflow the same way, shipped or written by a project, so a workflow you write is drawn as clearly as the shipped ones when its steps say what they do.
+
+### Reading the graph
+
+Read a graph left to right and lane by lane. A lane is one role; the steps in it are that role's work. In Flow, each column holds the steps that can run once the columns before it are done, so steps in one column ran side by side; in Time, a bar's position and length are its real start and duration, so gaps and long bars show where the run waited. Lines join a step to the steps that waited for it, from its `depends_on` list. A band is one round of a repeated cycle and its chip says how that round's review ended; a bracket names the cycle, its limit and the round it settled in. A shield marks a gate, a step that stops the run when it fails. A dashed bar is a plan, not a run: a workflow's own page draws every step dashed, with each AI step's model and effort and an `if` mark for a step that runs only under a condition.
+
+### Describing your steps
+
+A workflow author describes the workflow and each step with comment lines that Archon ignores. Put `# hb:about <text>` at the top of the file to say what the workflow is for and when it is started. Under each step's `- id:` line, put `# hb:about <text>` to say what the step does and why, and `# hb:lane <name>` to name the role whose lane it is drawn in; a step without a lane is drawn in Steps. Lanes appear in the order their first step appears in the file. The step's card and the workflow's page show its about text; a step without one shows its id and `no description`. Write one plain sentence per step that says what it produces, for a person who has not read the file. `hb build` warns about each part without a `# hb:about` line and refuses an empty marker or two under one step.
+
+### Checking your description
+
+Open the workflow from Available workflows after `hb build`: every step should have a sentence, every role its own lane, and the lines should match the order you meant. A step in the wrong lane or a missing line is fixed in the workflow file, never on the page.

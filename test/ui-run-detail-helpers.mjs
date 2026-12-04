@@ -106,8 +106,8 @@ function bigRun(f) {
 }
 
 // The page and its runs: 1 the main run, 2 an unreadable Archon log and a missing session, 3 artifacts outside the Archon
-// home, 4 a workspace of another checkout, 5 a 5,000-entry log.
-export async function detailFixture() {
+// home, 4 a workspace of another checkout, 5 a 5,000-entry log. `extra` adds page options, such as a `metrics` reader.
+export async function detailFixture(extra = {}) {
   const b = box('detail');
   const dir = install(snapshot('ui-detail-shop', () => setup(1)), {});
   const checkout = fs.realpathSync(dir);
@@ -139,7 +139,7 @@ export async function detailFixture() {
   // The page ends its start reads when it stops (DH-1285), so close waits for that end before the stub goes.
   // The page stays open across the file and the leak guard's after hook runs before this file's, so each task read is
   // its own child that ends with the read, not the page's long-lived reader (DH-1324).
-  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript } })).catch(() => {});
+  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript, ...extra } })).catch(() => {});
   f.url = await pageUrl(out);
   // The leak guard's after hook runs before this file's, so the start reads must end before the tests do (DH-1285).
   await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);

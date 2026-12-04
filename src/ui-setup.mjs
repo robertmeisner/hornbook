@@ -20,7 +20,7 @@ import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
 import { releasePath } from './project.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, chip, escapeHtml as esc } from './ui-components.mjs';
+import { badge, chip, escapeHtml as esc, howLink } from './ui-components.mjs';
 import { addressOf, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
 import { readJson, writeJsonAtomic } from './util.mjs';
@@ -209,7 +209,7 @@ const REFRESH = '<meta http-equiv="refresh" content="5">';
 const shown = (v) => (plain(v) && plain(v) !== 'n/a' ? esc(plain(v)) : dash);
 
 function part(project, { id, title, sources, body, wide = false }) {
-  return `<section class="setup-part${wide ? ' wide' : ''}" id="${id}" aria-labelledby="${id}-title"><div class="part-head"><h2 id="${id}-title">${esc(title)}</h2><div class="guide">${guideLinks(project, GUIDE[id])}</div></div>
+  return `<section class="setup-part${wide ? ' wide' : ''}" id="${id}" aria-labelledby="${id}-title"><div class="part-head"><h2 id="${id}-title">${esc(title)}</h2>${howLink(project.key, 'setup', title.toLowerCase().replaceAll(' ', '-'))}<div class="guide">${guideLinks(project, GUIDE[id])}</div></div>
 ${problems(sources)}${body}
 ${sourcesLine(sources)}</section>`;
 }
@@ -376,7 +376,7 @@ async function setupView(project, readers, signal) {
   const start = scriptSource(project, 'start', START);
   const brief = scriptSource(project, 'brief', BRIEF);
   const all = { ...read, doctor, start, brief, env: readers.env ?? {} };
-  return `<h1>Setup</h1>
+  return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
 <nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 <p class="lead">How the harness is set up for ${esc(project.name)}.</p>
 ${doctor.pending || start.pending ? `${REFRESH}<p class="note">Some parts are still being computed; this page refreshes itself.</p>\n` : ''}<div class="setup">
@@ -398,6 +398,7 @@ const SETUP_STYLE = `
 .setup-part.wide{grid-column:1/-1}
 .part-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 14px}
 .part-head h2{margin:0;font-size:17px}
+.part-head>.how-link{margin:0 auto 0 -6px}
 .guide{display:flex;flex-wrap:wrap;gap:6px}
 .guide-link,.guide-missing{display:inline-block;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;text-decoration:none}
 .guide-link{background:var(--accent-soft);color:var(--accent)}
@@ -431,7 +432,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 // DH-1231's Setup view: it reads the ledger through the page's verified task script. The route context's `setup` holds
 // a caller's own readers, so a test supplies fixtures; `signal` is the page's stop, which ends the reads' children.
 export const SETUP_VIEW = {
-  id: 'setup', label: 'Setup', keepOnSwitch: true, style: SETUP_STYLE,
+  id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
   help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal }) => {

@@ -1,12 +1,12 @@
 # Overview
 
-The Overview is the page's landing view: what waits on a person, what runs now, what landed today and how the work trends. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Overview is the page's landing view: what waits on a person, what runs now, what landed today and how the work trends. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. A row of figures per project leads it: tasks waiting on you, runs in progress, tasks landed today, and the first-pass build rate and cost per task of the last 7 days, each a link to the view behind it. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## Needs you
 
 ### What it shows
 
-One card per decision that waits on a person: the project, the task's link and one action line, which is Accept result, Answer groom question or Approve READY.
+One card per decision that waits on a person: the project, the task's link and one action line, which is Accept result, Answer groom question or Approve READY. With nothing waiting the panel is one line.
 
 ### The rule
 
@@ -26,7 +26,7 @@ Open the task's link to read what is asked, then give your answer in the chat wi
 
 ### What it shows
 
-One row per workflow run that is running now: the task, the workflow, the current step and how long it has run.
+One row per workflow run that is running now: the task, the workflow, the current step and how long it has run. With nothing running the panel is one line.
 
 ### The rule
 
@@ -58,7 +58,7 @@ One block per project with two weekly lines over six weeks: Median lead time and
 
 ### The rule
 
-The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models. A read that is still running or has failed leaves a gap and a note, and never holds the page.
+The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models. A read that is still running shows a grey placeholder of the block's size, and one that has failed leaves a gap and a note; neither holds the page.
 
 ### How to use it
 

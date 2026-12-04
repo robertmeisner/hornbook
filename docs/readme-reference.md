@@ -348,6 +348,8 @@ An unresolved [operator stop](guide/runs.md#operator-stops) keeps its recorded c
 
 `hb clean` also lists, as `baseline-checkout`, the checkouts a groom's or a task run's baseline check left in the temporary folder (`hb-groom-baseline-<run-id>-<random>/checkout`, `hb-baseline-<run-id>-<random>/checkout`) when the run was cancelled or killed, and `--yes` removes each one whose run has ended; one whose run is still going or is not in Archon's run list for the project, or that holds modified or untracked files, is kept with that reason. `hb deliver` shows the number of worktrees, baseline checkouts and run branches left behind (`leftovers`) before it admits a new run.
 
+`hb clean` also lists, as `temp-worktree`, the detached worktrees a killed `hb lane check`, `hb integrate` or acceptance packet run left in the temporary folder (`hb-lane-check-<random>/wt`, `hb-integrate-<random>/wt`, `hb-acceptance-<random>/wt`), and `hb clean --yes` removes each one with its `owner.json` and emptied folder. It tells a running check by that `owner.json`, which names the command's pid and host: one whose process still runs on this host is kept as `in use by pid <pid>`, as is one with modified or untracked files, and a folder with no owner record (an older release made it) is kept while it is younger than 6 hours and removed after.
+
 ## Backlog
 
 Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.

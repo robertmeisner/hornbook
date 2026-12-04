@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { statePath } from './names.mjs';
 import { errorView, fold } from './ui-backlog.mjs';
-import { badge, chip, escapeHtml as esc, problems, stableLink, taskLink } from './ui-components.mjs';
+import { badge, chip, escapeHtml as esc, howLink, problems, stableLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { retroReads, retroSection } from './ui-retro.mjs';
 
@@ -114,7 +114,8 @@ function context(project, { read }) {
   const cell = (v, reason) => (v === undefined || v === null || v === '' ? dash(reason) : text(v));
   const taskHref = (id) => `/p/${key}/task/${encodeURIComponent(id)}`;
   const link = (id) => (TASK_ID.test(String(id)) ? taskLink(project.key, id) : text(id));
-  return { read, key, text, cell, taskHref, link, ref: pinned(project) };
+  const how = (anchor) => howLink(project.key, 'improvements', anchor);
+  return { read, key, text, cell, taskHref, link, how, ref: pinned(project) };
 }
 
 function linkIds(ctx, text, known) {
@@ -216,7 +217,7 @@ function summaryRow({ log, list, j, runs }) {
 const newestFirst = (entries) => entries.map((e, i) => [e, i]).sort(([a, i], [b, k]) => String(b.lastConfirmed ?? '').localeCompare(String(a.lastConfirmed ?? '')) || k - i).map(([e]) => e);
 
 function logSection(ctx, log, known) {
-  if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${problems([log.problem])}</section>`;
+  if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${problems([log.problem])}</section>`;
   const { entries, halfLifeDays } = log.value;
   const rows = new Map(GROUPS.map((g) => [g, []]));
   for (const e of newestFirst(entries)) {
@@ -230,7 +231,7 @@ ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><u
     rows.get(groupOf(e)).push(`<details class="opt-row"><summary><strong class="opt-short">${title}</strong> ${decision} <span class="opt-pairs">${rowPairs(evidence)}</span> <span class="opt-next">${rowCheck(e, halfLifeDays)}</span></summary>${card}</details>`);
   }
   const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${fold(list, (html) => html)}`).join('');
-  return `<section class="entries"><h2>Optimisation log</h2>${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
+  return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
@@ -239,7 +240,7 @@ const item = (titleHtml, whyHtml, refHtml, more = '') => `<li class="imp-item"><
 const runHref = (ctx, id) => `/p/${ctx.key}/improvements/run/${encodeURIComponent(id)}`;
 
 function suggestionsCard(ctx, j, runs) {
-  if (j.problem) return `<section class="imp-card"><h2>Suggestions from runs</h2>${problems([j.problem])}</section>`;
+  if (j.problem) return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems([j.problem])}</section>`;
   const notes = j.unreadable ? [`${j.unreadable} of the latest ${MAX_ROWS} journal rows cannot be read`] : [];
   // DH-1476: a run that could not be read is no suggestion: one muted line with the count, folding each run's reasons.
   const failed = runs.filter((x) => x.problems.length);
@@ -252,7 +253,7 @@ function suggestionsCard(ctx, j, runs) {
   // Every other run that left something keeps a link to its page, retrospective-only runs included.
   const linked = new Set(shown.map((x) => x.r.id));
   const others = runs.filter((r) => r.left && !linked.has(r.id)).map((r) => `<a href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`);
-  return `<section class="imp-card"><h2>Suggestions from runs</h2>${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<p class="muted">Other runs: ${others.join(', ')}</p>` : ''}</section>`;
+  return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<p class="muted">Other runs: ${others.join(', ')}</p>` : ''}</section>`;
 }
 
 // The newest dated line of a task's Implementation Notes that is a lesson, not a goal-fit or PO-answer record.
@@ -288,7 +289,7 @@ export function dropLessons(project, ledger) {
 const openImprovements = (tasks) => tasks.filter((t) => !ENDED.has(t.stage) && (t.labels ?? []).some((l) => LABELS.includes(l)));
 
 function lessonsCard(project, ctx, list) {
-  if (list.problem) return `<section class="imp-card"><h2>Lessons on tasks</h2>${problems([list.problem])}</section>`;
+  if (list.problem) return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${problems([list.problem])}</section>`;
   const open = openImprovements(list.value);
   const items = open.slice(0, MAX_ITEMS).map((t) => {
     const read = attempt('the lesson cannot be read', () => lessonOf(project, ctx, t.id));
@@ -299,7 +300,7 @@ function lessonsCard(project, ctx, list) {
     return item(ctx.text(t.title), null, ctx.link(t.id), `<details class="imp-lesson imp-why"><summary>${ctx.text(cutAt(lesson, LESSON_AT))}…</summary><p>${ctx.text(lesson)}</p></details>`);
   }).join('');
   const more = open.length - MAX_ITEMS;
-  return `<section class="imp-card"><h2>Lessons on tasks</h2>${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more > 0 ? `<p class="muted">${more} more open improvement or intake tasks.</p>` : ''}</section>`;
+  return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more > 0 ? `<p class="muted">${more} more open improvement or intake tasks.</p>` : ''}</section>`;
 }
 
 // DH-1476: rows and card items keep to their lines, cut with '…': a row's title and its pairs, an item's title, a suggestion's
@@ -356,7 +357,7 @@ export function improvementsView(project, deps) {
   const ctx = context(project, deps);
   const loaded = load(project, ctx);
   const { log, list, j, runs, known } = loaded;
-  return `<h1>Improvements</h1>
+  return `<h1>Improvements</h1>${ctx.how('improvements')}
 <p class="lead">What the harness tried, measured and suggested.</p>
 <p class="imp-legend">Each experiment is a change we tried to make delivery faster or cheaper. <strong>Decision</strong>: keep means the measurements show it works; drop means it made things worse; still measuring means the evidence is not clear yet. <strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. After that day it is overdue, to be measured again or archived.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
@@ -389,7 +390,7 @@ ${problems(run.problems)}
 
 // DH-1232's Improvements view (DH-1256): it reads the ledger through the page's verified task script.
 export const IMPROVEMENTS_VIEW = {
-  id: 'improvements', label: 'Improvements', keepOnSwitch: true, style: IMPROVEMENTS_STYLE,
+  id: 'improvements', label: 'Improvements', manual: 'improvements', keepOnSwitch: true, style: IMPROVEMENTS_STYLE,
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only. Everything here is recorded text shown as data; this view changes nothing and runs nothing.',
   route: async ({ project, parts, read }) => {

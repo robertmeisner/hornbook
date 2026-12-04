@@ -8,8 +8,8 @@
 //             failure handling; it records what it read on the project or starts a background read with `metrics`, the
 //             page's reader, ended through `signal`, which the page aborts when it stops
 //   keepOnSwitch  optional: the project switcher stays on this view
-//   manual    optional: the name of the view's page under docs/guide/manual/ (DH-1462; test/ui-manual.test.mjs lists the
-//             views still without one)
+//   manual    optional: the name of the view's page under docs/guide/manual/ (DH-1462); test/ui-manual.test.mjs checks
+//             that every registered view names an existing one
 //   on        optional: the path ids that mark this view's nav link (default `[id]`)
 //   route     `({ project, parts, query, ctx, read, metrics, signal, setup, named, views, projects })` -> the view's HTML
 //             body (or a promise of it), or null when it does not own the path; `parts` is the decoded path

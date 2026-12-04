@@ -17,7 +17,7 @@ import { withArchonHome } from './archon-home.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
-import { exists, git, readJson, run, sha256 } from './util.mjs';
+import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
@@ -638,7 +638,7 @@ function hostChecks(project, at, candidate) {
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);
   const env = { ...process.env, ...lfsEnv(project, j.release) };
-  const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
+  const wt = path.join(markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-'))), 'wt');
   const added = run('git', ['worktree', 'add', '-q', '--detach', wt, candidate], { cwd: project, allowFail: true, env });
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   let cleanupConfirmed = true;
@@ -660,7 +660,7 @@ function hostChecks(project, at, candidate) {
       const id = rec.failedAlone;
       if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return rec;
       if (target.wt === undefined) {
-        const twt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
+        const twt = path.join(markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-'))), 'wt');
         target.wt = run('git', ['worktree', 'add', '-q', '--detach', twt, j.target], { cwd: project, allowFail: true, env }).ok ? twt : null;
         if (!target.wt) fs.rmSync(path.dirname(twt), { recursive: true, force: true });
         if (target.wt && j.checkSetup) {

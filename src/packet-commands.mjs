@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkExecution, keptHostSetup, lfsEnv, setupOf } from './integrate.mjs';
-import { git, run } from './util.mjs';
+import { git, markTempOwner, run } from './util.mjs';
 
 export const LIMIT = 5;
 const MAX_SECONDS = 600;
@@ -68,7 +68,7 @@ export function packetResults(project, { criteria, release, integrated, singleTe
   else {
     let folder = null;
     try {
-      folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-acceptance-'));
+      folder = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-acceptance-')));
       const wt = path.join(folder, 'wt');
       const added = run('git', ['worktree', 'add', '-q', '--detach', wt, integrated], { cwd: project, allowFail: true, env });
       if (!added.ok) skip(`cannot make a worktree at ${integrated}: ${added.stderr.trim()}`);

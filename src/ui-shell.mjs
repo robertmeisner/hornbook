@@ -188,7 +188,6 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .source-problems{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:6px}
 .source-problem{padding:10px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px}
 .stable{margin:0 0 20px;font-size:13px;color:var(--muted)}
-.help-inner{max-width:78ch}
 .help-inner{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 
 .help h2{margin:22px 0 6px;font-size:16px}

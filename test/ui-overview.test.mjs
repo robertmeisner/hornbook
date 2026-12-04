@@ -451,3 +451,16 @@ test('while the 7-day report or the weekly reads are pending, the trend and the 
   assert.match(section(body, 'ov-trends'), /<svg class="trend-line"/, 'the trend block holds the chart');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-trend-wait\{(?:[^}]*;)?height:\d+px[;}]/m, 'the placeholder has the chart block\'s height');
 });
+
+// DH-1523: an unreadable run list is an unknown count, never `0 running`; a readable empty list is still 0.
+test('when Archon\'s run list cannot be read, the running figure shows the unknown placeholder, not 0', async () => {
+  const shop = inProcess('shop', { metrics: headlineReader(0.75, 4.2) });
+  const runningFigure = (body) => figuresOf(figureRows(body)[0])[1];
+  assert.deepEqual(runningFigure(await settleView(() => shop.render())), ['/p/shop/workflows', '0', 'running'], 'a readable empty list is 0 running');
+  const ctx = { now: T0, ownRuns: async () => ({ error: 'archon: connection refused' }) };
+  const body = await settleView(() => OVERVIEW_VIEW.route({ project: shop.project, parts: ['p', 'shop', 'overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: headlineReader(0.75, 4.2) }));
+  const row = figureRows(body)[0];
+  assert.ok(row.includes('<a class="ov-figure" href="/p/shop/workflows"><span class="ov-figure-value"><span class="gap">missing</span></span><span class="ov-figure-label">running</span></a>'), 'the unknown placeholder the rate and cost use');
+  assert.ok(!/<span class="ov-figure-value">0<\/span><span class="ov-figure-label">running</.test(row), 'no 0 running');
+  assert.ok(section(body, 'ov-running').includes("shop: Archon's run list is unavailable (archon: connection refused)"), 'the reason stays in the Running now note');
+});

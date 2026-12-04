@@ -9,6 +9,7 @@ import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/bac
 import { boundaryLine } from './step-boundary.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
+import { runsInProgress } from './activation.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
@@ -670,8 +671,19 @@ export function printNextSteps(items, note = null, write = console.log) {
 
 // `home`, `versionOf` and `external` are injected by tests: the user's home, the RTK version reader, and the Archon, Claude
 // and Codex queries that would start those programs.
+// The `load:` warning (DH-1452), information only: the 15-minute load average above the core count while a run is in
+// flight, so a check that fails or times out may have failed from load. The runs are read only when the load is above the
+// cores; null (an unreadable run list) counts as none in flight.
+export function loadWarning({ load15, cores, running }) {
+  if (!Number.isFinite(load15) || !(cores > 0) || load15 <= cores) return null;
+  const n = running();
+  if (!(n > 0)) return null;
+  return `load: the 15-minute load average is ${Math.round(load15 * 10) / 10} on ${cores} cores while ${n} run${n === 1 ? ' is' : 's are'} in flight; a check that fails or times out now may have failed from load rather than from a defect`;
+}
+
 export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date() } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins } = external;
+  const { load = () => ({ load15: os.loadavg()[2], cores: os.cpus().length }), running = () => runsInProgress(project) } = external;
   probe ??= doctorProbe(project, env, { home, versionOf });
   if (auth || plugins) probe = { ...probe, ...(auth && { auth }), ...(plugins && { plugins }) };
   const active = readActive(project);
@@ -755,6 +767,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // The approved provider profiles of a profiled active release and their local route status (DH-1174); no key otherwise.
   try { const profiles = profileStatus(project, { env }); if (profiles) report.profiles = profiles; }
   catch (e) { report.profiles = { status: 'unavailable', reason: e.message.split('\n')[0].trim() }; }
+  try { const warning = loadWarning({ ...load(), running }); if (warning) report.warnings.push(warning); } catch { /* no load sample: no warning */ }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   // The recorded callers of each actor, from the verify summary; a mismatch is a warning only and never moves the exit status.
   if (report.backlog.state === 'ok') report.warnings.push(...(report.backlog.verify.identities?.mismatches ?? [])

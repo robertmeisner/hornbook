@@ -456,6 +456,12 @@ export function checkExecution(project, release, { bun = !!process.versions.bun 
   return Number.isFinite(seconds) && seconds > 0 ? { node: nodeVersion(bun), platform: process.platform, arch: process.arch, limitSeconds: seconds } : null;
 }
 
+// The one-minute load a check ran under, for its failure text (DH-1452): one decimal, none when the record holds none.
+export const atLoad = (n) => (Number.isFinite(n) ? ` at load ${Math.round(n * 10) / 10}` : '');
+
+// The check-failed refusal text: each failed check with its exit, its load and, from onTarget, a failure the target shares.
+export const checkFailedMessage = (failed, onTarget = () => '') => `check ${failed.map((c) => `${c.name} exited ${c.exitCode}${atLoad(c.loadAverage)}${onTarget(c)}`).join(', ')}`;
+
 // One host check's record, written identically into the integration journal and the verify receipt (DH-678).
 export const hostCheckRecord = (fields) => ({
   name: fields.name, command: fields.command, candidate: fields.candidate, exitCode: fields.exitCode,
@@ -819,7 +825,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     const onTarget = (c) => (c.targetFailure ? `; ${c.targetFailure.id} also fails alone on ${j.integration} at ${c.targetFailure.target.slice(0, 12)}, so the target needs the fix` : '');
-    if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}${onTarget(c)}`).join(', ')}`);
+    if (failed.length) fail('check-failed', checkFailedMessage(failed, onTarget));
     // The pins, inside the lock, immediately before the update.
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);
     const pushedBefore = PUSHED.includes(from);

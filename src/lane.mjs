@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { atLoad, checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
@@ -364,6 +364,13 @@ function afterFixOf(project, release) {
   } catch { return []; }
 }
 
+// A lane check's line. It shows the suite's exit, so a check a rerun alone recovered still reads as failed, and a failed
+// one ends with the one-minute load it ran under (DH-1452).
+export const checkLine = (name, r, tier) => {
+  const exit = r.suiteExitCode ?? r.exitCode, load = exit !== 0 && atLoad(r.loadAverage);
+  return `${tier === 'afterFix' ? 'changed tier ' : ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
+};
+
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot and keeps the raw output, as an integration run does. A failed check that listed
 // failed test files reruns each alone before the lane fails (DH-1000). The release's afterFix commands (the tests of the
@@ -436,7 +443,7 @@ export function laneCheck(project) {
               return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, env: cmdEnv });
             },
           });
-          lines.push(`${tier === 'afterFix' ? 'changed tier ' : ''}${name}: exit ${r.suiteExitCode ?? r.exitCode} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`, ...notes);
+          lines.push(checkLine(name, r, tier), ...notes);
           if (r.exitCode !== 0) {
             failure = log;
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));

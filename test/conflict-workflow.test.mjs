@@ -1,7 +1,7 @@
 // DH-1360: hornbook-conflict merges origin/<integration> into a task branch in the run's worktree. The prepare gate
 // merges and lists the conflicted files, the resolve agent step runs only on a conflict, and the finish gate refuses a
-// resolution that leaves markers, changes a file neither conflicted nor carried or fails the check command; otherwise
-// it commits the two-parent merge. Offline: origin is a local bare repository; the "agent" is the test writing files.
+// resolution that leaves markers, changes a file not conflicted, carried nor changed by the task or fails the check
+// command; otherwise it commits the two-parent merge. Offline: origin is a local bare repository; the "agent" is the test writing files.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

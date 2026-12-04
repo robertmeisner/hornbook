@@ -2821,6 +2821,13 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   try {
     precheck(personalFiles(process.env));
     release = activeRelease(project);
+    // A mistyped name (hb run status <id>) is refused before the stale-run read or a supervisor starts Archon (DH-1456);
+    // with no installed workflow folder there is no list to check the name against.
+    const installedFile = workflowFile(project, workflow, 'installed');
+    if (exists(path.dirname(path.dirname(installedFile))) && (!/^[A-Za-z0-9][\w-]*$/.test(workflow) || !exists(installedFile))) {
+      throw new Error(`${workflow} is not a workflow of the active release ${release.id}; nothing launched\n` +
+        'To list runs use hb runs recent, to check one use hb run --check <run-id>, and hb brief shows claims, runs and next steps.');
+    }
     // The selected engine's home, so a stale run and its release command are read where the run lives (DH-1152).
     plain = archonEnv(release);
     // Resolve the provider profile before any Archon read, so a roster-only, model-free, unknown or unavailable

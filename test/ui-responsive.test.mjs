@@ -119,6 +119,15 @@ test('tables: a task id link in a cell stays on one line and a header word is no
   assert.ok(has((s) => s === 'th', 'overflow-wrap:normal'), 'a table header breaks only between words');
 });
 
+// DH-1502: a data cell inherited `overflow-wrap:anywhere`, so Running now split step names ('revie / w') at 390 px, and a
+// run page's 'How this works' link wrapped between its words.
+test('words stay whole: a table data cell breaks only an over-long word and the How this works link does not wrap', () => {
+  const all = rules(styleOf(page()));
+  const has = (sel, decl) => all.some(([sels, body]) => sels.includes(sel) && body.split(';').includes(decl));
+  assert.ok(has('td', 'overflow-wrap:break-word'), 'a table data cell is never narrower than its longest word');
+  assert.ok(has('.how-link', 'white-space:nowrap'), 'the How this works link stays on one line');
+});
+
 // DH-1388 repair: `.dash-charts` kept a 420 px track minimum, so the Metrics chart panels stayed 420 px wide and a
 // 390 px phone (354 px of content inside `.main`'s 18 px padding) scrolled the page sideways.
 test('metrics charts: the chart grid track shrinks to a 390 px phone', () => {

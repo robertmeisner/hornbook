@@ -22,7 +22,7 @@ import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
-import { importCommits, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
+import { importCommits, refine, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
@@ -3380,6 +3380,51 @@ test('hb run --answer refuses unanswered items and records an unknown duration w
   const line = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).find((r) => r.decisionWait);
   assert.deepEqual({ durationMs: line.decisionWait.durationMs, startedAt: line.decisionWait.startedAt, answeredAt: line.decisionWait.answeredAt },
     { durationMs: null, startedAt: '2026-01-01T00:00:00.000Z', answeredAt: '2026-01-01T00:02:00.000Z' });
+});
+
+// --- DH-1482: a path-only change after the pause keeps the run answerable; any other change still refuses ---
+// A paused decision run on DH-1, then the change `edit` makes to DH-1: a path-only change or a normative edit.
+function pausedThenChanged(edit) {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const paused = pausedDecisionRun(project, { version: show.version });
+  if (edit === 'paths') ledgerTask(project, ['paths', 'DH-1', 'src/moved.mjs'], { as: 'claude:coord' });
+  else refine(project, 'DH-1', 'claude:coord', { description: 'Do DH-1 another way.' });
+  const now = ledgerTask(project, ['show', 'DH-1', '--no-fetch', '--json']);
+  assert.notEqual(now.version, show.version);
+  return { project, paused, po: show.meta.po ?? 'claude:coord', pinned: show.version, now };
+}
+const interpretationsOf = (project) => (ledgerTask(project, ['show', 'DH-1', '--no-fetch', '--json']).interpretations ?? []).filter((d) => d.run === RUN_UUID);
+
+test('a paused run is interpreted on the task version a path-only change reached from its pinned version', () => {
+  const { project, po, now } = pausedThenChanged('paths');
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  const [recorded] = interpretationsOf(project);
+  assert.deepEqual([recorded?.question, recorded?.taskVersion], [DECISION_ITEM, now.version]);
+});
+
+test('a paused run whose task had a normative edit is not interpreted, and nothing is written', () => {
+  const { project, po } = pausedThenChanged('edit');
+  assert.match(ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po, fail: true }), /does not contain that coordinator item on the current task version/);
+  assert.deepEqual(interpretationsOf(project), []);
+});
+
+test('hb run --answer continues a paused run whose task had only its paths changed', async () => {
+  const { project, paused, po } = pausedThenChanged('paths');
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  const { calls } = await answerCapturing(project, RUN_UUID, pausedDetailOf(paused));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(1, 6), ['workflow', 'answer', RUN_UUID, '--occurrence', 'occ-1']);
+});
+
+test('hb run --answer refuses a paused run whose task had a normative edit, and calls no Archon', async () => {
+  const { project, paused, pinned } = pausedThenChanged('edit');
+  let calls = 0;
+  const exec = () => { calls += 1; return { once: () => {}, unref: () => {} }; };
+  await assert.rejects(sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read: () => pausedDetailOf(paused), exec, bin: 'fake-archon', sleep: async () => {} }),
+    new RegExp(`DH-1 moved to another version since run ${RUN_UUID} was pinned to ${pinned.slice(0, 12)}`));
+  assert.equal(calls, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(paused.art, 'run-input.json'), 'utf8')), []);
 });
 
 const RUN_UUID_2 = 'abcdef01-2345-4789-abcd-ef0123456790';

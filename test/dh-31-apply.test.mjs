@@ -13,9 +13,6 @@ import { engineHome } from '../src/archon-home.mjs';
 import { statePath } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-// Each apply starts the backlog script in a new Node process; the compile cache lets every start after the first reuse
-// its compiled modules instead of compiling them again (DH-1530).
-process.env.NODE_COMPILE_CACHE ??= path.join(TEST_TMP, 'compile-cache');
 const project = path.join(TEST_TMP, 'shop');
 const remote = path.join(TEST_TMP, 'remote.git');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });

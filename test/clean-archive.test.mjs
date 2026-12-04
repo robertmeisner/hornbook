@@ -79,7 +79,7 @@ test('#1 a DONE task\'s worktree with a commit on no kept branch is kept by plai
   assert.ok(!fs.existsSync(dir));
   const bundle = archived(NOW, dir, '.bundle');
   assert.ok(bundle, 'a bundle is written');
-  const verify = spawnSync('git', ['bundle', 'verify', bundle], { cwd: project, encoding: 'utf8' });
+  const verify = spawnSync('git', ['bundle', 'verify', bundle], { cwd: project, encoding: 'utf8', windowsHide: true });
   assert.equal(verify.status, 0, verify.stderr);
   assert.match(git(project, 'bundle', 'list-heads', bundle), new RegExp(`^${commit} `, 'm'));
   assert.equal(git(project, 'rev-parse', 'refs/heads/hb/hornbook-task-3001'), commit, 'the branch stays');
@@ -101,7 +101,7 @@ test('#2 a DONE task\'s dirty worktree is removed only after a diff with the cha
   const text = fs.readFileSync(diff, 'utf8');
   for (const part of ['+v2', 'new.txt', '+untracked', 'blob.bin', 'GIT binary patch']) assert.ok(text.includes(part), part);
   // The diff is complete and binary-safe: it applies to the commit the worktree was at.
-  const apply = spawnSync('git', ['apply', '--check', diff], { cwd: project, encoding: 'utf8' });
+  const apply = spawnSync('git', ['apply', '--check', diff], { cwd: project, encoding: 'utf8', windowsHide: true });
   assert.equal(apply.status, 0, apply.stderr);
   assert.equal(git(project, 'rev-parse', '--verify', 'refs/heads/hb/hornbook-task-3002'), main, 'the branch stays');
 

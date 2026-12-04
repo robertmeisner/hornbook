@@ -17,10 +17,11 @@ const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = { name: 't', email: 't@t' };
 // The run worktree's release files, untracked as a run's generated folders are; each branch's tracked ledger lists them.
 // The afterFix check fails, naming the file, only on a tree whose a.txt or moved.txt holds BROKEN; the quick tier must
-// not be used when an afterFix tier exists, so it always fails.
+// not be used when an afterFix tier exists, so it always fails. When .hornbook/suite-fails names a test file, the afterFix
+// check also fails naming that file in its HB_TEST_RESULTS, as a suite with one load-sensitive test does (DH-1510).
 const TIERS = JSON.stringify({
   quick: { quick: 'node -e "process.exit(1)"' }, full: { test: 'node -e "process.exit(1)"' },
-  afterFix: { changed: `node -e "const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(require('fs').readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}"` },
+  afterFix: { changed: `node -e "const fs=require('fs');const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(fs.readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}let t;try{t=fs.readFileSync('.hornbook/suite-fails','utf8').trim()}catch{}if(t){fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:t,status:'failed'}]));console.error('suite fails '+t);process.exit(1)}"` },
   singleTest: ['node', '{test}'],
 });
 const REF_LOCK = path.join(root, 'components/backlog/lib/ref-lock.mjs');
@@ -136,6 +137,19 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   assert.match(resolve, /carried/, 'the resolve prompt names the carried files (DH-1494)');
 });
 
+// DH-1509: a resolver that never ran the finish gate's checks merged two texts into one over-long doc line and the
+// finish gate refused; the prompt makes it run that tier on the merged tree and repair what it may edit before it answers.
+test('the resolve prompt runs the finish gate check tier before answering and repairs failures in files it may edit', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const resolve = yaml.slice(yaml.indexOf('- id: resolve'), yaml.indexOf('- id: final-gate'));
+  assert.match(resolve, /check-tiers\.json/);
+  assert.match(resolve, /"afterFix" tier, else its "quick" tier/);
+  assert.match(resolve, /HB_CHANGED_BASE/);
+  assert.match(resolve, /Before you answer, run the checks the finish gate runs/);
+  assert.match(resolve, /fails in a conflicted or carried file, repair that file and run the failing check again/);
+  assert.match(resolve, /cannot fix/);
+});
+
 // DH-1364: the release check moves from the final gate's `verify` (which names the run's release, the stale branch's) to
 // conflict-finish, which checks the merged tree against the release origin/<integration> holds. The marker line tells
 // hb run's preflight that a behind branch's own workflow carries that check.
@@ -249,6 +263,45 @@ for (const [name, act, reason, more] of [
     more?.(handoff);
   });
 }
+
+// DH-1510: a check that fails in the suite reruns each failing test file alone through singleTest; it counts as passed
+// only when every one passes alone. The fixture file, under the excluded .hornbook/, writes its own result.
+const ALONE = '.hornbook/alone.test.cjs';
+function failInSuite(r, passesAlone) {
+  r.write('.hornbook/suite-fails', ALONE);
+  r.write(ALONE, `const ok=${passesAlone};require('fs').writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:${JSON.stringify(ALONE)},status:ok?'passed':'failed'}]));process.exit(ok?0:1);\n`);
+}
+const checksOf = (r) => JSON.parse(fs.readFileSync(path.join(r.out, 'conflict-checks.json'), 'utf8'));
+
+test('a check that fails on one file and passes when that file runs alone', () => {
+  const r = run('DH-2');
+  assert.equal(r.prepare().stdout.trim(), 'clean');
+  failInSuite(r, true);
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.match(fin.stdout, /recovered changed: .*alone\.test\.cjs/);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  const [check] = checksOf(r);
+  assert.equal(check.exitCode, 0);
+  assert.equal(check.suiteExitCode, 1);
+  assert.deepEqual(check.loadSensitive.map((x) => x.id), [ALONE]);
+  assert.ok(fs.existsSync(check.loadSensitive[0].log));
+  assert.equal(typeof check.loadSensitive[0].durationMs, 'number');
+});
+
+test('a file that fails again alone refuses the check, commits nothing and hands off', () => {
+  const r = run('DH-2');
+  assert.equal(r.prepare().stdout.trim(), 'clean');
+  failInSuite(r, false);
+  const fin = r.finish();
+  assert.equal(fin.status, 1, fin.stdout);
+  assert.match(fin.stderr, /check changed failed/);
+  assert.equal(r.git('rev-parse', 'HEAD'), r.head, 'nothing was committed');
+  assert.equal(r.handoff().check.name, 'changed');
+  const [check] = checksOf(r);
+  assert.equal(check.exitCode, 1);
+  assert.equal(check.loadSensitive, undefined);
+});
 
 // DH-1494 (issue #120): the integration side moved the conflicted block into moved.txt; the resolver carries the task's
 // fix into it, and the finish gate accepts the carried file while the check sees no old text.

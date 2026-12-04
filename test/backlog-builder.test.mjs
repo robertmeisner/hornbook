@@ -361,7 +361,8 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
   assert.deepEqual(checkGateRules('hornbook-task.yaml', task), ['provenance', 'verify', 'final-gate']);
   const groom = expand('hornbook-groom');
-  assert.equal(deps(groom, 'split-state'), 'baseline-check');
+  assert.equal(deps(groom, 'split-state'), 'load');
+  assert.equal(deps(groom, 'check-proposal-r1'), 'draft-r1, baseline-check');
   assert.equal(deps(groom, 'context-pack'), 'split-state');
   assert.equal(deps(groom, 'draft-r1'), 'context-pack');
   assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, context-pack');

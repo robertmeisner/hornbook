@@ -1208,3 +1208,11 @@ test('source word', () => {
   const cells = rules.filter((r) => r.selectors.includes('table.workflows td'));
   assert.ok(cells.some((r) => /(^|;)overflow-wrap:normal(;|$)/.test(r.body)), 'the Available workflows cells break no word');
 });
+
+// DH-1506: on a phone each filter chip group keeps one row that scrolls sideways in its own box, so the runs start in the first screen.
+test('narrow chips', () => {
+  const narrow = [...WORKFLOWS_VIEW.style.matchAll(/@media \(max-width:760px\)\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join('');
+  const chips = [...narrow.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].split(',').map((s) => s.trim()).includes('.fchips')).map((m) => m[2]).join(';');
+  assert.match(chips, /(^|;)flex-wrap:nowrap(;|$)/, 'a chip group stays on one row');
+  assert.match(chips, /(^|;)overflow-x:auto(;|$)/, 'the row scrolls sideways in its own box');
+});

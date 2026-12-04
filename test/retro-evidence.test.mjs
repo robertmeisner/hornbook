@@ -47,9 +47,9 @@ const ledger = {
     projects: [{
       project: 'fixture',
       current: { ...CUR, rows: [
-        row('flow.throughput', 2, {}, { size: 'M' }), row('flow.throughput', 1, {}, { size: 'S', cohort: 'b' }),
+        row('flow.throughput', 2, {}, { size: 'M', sourceCoverage: 'complete' }), row('flow.throughput', 1, {}, { size: 'S', cohort: 'b', sourceCoverage: 'partial' }),
         row('quality.owner_rejections', 1),
-        row('reliability.incidents', 1, { outcome: 'failed' }), row('reliability.incidents', 1, { outcome: 'paused' }), row('reliability.incidents', null, { outcome: 'stopped' }),
+        row('reliability.incidents', 1, { outcome: 'failed' }), row('reliability.incidents', 1, { outcome: 'paused' }, { sourceCoverage: 'complete' }), row('reliability.incidents', null, { outcome: 'stopped' }),
         row('reliability.incidents', 1, { outcome: 'stopped' }, { cohort: 'b' }),
         row('reliability.causes', 1, { cause: 'coordinator-stop' }),
         row('quality.recheck_receipts', 2), row('quality.recheck_receipts', 5, { release: 'rel-1' }),
@@ -60,7 +60,7 @@ const ledger = {
       ] },
       previous: { ...PREV, rows: [
         row('flow.throughput', 1), row('quality.owner_rejections', 0),
-        row('reliability.incidents', 1, { outcome: 'failed' }), row('reliability.incidents', null, { outcome: 'paused' }), row('reliability.incidents', null, { outcome: 'stopped' }),
+        row('reliability.incidents', 1, { outcome: 'failed' }), row('reliability.incidents', null, { outcome: 'paused' }, { sourceCoverage: 'unavailable' }), row('reliability.incidents', null, { outcome: 'stopped' }),
         row('reliability.causes', null, { cause: 'coordinator-stop' }),
         row('quality.recheck_receipts', 0), row('flow.human_decision_wait', 0), row('reliability.timeLost', null),
         row('task.usd', 4), row('task.usd', 3, { task: 'DH-4' }, { sampleSize: 1 }), row('task.usd', 1, { task: 'DH-5' }, { sampleSize: 1 }),
@@ -71,6 +71,9 @@ const ledger = {
     { id: 'DH-1', stage: 'IMPLEMENTING', condition: null },
     { id: 'DH-6', stage: 'REFINING', condition: 'PAUSED' },
     { id: 'DH-7', stage: 'REVIEW', condition: null },
+    // DH-1490: a parent's stage follows its children and it is never worked, so it is not stalled.
+    { id: 'DH-10', stage: 'IMPLEMENTING', condition: null, children: ['DH-11'] },
+    { id: 'DH-11', stage: 'READY', condition: null, parent: 'DH-10' },
     { id: 'DH-8', stage: 'DONE', condition: null },
   ] },
 };
@@ -107,7 +110,7 @@ test('gather writes the counts of both periods from the journal and the ledger, 
   assert.deepEqual([cur.cost.usd, prev.cost.usd], [3.75, 4]);
   assert.deepEqual(cur.runs.byWorkflow.map((w) => [w.workflow, w.runs, w.passed, w.usd]).sort(),
     [['hornbook-conflict', 1, 1, 0.25], ['hornbook-groom', 1, 1, 0.5], ['hornbook-task', 2, 1, 3]]);
-  assert.deepEqual(evidence.now, { pausedTasks: ['DH-6'], stalledNow: ['DH-7'] });
+  assert.deepEqual(evidence.now, { pausedTasks: ['DH-6'], stalledNow: ['DH-7'] }, 'the parent DH-10 is not stalled');
   assert.ok(Object.values(evidence.sources).every((s) => s.read), JSON.stringify(evidence.sources));
 
   // Only read commands, each on the named project, as JSON.
@@ -115,6 +118,20 @@ test('gather writes the counts of both periods from the journal and the ledger, 
   for (const c of calls) assert.deepEqual(c.slice(-3), ['--json', '--project', project]);
   assert.deepEqual(calls.find((c) => c[0] === 'metrics').slice(1, 5), ['--since', CUR.since, '--until', CUR.until]);
   assert.deepEqual(calls.filter((c) => c[0] === 'runs').map((c) => c.slice(2, 6)), [['--days', '7', '--end', '2026-11-14'], ['--days', '7', '--end', '2026-11-07']]);
+});
+
+test('each period says how complete each hb metrics count is, and the definitions say what paused and the decision wait count (DH-1490)', () => {
+  const { r, evidence } = gather();
+  assert.equal(r.status, 0, r.stderr);
+  const [cur, prev] = [evidence.current, evidence.previous];
+  assert.deepEqual([prev.tasks.paused, cur.tasks.paused], [null, 1]);
+  assert.deepEqual([prev.coverage?.paused, cur.coverage?.paused], ['unavailable', 'complete']);
+  assert.equal(cur.coverage.accepted, 'partial', 'a sum of rows is as complete as its least complete row');
+  const empty = gather({ ...ledger, metrics: { schemaVersion: 2, projects: [{ project: 'fixture', current: { ...CUR, rows: [] }, previous: { ...PREV, rows: [] } }] } }).evidence;
+  assert.equal(empty.current.coverage.decisionWaitMs, 'unavailable', 'a measure with no row is unavailable');
+  assert.match(evidence.definitions.paused, /run pauses/);
+  assert.match(evidence.definitions.paused, /now\.pausedTasks/);
+  assert.match(evidence.definitions.needsCoordinator, /person alone holds/);
 });
 
 test('the metrics arguments gather passes are ones hb metrics accepts', () => {

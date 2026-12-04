@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -2736,10 +2736,14 @@ const commands = {
       } catch { throw refuse('cannot read the named run and its stop evidence'); }
       const questions = [...(diagnostic?.blocked !== true ? [] : Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems : diagnostic.message?.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? []), ...(Array.isArray(pending) ? pending : [])];
       const criteria = paused ? provenance?.criteriaSnapshot : record?.provenance?.criteriaSnapshot;
+      // A paused run may be pinned to a version a verified path-only or role-only change led from to the current one
+      // (DH-1482); a stopped run keeps the exact version its resume needs.
+      const versions = [t.version, ...(paused ? continuingVersions(model, id) : [])];
+      const pinned = versions.some((v) => criteria?.version === v.slice(0, 12));
       const identified = paused
-        ? provenance?.run === opts.run && criteria?.id === id && criteria?.version === t.version.slice(0, 12)
-        : record.run === opts.run && ['failed', 'completed', 'cancelled'].includes(record.status) && Number.isFinite(Date.parse(record.completedAt)) && criteria?.id === id && criteria?.version === t.version.slice(0, 12);
-      if (context.id !== id || context.version !== t.version || !identified || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
+        ? provenance?.run === opts.run && criteria?.id === id && pinned
+        : record.run === opts.run && ['failed', 'completed', 'cancelled'].includes(record.status) && Number.isFinite(Date.parse(record.completedAt)) && criteria?.id === id && pinned;
+      if (context.id !== id || !versions.includes(context.version) || !identified || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
       return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, ...(opts.done === undefined ? { criterion, answer: opts.answer } : { done: opts.done }) }, actor, 'po')] };
     });
     print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
@@ -3772,7 +3776,7 @@ const commands = {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.

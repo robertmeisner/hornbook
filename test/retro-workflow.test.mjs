@@ -59,6 +59,10 @@ test('the shipped builder builds hornbook-retro; its model step reads only, and 
     const own = lines.filter((_, i) => owner[i] === n && !policy.has(i)).join('\n');
     for (const re of FORBIDDEN) assert.doesNotMatch(own, re, `${n.id} says ${re}`);
   }
+  // DH-1490: the report reads why a count is empty from coverage, and today's paused tasks from now.pausedTasks.
+  const prompt = lines.filter((_, i) => owner[i]?.id === 'report' && !policy.has(i)).join('\n');
+  assert.match(prompt, /\bcoverage\b/);
+  assert.match(prompt, /now\.pausedTasks/);
   const script = fs.readFileSync(path.join(dir, 'archon/hornbook/.shared/retro-evidence.mjs'), 'utf8');
   for (const re of FORBIDDEN) assert.doesNotMatch(script, re, `the evidence script says ${re}`);
   assert.deepEqual([...script.matchAll(/read\('\w+', \['([\w-]+)', '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort(),

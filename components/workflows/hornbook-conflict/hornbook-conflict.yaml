@@ -39,6 +39,8 @@ nodes:
 
       Do not commit, stage, merge, rebase, reset, stash or abort; do not edit any other file, including tests; do not push. You may run the closest tests to check your resolution, one file at a time.
 
+      Before you answer, run the checks the finish gate runs, on the merged tree in this worktree: when .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once first; then run each command of the "afterFix" tier, else its "quick" tier, of .archon/workflows/hornbook/.shared/check-tiers.json (without that file, each command of .archon/workflows/hornbook/.shared/checks.json), with HB_CHANGED_BASE set to <theirs> as the gate sets it. When a check fails in a conflicted or carried file, repair that file and run the failing check again until it passes. If the project's runner refuses a command in this step, run the test files that cover each file you changed, including the tests that read their text, instead. Hand off only a failure you cannot fix in the files you may change: name the check and the file in your answer.
+
       If a resolution would change what either side's task does, rather than combine the two, leave that file's conflict markers in place and say why in your answer: the finish gate then commits nothing and hands the merge to the coordinator. The finish gate also refuses a resolution that changes a file outside "conflicted" and "carried" or fails the project's checks.
 
       End with a short summary: each conflicted and carried file and how you resolved it, or why you left it.

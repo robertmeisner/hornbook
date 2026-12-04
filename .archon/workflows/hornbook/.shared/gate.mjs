@@ -3251,16 +3251,39 @@ async function conflictChecks(outDir, c) {
       if (res.status !== 0) return { reason: `check setup failed (${checkSetup.join(' ')}); see conflict-check-setup.log` };
     }
     const results = [];
-    let failed = null;
+    let failed = null, alone = 0;
     for (const [name, command] of list) {
+      // Each check of a tiered contract names its failing test files in its own results file, as the stop check's do.
+      const testFile = tiers ? path.resolve(outDir, `conflict-test-results-${sha256(name).slice(0, 16)}.json`) : null;
+      if (testFile) { fs.rmSync(testFile, { force: true }); fs.rmSync(durationsOf(testFile), { force: true }); }
       const slot = await admitHeavyCheck(outDir);
-      const recorded = await runRecorded(name, command, env, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
+      const recorded = await runRecorded(name, command, { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }) }, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
       if (!recorded) return { reason: `check ${name} was stopped` };
       const { res, durationMs, log, text } = recorded;
-      results.push({ name, command, exitCode: res.status, timedOut: !!res.timedOut, durationMs, log, head: gitOut('rev-parse', 'HEAD') });
+      const r = { name, command, exitCode: res.status, timedOut: !!res.timedOut, durationMs, log, head: gitOut('rev-parse', 'HEAD'), ...(testFile && { testResults: testFile }) };
+      results.push(r);
       console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
       if (res.status !== 0) {
         console.log(text.slice(-2000));
+        // DH-1510: 1 to 20 failing files inside the checkout each run once alone; when every one passes alone the check
+        // counts as passed and names them under loadSensitive. Weaker than the stop check: no claim-baseline run here.
+        const ids = testFile && res.status !== null && !res.timedOut ? testResults(testFile)?.filter((x) => x.status === 'failed').map((x) => x.id) : null;
+        if (ids?.length && ids.length <= 20 && !ids.some(outsideCheckout)) {
+          const passedAlone = [];
+          for (const id of ids) {
+            const n = alone++, file = path.resolve(outDir, `conflict-alone-${n}.json`);
+            fs.rmSync(file, { force: true });
+            const one = await runRecorded(`alone-${n}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, path.join(outDir, `conflict-alone-${n}.log`), { slot: await admitHeavyCheck(outDir), exclusive: true, stopAware: true });
+            if (!one) return { reason: `check ${name} was stopped` };
+            if (one.res.status !== 0 || testResults(file)?.find((y) => y.id === id)?.status !== 'passed') break;
+            passedAlone.push({ id, log: one.log, results: file, durationMs: one.durationMs });
+          }
+          if (passedAlone.length === ids.length) {
+            Object.assign(r, { suiteExitCode: res.status, exitCode: 0, loadSensitive: passedAlone });
+            console.log(`recovered ${name}: ${ids.length} failing test file${ids.length === 1 ? '' : 's'} pass alone, so the check counts as passed (suite exit ${res.status}); file them as flaky tests: ${ids.slice(0, 5).map(oneLine).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`);
+            continue;
+          }
+        }
         failed = {
           reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`,
           check: { name, command, log: path.basename(log) }, output: text.trimEnd().split('\n').slice(-40).join('\n'),

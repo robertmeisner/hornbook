@@ -32,7 +32,21 @@ export function periods(end, days) {
 const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 const sum = (xs) => (xs.some((x) => typeof x === 'number') ? Number(xs.filter((x) => typeof x === 'number').reduce((a, b) => a + b, 0).toPrecision(15)) : null);
 // hb metrics gives one row per model cohort and task size; a count or total is the sum of the rows with these dimensions.
-const value = (rows, measureId, dimensions = {}) => sum(rows.filter((r) => r.measureId === measureId && same(r.dimensions ?? {}, dimensions)).map((r) => r.value));
+const pick = (rows, measureId, dimensions = {}) => rows.filter((r) => r.measureId === measureId && same(r.dimensions ?? {}, dimensions));
+const value = (rows, measureId, dimensions) => sum(pick(rows, measureId, dimensions).map((r) => r.value));
+// How complete a count is: the least complete of its rows' sourceCoverage, so an empty count says unavailable, not zero.
+const COVERAGE = ['complete', 'partial', 'unavailable'];
+const coverage = (rows, measureId, dimensions) => {
+  const ranks = pick(rows, measureId, dimensions).map((r) => (COVERAGE.includes(r.sourceCoverage) ? COVERAGE.indexOf(r.sourceCoverage) : 2));
+  return COVERAGE[ranks.length ? Math.max(...ranks) : 2];
+};
+// The hb metrics counts of a period, by the name evidence.json gives each.
+const MEASURES = {
+  accepted: ['flow.throughput'], rejected: ['quality.owner_rejections'],
+  paused: ['reliability.incidents', { outcome: 'paused' }], stalled: ['reliability.incidents', { outcome: 'stopped' }],
+  decisionWaitMs: ['flow.human_decision_wait'], coordinatorStops: ['reliability.causes', { cause: 'coordinator-stop' }],
+  rechecks: ['quality.recheck_receipts'], timeLostMs: ['reliability.timeLost'], usd: ['task.usd'],
+};
 
 // One period's counts: the metrics window's rows and the runs report of the same days.
 export function periodEvidence(window, rows, report) {
@@ -77,6 +91,7 @@ export function periodEvidence(window, rows, report) {
     rechecks: value(rows, 'quality.recheck_receipts'),
     conflictRepairs: report ? runsOf('hornbook-conflict') : null,
     time: { timeLostMs: value(rows, 'reliability.timeLost'), decisionWaitMs: value(rows, 'flow.human_decision_wait') },
+    coverage: Object.fromEntries(Object.entries(MEASURES).map(([name, [id, dims]]) => [name, coverage(rows, id, dims)])),
     cost: { usd: value(rows, 'task.usd') ?? sum(workflows.map((w) => w.usd)) },
   };
 }
@@ -91,20 +106,21 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks 
     definitions: {
       accepted: 'tasks first DONE in the period (hb metrics flow.throughput)',
       rejected: 'tasks the owner rejected (quality.owner_rejections)',
-      paused: 'run pauses (reliability.incidents, paused)',
-      stalled: 'runs stopped before they ended (reliability.incidents, stopped); stalledNow lists tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period',
+      paused: 'run pauses (reliability.incidents, paused), not paused tasks: the tasks paused today are now.pausedTasks',
+      stalled: 'runs stopped before they ended (reliability.incidents, stopped); stalledNow lists tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children',
       failed: 'runs that did not pass (hb runs report)',
       repeated: 'runs beyond a task\'s first in the period, any workflow, counting runs with a recorded cost (hb metrics task.usd samples)',
-      time: 'timeLostMs: time lost to interruptions (reliability.timeLost); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait); each workflow\'s days carry its median run wall time (hb runs report)',
+      time: 'timeLostMs: time lost to interruptions (reliability.timeLost); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait, see needsCoordinator); each workflow\'s days carry its median run wall time (hb runs report)',
       cost: 'USD of the period\'s runs (hb metrics task.usd, else hb runs report)',
-      needsCoordinator: 'time tasks waited on a person\'s decision and runs stopped by the coordinator',
+      needsCoordinator: 'decisionWaitMs: time tasks waited on a decision while a person alone holds the role that makes it (flow.human_decision_wait), so it is 0 where agents hold PO and owner, paused tasks included; coordinatorStops: runs stopped by the coordinator',
+      coverage: 'how complete each hb metrics count is (its rows\' sourceCoverage, the least complete when rows are added): complete, partial or unavailable; an unavailable count is unknown, not zero',
       rechecks: 'recorded recheck receipts', conflictRepairs: 'hornbook-conflict runs',
     },
     current: periodEvidence(current, project?.current?.rows ?? [], reports.current),
     previous: periodEvidence(previous, project?.previous?.rows ?? [], reports.previous),
     now: {
       pausedTasks: list.filter((t) => t.condition === 'PAUSED').map((t) => t.id),
-      stalledNow: tasks ? list.filter((t) => WORKING.has(t.stage) && t.condition !== 'PAUSED' && !ran.has(t.id)).map((t) => t.id) : null,
+      stalledNow: tasks ? list.filter((t) => WORKING.has(t.stage) && t.condition !== 'PAUSED' && !t.children?.length && !ran.has(t.id)).map((t) => t.id) : null,
     },
   };
 }

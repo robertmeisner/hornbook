@@ -455,7 +455,9 @@ test('hornbook-conflict on a task branch that already holds the integration head
   try { await runWorkflow(project, 'hornbook-conflict', '', { task: ID, actor: ACTOR }); } catch (e) { error = e; } finally {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
-  assert.equal(fs.existsSync(path.join(STATE, 'argv.jsonl')), false, 'the fake Archon was called');
+  // The only Archon call is the stale-run read every launch makes before its preflight (DH-1187); no workflow call.
+  const calls = fs.readFileSync(path.join(STATE, 'argv.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(calls, [['status', '--json']]);
   assert.ok(error, 'the launch did not fail');
   assert.equal(error.message, `${BRANCH} already holds origin/main; nothing to merge, nothing launched`);
 });

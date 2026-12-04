@@ -1,7 +1,7 @@
 // DH-1452: a loaded machine is named when a check fails or times out. hb doctor warns while the 15-minute load average
-// is above the core count and a run is in flight; the failed check line of hb lane check and the check-failed refusal of
+// is above the core count and a run is running or paused; the failed check line of hb lane check and the check-failed refusal of
 // hb integrate end with the one-minute load the check's record holds, rounded to one decimal. The load, the cores and
-// the runs in flight are injected or read from the check's record, never compared with this machine's own load.
+// the runs running or paused are injected or read from the check's record, never compared with this machine's own load.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,18 +35,37 @@ test('doctor', () => {
   });
   const lines = loadLines(report(47.26, 1));
   assert.equal(lines.length, 1, `no load warning: ${lines}`);
-  assert.match(lines[0], /^load: the 15-minute load average is 47\.3 on 20 cores while 1 run is in flight/);
+  assert.match(lines[0], /^load: the 15-minute load average is 47\.3 on 20 cores while 1 run is running or paused;/);
   assert.deepEqual(loadLines(report(47.26, 0)), []);
   // The decision itself, at and below the cores and with an unreadable run list (null).
   const { loadWarning } = doctorJs;
   assert.equal(loadWarning({ load15: 20, cores: 20, running: () => 1 }), null);
   assert.equal(loadWarning({ load15: 3, cores: 20, running: () => 1 }), null);
   assert.equal(loadWarning({ load15: 47.26, cores: 20, running: () => null }), null);
-  assert.match(loadWarning({ load15: 47.26, cores: 20, running: () => 2 }), /^load: .* 47\.3 on 20 cores while 2 runs are in flight/);
+  assert.match(loadWarning({ load15: 47.26, cores: 20, running: () => 2 }), /^load: .* 47\.3 on 20 cores while 2 runs are running or paused;/);
   // The runs are read only when the load is above the cores.
   asked.length = 0;
   assert.equal(loadWarning({ load15: 20, cores: 20, running: () => { asked.push('read'); return 1; } }), null);
   assert.deepEqual(asked, []);
+});
+
+test('doctor counts the runs from the saved listings', () => {
+  // DH-1515: the default count reads the engine listings without `fresh`, so a saved listing may answer.
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'doctor-'));
+  const asked = [];
+  const listings = (_project, options) => {
+    asked.push(options);
+    return [{ home: null, selected: true, listing: { runs: [{ id: 'r1', status: 'paused', workflow_name: 'hornbook-task' }] } }];
+  };
+  const report = doctorJs.doctor(project, {
+    external: {
+      projects: () => [], spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 5, dayTokens: 1000 }),
+      load: () => ({ load15: 47.26, cores: 20 }), listings,
+    },
+  });
+  assert.equal(asked.length, 1, 'the listing reader was not asked');
+  assert.notEqual(asked[0].fresh, true);
+  assert.match(loadLines(report)[0] ?? '', /^load: the 15-minute load average is 47\.3 on 20 cores while 1 run is running or paused;/);
 });
 
 test('lane', () => {

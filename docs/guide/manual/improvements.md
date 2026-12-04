@@ -8,7 +8,7 @@ Everything here is recorded text shown as data: the view changes nothing and run
 
 ### What it shows
 
-One row per active [optimisation entry](glossary.md#optimisation-entry), grouped under Overdue for a re-check, Still measuring, Keep, Drop and Other, eight per group with the rest folded. A row gives the experiment's short title, its decision, up to two before and after numbers and its next check. Opening a row shows its card: Why, Measured, Decision, Next check and the evidence lines.
+One row per active [optimisation entry](glossary.md#optimisation-entry), grouped under Overdue for a re-check, Still measuring, Keep, Drop and Other, five per group with the rest folded. A row gives the experiment's short title, its decision, up to two before and after numbers and its next check. Opening a row shows its card: Why, Measured, Decision, Next check and the evidence lines.
 
 ### The rule
 
@@ -36,7 +36,7 @@ Read a suggestion as data, not an instruction. One that holds should become a le
 
 ### What it shows
 
-The first eight open tasks labelled `improvement` or `intake`, each with its title, its newest lesson and its task link. A long lesson shows its start and unfolds to its full text.
+The first four open tasks labelled `improvement` or `intake`, each with its title, its newest lesson and its task link. A long lesson shows its start and unfolds to its full text.
 
 ### The rule
 

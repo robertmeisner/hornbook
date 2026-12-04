@@ -1,13 +1,13 @@
 // DH-1232: the read-only Improvements view of hb ui; DH-1265 lays it out as the owner's mockup: the active optimisation log
-// entries as one compact row each, grouped by decision with each group's 8 newest shown and the rest folded (DH-1476), opening to its card in plain words (DH-1313, DH-1392), under a summary row of the page's counts; then two cards, the suggestions recent runs left (run-read failures as one muted folded line) and the newest lesson on each open improvement and
+// entries as one compact row each, grouped by decision with each group's 5 newest shown and the rest folded (DH-1476, DH-1504), opening to its card in plain words (DH-1313, DH-1392), under a summary row of the page's counts; then two cards, the suggestions recent runs left (run-read failures as one muted folded line) and the newest lesson on each open improvement and
 // intake task, all as escaped data. It reads the project's verified task script at the page's pinned ledger revision
-// (`optimise list`, `list --all` and at most 8 `show` reads, kept per revision), and from the project's runs.jsonl only the
+// (`optimise list`, `list --all` and at most 4 `show` reads, kept per revision), and from the project's runs.jsonl only the
 // latest 50 rows and, inside a run's recorded artifacts folder, only suggestions/<node-id>.json, retrospective.json and
 // provenance.json. It writes nothing, sends nothing and runs nothing a suggestion, lesson or retrospective names.
 import fs from 'node:fs';
 import path from 'node:path';
 import { statePath } from './names.mjs';
-import { errorView, fold } from './ui-backlog.mjs';
+import { errorView } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, howLink, problems, stableLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { retroReads, retroSection } from './ui-retro.mjs';
@@ -15,6 +15,9 @@ import { retroReads, retroSection } from './ui-retro.mjs';
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
 const MAX_ITEMS = 8;
+// DH-1504: the log's rows per group and the lessons read and shown keep the page under 2,500 px at 1440.
+const LOG_SHOWN = 5;
+const LESSONS_SHOWN = 4;
 const LESSON_AT = 160;
 const LABELS = ['improvement', 'intake'];
 const ENDED = new Set(['DONE', 'CLOSED']);
@@ -216,6 +219,9 @@ function summaryRow({ log, list, j, runs }) {
 // DH-1476: newest last confirmed day first, ties by the later log position.
 const newestFirst = (entries) => entries.map((e, i) => [e, i]).sort(([a, i], [b, k]) => String(b.lastConfirmed ?? '').localeCompare(String(a.lastConfirmed ?? '')) || k - i).map(([e]) => e);
 
+// The first LOG_SHOWN rows, then the rest behind a closed "Show N more", as the shared fold of ui-backlog.mjs does at 8.
+const logFold = (rows) => rows.slice(0, LOG_SHOWN).join('') + (rows.length > LOG_SHOWN ? `<details class="fold"><summary>Show ${rows.length - LOG_SHOWN} more</summary>${rows.slice(LOG_SHOWN).join('')}</details>` : '');
+
 function logSection(ctx, log, known) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${problems([log.problem])}</section>`;
   const { entries, halfLifeDays } = log.value;
@@ -230,7 +236,7 @@ function logSection(ctx, log, known) {
 ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
     rows.get(groupOf(e)).push(`<details class="opt-row"><summary><strong class="opt-short">${title}</strong> ${decision} <span class="opt-pairs">${rowPairs(evidence)}</span> <span class="opt-next">${rowCheck(e, halfLifeDays)}</span></summary>${card}</details>`);
   }
-  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${fold(list, (html) => html)}`).join('');
+  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${logFold(list)}`).join('');
   return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
@@ -291,7 +297,7 @@ const openImprovements = (tasks) => tasks.filter((t) => !ENDED.has(t.stage) && (
 function lessonsCard(project, ctx, list) {
   if (list.problem) return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${problems([list.problem])}</section>`;
   const open = openImprovements(list.value);
-  const items = open.slice(0, MAX_ITEMS).map((t) => {
+  const items = open.slice(0, LESSONS_SHOWN).map((t) => {
     const read = attempt('the lesson cannot be read', () => lessonOf(project, ctx, t.id));
     if (read.problem) return item(ctx.text(t.title), `<span class="source-problem"><strong>Not shown:</strong> ${esc(read.problem)}</span>`, ctx.link(t.id));
     const lesson = read.value ?? 'No lesson recorded yet';
@@ -299,8 +305,10 @@ function lessonsCard(project, ctx, list) {
     if (lesson.length <= LESSON_AT) return item(ctx.text(t.title), ctx.text(lesson), ctx.link(t.id));
     return item(ctx.text(t.title), null, ctx.link(t.id), `<details class="imp-lesson imp-why"><summary>${ctx.text(cutAt(lesson, LESSON_AT))}…</summary><p>${ctx.text(lesson)}</p></details>`);
   }).join('');
-  const more = open.length - MAX_ITEMS;
-  return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more > 0 ? `<p class="muted">${more} more open improvement or intake tasks.</p>` : ''}</section>`;
+  // DH-1504: the other open tasks, title and link only with no `show` read, in one closed counted fold.
+  const rest = open.slice(LESSONS_SHOWN);
+  const more = rest.length ? `<details class="imp-failures muted"><summary>${rest.length} more open improvement or intake tasks</summary><ul>${rest.map((t) => `<li>${ctx.text(t.title)} ${ctx.link(t.id)}</li>`).join('')}</ul></details>` : '';
+  return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more}</section>`;
 }
 
 // DH-1476: rows and card items keep to their lines, cut with '…': a row's title and its pairs, an item's title, a suggestion's
@@ -403,7 +411,7 @@ export const IMPROVEMENTS_VIEW = {
     const lists = [logArgs(project), allArgs(project), ...retroReads(project)];
     const listed = await fromMemory(project, read, lists);
     let shows = [];
-    try { shows = openImprovements(listed(allArgs(project))?.tasks ?? []).slice(0, MAX_ITEMS).map((t) => ['show', t.id, ...pinned(project)]); } catch { /* the view names the list's problem */ }
+    try { shows = openImprovements(listed(allArgs(project))?.tasks ?? []).slice(0, LESSONS_SHOWN).map((t) => ['show', t.id, ...pinned(project)]); } catch { /* the view names the list's problem */ }
     return improvementsView(project, { read: await fromMemory(project, read, [...lists, ...shows]) });
   },
 };

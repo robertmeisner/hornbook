@@ -263,13 +263,13 @@ test('empty: no value reads not recorded; an empty value is a dash whose title g
   assert.equal(fact(o2, 'Measured'), `<ul class="ba"><li>Pass rate 50% → 60%</li><li>Median wall time ${dash('No evidence line states median wall time a min -&gt; b min')}</li></ul>`, 'a pair no line states is a dash');
 });
 
-test('rows: of 30 log entries every one is a row of its own, the 8 newest shown and the rest behind one closed Show 22 more fold', (t) => {
+test('rows: of 30 log entries every one is a row of its own, the 5 newest shown and the rest behind one closed Show 25 more fold', (t) => {
   const entries = Array.from({ length: 30 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', weight: 1, evidence: [{ date: '2026-12-01', actor: 'a', text: 'e' }] }));
   const log = section(viewOf(entries, t), 'Optimisation log');
   assert.equal(log.split('<details class="opt-row">').length - 1, 30, 'one row per entry');
   // DH-1476: no entry records a last confirmed day, so the later log position is the newer.
   assert.deepEqual(Object.keys(logCards(log)), entries.map((e) => e.id).reverse(), 'every card, newest first');
-  assert.equal((log.match(/<details class="fold"><summary>Show 22 more<\/summary>/g) ?? []).length, 1, 'one closed fold for the rest');
+  assert.equal((log.match(/<details class="fold"><summary>Show 25 more<\/summary>/g) ?? []).length, 1, 'one closed fold for the rest');
 });
 
 // DH-1392: kept, still-measuring, dropped, flagged and unknown entries in log order, each with a task id on the ledger in
@@ -355,7 +355,7 @@ function journalDir(t) {
   return { dir, box: { root } };
 }
 
-test('folds: each group shows its 8 newest entries by last confirmed day and folds the rest behind one closed Show N more, under the Overdue group', (t) => {
+test('folds: each group shows its 5 newest entries by last confirmed day and folds the rest behind one closed Show N more, under the Overdue group', (t) => {
   // Log order is not day order: entry i is last confirmed on day (7 i mod 40), so the sort is what puts the newest first.
   const keep = Array.from({ length: 40 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', flagged: false, lastConfirmed: addDays('2026-10-01', (7 * i) % 40), evidence: [] }));
   const overdue = { id: 'O99', option: 'Overdue one', status: 'works', flagged: true, lastConfirmed: '2026-09-01', evidence: [] };
@@ -366,11 +366,20 @@ test('folds: each group shows its 8 newest entries by last confirmed day and fol
   const group = log.slice(at);
   const newest = [...keep].sort((a, b) => b.lastConfirmed.localeCompare(a.lastConfirmed)).map((e) => e.id);
   const shown = outsideDetails(group.replace(/<details class="opt-row">[\s\S]*?<\/article><\/details>/g, (row) => `<i>${row.match(/id="entry-(\w+)"/)[1]}</i>`));
-  assert.deepEqual([...shown.matchAll(/<i>(\w+)<\/i>/g)].map((m) => m[1]), newest.slice(0, 8), 'the 8 newest are the visible rows, newest first');
+  assert.deepEqual([...shown.matchAll(/<i>(\w+)<\/i>/g)].map((m) => m[1]), newest.slice(0, 5), 'the 5 newest are the visible rows, newest first');
   const folds = [...group.matchAll(/<details class="fold"( open)?><summary>Show (\d+) more<\/summary>/g)];
   assert.equal(folds.length, 1, 'one fold');
-  assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '32'], 'closed, holding 32');
-  assert.deepEqual(Object.keys(rows(group.slice(group.indexOf('<details class="fold">')))), newest.slice(8), 'the fold holds the other 32, newest first');
+  assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '35'], 'closed, holding 35');
+  assert.deepEqual(Object.keys(rows(group.slice(group.indexOf('<details class="fold">')))), newest.slice(5), 'the fold holds the other 35, newest first');
+});
+
+// DH-1504: the log's local cap is 5 per group, below the shared fold's 8.
+test('log cap: with 40 entries of one decision the log shows exactly 5 rows outside one closed Show 35 more fold', (t) => {
+  const entries = Array.from({ length: 40 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', weight: 1, evidence: [] }));
+  const log = section(viewOf(entries, t), 'Optimisation log');
+  const shown = outsideDetails(log.replace(/<details class="opt-row">[\s\S]*?<\/article><\/details>/g, '<i>row</i>'));
+  assert.equal(shown.split('<i>row</i>').length - 1, 5, 'exactly 5 rows outside the fold');
+  assert.equal([...log.matchAll(/<details class="fold"( open)?><summary>Show (\d+) more<\/summary>/g)].map((m) => `${m[1] ?? ''}${m[2]}`).join(), '35', 'one closed Show 35 more fold');
 });
 
 test('failures: run-read failures are one muted line with their count, folding the per-run reasons, and only real suggestions are cards', (t) => {
@@ -440,7 +449,7 @@ test('summary: the page opens above the log with one row of the four log counts,
 });
 
 // In-process: the view with a fake pinned read and a throwaway journal, to reach caps, order, a failed read and the cache.
-test('cards: at most 8 suggestions newest run first, at most 8 lessons, a failed lesson read is named, and a reload reads no lesson again', () => {
+test('cards: at most 8 suggestions newest run first, at most 4 lessons, a failed lesson read is named, and a reload reads no lesson again', () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-cards-'));
   const dir = path.join(root, 'project');
   fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
@@ -463,14 +472,35 @@ test('cards: at most 8 suggestions newest run first, at most 8 lessons, a failed
   assert.ok(suggestions.includes('<a class="task-link" href="/p/shop/improvements/run/run-3">run-3</a>'), 'with no known task the run id is the link');
   assert.match(suggestions, /<details class="imp-failures muted"><summary>2 other runs<\/summary><p><a href="\/p\/shop\/improvements\/run\/retro-only">retro-only<\/a>, <a href="\/p\/shop\/improvements\/run\/run-1">run-1<\/a><\/p><\/details>/, 'every other run keeps a link, the retrospective-only one included');
   const lessons = section(body, 'Lessons on tasks');
-  assert.equal(lessons.split('<li class="imp-item">').length - 1, 8, 'at most 8 lessons');
+  assert.equal(lessons.split('<li class="imp-item">').length - 1, 4, 'at most 4 lessons');
   assert.match(lessons, /<p class="imp-why">2026-11-04: Lesson of DH-1 &lt;b&gt;raw&lt;\/b&gt;<\/p>/, 'the lesson is escaped');
   assert.match(lessons, /<p class="imp-why"><span class="source-problem"><strong>Not shown:<\/strong> the lesson cannot be read: show DH-2: broken<\/span><\/p>[\s\S]*?href="\/p\/shop\/task\/DH-2"/, 'a failed read is named, never No lesson');
-  assert.match(lessons, /2 more open improvement or intake tasks/);
-  assert.deepEqual(shows, ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-8']);
+  assert.match(lessons, /<details class="imp-failures muted"><summary>6 more open improvement or intake tasks<\/summary>/);
+  assert.deepEqual(shows, ['DH-1', 'DH-2', 'DH-3', 'DH-4']);
   improvementsView(project, { read });
-  assert.deepEqual(shows.slice(8), ['DH-2'], 'a reload at the same revision reads again only the lesson that failed');
+  assert.deepEqual(shows.slice(4), ['DH-2'], 'a reload at the same revision reads again only the lesson that failed');
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+// DH-1504: the Lessons card reads and shows its first 4 open tasks; the rest are title and link only in one closed counted fold.
+test('lessons cap: with 40 open improvement tasks 4 items sit outside one closed fold of the other 36 task links, after only 4 show reads', (t) => {
+  const tasks = Array.from({ length: 40 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Task ${i + 1}`, stage: 'IDEA', labels: ['improvement'] }));
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-lessons-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const shows = [];
+  const read = (args) => {
+    if (args[0] === 'optimise') return { entries: [] };
+    if (args[0] === 'list') return { tasks };
+    shows.push(args[1]);
+    return { sections: { notes: `- 2026-11-01: Lesson of ${args[1]}` } };
+  };
+  const lessons = section(improvementsView({ key: 'shop', dir: path.join(root, 'project'), ledger: 'cap' }, { read }), 'Lessons on tasks');
+  assert.equal(outsideDetails(lessons).split('<li').length - 1, 4, 'exactly 4 items outside a fold');
+  const folds = [...lessons.matchAll(/<details class="imp-failures muted"( open)?><summary>([^<]*)<\/summary>([\s\S]*?)<\/details>/g)];
+  assert.equal(folds.length, 1, 'one fold');
+  assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '36 more open improvement or intake tasks'], 'closed, counting the rest');
+  assert.deepEqual([...folds[0][3].matchAll(/href="\/p\/shop\/task\/(DH-\d+)"/g)].map((m) => m[1]), tasks.slice(4).map((x) => x.id), 'it holds the other 36 task links');
+  assert.deepEqual(shows, ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'only 4 show reads');
 });
 
 test('run: suggestions and the retrospective show as escaped data, and the run, its task and the filed task are links', async (t) => {

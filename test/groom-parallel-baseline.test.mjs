@@ -28,3 +28,12 @@ test('AC 3: the drafter reads the baseline result last and drafts without it whi
   assert.ok(/Read `red` in \$ARTIFACTS_DIR\/groom-baseline\/results\.json last, just before you write proposal\.md/.test(draft), 'the drafter reads the baseline result last');
   assert.ok(/When that file is missing or does not parse, the baseline checks are still running: draft without it, say so in Implementation Notes/.test(draft), 'a missing or unparsable result means the baseline is pending');
 });
+
+test('DH-1520: draft-r2 and draft-r3 wait for baseline-check with the default trigger rule, so a failed baseline skips them', () => {
+  const groom = expandRounds(yaml, 'hornbook-groom.yaml');
+  const block = (id) => groom.slice(groom.indexOf(`  - id: ${id}\n`), groom.indexOf('\n  - id: ', groom.indexOf(`  - id: ${id}\n`) + 1));
+  for (const id of ['draft-r2', 'draft-r3']) {
+    assert.ok(deps(groom, id).split(', ').includes('baseline-check'), `${id} depends on baseline-check`);
+    assert.doesNotMatch(block(id), /^    trigger_rule:/m, `${id} keeps the default trigger rule`);
+  }
+});

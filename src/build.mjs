@@ -8,7 +8,7 @@ import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, PROFILES_FILE, PROVIDER_SELECTION, applyModels, compileProfiles, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
-import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
+import { JEV_MARKER, neverActivated, SETTINGS_FILE } from './project.mjs';
 import { modelClassOf } from './model-classes.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
@@ -875,7 +875,9 @@ export async function buildRelease(dir, options = {}) {
 // Recovery-only layouts (recoverRelease's tries, never a new release): `noPlan` is the layout without claude/hb-core/policy-core-parts.json,
 // as releases built from DH-777 (0.12.193) until DH-1011 hold it; `noCore` is the layout without claude/hb-core/policy-core.md, as releases
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps } = {}, own = false) {
+// replaceUnactivated (hb upgrade): a build or installed folder at this id with other content, of a release no recorded state
+// ever named (neverActivated), is removed and built again, and the result names it as `replaced`; without it the id is refused.
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, replaceUnactivated = false } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -1125,6 +1127,14 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     archon: models ? { ...archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
+  let replaced = null;
+  if (replaceUnactivated) {
+    const left = [out, statePath(dir, 'releases', id)].filter((d) => exists(d));
+    if (left.some((d) => readJson(path.join(d, 'release.json'), null)?.content !== content) && neverActivated(dir, id)) {
+      for (const d of left) fs.rmSync(d, { recursive: true, force: true });
+      replaced = id;
+    }
+  }
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));
     // The stored folder is never rewritten, because runs verify against it. Newer guide documents are reported, not copied in.
@@ -1139,7 +1149,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   if (own) checkSourcePayload(out, id, manifest.version);
-  return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
+  return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source, ...(replaced && { replaced }) };
 }
 
 // Built-in and component grooming rules share one id space. A rule id is read from the source text and never by importing

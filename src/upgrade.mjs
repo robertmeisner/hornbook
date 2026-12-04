@@ -235,7 +235,9 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     }
     const refusal = ['minor', 'major'].includes(bump) && goalReviewRefusal(bump, readGoals(project));
     if (refusal) throw new Error(refusal);
-    const built = await build(project, { bump });
+    // A release left built by a refused activation, and never active, is replaced rather than refused as taken (DH-1537).
+    const built = await build(project, { bump, replaceUnactivated: true });
+    const replaced = built.replaced ? `Replaced never-activated ${built.replaced}.\n` : '';
     const validation = await validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
@@ -243,7 +245,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       restore(new Error(`${built.id} failed validation${diagnostics ? `: ${diagnostics}` : ''}`));
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
-        message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
+        message: `${replaced}${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
     await checkLedger(project, active, built.dir);
     const candidate = readJson(path.join(built.dir, 'release.json'), null);
@@ -259,7 +261,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         restore(new Error(`${built.id} replay differs: fingerprint ${report.fingerprint}`));
         const ui = await observeUi(project, { health });
         return { release: built.id, lockDiff: diff, activated: false, replay: report, active: ui.active, pin: ui.pin, ui,
-          message: `${wrong}${built.id} judges recent runs differently (replay fingerprint ${report.fingerprint}: ${report.changes.length} change(s) in ${runs} run(s)); nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built. If the difference is intended, run: hb upgrade --accept-replay ${report.fingerprint} --reason "<why>"` };
+          message: `${replaced}${wrong}${built.id} judges recent runs differently (replay fingerprint ${report.fingerprint}: ${report.changes.length} change(s) in ${runs} run(s)); nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built. If the difference is intended, run: hb upgrade --accept-replay ${report.fingerprint} --reason "<why>"` };
       }
     }
     const pluginMigrations = guardPluginMigrations(project, active.release, candidate, activateNow);
@@ -277,8 +279,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       ...(releasePlanned && { plan: releasePlanned }),
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
-        ? `${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
-        : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
+        ? `${replaced}${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
+        : `${replaced}${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
       ...(pluginMigrations.length && { pluginMigrations }),
       ...(workflowMigrations.length && { workflowMigrations }),
     };

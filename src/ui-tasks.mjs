@@ -59,6 +59,8 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .empty-sections,.answered-mark{color:var(--muted);font-size:13px}
 .questions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 details.question>summary{cursor:pointer}
+details.item-more{margin:2px 0 0}
+li:has(>details.item-more[open])>.item-lead{display:none}
 @media (max-width:1100px){.tasks-view,.tasks-view.on-board{grid-template-columns:1fr}.task-list,.tasks-view.on-board>.task-pane{position:static;max-height:none}.tasks-view>.task-pane{order:-1}}
 `;
 
@@ -71,6 +73,17 @@ function waitingReason(task, waiting) {
 
 // At most `max` characters; a longer text is cut and ends in an ellipsis. The full text is only in the detail pane.
 const cut = (text, max = REASON_MAX) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+// DH-1518: an item text longer than ITEM_MAX shows its first sentence, or else its first ITEM_MAX characters, and its
+// full text behind a closed Show all on the item, which hides the shown start while open. render: text to HTML.
+const ITEM_MAX = 200;
+function itemText(text, render = esc) {
+  const full = String(text ?? '');
+  if (full.length <= ITEM_MAX) return render(full);
+  const sentence = /^[\s\S]+?[.!?](?=\s)/.exec(full)?.[0];
+  const lead = sentence && sentence.length <= ITEM_MAX ? sentence : cut(full, ITEM_MAX);
+  return `<span class="item-lead">${render(lead)}</span><details class="more item-more"><summary>Show all</summary>${render(full)}</details>`;
+}
 
 // The pane's reads of one task: `show`, its code-subject findings and its history of receipts.
 const paneArgs = (project, id) => [['show', id], ['findings', id, '--subject', 'code'], ['history', id]]
@@ -133,9 +146,9 @@ function taskPane(project, id, read, ctx, href) {
   const stable = `/p/${encodeURIComponent(key)}/task/${encodeURIComponent(show.id)}`;
   const [first = '', ...rest] = paragraphs(show.sections?.description);
   const notes = paragraphs(show.sections?.notes);
-  // DH-1507: the first 5 criteria show; the rest fold so the card stays within a phone screen.
+  // DH-1507: the first 5 criteria show; the rest fold so the card stays within a phone screen. DH-1518: a long one folds too.
   const acceptance = show.sections?.acceptance ?? [];
-  const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item)).join('')}</ul>`;
+  const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item, itemText(item.text, (t) => unwrap(markdown(key, t))))).join('')}</ul>`;
   const criteria = acceptance.length && criteriaList(acceptance.slice(0, 5))
     + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more criteria`, criteriaList(acceptance.slice(5))) : '');
   const how = (anchor) => howLink(key, 'tasks', anchor);
@@ -150,9 +163,9 @@ function taskPane(project, id, read, ctx, href) {
     ['Acceptance criteria', 'acceptance criteria', criteria, 'acceptance-criteria'],
     ['Open questions', 'open questions', show.sections?.questions && questionsHtml(key, show.sections.questions), 'open-questions'],
     ['Implementation notes', 'implementation notes', notes.length && details(`Show ${notes.length} ${notes.length === 1 ? 'paragraph' : 'paragraphs'} of notes`, text(notes.join('\n\n')))],
-    ['Open findings', 'open findings', folded(open, 'findings', ['finding', 'findings'], (f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`), 'open-findings'],
-    ['Review advice', 'review advice', folded(advice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`), 'review-advice'],
-    ['Code-review advice', 'code-review advice', folded(codeAdvice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`), 'review-advice'],
+    ['Open findings', 'open findings', folded(open, 'findings', ['finding', 'findings'], (f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${itemText(f.text)}</li>`), 'open-findings'],
+    ['Review advice', 'review advice', folded(advice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${itemText(f.text)}</li>`), 'review-advice'],
+    ['Code-review advice', 'code-review advice', folded(codeAdvice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${itemText(f.text)}</li>`), 'review-advice'],
   ];
   const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
   const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';

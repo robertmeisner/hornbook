@@ -35,8 +35,8 @@ export const newTab = (text) => `target="_blank" rel="noopener noreferrer" aria-
 export const markdown = (key, text) => renderMarkdown(text, { docs: { files: new Map() }, key, file: '' });
 // A single rendered paragraph without its <p> wrapper, for inline use in a list item.
 export const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexOf('<p>', 3) < 0 ? html.slice(3, -5) : html);
-// One acceptance criterion as a list item with its checked or open mark.
-export const criterionLine = (key, item) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${unwrap(markdown(key, item.text))}</li>`;
+// One acceptance criterion as a list item with its checked or open mark; `body` replaces its rendered text.
+export const criterionLine = (key, item, body = unwrap(markdown(key, item.text))) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${body}</li>`;
 // DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs).
 export const howLink = (key, page, anchor) => `<a class="how-link" href="/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}">How this works</a>`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;

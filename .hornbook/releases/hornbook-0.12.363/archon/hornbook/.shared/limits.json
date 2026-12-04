@@ -101,8 +101,8 @@
     },
     "hornbook-retro": {
       "report": {
-        "usd": 9999,
-        "samples": 0
+        "usd": 0.42,
+        "samples": 5
       }
     },
     "hornbook-selftest": {},

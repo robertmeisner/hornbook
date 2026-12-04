@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.362",
+  "id": "hornbook-0.12.363",
   "name": "hornbook",
-  "version": "0.12.362",
-  "content": "ea4bcc49c06c392ce96709f84be27099282fa9c36763e10ec71fa6d5cf8a98a6",
-  "lockFingerprint": "f917117a038bd88648094a2bc937a430259bd395024558a55d232dca568a11ab",
+  "version": "0.12.363",
+  "content": "475d2a33c273db2254ebf2cf1457a474bd6018972ba45bfce800b80fe4cd95db",
+  "lockFingerprint": "ed0ac4cf1a368bb5fa1da12a89d9d38ad5375e07065802ab48a82358495d4ca2",
   "builder": {
-    "version": "0.12.362",
-    "fingerprint": "a6e560e6a72e0d99a695edad67b7127fb6fa0172d6d5de2c883fe038e738a0b6",
-    "hostFingerprint": "6fcc9bd9c412034b03f93fe8d7a872787791de5b2d94d6cd539ed9c4c967aa96",
+    "version": "0.12.363",
+    "fingerprint": "7ea4922e6e7cb69e8467c95025e94f93a8059dc5278c798d2e660bd4db54e8b3",
+    "hostFingerprint": "259a7e305eecb39568bcce9907f7ec8a428e0325ab7c3f2d0ed743a418cb7c6c",
     "revision": null,
-    "sourceContent": "a79b754d186d523fd704c89df64f63a5611b763a7ae98a1adee5233e91556592",
-    "source": "files:a79b754d186d523fd704c89df64f63a5611b763a7ae98a1adee5233e91556592"
+    "sourceContent": "c9b83f3f42483f042c53a7ba2f016302445d73da853ba8bcc49a589fccd08c60",
+    "source": "files:c9b83f3f42483f042c53a7ba2f016302445d73da853ba8bcc49a589fccd08c60"
   },
   "components": {
     "archon": {
@@ -106,7 +106,7 @@
     "workflows": {
       "kind": "workflows",
       "enabled": true,
-      "version": "local-d1c7b795d25b",
+      "version": "local-50e9f5c130ce",
       "license": "project",
       "description": "Workflows is the set of Archon workflows the harness ships: groom, task, adjudicate, recheck, conflict, integrate, retro and self-test.",
       "rationale": "The harness uses them as the fixed routes for refining, building, reviewing and landing work, each with its own checks.",
@@ -442,8 +442,8 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 1002,
-        "seconds": 1909,
+        "runs": 1003,
+        "seconds": 1907,
         "usd": null
       },
       "hornbook-groom": {
@@ -462,8 +462,8 @@
         "usd": null
       },
       "hornbook-recheck": {
-        "runs": 322,
-        "seconds": 330,
+        "runs": 323,
+        "seconds": 329,
         "usd": null
       },
       "hb-probe-1": {
@@ -489,14 +489,14 @@
     },
     "classes": {
       "S": {
-        "tasks": 245,
-        "seconds": 2100,
-        "usd": 5.63
+        "tasks": 249,
+        "seconds": 2040,
+        "usd": 5.55
       },
       "M": {
-        "tasks": 439,
+        "tasks": 442,
         "seconds": 3060,
-        "usd": 10.07
+        "usd": 10.01
       },
       "L": {
         "tasks": 224,
@@ -606,8 +606,8 @@
     },
     "hornbook-retro": {
       "report": {
-        "usd": 9999,
-        "samples": 0
+        "usd": 0.42,
+        "samples": 5
       }
     },
     "hornbook-selftest": {},

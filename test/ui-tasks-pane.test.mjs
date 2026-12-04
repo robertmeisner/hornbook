@@ -148,3 +148,22 @@ test('narrow pane first', () => {
       `${name}: at 1100px or less the pane (.task-pane) comes before .${sibling}`);
   }
 });
+
+// DH-1507: the criteria card shows its first 5 criteria and folds the rest behind a closed `Show N more criteria`.
+test('criteria: past 5 the rest fold behind Show N more criteria; 5 show with no fold', () => {
+  const acceptance = (n) => Array.from({ length: n }, (_, i) => ({ checked: false, text: `Criterion-${i + 1}-Marker` }));
+  const section = (html) => /<section><h2>Acceptance criteria<\/h2>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+  const items = (html) => html.match(/<li\b[^>]*>[^]*?<\/li>/g) ?? [];
+
+  const seven = section(pane(showOf({ sections: { acceptance: acceptance(7) } })));
+  const shown = outsideDetails(seven);
+  assert.deepEqual(items(shown).map((li) => /Criterion-\d+-Marker/.exec(li)?.[0]), [1, 2, 3, 4, 5].map((n) => `Criterion-${n}-Marker`), 'the first 5 show');
+  const folds = seven.match(/<details\b[^>]*>[^]*?<\/details>/g) ?? [];
+  assert.equal(folds.length, 1, `one fold: ${seven}`);
+  assert.match(folds[0], /^<details class="more"><summary>Show 2 more criteria<\/summary>/, 'a closed fold reads Show 2 more criteria');
+  assert.deepEqual(items(folds[0]).map((li) => /Criterion-\d+-Marker/.exec(li)?.[0]), ['Criterion-6-Marker', 'Criterion-7-Marker'], 'the fold holds the other 2');
+
+  const five = section(pane(showOf({ sections: { acceptance: acceptance(5) } })));
+  assert.ok(!five.includes('<details'), `no fold for 5 criteria: ${five}`);
+  assert.equal(items(five).length, 5, 'all 5 show');
+});

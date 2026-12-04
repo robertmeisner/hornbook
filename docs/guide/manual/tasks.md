@@ -62,7 +62,7 @@ Answer a material question in the chat with the coordinator, who records your an
 
 ### What it shows
 
-The numbered criteria the delivered change must meet, each with its checked or open mark.
+The numbered criteria the delivered change must meet, each with its checked or open mark. The first five show; the rest fold behind Show N more criteria.
 
 ### The rule
 

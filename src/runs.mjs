@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { readJson } from './util.mjs';
+import { readJson, writeJsonAtomic } from './util.mjs';
 import { stepTotalsOf } from './costs.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
@@ -210,11 +210,44 @@ function latestVerdicts(content) {
   return { latest, unreadableLines };
 }
 
+// DH-1503: what runAttribution takes from each run record, by the record's file, with its size and modification time, so
+// a record that has not changed is not read again. A missing or torn cache is an empty one; a failed write only loses it.
+const ATTRIBUTION_CACHE = 'run-attribution.json';
+const attributed = (r) => ({ ...(Object.hasOwn(r, 'run') && { run: r.run }), provenance: { release: r.provenance?.release, profile: { id: r.provenance?.profile?.id } }, profile: { id: r.profile?.id } });
+
+function cachedRecords(project, readRecord) {
+  let cached;
+  try { cached = readJson(statePath(project, ATTRIBUTION_CACHE)); } catch { /* an empty cache */ }
+  if (!cached || typeof cached !== 'object' || Array.isArray(cached)) cached = {};
+  const seen = {};
+  let changed = false;
+  const recordOf = (artifacts) => {
+    if (typeof artifacts !== 'string') return null;
+    const file = path.resolve(project, artifacts, 'run-record.json');
+    if (Object.hasOwn(seen, file)) return seen[file].record;
+    let stat;
+    try { stat = fs.statSync(file); } catch { return null; }
+    const hit = cached[file];
+    if (hit?.size === stat.size && hit.mtimeMs === stat.mtimeMs) seen[file] = hit;
+    else {
+      const { record } = readRecord(artifacts);
+      seen[file] = { size: stat.size, mtimeMs: stat.mtimeMs, record: record ? attributed(record) : null };
+      changed = true;
+    }
+    return seen[file].record;
+  };
+  const save = () => {
+    if (!changed && Object.keys(seen).length === Object.keys(cached).length) return;
+    try { writeJsonAtomic(statePath(project, ATTRIBUTION_CACHE), seen); } catch { /* the next call reads the records again */ }
+  };
+  return { recordOf, save };
+}
+
 // The release a run started on and the provider profile it was admitted on, by full run id, for the cost page: the one id the
 // run's journal lines and its identity-verified run record agree on (a record that names another run is not read). No
 // evidence, or two ids, is `unknown`: neither is ever guessed.
-export function runAttribution(project) {
-  const readRecord = runRecordReader(project);
+export function runAttribution(project, { readRecord = runRecordReader(project) } = {}) {
+  const records = cachedRecords(project, readRecord);
   const named = new Map();
   const add = (run, key, id) => {
     if (typeof id !== 'string' || !id) return;
@@ -225,13 +258,14 @@ export function runAttribution(project) {
     if (typeof row?.run !== 'string' || !row.run) continue;
     add(row.run, 'release', row.release);
     add(row.run, 'profile', row.profile?.id);
-    const { record } = readRecord(row.artifacts);
+    const record = records.recordOf(row.artifacts);
     if (record && (!Object.hasOwn(record, 'run') || record.run === row.run)) {
       add(row.run, 'release', record.provenance?.release);
       add(row.run, 'profile', record.profile?.id);
       add(row.run, 'profile', record.provenance?.profile?.id);
     }
   }
+  records.save();
   const one = (ids) => (ids.size === 1 ? [...ids][0] : UNKNOWN_PROFILE);
   return new Map([...named].map(([run, { release, profile }]) => [run, { release: one(release), profile: one(profile) }]));
 }

@@ -3760,6 +3760,14 @@ function holderOf(project, sha) {
   const r = git(project, 'cat-file', '-p', sha);
   try { return r.ok ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
+// The git lock files that stop a change of the ref, found by path in the common git directory rather than in git's message.
+const STALE_LOCK_MS = 60000;
+function refLockFiles(project, ref) {
+  const common = git(project, 'rev-parse', '--git-common-dir');
+  if (!common.ok) return [];
+  const dir = path.resolve(project, common.stdout.trim());
+  return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
+}
 // The longer wait a caller may grant a holder it names as patient: hb run --wait grants it to the run's own supervisor.
 const PATIENT_MS = 30 * 60000;
 export async function withRecordLock(project, runId, fn, { waitMs = 60000, patient = null, patientMs = PATIENT_MS, pollMs = 250, say = (m) => console.error(m) } = {}) {
@@ -3775,8 +3783,15 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
     if (git(project, 'update-ref', ref, mine, NO_REF).ok) break;
     const held = git(project, 'rev-parse', '-q', '--verify', ref).stdout.trim();
     const holder = held ? holderOf(project, held) : null;
-    if (holder?.host === os.hostname() && gone(holder.pid) && git(project, 'update-ref', '-d', ref, held).ok) continue;
-    const who = holder ? `process ${holder.pid} on ${holder.host}` : 'another process';
+    let inWay = [];
+    if (holder?.host === os.hostname() && gone(holder.pid)) {
+      if (git(project, 'update-ref', '-d', ref, held).ok) continue;
+      // A process killed while it changed the ref can leave git's lock file behind; a live git holds one for milliseconds.
+      inWay = refLockFiles(project, ref);
+      const removed = inWay.filter((f) => { try { if (Date.now() - fs.statSync(f).mtimeMs <= STALE_LOCK_MS) return false; fs.rmSync(f); return true; } catch { return false; } });
+      if (removed.length) { say(`hb: removed the stale git lock file ${removed.join(' and ')} left by ended process ${holder.pid} on run ${runId}'s record lock`); continue; }
+    }
+    const who = `${holder ? `process ${holder.pid} on ${holder.host}` : 'another process'}${inWay.length ? `, git lock file ${inWay.join(' and ')} in the way` : ''}`;
     // Only a live holder on this machine that the caller names is waited for past waitMs.
     const longer = holder?.host === os.hostname() && !gone(holder.pid) && Boolean(patient?.(holder));
     if (Date.now() - start >= (longer ? patientMs : waitMs)) throw new Error(`run ${runId} is being recorded by ${who}; waited ${longer ? '30 minutes for the run\'s own supervisor' : '60 seconds'}; nothing recorded`);

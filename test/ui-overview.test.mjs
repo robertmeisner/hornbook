@@ -462,5 +462,5 @@ test('when Archon\'s run list cannot be read, the running figure shows the unkno
   const row = figureRows(body)[0];
   assert.ok(row.includes('<a class="ov-figure" href="/p/shop/workflows"><span class="ov-figure-value"><span class="gap">missing</span></span><span class="ov-figure-label">running</span></a>'), 'the unknown placeholder the rate and cost use');
   assert.ok(!/<span class="ov-figure-value">0<\/span><span class="ov-figure-label">running</.test(row), 'no 0 running');
-  assert.ok(section(body, 'ov-running').includes("shop: Archon's run list is unavailable (archon: connection refused)"), 'the reason stays in the Running now note');
+  assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');
 });

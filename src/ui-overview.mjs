@@ -27,7 +27,7 @@ async function running(p, ctx) {
       : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`))];
   const paused = (r) => (r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : '');
   const rows = activeRows(p, ctx, active, drawnById, journal).map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td><a class="run-link" href="${runHref(p, r.run)}">${esc(r.workflow ?? 'unnamed workflow')}</a>${paused(r)}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
-  return { rows, notes };
+  return { rows, notes, unknown: Boolean(own.error) };
 }
 
 // The report's accepted tasks, titled from the page's kept task list (the Backlog's start read); the list is read
@@ -42,6 +42,9 @@ async function landed(p, read) {
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-figure-value ov-wait" aria-busy="true"></span>';
 const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true"></div>';
+
+// DH-1523: a figure whose value cannot be read, as the 7-day report's missing rate and cost draw it.
+const MISSING = '<span class="gap">missing</span>';
 
 // DH-1470: one project's key figures, each linking the view behind it; on All projects the project's tag leads the row.
 function figuresRow(p, runCount, metrics, signal, all) {
@@ -73,7 +76,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal) {
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
   // The figures read the 7-day report before the trend, which drops a failed read once it has named it.
-  const figures = readable.map((p, i) => figuresRow(p, runs[i].rows.length, metrics, signal, all)).join('');
+  const figures = readable.map((p, i) => figuresRow(p, runs[i].unknown ? MISSING : runs[i].rows.length, metrics, signal, all)).join('');
   const notes = runs.flatMap((r) => r.notes);
   return `<h1>Overview</h1>${how('overview')}
 <p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>

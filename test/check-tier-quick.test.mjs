@@ -3,6 +3,7 @@
 // DH-969: and, when no whole-suite pass is proven, since HB_CHANGED_BASE, the claim baseline the gate checked.
 // DH-1204: and the tests that import a changed src/, bin/ or components/ module.
 // DH-1239: only the tests that import it directly, and the two-thirds cap counts the whole union including the quick tier.
+// DH-1455: --changed writes HB_CHANGED_WHOLE_SUITE when it runs the whole suite, as ranWholeSuite decides.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
-import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, resultsReporters } from './run-suite.mjs';
+import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, ranWholeSuite, resultsReporters } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -228,6 +229,12 @@ test('--changed runs the whole suite when the tests the changed modules reach ar
 
 // DH-1239: the two-thirds cap counts every file --changed would run once: the quick tier, the mapped readers and the
 // changed and importer tests. Exactly two thirds keeps the union; past it the whole suite runs and the message says so.
+test('ranWholeSuite: an unusable base or a capped selection runs the whole suite, a selection under the cap does not (DH-1455)', () => {
+  assert.equal(ranWholeSuite(null), true);
+  assert.equal(ranWholeSuite({ capped: true }), true);
+  assert.equal(ranWholeSuite({ capped: false }), false);
+});
+
 test('--changed caps the whole union of quick files, readers and selected tests', () => {
   const capped = rawFixture({
     'src/core.mjs': 'export const core = 1;\n',

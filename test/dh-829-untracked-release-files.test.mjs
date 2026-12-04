@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightReport, preflightRun } from '../src/archon.mjs';
-import { doctor } from '../src/doctor.mjs';
+import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { missingFromTree, rollback } from '../src/project.mjs';
@@ -43,7 +43,14 @@ const saveSetup = (setup) => {
   for (const command of setup.commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true });
   git(dir, 'commit', '-qm', 'setup');
 };
-const headWarnings = () => doctor(dir).warnings.filter((w) => w.includes('the committed tree (HEAD) lacks'));
+// The machine's CLI, Claude sign-in and plugin-list probes are read once for every doctor call: the HEAD warning reads
+// none of them, and each read starts CLI processes (DH-1530). The project's own probes stay fresh per call.
+let machine;
+const headWarnings = () => {
+  machine ??= doctorProbe(dir);
+  const probe = { ...doctorProbe(dir), cli: machine.cli, auth: machine.auth, plugins: machine.plugins };
+  return doctor(dir, { probe }).warnings.filter((w) => w.includes('the committed tree (HEAD) lacks'));
+};
 const refusal = (options = {}) => { try { preflightRun(dir, 'hornbook-groom', 'x', options); return null; } catch (e) { return e; } };
 
 test('the first upgrade stages every release file, and a plain commit leaves the doctor silent', async () => {

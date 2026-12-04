@@ -57,9 +57,10 @@ test('the script applies a stored light or dark choice and leaves System, unknow
   assert.equal(blocked.theme(), null, 'blocked storage leaves System');
 });
 
-test('the top bar holds a Theme group with Light, Dark and System, and a click applies, stores and marks the choice', () => {
-  const bar = /<header class="topbar">([\s\S]*?)<\/header>/.exec(page)?.[1] ?? '';
-  const group = /<div class="theme-switch" role="group" aria-label="Theme">([\s\S]*?)<\/div>/.exec(bar)?.[1] ?? '';
+// DH-1471: the switch sits in the sidebar content the Menu button opens, so a phone header stays short.
+test('the sidebar holds a Theme group with Light, Dark and System, and a click applies, stores and marks the choice', () => {
+  const side = page.slice(page.indexOf('<div class="side-body" id="side-body">'), page.indexOf('</aside>'));
+  const group = /<div class="theme-switch" role="group" aria-label="Theme">([\s\S]*?)<\/div>/.exec(side)?.[1] ?? '';
   const labels = [...group.matchAll(/<button type="button" data-theme-choice="(\w+)" aria-pressed="(true|false)">([^<]*)<\/button>/g)];
   assert.deepEqual(labels.map((m) => [m[1], m[3]]), [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']], 'three buttons in order');
   assert.deepEqual(labels.map((m) => m[2]), ['false', 'false', 'true'], 'without a script the page shows System pressed');

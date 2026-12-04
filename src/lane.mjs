@@ -15,7 +15,7 @@ import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOu
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
-import { loadSensitiveLine, loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
+import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
@@ -419,7 +419,10 @@ export function laneCheck(project) {
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
-          const results = path.join(hostFolder, `results-${randomBytes(8).toString('hex')}.json`), notes = [], cmdEnv = { ...env, ...extra };
+          const key = randomBytes(8).toString('hex'), results = path.join(hostFolder, `results-${key}.json`), notes = [];
+          // An afterFix command writes HB_CHANGED_WHOLE_SUITE when it ran the whole of its check (DH-1455).
+          const whole = tier === 'afterFix' ? path.join(hostFolder, `whole-suite-${key}`) : null;
+          const cmdEnv = { ...env, ...extra, ...(whole && { HB_CHANGED_WHOLE_SUITE: whole }) };
           let log = '';
           const r = keptHostCheck(project, lane.id, {
             name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
@@ -438,16 +441,19 @@ export function laneCheck(project) {
             failure = log;
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
           }
-          return r;
+          return r.exitCode === 0 && whole && fs.existsSync(whole) && resultsList(results) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
-        // A passed afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone.
+        // A passed afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone, except
+        // that a passed afterFix record marked wholeSuite stands in its full check's place, which does not run (DH-1455).
         const changed = [];
         for (const [name, command] of failure === null ? afterFixOf(project, release) : []) {
           changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: steps[0].base }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
         for (const [name, command] of failure === null ? list : []) {
-          records.push(check(name, command, 'full'));
+          const ran = changed.find((c) => c.name === name && c.timing?.wholeSuite);
+          if (ran) lines.push(`${name}: the changed tier ran the whole suite; not run again`);
+          records.push(ran ?? check(name, command, 'full'));
           if (failure !== null) break;
         }
         // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it

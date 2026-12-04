@@ -162,12 +162,34 @@ test('the Workflows route is linked in the shell, keeps the switcher and answers
   const url = await pageUrl(out);
   const body = await readAt(new URL('/p/lab/workflows', url).toString());
   assert.match(body, /<a class="section-link on" href="\/p\/lab\/workflows">[\s\S]*Workflows<\/a>/, 'the sidebar links the view and marks it current');
-  assert.match(body, /<h1>Workflows /);
+  assert.match(body, /<h1>Workflows<\/h1>/, 'the title carries no project badge (DH-1471)');
   assert.match(body, /<option value="\/p\/lab\/workflows" selected>lab<\/option>/, 'the switcher keeps the view');
   assert.match(body, /Live runs and step graphs are unavailable: the console is a 0\.14\.0 console/, 'a 0.14.0 pin is named, not read');
   assert.match(body, /No recorded runs/);
   assert.equal((await rawRequest(new URL('/p/lab/workflows/run/not-a-run-id', url).toString())).status, 404);
   assert.equal((await rawRequest(new URL('/p/lab/workflows/extra/x', url).toString())).status, 404);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1471: the Workflows filter and the Documents search use the shell's shared control style, not browser defaults.
+test('every input, select and button of the Workflows filter and the Documents search carries the shared control class', async (t) => {
+  const box = boxFor('controls');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const css = (body) => body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
+  for (const [route, form] of [['/p/shop/workflows', 'run-filter'], ['/p/shop/docs', 'docs-search']]) {
+    const body = await readAt(new URL(route, url).toString());
+    const at = body.indexOf(`<form class="${form}"`);
+    assert.ok(at >= 0, `${route} has the ${form} form`);
+    const controls = body.slice(at, body.indexOf('</form>', at)).match(/<(?:input|select|button)\b[^>]*>/g) ?? [];
+    assert.ok(controls.length >= 2, `${route}: the form holds its controls`);
+    for (const tag of controls) assert.match(tag, /\bclass="(?:[^"]* )?control(?: [^"]*)?"/, `${route}: ${tag} carries the control class`);
+    assert.match(css(body), /(?:^|[}\n,])\.control\{/, `${route}: the base style defines .control`);
+  }
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

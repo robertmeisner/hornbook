@@ -351,9 +351,8 @@ function outlines(docs, files) {
 
 export const DOCS_STYLE = `
 .docs-search{display:flex;gap:8px;margin:0 0 20px;max-width:640px}
-.docs-search input{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
-.docs-search input:focus{border-color:var(--accent)}
-.docs-search button{padding:8px 16px;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:var(--panel);font:inherit;font-weight:600;cursor:pointer}
+.docs-search input{flex:1;min-width:0}
+.docs-left-out{margin:-14px 0 18px;color:var(--muted);font-size:13px}
 .docs-group{max-width:1200px;margin:0 0 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
 .docs-group h2{margin:0;padding:9px 16px;background:var(--panel-2);border-bottom:1px solid var(--line);font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .docs-list{list-style:none;margin:0;padding:0}
@@ -413,15 +412,16 @@ const groupOf = (file) => GROUPS.findIndex(([, take]) => take(file));
 const inGroup = (docs, n) => [...docs.files.keys()].filter((f) => groupOf(f) === n).sort();
 
 function notice(docs, bound) {
-  return `<p class="lead">The project's committed Markdown, read-only.${docs.omitted ? ` ${docs.omitted} larger or surplus documents are left out.` : ''}${bound ? ` ${bound} task- and issue-bound documents are left out of this list; search and each document's address still reach them.` : ''}</p>
-${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.</p>`)}`;
+  const left = `${docs.omitted ? `${docs.omitted} larger or surplus documents are left out. ` : ''}${bound ? `${bound} task- and issue-bound documents are left out of this list; search and each document's address still reach them.` : ''}`.trim();
+  return `<p class="lead">The project's committed Markdown, read-only.</p>
+${left ? `<p class="docs-left-out">${left}</p>\n` : ''}${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.</p>`)}`;
 }
 
 const unavailable = (project, docs) => `<h1>Documents</h1>
 <div class="needs-you"><h2>Documents unavailable</h2><p>${escape(project.name)}'s committed documents cannot be read: ${escape(docs.error)}</p><p class="chat-note">The Backlog and the other views stay served.</p></div>`;
 
 function searchForm(project, query) {
-  return `<form class="docs-search" method="get" action="/p/${encodeURIComponent(project.key)}/docs" role="search"><input type="search" name="q" value="${escape(query)}" maxlength="${LIMITS.query}" placeholder="Search document names and text" aria-label="Search documents"><button type="submit">Search</button></form>`;
+  return `<form class="docs-search" method="get" action="/p/${encodeURIComponent(project.key)}/docs" role="search"><input type="search" name="q" value="${escape(query)}" maxlength="${LIMITS.query}" placeholder="Search document names and text" aria-label="Search documents" class="control"><button type="submit" class="control">Search</button></form>`;
 }
 
 function hits(project, docs, query) {

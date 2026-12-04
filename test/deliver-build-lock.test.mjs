@@ -327,6 +327,28 @@ test('a launch of another task that keeps the project lock past the wait is refu
   release();
 });
 
+// DH-1453 (issue 114): the refusal reason names a launch holder as a launch, after the prefix the pump and hb run read.
+async function refusedBy(kind) {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const release = takeTaskLaunchLock(project, 'DH-2', ACTOR, kind);
+  const deps = { ...parts('DH-1', 'VERIFY', () => assert.fail('nothing is launched')), launchWaitMs: 2000, pause: async () => {} };
+  try { return await deliver(project, 'DH-1', ACTOR, deps); } finally { release(); }
+}
+
+test('a refusal by another task\'s launch says the holder is a launch', async () => {
+  const result = await refusedBy('launch');
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.match(result.reason, new RegExp(`^delivery lock held by process ${process.pid} on ${os.hostname()} for task DH-2; the holder is a launch`));
+});
+
+test('a refusal by a holder with no kind keeps the delivery wording', async () => {
+  const result = await refusedBy(null);
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.match(result.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-2;`));
+  assert.doesNotMatch(result.reason, /a launch/);
+});
+
 test('a launch of the same task still refuses its hb deliver at once', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
   fs.mkdirSync(path.join(project, '.git'));

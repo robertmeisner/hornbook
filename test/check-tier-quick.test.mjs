@@ -3,6 +3,7 @@
 // DH-969: and, when no whole-suite pass is proven, since HB_CHANGED_BASE, the claim baseline the gate checked.
 // DH-1204: and the tests that import a changed src/, bin/ or components/ module.
 // DH-1239: only the tests that import it directly, and the two-thirds cap counts the whole union including the quick tier.
+// DH-1455: --changed writes HB_CHANGED_WHOLE_SUITE when it runs the whole suite, as ranWholeSuite decides.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
-import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, resultsReporters } from './run-suite.mjs';
+import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, ranWholeSuite, resultsReporters } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +68,7 @@ function run(dir, extra, ...args) {
   delete env.HB_FULL_PASS_HEAD;
   delete env.HB_CHANGED_BASE;
   delete env.HB_QUICK_PASS_TREE;
+  delete env.HB_CHANGED_WHOLE_SUITE;
   Object.assign(env, extra);
   const r = spawnSync(process.execPath, [WRAPPER, ...args], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
   let ran = [];
@@ -102,9 +104,10 @@ function changedFixture() {
 test('--changed runs the quick tier and the test files changed since HB_FULL_PASS_HEAD in one run that writes the results (DH-931)', () => {
   const { dir, base } = changedFixture();
   assert.deepEqual(changedTests(base, dir), ['test/a.test.mjs', 'test/sub/c.test.mjs']);
-  const results = path.join(dir, 'results.json');
-  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_TEST_RESULTS: results }, '--changed');
+  const results = path.join(dir, 'results.json'), whole = path.join(dir, 'whole-suite');
+  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_TEST_RESULTS: results, HB_CHANGED_WHOLE_SUITE: whole }, '--changed');
   assert.equal(r.status, 0, r.out);
+  assert.equal(fs.existsSync(whole), false, 'a selection is not the whole suite (DH-1455)');
   assert.deepEqual(r.ran, ['a.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
   assert.deepEqual(JSON.parse(fs.readFileSync(results, 'utf8')).map((x) => [x.id, x.status]).sort(), [['test/a.test.mjs', 'passed'], ['test/sub/c.test.mjs', 'passed'], [QUICK_ONLY, 'passed']].sort());
   assert.match(r.out, /--changed: the quick tier plus 2 selected test file\(s\) \(changed test files, direct importers of changed source modules and affected text readers\) since /);
@@ -119,9 +122,12 @@ test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a co
   const { dir } = changedFixture();
   assert.equal(changedTests(undefined, dir), null);
   assert.equal(changedTests('0'.repeat(40), dir), null);
+  const whole = path.join(dir, 'whole-suite');
   for (const extra of [{}, { HB_FULL_PASS_HEAD: '' }, { HB_FULL_PASS_HEAD: 'not-a-commit' }, { HB_FULL_PASS_HEAD: '0'.repeat(40) }]) {
     fs.rmSync(path.join(dir, 'ran.txt'), { force: true });
-    const r = run(dir, extra, '--changed');
+    fs.rmSync(whole, { force: true });
+    const r = run(dir, { ...extra, HB_CHANGED_WHOLE_SUITE: whole }, '--changed');
+    assert.equal(fs.existsSync(whole), true, 'the whole suite ran, so the lane is told (DH-1455)');
     // The whole suite runs b.test.mjs, which fails, and no file outside its pattern (a hidden folder, or outside test/).
     assert.equal(r.status, 1, r.out);
     assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());
@@ -228,6 +234,12 @@ test('--changed runs the whole suite when the tests the changed modules reach ar
 
 // DH-1239: the two-thirds cap counts every file --changed would run once: the quick tier, the mapped readers and the
 // changed and importer tests. Exactly two thirds keeps the union; past it the whole suite runs and the message says so.
+test('ranWholeSuite: an unusable base or a capped selection runs the whole suite, a selection under the cap does not (DH-1455)', () => {
+  assert.equal(ranWholeSuite(null), true);
+  assert.equal(ranWholeSuite({ capped: true }), true);
+  assert.equal(ranWholeSuite({ capped: false }), false);
+});
+
 test('--changed caps the whole union of quick files, readers and selected tests', () => {
   const capped = rawFixture({
     'src/core.mjs': 'export const core = 1;\n',

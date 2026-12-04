@@ -88,8 +88,11 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       if (!legacy && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
       const status = `hb task status ${/^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(held.task ?? '') ? held.task : id} --json`;
       const run = knownAttemptRun(path.dirname(lock), held.task);
-      const reason = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with ${run ? checkRunLine(run, actor) : status}`;
-      if (legacy) return { blocked: manual(reason) };
+      const prefix = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; `;
+      const inspect = `inspect it with ${run ? checkRunLine(run, actor) : status}`;
+      if (legacy) return { blocked: manual(prefix + inspect) };
+      // The pump and hb run read the prefix up to the `;`; only a proven live launch is named as one (DH-1453).
+      const reason = prefix + (live.identity === held.identity && held.kind === 'launch' ? `the holder is a launch of that task, not a delivery; ${inspect}` : inspect);
       // A matching identity is the delivery itself, still running: wait for it rather than escalate.
       // A launch of another task holds the lock only until Archon names its run (DH-938), so hb deliver may wait for it (DH-1419).
       if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };

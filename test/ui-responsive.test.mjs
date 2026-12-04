@@ -145,3 +145,21 @@ test('tasks pane: beside the board with a sticky pane, one column at 1100px, and
   assert.deepEqual(values(pane[0].body, '.tasks-view.on-board', 'grid-template-columns'), ['1fr'], 'one column at 1100px');
   assert.deepEqual(values(pane[0].body, '.tasks-view.on-board>.task-pane', 'position'), ['static'], 'a static pane at 1100px');
 });
+
+// DH-1471: a phone header is about 120 px: the Theme switch lives in the sidebar content behind the Menu button, at every
+// width, and below 760 px the top bar keeps its breadcrumb and counters on one row.
+test('compact header: the Theme group sits in the sidebar content, not the top bar, and a narrow top bar does not wrap', () => {
+  const html = page();
+  const group = '<div class="theme-switch" role="group" aria-label="Theme">';
+  const bar = /<header class="topbar">[\s\S]*?<\/header>/.exec(html)?.[0] ?? '';
+  assert.ok(bar, 'the page has a top bar');
+  assert.ok(!bar.includes(group), 'the top bar holds no Theme group');
+  const side = html.slice(html.indexOf('<div class="side-body" id="side-body">'), html.indexOf('</aside>'));
+  assert.ok(side.includes(group), 'the sidebar content the Menu button opens holds the Theme group');
+  assert.equal(html.split(group).length, 2, 'the page holds one Theme group');
+  const small = narrow(styleOf(html));
+  for (const sel of ['.topbar', '.counters']) {
+    const wraps = values(small, sel, 'flex-wrap');
+    assert.ok(wraps.length && wraps.every((v) => v === 'nowrap'), `${sel} is flex-wrap:nowrap below 760px: ${wraps}`);
+  }
+});

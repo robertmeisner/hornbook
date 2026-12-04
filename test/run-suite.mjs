@@ -78,7 +78,7 @@ const QUICK_NAMES = [
   'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump',
   // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
   'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
-  'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
+  'run-builder', 'run-release', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
   'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
@@ -276,8 +276,16 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
       }
     }
   }
+  // DH-1501: tests that start the UI reach every view through src/ui.mjs or the startUi helper, not the view module.
+  const viewChanged = roots.some((f) => /^src\/ui(?:-[^/]+)?\.mjs$/.test(f));
+  if (viewChanged) roots.push('src/ui.mjs');
   const imported = roots.length ? [...directTests(cwd, roots)].sort() : [];
   for (const file of imported) selected.add(file);
+  if (viewChanged) {
+    for (const file of mjsFiles(cwd, 'test').filter(testFile)) {
+      if (/\bstartUi\(/.test(fs.readFileSync(path.join(cwd, file), 'utf8'))) selected.add(file);
+    }
+  }
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
@@ -287,6 +295,9 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
   return { files, union, imported, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
 }
+
+// Whether --changed runs the whole suite for a changedSelection value: an unusable base or diff, or a capped selection.
+export const ranWholeSuite = (selection) => !selection || selection.capped;
 
 // The changed suite files alone; null keeps the whole-suite fallback for an unusable base.
 export function changedTests(base, cwd = process.cwd()) {
@@ -463,7 +474,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
   }
-  const files = quick ? QUICK : selection === undefined ? args : selection && !selection.capped ? selection.union : [];
+  const files = quick ? QUICK : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
   const problem = argumentProblem(args);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
@@ -475,6 +486,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(problem ?? REFUSAL);
     process.exit(2);
   }
+  // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455).
+  if (selection !== undefined && ranWholeSuite(selection) && process.env.HB_CHANGED_WHOLE_SUITE) fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'the whole suite ran\n');
   const cores = os.availableParallelism();
   // One slot of the machine-wide heavy-check limit for the whole run, unless an admitted check already runs this one (DH-1241).
   const admission = await loadAdmission();

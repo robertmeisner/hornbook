@@ -81,7 +81,14 @@ function fetchWindow(env) {
   return Number(v);
 }
 
-const ledgerFiles = (snap) => [new Map(snap.files.map(([p, , c]) => [p, c])), new Map(snap.order.map(([p, index, commit]) => [p, { index, commit }]))];
+const ledgerFiles = (snap) => [new Map(snap.files.map(([p, , c]) => [p, c])), new Map(snap.order.map(([p, index, commit]) => [p, { index, commit }])), new Map(snap.files.map(([p, b]) => [p, b]))];
+// The model of a snapshot the cache read, built with the cache's parsed store (DH-1513), which is written only after a miss.
+function cachedModel(files, order, blobs) {
+  const store = cache().parsed();
+  const model = buildModel(files, order, store, blobs);
+  store.save(blobs.values());
+  return model;
+}
 
 // The ledger commit a cached read resolved before load(), so the ledger is fetched once (DH-1272).
 const LEDGER_COMMIT = Symbol('ledger commit');
@@ -108,8 +115,8 @@ function load(opts) {
 }
 
 function built(commit) {
-  const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
-  const base = { commit, project: call.project, route: call.route.key ?? null, files, model: buildModel(files, order) };
+  const [files, order, blobs] = ledgerFiles(readLedger(call.project, commit, cache()));
+  const base = { commit, project: call.project, route: call.route.key ?? null, files, model: cachedModel(files, order, blobs) };
   if (!keepsModel()) return base;
   kept = { ...base, memo: new Map() };
   return { files, model: { ...base.model }, memo: batchMemo() };
@@ -157,7 +164,8 @@ const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 function loadLocal(opts) {
   const commit = tip(call.project, call.route);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
-  return wrap(buildModel(...ledgerFiles(readLedger(call.project, commit, null))), commit, { ...opts, readOnly: true });
+  const [files, order] = ledgerFiles(readLedger(call.project, commit, null));
+  return wrap(buildModel(files, order), commit, { ...opts, readOnly: true });
 }
 
 // Task ids by prefix, then number: DH-9 before DH-10.
@@ -443,8 +451,8 @@ function write(opts, actor, prepare, saved) {
   let last = null;
   const attempt = (base) => {
     last = null;
-    const [files, order] = ledgerFiles(readLedger(call.project, base, cache()));
-    const model = wrap(buildModel(files, order), base, opts);
+    const [files, order, blobs] = ledgerFiles(readLedger(call.project, base, cache()));
+    const model = wrap(cachedModel(files, order, blobs), base, opts);
     if (['claim', 'next'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
     const plan = prepare(model, files);
     if (!plan) return null;

@@ -1,4 +1,4 @@
-// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, answers about fixed
+// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, the parsed store (DH-1513), answers about fixed
 // commits and the printed results of reads (DH-1272). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,6 +77,36 @@ export function readAnswers(common, scriptHash, route) {
   };
 }
 
+// The parsed store (DH-1513): what buildModel computed for each task file and receipt, by blob id, in `file` (or in memory
+// only when null). The file is read once, on the first get; an unreadable file or an entry `check` refuses is a miss.
+// save(blobs) writes, only after a put, the entries of the given snapshot blobs that this store got or put.
+export function parsedStore(file) {
+  let disk = null;
+  const kept = new Map();
+  let misses = 0;
+  const load = () => {
+    if (disk) return disk;
+    const d = file && readJson(file);
+    return (disk = new Map(d?.entries && typeof d.entries === 'object' && !Array.isArray(d.entries) ? Object.entries(d.entries) : []));
+  };
+  return {
+    get(blob, check) {
+      const e = kept.get(blob) ?? load().get(blob);
+      if (e === undefined || !attempt(() => check(e), false)) return undefined;
+      kept.set(blob, e);
+      return e;
+    },
+    put(blob, entry) { kept.set(blob, entry); misses++; },
+    save(blobs) {
+      if (!file || !misses) return;
+      const entries = {};
+      for (const b of blobs) if (kept.has(b)) entries[b] = kept.get(b);
+      writeFile(file, JSON.stringify({ entries }));
+      misses = 0;
+    },
+  };
+}
+
 // Without a common dir the cache keeps everything in memory for this command only.
 export function openCache(common, scriptHash, route) {
   const root = cacheRoot(common, route);
@@ -112,8 +142,11 @@ export function openCache(common, scriptHash, route) {
     return s;
   };
 
+  let parsed = null;
+
   return {
     snapshot,
+    parsed: () => (parsed ??= parsedStore(dir && path.join(dir, 'parsed.json'))),
     // The newest stored snapshot (held in memory first, then the files by age) whose commit `accept` takes, other than
     // `except` (DH-994). `accept` judges a commit by its id alone, so only the chosen file is parsed; a stored file that is not
     // a valid snapshot is skipped. null when there is none.

@@ -1,6 +1,6 @@
 // DH-1462: the hb ui manual. Its pages are Markdown shipped in the package under docs/guide/manual/, served at
 // /p/<project>/manual[/<page>] by the manual view; `howLink` points a view at its section, and every registered view
-// either names an existing manual page or is still listed as pending. Called in-process: a route that answers null is
+// names an existing manual page (DH-1464 wrote the last ones). Called in-process: a route that answers null is
 // the page's 404 (src/ui.mjs answers 404 when no view owns the path).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,9 +10,6 @@ import { howLink } from '../src/ui-components.mjs';
 import { renderMarkdown } from '../src/ui-documents.mjs';
 import { MANUAL_DIR, MANUAL_VIEW } from '../src/ui-manual.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
-
-// The views without a manual page yet; DH-1463 and DH-1464 remove each as they write its page.
-const PENDING = ['workflows', 'metrics', 'improvements', 'setup'];
 
 const CONCEPTS = ['stage', 'gate', 'groom', 'grill', 'READY', 'claim', 'build', 'review', 'recheck', 'lane', 'landing', 'acceptance', 'fast lane', 'cohort', 'optimisation entry'];
 
@@ -63,18 +60,11 @@ test('the glossary defines each named concept, and every relative manual link re
   assert.ok(checked >= CONCEPTS.length, `the manual links its pages and terms by hand (${checked} links checked)`);
 });
 
-test('howLink points at a manual section, and every registered view has a manual page or is pending', () => {
+test('howLink points at a manual section, and every registered view has a manual page', () => {
   assert.equal(howLink('shop', 'index', 'what-this-is'), '<a class="how-link" href="/p/shop/manual/index#what-this-is">How this works</a>');
   assert.ok(ids('index.md').has('what-this-is'), 'the helper example names a heading of the index');
-  const registered = REGISTERED.map((v) => v.id);
-  for (const id of PENDING) assert.ok(registered.includes(id), `PENDING names the registered view ${id}`);
-  assert.ok(!PENDING.includes('manual'), 'the manual is never pending');
   for (const view of REGISTERED) {
-    if (PENDING.includes(view.id)) {
-      assert.equal(view.manual, undefined, `${view.id} declares a manual page: remove it from PENDING`);
-      continue;
-    }
-    assert.equal(typeof view.manual, 'string', `${view.id} declares its manual page or is listed in PENDING`);
+    assert.equal(typeof view.manual, 'string', `${view.id} declares its manual page`);
     assert.ok(pages().includes(`${view.manual}.md`), `${view.id}'s manual page ${view.manual} exists under docs/guide/manual/`);
   }
 });

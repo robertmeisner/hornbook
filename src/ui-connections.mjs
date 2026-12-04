@@ -158,7 +158,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   const markers = KINDS.map(([kind]) => `<marker id="arrow-${kind}" class="arrow-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>`).join('');
   return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}"${selected !== null && at.has(selected) ? ` data-selected="${esc(selected)}"` : ''} width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
     + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}${endedEdges.map((e) => edge(e, at, slot, ' ended')).join('')}</g>${cols.join('')}${cards.join('')}</svg></div>`
-    + '<p class="conn-more" hidden>The diagram continues to the right: drag to pan.</p>';
+    + '<p class="conn-more" hidden>The diagram continues past the box: drag to pan.</p>';
 }
 
 // DH-1310: the controls the script shows; hidden, so a page without scripting is today's page. DH-1481: one toolbar holds
@@ -192,13 +192,14 @@ function lit(edges, id) {
   for (const e of edges) if (e.from === id || e.to === id) { on.add(e); ids.add(e.from); ids.add(e.to); }
   return { ids, edges: on };
 }
-// The viewBox that centres box \`lit\` in the client rect \`view\` at the largest scale up to full size (one pixel per unit, whatever size the first view has), not below a quarter;
+// The viewBox that centres box \`lit\` in the client rect \`view\` at the largest scale up to full size (one pixel per unit, whatever size the first view has),
+// never below 11/12 so 12-unit card text stays 11 px (DH-1481); a \`lit\` too big for that centres box \`focus\` instead.
 // r is the SVG's client rect and base the first viewBox, whose aspect stays.
-function fitTo(lit, view, r, base) {
-  const s0 = Math.max(base[2] / r.width, base[3] / r.height);
-  const s = Math.min(4, Math.max(1, lit[2] / view.width, lit[3] / view.height)), w = base[2] * s / s0, h = base[3] * s / s0;
-  return [lit[0] + lit[2] / 2 - (view.left + view.width / 2 - r.left - r.width / 2) * s - w / 2,
-    lit[1] + lit[3] / 2 - (view.top + view.height / 2 - r.top - r.height / 2) * s - h / 2, w, h];
+function fitTo(lit, view, r, base, focus = lit) {
+  const s0 = Math.max(base[2] / r.width, base[3] / r.height), need = Math.max(1, lit[2] / view.width, lit[3] / view.height);
+  const s = Math.min(12 / 11, need), c = need > s ? focus : lit, w = base[2] * s / s0, h = base[3] * s / s0;
+  return [c[0] + c[2] / 2 - (view.left + view.width / 2 - r.left - r.width / 2) * s - w / 2,
+    c[1] + c[3] / 2 - (view.top + view.height / 2 - r.top - r.height / 2) * s - h / 2, w, h];
 }
 function zoomAbout(box, factor, px, py, base) {
   const w = Math.min(base[2] * 4, Math.max(base[2] / 4, box[2] / factor)), k = w / box[2];
@@ -277,12 +278,15 @@ function pan(box, dx, dy, scale) {
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
-  // The view framing the chosen task's lit path, with a margin.
+  // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
+  // chosen task and the note says the diagram continues.
   const frame = () => {
-    const t = lit(links, chosen.getAttribute('data-id'));
-    const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map((n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number));
+    const t = lit(links, chosen.getAttribute('data-id')), place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
+    const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);
     const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
-    set(fitTo([x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y], scroll.getBoundingClientRect(), svg.getBoundingClientRect(), base));
+    const view = scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
+    if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
+    set(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}]));
   };
   // Selecting the chosen task again, or nothing, clears the highlight and leaves the view.
   const pick = (node) => {

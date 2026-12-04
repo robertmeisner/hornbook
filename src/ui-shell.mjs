@@ -187,7 +187,6 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .source-problems{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:6px}
 .source-problem{padding:10px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px}
 .stable{margin:0 0 20px;font-size:13px;color:var(--muted)}
-.help-inner{max-width:78ch}
 .help-inner{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 
 .help h2{margin:22px 0 6px;font-size:16px}
@@ -229,7 +228,8 @@ setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}
 // DH-1430: the newer-release banner, when the active release is no longer the one the page started on.
 const releaseBanner = ({ running, active, command }) => `<p class="release-banner" id="release-banner" role="status">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code></p>`;
 
-const UNREAD = 'Active runs are not counted: the Archon console gave no readable answer. The next page load asks again';
+// DH-1469: `running` is a count, or `{ error }` when Archon's run list cannot be read.
+const unread = (why) => `Active runs are not counted: Archon's run list cannot be read (${why}). The next page load asks again`;
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before.
@@ -244,7 +244,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
-  const counters = `${running === null ? `<span class="counter running unread">${dash(UNREAD)} running</span>` : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;
+  const counters = `${typeof running === 'number' ? `<span class="counter running">${running} running</span>` : `<span class="counter running unread">${dash(unread(running?.error ?? 'no answer'))} running</span>`}<span class="counter amber">${needYou} need you</span>`;
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

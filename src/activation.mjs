@@ -100,8 +100,8 @@ function scanRuns(project, { list } = {}) {
     entries = [{ home: null, selected: true, listing }];
   } else {
     try {
-      // Both known homes: a paused run in the legacy home still holds an activation after cutover (DH-1152).
-      entries = engineListings(project, { limit: 100000, timeout: 30000 });
+      // Both known homes: a paused run in the legacy home still holds an activation after cutover (DH-1152). Read live, never from a saved listing (DH-1500).
+      entries = engineListings(project, { limit: 100000, timeout: 30000, fresh: true });
     } catch (e) {
       // hb starts runs only through the active release's installed Archon; any other failure is not a pass.
       if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null, count: null, ids };

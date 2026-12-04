@@ -1,7 +1,11 @@
 // The hb ui Help view (DH-1018, DH-1278): it answers the person already using the page and describes the native page:
 // its views, project selection, stable links, reading the backlog, who decides, what to do when something looks stale,
 // and the checkout commands.
+import fs from 'node:fs';
+import path from 'node:path';
 import { details, escapeHtml as escape, howLink } from './ui-components.mjs';
+import { slug } from './ui-documents.mjs';
+import { MANUAL_DIR } from './ui-manual.mjs';
 
 // DH-1018: what a person can do from a project checkout, each with one plain line.
 const HELP_COMMANDS = [
@@ -16,13 +20,24 @@ const HELP_COMMANDS = [
 // DH-1478: a view's help is shown whole up to this many words; a longer one shows its first sentence, the rest folded.
 const WHOLE_WORDS = 80;
 
+// The id of a manual page's title heading, so a card's How this works link names a heading; none for a missing page.
+function titleId(page) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(page)) return undefined;
+  try {
+    const title = /^# +(.+)$/m.exec(fs.readFileSync(path.join(MANUAL_DIR, `${page}.md`), 'utf8'))?.[1];
+    return title ? slug(title.trim()) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // One card per view: its icon and label linking the view, its help text, and its manual page when it declares one.
 function viewCard(key, view) {
   const words = view.help.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
   const end = words > WHOLE_WORDS ? /[.!?](?=\s|$)/.exec(view.help) : null;
   const at = end ? end.index + 1 : view.help.length;
   const rest = view.help.slice(at).trim();
-  const how = view.manual && view.id !== 'manual' ? ` ${howLink(key, view.manual)}` : '';
+  const how = view.manual && view.id !== 'manual' ? ` ${howLink(key, view.manual, titleId(view.manual))}` : '';
   return `<article class="help-card"><h3><a href="/p/${encodeURIComponent(key)}/${encodeURIComponent(view.id)}">${view.icon} ${escape(view.label)}</a>${how}</h3>
 <p>${view.help.slice(0, at)}</p>${rest ? details('More', `<p>${rest}</p>`) : ''}</article>`;
 }

@@ -71,7 +71,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.match(row(ID(1)), /<td>Round 2 · review-r2<\/td>/, 'the row names its round and current step');
   assert.match(row(ID(1)), /class="chip v-running">Running</);
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
-  assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}">hornbook-task<`), 'the Workflow cell links the run page');
+  assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="Run ${ID(1)} · Archon status: running">hornbook-task<`), 'the Workflow cell links the run page, its id and status on hover');
   assert.match(body, /class="flow-bar pos w st-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
   assert.match(body, /Workflows<\/a>/, 'the sidebar links the view');
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
@@ -97,8 +97,8 @@ test('settled: recorded rows match the journal and records, name unknown cost, a
   assert.match(row(ID(1)), /passed/);
   assert.match(row(ID(1)), /25m 00s/);
   assert.match(row(ID(1)), /\$2\.50/);
-  assert.match(row(ID(1)), /class="sub">settled <span class="ago" title="2026-12-01T10:30:00\.000Z">just now<\/span>/, 'the second line keeps the settled time, relative, with the full time on hover');
-  assert.match(row(ID(1)), /<details class="run-id"><summary>Run id<\/summary><code>00000001-0000-4000-8000-000000000001<\/code> · Archon status: completed<\/details>/, "Archon's status sits with the run id in a toggle");
+  assert.match(row(ID(1)), /<td class="when">settled <span class="ago" title="2026-12-01T10:30:00\.000Z">just now<\/span><\/td>/, 'the When cell keeps the settled time, relative, with the full time on hover');
+  assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
   assert.match(row(ID(2)), /blocked/);
   assert.match(row(ID(2)), /1m 00s/);
   assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/, 'a recorded zero is not a measured cost');
@@ -124,7 +124,7 @@ test('runs table: one row per active run and journal row, with the mockup column
   ]);
   const body = await page(s.url, '/p/shop/workflows');
   const head = body.slice(body.indexOf('<table class="runs">')).split('</thead>')[0];
-  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Task', 'Workflow', 'Round / step', 'Elapsed', 'Verdict', 'Tokens', 'Cost']);
+  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Task', 'Workflow', 'Status', 'Round / step', 'When', 'Elapsed', 'Tokens', 'Cost']);
   const order = [ID(51), ID(52), ID(53), ID(54)].map((id) => body.indexOf(`data-run="${id}"`));
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'active rows first by start, then journal rows newest first');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
@@ -132,8 +132,8 @@ test('runs table: one row per active run and journal row, with the mockup column
   assert.match(row(ID(51)), /class="chip v-running">Running</);
   assert.match(row(ID(52)), /class="chip v-paused">Paused</);
   assert.match(row(ID(53)), /class="chip v-blocked">Blocked</);
-  assert.deepEqual(cells(ID(53)).slice(5), ['1,500', '$0.5000'], 'a record\'s input plus output and its cost');
-  assert.deepEqual(cells(ID(54)).slice(5), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
+  assert.deepEqual(cells(ID(53)).slice(6), ['1,500', '$0.5000'], 'a record\'s input plus output and its cost');
+  assert.deepEqual(cells(ID(54)).slice(6), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
   assert.ok(!/Settled<|Hornbook verdict<|Reported USD|Archon status</.test(head), 'the old columns are gone');
 });
 
@@ -826,7 +826,7 @@ test('glance: the run list shows started and settled times as "5 min ago", and n
   assert.ok(!ISO_TIME.test(visible(body)), 'no ISO time is shown outside a title attribute');
 });
 
-test('glance: plain status words, empty token, duration and cost cells as dashes with a reason, and the run id in a toggle', async (t) => {
+test('glance: plain status words, empty token, duration and cost cells as dashes with a reason, and the run id in the workflow link\'s tooltip', async (t) => {
   const s = await start(t);
   s.add(runObject({ id: ID(1), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 2 * MIN, nodeIds: ['a'] }), eventsFor({ a: { state: 'running' } }), definition('hornbook-task', [['a']]));
   s.add(runObject({ id: ID(2), status: 'completed', origin: s.checkout, codebase: s.cb }));
@@ -852,10 +852,10 @@ test('glance: plain status words, empty token, duration and cost cells as dashes
     const cells = (id) => [...row(id).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
     assert.match(row(ID(1)), /class="chip v-running">Running</, `${where}: the status is a plain word`);
     assert.match(row(ID(2)), /class="chip v-passed">Passed</);
-    assert.match(cells(ID(2))[5], dash, `${where}: an empty token cell is a dash with its reason`);
-    assert.match(cells(ID(2))[6], dash, `${where}: an empty cost cell is a dash with its reason`);
-    assert.match(cells(ID(3))[3], dash, `${where}: an empty duration cell is a dash with its reason`);
-    for (const id of [ID(1), ID(2), ID(3)]) assert.ok(visible(row(id)).includes(id), `${where}: the full run id is in its row's toggle`);
+    assert.match(cells(ID(2))[6], dash, `${where}: an empty token cell is a dash with its reason`);
+    assert.match(cells(ID(2))[7], dash, `${where}: an empty cost cell is a dash with its reason`);
+    assert.match(cells(ID(3))[5], dash, `${where}: an empty duration cell is a dash with its reason`);
+    for (const id of [ID(1), ID(2), ID(3)]) assert.ok(row(id).includes(`title="Run ${id}`), `${where}: the full run id is in its workflow link's tooltip`);
   }
 });
 
@@ -944,7 +944,7 @@ test('filters: task, workflow and verdict each alone and together show only matc
   assert.match(none, /<p class="empty">No runs match these filters\. <a href="\/p\/shop\/workflows">Show all runs<\/a><\/p>/);
 });
 
-test('filter form and bad input: a GET form prefilled with the filters; invalid values give page 1 unfiltered with nothing unescaped', async (t) => {
+test('filter form and bad input: a GET task box carrying the other filters; invalid values give page 1 unfiltered with nothing unescaped', async (t) => {
   const s = await start(t);
   const spec = Array.from({ length: 6 }, (_, i) => ({ run: ID(500 + i), task: i % 2 ? 'DH-9' : 'DH-1', workflow: i < 3 ? 'hornbook-task' : 'hornbook-groom', verdict: i % 3 ? 'passed' : 'blocked', at: iso((20 - i) * MIN), cost: 1, usd: 1 }));
   writeJournal(s.dir, s.b, spec);
@@ -952,10 +952,30 @@ test('filter form and bad input: a GET form prefilled with the filters; invalid 
   const form = body.slice(body.indexOf('<form class="run-filter"')).split('</form>')[0];
   assert.match(form, /^<form class="run-filter" method="get" action="\/p\/shop\/workflows">/);
   assert.match(form, /<input type="text" name="task" value="DH-1"/);
-  const options = (name) => [...form.split(`<select name="${name}"`)[1].split('</select>')[0].matchAll(/<option value="([^"]*)"( selected)?>/g)].map((m) => `${m[1]}${m[2] ? '*' : ''}`);
-  assert.deepEqual(options('workflow'), ['', 'hornbook-groom*', 'hornbook-task'], 'the journal\'s workflows, the current one selected');
-  assert.deepEqual(options('verdict'), ['', 'passed', 'blocked*', 'failed', 'paused', 'interrupted', 'retired', 'running', 'queued', 'pending']);
+  const hidden = [...form.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => `${m[1]}=${m[2]}`);
+  assert.deepEqual(hidden, ['workflow=hornbook-groom', 'verdict=blocked'], 'the chosen workflow and verdict ride along as hidden inputs');
+  assert.ok(!form.includes('<select'), 'no drop-down is left');
   assert.match(form, /<a href="\/p\/shop\/workflows">Clear filters<\/a>/);
+  // DH-1472: the chips, each keeping the other two filters.
+  const chips = (label) => [...body.split(`<div class="fchips" role="group" aria-label="${label}">`)[1].split('</div>')[0].matchAll(/<a class="fchip" href="([^"]*)"( aria-current="true")?>([^<]*)<\/a>/g)]
+    .map((m) => ({ query: new URLSearchParams(m[1].replaceAll('&amp;', '&').split('?')[1] ?? ''), current: Boolean(m[2]), text: m[3] }));
+  const workflows = chips('Workflow');
+  assert.deepEqual(workflows.map((c) => c.text), ['All', 'hornbook-groom', 'hornbook-task'], 'All, then the journal\'s workflows');
+  const verdicts = chips('Status');
+  assert.deepEqual(verdicts.map((c) => c.text), ['All', 'Passed', 'Blocked', 'Failed', 'Paused', 'Interrupted', 'Retired', 'Running', 'Queued', 'Pending']);
+  for (const [key, group] of [['workflow', workflows], ['verdict', verdicts]]) {
+    for (const c of group) {
+      const other = key === 'workflow' ? 'verdict' : 'workflow';
+      assert.equal(c.query.get('task'), 'DH-1', `${c.text}: keeps the task`);
+      assert.equal(c.query.get(other), key === 'workflow' ? 'blocked' : 'hornbook-groom', `${c.text}: keeps the other group's value`);
+      assert.equal(c.query.get(key), c.text === 'All' ? null : key === 'verdict' ? c.text.toLowerCase() : c.text, `${c.text}: sets its own value, All drops it`);
+      assert.equal(c.query.get('page'), null, `${c.text}: back to page 1`);
+    }
+    assert.deepEqual(group.filter((c) => c.current).map((c) => c.text), [key === 'workflow' ? 'hornbook-groom' : 'Blocked'], `${key}: only the chosen chip is current`);
+  }
+  const unfiltered = await page(s.url, '/p/shop/workflows');
+  assert.match(unfiltered, /<a class="fchip" href="\/p\/shop\/workflows" aria-current="true">All<\/a>/, 'with no filter the All chip is current');
+  assert.ok(!unfiltered.includes('Clear filters') && !unfiltered.includes('type="hidden"'), 'nothing to clear and no hidden input with no filter');
   const plain = runIds(await page(s.url, '/p/shop/workflows'));
   assert.deepEqual(plain, spec.map((r) => r.run));
   for (const q of ['page=abc', 'page=0', 'page=-2', 'task=%3Cscript%3Ealert(1)%3C%2Fscript%3E', 'verdict=nonsense', 'workflow=%22%3E%3Cb%3Ex']) {
@@ -965,6 +985,64 @@ test('filter form and bad input: a GET form prefilled with the filters; invalid 
     assert.ok(!/alert\(1\)|<b>x|nonsense|abc/.test(bad), `${q}: the invalid value is not echoed`);
     assert.match(bad, /<input type="text" name="task" value=""/);
   }
+});
+
+// ---- DH-1472: one line per run, the Round / step column only with a run in progress, and today's strip ----
+
+const headers = (html) => [...html.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]);
+const tables = (body) => body.split('<table class="runs">').slice(1).map((t) => t.split('</thead>')[0]);
+
+test('one line: 25 runs give 25 rows, none holding a Run id toggle or a details element, each id in its workflow link\'s title', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, Array.from({ length: 25 }, (_, i) => ({ run: ID(700 + i), task: 'DH-1', verdict: 'passed', at: iso((30 - i) * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1, ...(i === 3 ? { attempt: 2 } : {}) })));
+  const body = await page(s.url, '/p/shop/workflows');
+  const rows = body.split('<tr data-run=').slice(1).map((r) => r.split('</tr>')[0]);
+  assert.equal(rows.length, 25);
+  for (const [i, row] of rows.entries()) {
+    const id = ID(700 + i);
+    assert.ok(!row.includes('Run id') && !row.includes('<details'), `row ${i}: no Run id toggle and no details element`);
+    const title = /<a class="run-link" href="[^"]*" title="([^"]*)">/.exec(row)?.[1];
+    assert.ok(title?.includes(id), `row ${i}: the workflow link's title holds the full run id`);
+  }
+  assert.match(rows[3], /title="Run [^"]* attempt 2 · Archon does not list it"/, 'the attempt and Archon status share the tooltip');
+});
+
+test('round / step: decided once for both tables, drawn only when a shown row is a run in progress', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, [{ run: ID(51), task: 'DH-1' }, ...Array.from({ length: 10 }, (_, i) => ({ run: ID(800 + i), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), cost: 1, usd: 1 }))]);
+  const settled = tables(await page(s.url, '/p/shop/workflows'));
+  assert.equal(settled.length, 2, 'the visible and the folded table');
+  for (const head of settled) assert.deepEqual(headers(head), ['Task', 'Workflow', 'Status', 'When', 'Elapsed', 'Tokens', 'Cost']);
+  s.add(runObject({ id: ID(51), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 2 * MIN, nodeIds: ['a'] }), eventsFor({ a: { state: 'running' } }), definition('hornbook-task', [['a']]));
+  const active = tables(await page(s.url, '/p/shop/workflows'));
+  assert.equal(active.length, 2);
+  for (const head of active) assert.deepEqual(headers(head), ['Task', 'Workflow', 'Status', 'Round / step', 'When', 'Elapsed', 'Tokens', 'Cost'], 'the fold gains the column too, so its columns line up');
+});
+
+test('today: runs settled today, pass rate and medians with their counts; earlier days change nothing; an empty day is one line', async (t) => {
+  const s = await start(t);
+  const day = -11 * 60 * MIN; // 2026-11-30T23:00Z, the day before the page clock's
+  writeJournal(s.dir, s.b, [
+    { run: ID(901), task: 'DH-1', verdict: 'passed', at: iso(-MIN), startedAt: iso(-11 * MIN), completedAt: iso(-MIN), cost: 1, usd: 1 },
+    { run: ID(902), task: 'DH-1', verdict: 'passed', at: iso(-30 * MIN), startedAt: iso(-50 * MIN), completedAt: iso(-30 * MIN), cost: 2, usd: 2 },
+    { run: ID(903), task: 'DH-1', verdict: 'blocked', at: iso(-60 * MIN), startedAt: iso(-100 * MIN), completedAt: iso(-60 * MIN), cost: 4, usd: 4 },
+    { run: ID(904), task: 'DH-1', verdict: 'passed', at: iso(-90 * MIN), cost: 3, usd: 3 },
+    { run: ID(905), task: 'DH-1', verdict: 'blocked', at: iso(day), startedAt: iso(day - 600 * MIN), completedAt: iso(day), cost: 90, usd: 90 },
+    { run: ID(906), task: 'DH-1', verdict: 'blocked', at: iso(day - MIN), startedAt: iso(day - 900 * MIN), completedAt: iso(day - MIN), cost: 80, usd: 80 },
+  ]);
+  const strip = (body) => visible(body.split('<ul class="today" aria-label="Today">')[1]?.split('</ul>')[0] ?? '').replace(/\s+/g, ' ').trim();
+  for (const q of ['', '?verdict=blocked&task=DH-9']) {
+    const body = await page(s.url, `/p/shop/workflows${q}`);
+    assert.equal(strip(body), `4 runs today 75% passed ${duration(20 * MIN)} median time · 3 runs $2.50 median cost · 4 runs`, `${q || 'no filter'}: the strip`);
+  }
+  writeJournal(s.dir, s.b, [{ run: ID(907), task: 'DH-1', verdict: 'passed', at: iso(-MIN), record: false, usd: 0 }]);
+  const unmeasured = await page(s.url, '/p/shop/workflows');
+  assert.match(unmeasured, /<li><b><span class="dash" title="no run settled today recorded its start and end time">—<\/span><\/b> median time<\/li>/, 'a median no run recorded is a dash with its reason');
+  assert.match(unmeasured, /<li><b><span class="dash" title="no run settled today recorded a cost">—<\/span><\/b> median cost<\/li>/);
+  writeJournal(s.dir, s.b, [{ run: ID(908), task: 'DH-1', verdict: 'passed', at: iso(day), startedAt: iso(day - MIN), completedAt: iso(day), cost: 1, usd: 1 }]);
+  const none = await page(s.url, '/p/shop/workflows');
+  assert.match(none, /<p class="today-none muted">No recorded runs today\.<\/p>/);
+  assert.ok(!none.includes('<ul class="today"'), 'no strip on a day with no run');
 });
 
 test('links: page 2 rows link their tasks, and a task\'s "All workflow runs" opens the list filtered to it', async (t) => {

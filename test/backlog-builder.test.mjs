@@ -365,8 +365,8 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.equal(deps(groom, 'check-proposal-r1'), 'draft-r1, baseline-check');
   assert.equal(deps(groom, 'context-pack'), 'split-state');
   assert.equal(deps(groom, 'draft-r1'), 'context-pack');
-  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, context-pack');
-  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, context-pack');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, context-pack, baseline-check');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, context-pack, baseline-check');
   assert.deepEqual(checkGateRules('hornbook-groom.yaml', groom), ['provenance', 'baseline-check', 'split-state', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
@@ -404,6 +404,16 @@ test('hb_resume: previous starts round 1 fresh and continues the previous round 
   assert.match(out, /- id: review-r3\n.*\n.*\n    context: \{ resume: review-r2 \}\n/);
   assert.doesNotMatch(out, /hb_resume/);
   assert.deepEqual(checkSessionRules('w.yaml', out), { 'review-r1': 'fresh', 'review-r2': { resume: 'review-r1' }, 'review-r3': { resume: 'review-r2' } });
+});
+
+test('hb_later_after: a round\'s first node also waits for the named outer nodes from round 2 on, and only there', () => {
+  const out = expandRounds(sessionLoop('          context: fresh\n          hb_later_after: [gate]\n', '  - id: gate\n    depends_on: [start]\n    bash: echo ok\n'), 'w.yaml');
+  assert.match(out, /- id: review-r1\n    depends_on: \[start\]\n/);
+  assert.match(out, /- id: review-r2\n    depends_on: \[cycle-check-r1, start, gate\]\n/);
+  assert.doesNotMatch(out, /hb_later_after/);
+  const expand = (inner) => expandRounds(sessionLoop(inner), 'w.yaml');
+  assert.throws(() => expand('          hb_later_after: [review]\n'), /^Error: w\.yaml: cycle\.review: hb_later_after is an inline list of outer nodes on the first node of a round$/);
+  assert.throws(() => expand('          hb_later_after: gate\n'), /hb_later_after is an inline list/);
 });
 
 test('session rules: each broken case fails the build, naming the workflow and the node', async () => {

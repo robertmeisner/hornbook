@@ -380,6 +380,10 @@ export function expandRounds(text, name) {
       if (n.lines.some((l) => /^    depends_on:\s*$/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: write depends_on inline`);
       n.deps = n.lines.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
       n.root = !n.deps.some((d) => ids.includes(d));
+      // hb_later_after: [a, b] makes a round's first node also wait for outer nodes from round 2 on (DH-1520).
+      const later = n.lines.find((l) => /^    hb_later_after:/.test(l));
+      n.later = later?.match(/^    hb_later_after: \[(.*)\]\s*$/)?.[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
+      if (later && (!n.root || !n.later.length || n.later.some((d) => ids.includes(d)))) throw new Error(`${name}: ${cycle}.${n.id}: hb_later_after is an inline list of outer nodes on the first node of a round`);
     }
     const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id) || n.twin?.route === id));
     const twinned = new Set(inner.filter((n) => n.twin).map((n) => n.id));
@@ -403,11 +407,11 @@ export function expandRounds(text, name) {
         const waits = r > 1 && own.some((d) => twinned.has(logical(d)));
         const after = waits ? own.flatMap((d) => (twinned.has(logical(d)) ? [d, d.replace(/-r(\d+)$/, '-fresh-r$1')] : [d])) : own;
         const split = r > 1 && n.twin;
-        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : split ? [...new Set([...after, `${n.twin.route}-r${r}`])] : after).join(', ');
+        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer, ...n.later]) : split ? [...new Set([...after, `${n.twin.route}-r${r}`])] : after).join(', ');
         // hb_resume: previous continues the same node's previous round; round 1 starts fresh.
         const resumed = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
         const emit = (id, lines, when) => {
-          const body2 = lines.slice(1).filter((l) => !/^    (depends_on: \[|hb_fresh_twin:|hb_from_round:)/.test(l) && !(when && /^    when:/.test(l))).flatMap((l) => assign(l, r)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)).replace(/\{\{rounds\}\}/g, String(max)));
+          const body2 = lines.slice(1).filter((l) => !/^    (depends_on: \[|hb_fresh_twin:|hb_from_round:|hb_later_after:)/.test(l) && !(when && /^    when:/.test(l))).flatMap((l) => assign(l, r)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)).replace(/\{\{rounds\}\}/g, String(max)));
           const top = leading(body2);
           out.push(`  - id: ${id}`, ...top);
           if (deps) out.push(`    depends_on: [${deps}]`);
@@ -433,7 +437,7 @@ export function expandRounds(text, name) {
     i = end;
   }
   if (out.some((l) => /^    hb_resume:/.test(l))) throw new Error(`${name}: hb_resume is only allowed inside hb_rounds`);
-  if (out.some((l) => /^    hb_(fresh_twin|from_round):/.test(l))) throw new Error(`${name}: hb_fresh_twin and hb_from_round are only allowed inside hb_rounds`);
+  if (out.some((l) => /^    hb_(fresh_twin|from_round|later_after):/.test(l))) throw new Error(`${name}: hb_fresh_twin, hb_from_round and hb_later_after are only allowed inside hb_rounds`);
   return out.join('\n');
 }
 

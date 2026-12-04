@@ -61,6 +61,7 @@ nodes:
           # hb:about The drafter writes or repairs the task proposal from the task, the context pack and the previous round's findings.
           # hb:lane Drafter
           hb_resume: previous
+          hb_later_after: [baseline-check]
           systemPrompt: {{policy}}
           #hb-claude plugins: {{workflowPlugins}}
           #hb-claude skills: [hb-guide]

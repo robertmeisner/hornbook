@@ -52,7 +52,7 @@ The output is assigned to a variable before it is quoted.
 
 ## hb_rounds with hb_resume
 
-Round 1 of `draft` starts fresh; round N resumes `draft-r(N-1)`.
+Round 1 of `draft` starts fresh; round N resumes `draft-r(N-1)`. `hb_later_after` adds outer nodes that rounds 2 and later wait for: `draft-r1` drafts beside `baseline-check`, while a failed baseline skips the later drafts.
 
 Current excerpt from `components/workflows/hornbook-groom/hornbook-groom.yaml`:
 
@@ -66,6 +66,7 @@ Current excerpt from `components/workflows/hornbook-groom/hornbook-groom.yaml`:
       nodes:
         - id: draft
           hb_resume: previous
+          hb_later_after: [baseline-check]
           systemPrompt: {{policy}}
           #hb-claude plugins: {{workflowPlugins}}
           #hb-claude skills: [hb-guide]

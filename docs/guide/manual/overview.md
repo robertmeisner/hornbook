@@ -1,6 +1,6 @@
 # Overview
 
-The Overview is the page's landing view: what waits on a person, what runs now, what landed today and how the work trends. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. A row of figures per project leads it: tasks waiting on you, runs in progress, tasks landed today, and the first-pass build rate and cost per task of the last 7 days, each a link to the view behind it. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Overview is the page's landing view: what waits on a person, what runs now, what landed today and how the work trends. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. A row of figures per project leads it: tasks waiting on you, runs in progress, tasks landed today, and the first-pass build rate and cost per task of the last 7 days, each a link to the view behind it; a figure that cannot be read, such as the runs when Archon's run list is unavailable, shows missing, never 0. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## Needs you
 

@@ -76,7 +76,7 @@ Read them to know what done means for this task. When you accept or reject a res
 
 ### What it shows
 
-The findings that still hold the task back, each with its severity, the receipt it came from and its text.
+The findings that still hold the task back, each with its severity, the receipt it came from and its text. The first three show; the rest fold behind Show N more findings.
 
 ### The rule
 
@@ -90,7 +90,7 @@ An open finding says why a task is not moving. The coordinator repairs or decide
 
 ### What it shows
 
-The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading.
+The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items.
 
 ### The rule
 

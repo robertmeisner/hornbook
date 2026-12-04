@@ -167,3 +167,35 @@ test('criteria: past 5 the rest fold behind Show N more criteria; 5 show with no
   assert.ok(!five.includes('<details'), `no fold for 5 criteria: ${five}`);
   assert.equal(items(five).length, 5, 'all 5 show');
 });
+
+// DH-1512: the findings and advice lists show their first 3 items and fold the rest behind a closed `Show N more ...`.
+const sectionOf = (html, title) => new RegExp(`<section><h2>${title}</h2>([\\s\\S]*?)</section>`).exec(html)?.[1] ?? '';
+const listItems = (html, cls) => html.match(new RegExp(`<li class="${cls}">[^]*?</li>`, 'g')) ?? [];
+const markers = (lis) => lis.map((li) => /\w+-\d+-Marker/.exec(li)?.[0]);
+
+test('advice: past 3 the review advice folds behind Show N more advice items; 2 code-review advice items show with no fold', () => {
+  const advice = Array.from({ length: 5 }, (_, i) => ({ receipt: 'g.json', id: `A${i + 1}`, text: `Advice-${i + 1}-Marker` }));
+  const codeAdvice = Array.from({ length: 2 }, (_, i) => ({ receipt: 'c.json', id: `C${i + 1}`, text: `Code-${i + 1}-Marker` }));
+  const html = pane(showOf({ derived: { advice } }), { advice: codeAdvice });
+
+  const review = sectionOf(html, 'Review advice');
+  assert.deepEqual(markers(listItems(outsideDetails(review), 'advice-item')), [1, 2, 3].map((n) => `Advice-${n}-Marker`), 'the first 3 show');
+  const folds = review.match(/<details\b[^>]*>[^]*?<\/details>/g) ?? [];
+  assert.equal(folds.length, 1, `one fold: ${review}`);
+  assert.match(folds[0], /^<details class="more"><summary>Show 2 more advice items<\/summary>/, 'a closed fold reads Show 2 more advice items');
+  assert.deepEqual(markers(listItems(folds[0], 'advice-item')), ['Advice-4-Marker', 'Advice-5-Marker'], 'the fold holds the other 2');
+
+  const code = sectionOf(html, 'Code-review advice');
+  assert.ok(!code.includes('<details'), `no fold for 2 code-review advice items: ${code}`);
+  assert.deepEqual(markers(listItems(code, 'advice-item')), ['Code-1-Marker', 'Code-2-Marker'], 'both show');
+});
+
+test('findings: 4 open findings show 3 and fold 1 behind Show 1 more finding', () => {
+  const task = Array.from({ length: 4 }, (_, i) => ({ severity: 'blocker', receipt: 'r.json', finding: `F${i + 1}`, text: `Finding-${i + 1}-Marker` }));
+  const section = sectionOf(pane(showOf({ derived: { open: { task } } })), 'Open findings');
+  assert.deepEqual(markers(listItems(outsideDetails(section), 'finding')), [1, 2, 3].map((n) => `Finding-${n}-Marker`), 'the first 3 show');
+  const folds = section.match(/<details\b[^>]*>[^]*?<\/details>/g) ?? [];
+  assert.equal(folds.length, 1, `one fold: ${section}`);
+  assert.match(folds[0], /^<details class="more"><summary>Show 1 more finding<\/summary>/, 'a closed fold reads Show 1 more finding');
+  assert.deepEqual(markers(listItems(folds[0], 'finding')), ['Finding-4-Marker'], 'the fold holds the 4th');
+});

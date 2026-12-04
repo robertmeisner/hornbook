@@ -1,6 +1,6 @@
 // DH-1360: hornbook-conflict merges origin/<integration> into a task branch in the run's worktree. The prepare gate
 // merges and lists the conflicted files, the resolve agent step runs only on a conflict, and the finish gate refuses a
-// resolution that leaves markers, changes a file git did not report as conflicted or fails the check command; otherwise
+// resolution that leaves markers, changes a file neither conflicted nor carried or fails the check command; otherwise
 // it commits the two-parent merge. Offline: origin is a local bare repository; the "agent" is the test writing files.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -16,11 +16,12 @@ const YAML = path.join(root, 'components/workflows/hornbook-conflict/hornbook-co
 const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = { name: 't', email: 't@t' };
 // The run worktree's release files, untracked as a run's generated folders are; each branch's tracked ledger lists them.
-// The afterFix check fails only on a resolution that writes BROKEN into a.txt; the quick tier must not be used when an
-// afterFix tier exists, so it always fails.
+// The afterFix check fails, naming the file, only on a tree whose a.txt or moved.txt holds BROKEN; the quick tier must
+// not be used when an afterFix tier exists, so it always fails.
 const TIERS = JSON.stringify({
   quick: { quick: 'node -e "process.exit(1)"' }, full: { test: 'node -e "process.exit(1)"' },
-  afterFix: { changed: `node -e "process.exit(/BROKEN/.test(require('fs').readFileSync('a.txt','utf8'))?1:0)"` }, singleTest: ['node', '{test}'],
+  afterFix: { changed: `node -e "const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(require('fs').readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}"` },
+  singleTest: ['node', '{test}'],
 });
 const REF_LOCK = path.join(root, 'components/backlog/lib/ref-lock.mjs');
 // The gate's own file hash: latin1 text, LF line ends.
@@ -69,12 +70,40 @@ function build() {
 
 const template = build();
 
+// DH-1494 (issue #120): origin where main moves most of a block of a.txt into new moved.txt while hb/task/DH-3 fixes
+// the block's BROKEN line in a.txt. git reports only a.txt as conflicted; moved.txt merges cleanly with the old line.
+function buildMoved() {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-moved-'));
+  const seed = path.join(dir, 'seed');
+  fs.mkdirSync(seed);
+  const write = (f, t) => fs.writeFileSync(path.join(seed, f), t);
+  const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); };
+  const block = (fourth) => [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `block line ${i}${i === 4 ? ` ${fourth}` : ''}\n`).join('');
+  gitIn(seed, 'init', '-q', '-b', 'main');
+  write('a.txt', `head one\nhead two\n${block('BROKEN')}tail one\n`);
+  fs.mkdirSync(path.join(seed, '.hornbook'));
+  write('.hornbook/ledger.json', ledgerText('rel-B'));
+  commit('base');
+  gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-3');
+  write('a.txt', `head one\nhead two\n${block('fixed')}tail one\n`);
+  commit('DH-3 work');
+  gitIn(seed, 'checkout', '-q', 'main');
+  write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
+  write('moved.txt', `moved header\n${block('BROKEN')}`);
+  commit('main moves the block');
+  const origin = path.join(dir, 'origin.git');
+  gitIn(dir, 'clone', '-q', '--bare', seed, origin);
+  return { origin };
+}
+
+const movedTemplate = buildMoved();
+
 // The run's worktree: a clone of origin on the task branch, with the gate's shared files and the state folder's
 // ref-lock helper excluded from git, as a run's generated folders are.
-function run(task) {
+function run(task, origin = template.origin) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-run-'));
   const repo = path.join(dir, 'repo');
-  gitIn(dir, 'clone', '-q', template.origin, repo);
+  gitIn(dir, 'clone', '-q', origin, repo);
   gitIn(repo, 'checkout', '-q', '-b', 'hb/hornbook-conflict-1', `origin/hb/task/${task}`);
   fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.hornbook/\n');
   fs.mkdirSync(path.join(repo, SHARED), { recursive: true });
@@ -104,6 +133,7 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   assert.match(resolve, /when: "\$prepare\.output == 'conflict'"/);
   assert.match(yaml, /gate\.mjs conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
   assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /trigger_rule: all_done[\s\S]*gate\.mjs conflict-finish "\$ARTIFACTS_DIR"[\s\S]*gate\.mjs commits "\$ARTIFACTS_DIR"/);
+  assert.match(resolve, /carried/, 'the resolve prompt names the carried files (DH-1494)');
 });
 
 // DH-1364: the release check moves from the final gate's `verify` (which names the run's release, the stale branch's) to
@@ -182,7 +212,7 @@ test('resolved: a resolution of the two conflicted files is committed as a merge
   assert.match(build.stderr, /merge commit/);
 });
 
-for (const [name, act, reason] of [
+for (const [name, act, reason, more] of [
   ['leaves conflict markers', (r) => r.write('b.txt', 'b.txt main\nb.txt two\n'), /conflict markers.*a\.txt/],
   ['edits a file git did not report as conflicted', (r) => {
     r.write('a.txt', 'a.txt task\na.txt main\na.txt two\n');
@@ -192,7 +222,15 @@ for (const [name, act, reason] of [
   ['fails the check command', (r) => {
     r.write('a.txt', 'a.txt BROKEN\na.txt two\n');
     r.write('b.txt', 'b.txt main\nb.txt two\n');
-  }, /check changed failed/],
+  }, /check changed failed/, (handoff) => {
+    // DH-1494: the hand-off names the failed check and carries the end of its output.
+    assert.deepEqual(handoff.carried, []);
+    assert.equal(handoff.check.name, 'changed');
+    assert.match(handoff.check.command, /BROKEN/);
+    assert.match(handoff.check.log, /conflict-check-changed\.log$/);
+    assert.match(handoff.output, /BROKEN in a\.txt/);
+    assert.ok(handoff.output.trimEnd().split('\n').length <= 40);
+  }],
 ]) {
   test(`refused: a resolution that ${name} commits nothing and writes a coordinator hand-off`, () => {
     const r = run('DH-1');
@@ -208,8 +246,29 @@ for (const [name, act, reason] of [
     assert.equal(handoff.theirs, r.main);
     assert.deepEqual(handoff.conflicted, ['a.txt', 'b.txt']);
     assert.match(handoff.next, /coordinator/);
+    more?.(handoff);
   });
 }
+
+// DH-1494 (issue #120): the integration side moved the conflicted block into moved.txt; the resolver carries the task's
+// fix into it, and the finish gate accepts the carried file while the check sees no old text.
+test('carried: a conflicted block main moved into a new file is listed as carried, and a resolution editing it is committed', () => {
+  const r = run('DH-3', movedTemplate.origin);
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  const c = JSON.parse(fs.readFileSync(path.join(r.out, 'conflict.json'), 'utf8'));
+  assert.deepEqual(c.conflicted, ['a.txt']);
+  assert.deepEqual(c.carried, ['moved.txt']);
+  assert.match(r.git('show', 'HEAD:a.txt'), /line 4 fixed/);
+  r.write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
+  r.write('moved.txt', fs.readFileSync(path.join(r.repo, 'moved.txt'), 'utf8').replace('line 4 BROKEN', 'line 4 fixed'));
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.match(fin.stdout, /pass changed/);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  assert.match(r.git('show', 'HEAD:moved.txt'), /block line 4 fixed/);
+  assert.doesNotMatch(r.git('show', 'HEAD:moved.txt'), /BROKEN/);
+  assert.equal(r.git('status', '--porcelain'), '');
+});
 
 test('prepare refuses a task branch that already holds origin/main', () => {
   const r = run('DH-2');

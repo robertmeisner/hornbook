@@ -217,6 +217,9 @@ function addTask(project, lane, task, lines, earlier = []) {
   if (lane.steps.some((s) => s.task === task)) return lines.push(`${task}: already on the lane`);
   const show = fresh(project, ['show', task, '--json']);
   const d = show.derived, rh = d.reviewedHead, base = head(lane), wt = lane.worktree;
+  // Every git call here that checks files out in the lane worktree runs with the release's lfs environment (DH-1527).
+  const lfs = lfsEnv(project, readActive(project).release);
+  const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: { ...process.env, ...lfs } });
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
   if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
@@ -227,7 +230,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   const old = earlier.find((s) => s.task === task);
   // The old worktree is gone, so its merge is unreachable but still stored until git collects it.
   if (old?.base === base && old.reviewedHead === rh && git(project, 'cat-file', '-e', `${old.merge}^{commit}`).ok
-    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${rh}` && git(wt, 'merge', '--ff-only', '-q', old.merge).ok) {
+    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${rh}` && gitLfs('merge', '--ff-only', '-q', old.merge).ok) {
     lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
     return addStep(project, lane, { task, base, reviewedHead: rh, how: old.how, files: old.files }, lines, true);
   }
@@ -237,10 +240,10 @@ function addTask(project, lane, task, lines, earlier = []) {
   const message = path.join(folder(project, lane), `merge-${task}.txt`);
   fs.writeFileSync(message, `Integrate ${task} (${short(rh)})${suffix.suffix ? ` ${suffix.suffix}` : ''}\n\nIntegrated in a batch of several tasks, with one run of the checks on the head of the batch.\n`);
   let how = 'clean merge', files = [];
-  if (!git(wt, 'merge', '--no-ff', '-q', '-F', message, rh).ok) {
+  if (!gitLfs('merge', '--no-ff', '-q', '-F', message, rh).ok) {
     files = out(wt, 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
     if (!files.length) {
-      git(wt, 'merge', '--abort');
+      gitLfs('merge', '--abort');
       throw new Error(`${task}: git could not merge ${short(rh)} and reports no conflicted file; the lane stays at ${short(base)}`);
     }
     const left = [];
@@ -250,7 +253,7 @@ function addTask(project, lane, task, lines, earlier = []) {
       if (r.left) left.push(f);
     }
     if (left.length) {
-      out(wt, 'merge', '--abort');
+      outIn(lfs, wt, 'merge', '--abort');
       clearAbortedMerge(lane, task);
       const record = handOff(project, lane, { task, base, reviewedHead: rh, files });
       // `at` is the pump's retry key: one hornbook-conflict run per recorded conflict (DH-1361).

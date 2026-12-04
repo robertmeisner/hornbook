@@ -9,6 +9,7 @@ import test from 'node:test';
 import * as pumpModule from '../src/pump.mjs';
 import { pump, pumpCycle, reexecPump } from '../src/pump.mjs';
 import * as laneApi from '../src/lane.mjs';
+import { git } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
@@ -26,7 +27,7 @@ const ONLY = 'no PO approval for the current version';
 // thrown as its refusal). DH-1437: `stages` overrides a task's stage (VERIFY by default) and `conflicts` is the pump's
 // read of the closed lanes, for the recheck after a conflict repair. DH-1519: `fastLanes` maps a task to the fastLane
 // its status shows; a test changes it between cycles, as a recorded diff attestation does.
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {} } = {}) {
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {}, releaseOn, releases = [] } = {}) {
   const calls = [], lines = [], rechecks = [], pending = [];
   const latest = new Map(), confirmed = new Set();
   let round = 0;
@@ -51,6 +52,17 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
     verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null })),
     ...(conflicts && { conflicts }),
+    // DH-1529: with `releaseOn` set the fake has the release io; each release answers the next of `releases` (an Error is
+    // its refusal, a Promise is awaited), and once they are used up one release that activates hornbook-0.0.2.
+    ...(releaseOn !== undefined && {
+      releaseOn: () => releaseOn,
+      async release(branch) {
+        calls.push(`release ${branch}`);
+        const answer = releases.length ? releases.shift() : [{ step: 'preflight', status: 'ok', detail: 'main equals origin' }, { step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active; hornbook-0.0.1 was active' }];
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    }),
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
       if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
@@ -485,4 +497,95 @@ test('a task held after its lane\'s checks failed is not offered again with an u
   p.fastLanes['DH-1'] = null;
   await p.cycle(true);
   assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane drop']);
+});
+
+// DH-1529: under the setting pump.release, in a Hornbook source checkout, the landing's last step syncs the checkout's
+// integration branch and runs hb release --bump patch; no next lane is prepped before it ends, and a failure holds landing.
+const notLanding = (p) => p.calls.filter((c) => c !== 'lane status' && !c.startsWith('laneAsync') && !c.startsWith('check ') && !c.startsWith('confirm '));
+test('with pump.release on, a landed lane is released once on its integration branch before any second prep, with one release line', async () => {
+  let finish;
+  const held = new Promise((resolve) => { finish = resolve; });
+  const p = project({ releaseOn: true, releases: [held] });
+  const first = await p.cycle(true, PO, { wait: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  // The release is still running: the next cycle starts no second landing, so no lane is prepped.
+  await p.cycle(true, PO, { wait: false });
+  assert.deepEqual(notLanding(p), ['lane prep DH-1', 'lane check', 'lane land', 'release main']);
+  finish([{ step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active; hornbook-0.0.1 was active' }]);
+  await first.landing;
+  await p.cycle(true);
+  assert.deepEqual(notLanding(p), ['lane prep DH-1', 'lane check', 'lane land', 'release main', 'lane prep DH-1', 'lane check', 'lane land', 'release main']);
+  assert.equal(p.lines.filter((l) => l.includes('hornbook-0.0.2')).length, 2, p.lines.join('\n'));
+  assert.ok(p.lines.findIndex((l) => l.startsWith('landed ')) < p.lines.findIndex((l) => l.includes('hornbook-0.0.2')), p.lines.join('\n'));
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a release that needs nothing names that in its one line', async () => {
+  const p = project({ releaseOn: true, releases: [[{ step: 'upgrade', status: 'unchanged', detail: 'nothing was released: hornbook-0.0.1 is current' }]] });
+  await p.cycle(true);
+  assert.equal(p.lines.filter((l) => l.includes('nothing was released')).length, 1, p.lines.join('\n'));
+});
+
+test('a failed release or sync holds landing for the life of the pump with one NEEDS COORDINATOR line quoting it, while builds still start', async () => {
+  for (const why of ['preflight: claude:po may not release to main: integration.allow does not name it', 'git merge --ff-only FETCH_HEAD: fatal: Not possible to fast-forward, aborting.']) {
+    const p = project({ verify: ['DH-1', 'DH-2'], releaseOn: true, releases: [new Error(why)] });
+    await p.cycle(true);
+    p.io.propose = () => ({ ids: ['DH-7'], free: 1 });
+    p.io.claim = (id) => `receipts/${id}/claim.json`;
+    p.io.start = (workflow, task) => { p.calls.push(`start ${workflow} ${task}`); return { run: 'run-build-7' }; };
+    await p.cycle(true, PO, { builds: 1 });
+    await p.cycle(true, PO, { builds: 1 });
+    assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane land'], p.calls.join('\n'));
+    assert.equal(p.calls.filter((c) => c.startsWith('release ')).length, 1, p.calls.join('\n'));
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    assert.ok(p.needs()[0].includes(why), p.needs()[0]);
+    assert.match(p.needs()[0], /start the pump again/);
+    assert.ok(p.calls.includes('start hornbook-task DH-7'), p.calls.join('\n'));
+  }
+});
+
+test('with pump.release off, absent or not true, or outside a source checkout, a landing calls no release', async () => {
+  for (const releaseOn of [false, undefined]) {
+    const p = project({ releaseOn });
+    await p.cycle(true);
+    assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('release ')), []);
+    assert.deepEqual(p.needs(), []);
+  }
+  // The real setting: only the value true in hornbook.json, and only in hb's own source checkout.
+  assert.equal(typeof pumpModule.pumpReleaseOn, 'function', 'src/pump.mjs exports pumpReleaseOn');
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'release-on-'));
+  const own = () => true;
+  const write = (pump) => fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify(pump === undefined ? {} : { pump }));
+  for (const value of [false, 'true', 1, null]) { write({ release: value }); assert.equal(pumpModule.pumpReleaseOn(dir, own), false, `pump.release ${JSON.stringify(value)}`); }
+  write(undefined);
+  assert.equal(pumpModule.pumpReleaseOn(dir, own), false, 'no pump.release');
+  write({ release: true });
+  assert.equal(pumpModule.pumpReleaseOn(dir, own), true);
+  assert.equal(pumpModule.pumpReleaseOn(dir), false, 'a folder that is not hb\'s own source checkout');
+  assert.equal(pumpModule.projectIo(dir, PO).releaseOn(), false);
+});
+
+test('syncIntegration fast-forwards a clone whose origin is ahead, and throws on a diverged clone', () => {
+  assert.equal(typeof pumpModule.syncIntegration, 'function', 'src/pump.mjs exports syncIntegration');
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'sync-'));
+  const ok = (r) => { assert.ok(r.ok, r.stderr); return r.stdout.trim(); };
+  const origin = path.join(root, 'origin.git'), a = path.join(root, 'a'), b = path.join(root, 'b');
+  ok(git(root, 'init', '-q', '--bare', '-b', 'main', origin));
+  ok(git(root, 'clone', '-q', origin, a));
+  const commit = (dir, name) => { fs.writeFileSync(path.join(dir, name), name); ok(git(dir, 'add', name)); ok(git(dir, 'commit', '-q', '-m', name)); };
+  ok(git(a, 'checkout', '-q', '-b', 'main'));
+  commit(a, 'one');
+  ok(git(a, 'push', '-q', 'origin', 'main'));
+  ok(git(root, 'clone', '-q', origin, b));
+  commit(b, 'two');
+  ok(git(b, 'push', '-q', 'origin', 'main'));
+  pumpModule.syncIntegration(a, 'main');
+  assert.equal(ok(git(a, 'rev-parse', 'HEAD')), ok(git(b, 'rev-parse', 'HEAD')));
+  commit(a, 'three');
+  commit(b, 'four');
+  ok(git(b, 'push', '-q', 'origin', 'main'));
+  const before = ok(git(a, 'rev-parse', 'HEAD'));
+  assert.throws(() => pumpModule.syncIntegration(a, 'main'), /ff-only|fast-forward/i);
+  assert.equal(ok(git(a, 'rev-parse', 'HEAD')), before, 'a diverged clone is left as it was');
 });

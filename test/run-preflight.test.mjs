@@ -442,6 +442,26 @@ test('hornbook-conflict keeps the stale refusal for a behind branch whose workfl
   }
 });
 
+// DH-1511: a task branch that already holds origin/<integration> (a hand merge got there first) has nothing to merge, so
+// the launch stops with one line before any Archon call instead of a run its prepare gate refuses.
+test('hornbook-conflict on a task branch that already holds the integration head starts nothing and says so in one line', async () => {
+  const { project } = setup({ cut: 'b', ownCommit: true });
+  assert.equal(git(project, 'merge-base', `origin/${BRANCH}`, 'origin/main'), git(project, 'rev-parse', 'origin/main'));
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE);
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let error = null;
+  try { await runWorkflow(project, 'hornbook-conflict', '', { task: ID, actor: ACTOR }); } catch (e) { error = e; } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  // The only Archon call is the stale-run read every launch makes before its preflight (DH-1187); no workflow call.
+  const calls = fs.readFileSync(path.join(STATE, 'argv.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(calls, [['status', '--json']]);
+  assert.ok(error, 'the launch did not fail');
+  assert.equal(error.message, `${BRANCH} already holds origin/main; nothing to merge, nothing launched`);
+});
+
 test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
   const fix = 'origin has no release.';
   for (const noWorktree of [false, true]) {

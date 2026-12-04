@@ -66,7 +66,7 @@ test('Workflows, a run, Metrics, Improvements, the Links layout and Setup link t
   for (let i = 0; i < 500 && !dash.includes('dash-tiles'); i++) { dash = await at('/p/shop/metrics'); if (!dash.includes('dash-tiles')) await new Promise((r) => setImmediate(r)); }
   // [address, the title's closing tag, the title link, the panels' [closing tag, link], links that sit without a heading]
   const views = [
-    ['/p/shop/workflows', '<h1>Workflows <span class="badge">shop</span></h1>', 'workflows#the-run-list', [['<h2>Available workflows</h2>', 'workflows#available-workflows']], []],
+    ['/p/shop/workflows', '<h1>Workflows</h1>', 'workflows#the-run-list', [['<h2>Available workflows</h2>', 'workflows#available-workflows']], []],
     [`/p/shop/workflows/run/${ID(1)}`, '<h1>hornbook-task <span class="badge">Passed</span></h1>', 'workflows#a-runs-page',
       [['<h2>DH-1</h2>', 'workflows#the-run-panel'], ['<h2>Step graph</h2>', 'workflows#the-step-graph'], ['<h2>Steps</h2>', 'workflows#a-runs-steps']], []],
     ['/p/shop/metrics', '<h1>Metrics</h1>', 'metrics#metrics',

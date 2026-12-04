@@ -1,0 +1,5 @@
+# Hornbook guide: hb ui Overview view
+
+The Overview shows Needs you cards (project, task link and one action line), a Running now table (task, workflow linked to its run page, current step, elapsed time, newest first, a paused run marked paused; "Nothing running." when none), the tasks landed in the last 24 hours, and a Trend, last six weeks panel with one block per project naming the cohort its Metrics dashboard opens on and drawing that cohort's weekly Median lead time and First-pass build rate with their first-to-last direction (from the Metrics view's own reads; a pending or failed read leaves a gap and a note).
+
+Running now and the top bar's `N running` counter read each project's runs in progress (running, pending, queued and paused) from Archon's run list through its command line, as `hb report` does, filtered to the checkout, so they need no Archon console. The list is read at most once per 15 seconds, and a page load waits for it at most 3 seconds; a list that cannot be read is named in the panel and makes the counter a dash whose hover says why. When a console runs, it adds each run's live step detail.

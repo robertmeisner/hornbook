@@ -142,7 +142,8 @@ require('node:module').syncBuiltinESMExports();
 `);
 const cli = (w, args, env = {}) => spawnSync(process.execPath, [CLI, 'run', ...args, '--project', w.project], {
   cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: {
-    ...process.env, HB_HOME: w.home, ...env,
+    // A pump that runs this suite passes its own claim receipt; the fixture's launches must not see it.
+    ...process.env, HB_PUMP_CLAIM_RECEIPT: undefined, HB_HOME: w.home, ...env,
     NODE_OPTIONS: [env.NODE_OPTIONS ?? process.env.NODE_OPTIONS, `--require="${authStub.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
   },
 });

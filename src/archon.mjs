@@ -247,19 +247,24 @@ function runMarks(home) {
   }
   return marks;
 }
-const savedKey = (entry, limit) => `${limit} ${entry.home}`;
-// The saved listing that answers this entry now, or null: the selected home, a moved mark, an unfinished saved run, or
-// no or an unreadable saved listing reads live.
-function savedListing(project, entry, limit, marks) {
+// DH-1522: one entry per home, `{ marks, limit, listing }`, holding the listing read with the largest limit; it answers
+// a smaller or equal limit by its newest runs, and a larger one only when it is whole. An entry without a numeric
+// limit is the old per-limit format: never used, dropped at the next save.
+const readSavedListings = (file) => readJson(file, {});
+const isWhole = (listing) => !(Number.isInteger(listing.total) && listing.total > listing.runs.length);
+// The saved listing that answers this entry now, or null: the selected home, a moved mark, an unfinished saved run, a
+// short listing read with a smaller limit, or no or an unreadable saved listing reads live. `all` is the parsed file.
+function savedListing(all, entry, limit, marks) {
   if (entry.selected) return null;
-  let saved;
-  try { saved = readJson(statePath(project, SAVED_LISTINGS), {})[savedKey(entry, limit)]; } catch { return null; }
+  const saved = all?.[entry.home];
   const runs = saved?.listing?.runs;
-  if (!Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
-  return runs.every((r) => FINISHED.has(r?.status)) ? saved.listing : null;
+  if (!Number.isInteger(saved?.limit) || !Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
+  if (saved.limit < limit && !isWhole(saved.listing)) return null;
+  return runs.every((r) => FINISHED.has(r?.status)) ? { ...saved.listing, runs: runs.slice(0, limit) } : null;
 }
 // Saves an unselected home's live answer with the marks read before that read, so a run that starts during the read moves
-// a mark past the saved one. A lost race between two writers only costs a later live read.
+// a mark past the saved one. A lost race between two writers only costs a later live read. An entry with the same marks
+// read with a larger limit, whose runs are all finished, is kept: it still answers this limit.
 function saveListing(project, entry, limit, marks, listing) {
   if (entry.selected || !Array.isArray(listing?.runs)) return;
   try {
@@ -267,23 +272,34 @@ function saveListing(project, entry, limit, marks, listing) {
     let all = {};
     try { all = readJson(file, {}); } catch { /* unreadable: replaced */ }
     if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
-    all[savedKey(entry, limit)] = { marks, listing };
-    writeJsonAtomic(file, all);
+    const kept = Object.fromEntries(Object.entries(all).filter(([, v]) => Number.isInteger(v?.limit)));
+    const prior = kept[entry.home];
+    if (prior && prior.limit > limit && JSON.stringify(prior.marks) === JSON.stringify(marks) && savedListing(kept, entry, limit, marks)) return;
+    kept[entry.home] = { marks, limit, listing };
+    writeJsonAtomic(file, kept);
   } catch { /* a state folder that cannot be written only loses the saving */ }
 }
-// Each entry with its marks and, when one answers, its saved listing. `fresh` reads every home live.
-const withSaved = (project, entries, limit, fresh) => entries.map((entry) => {
-  const marks = entry.selected ? null : runMarks(entry.home);
-  return { entry, marks, saved: fresh || entry.selected ? null : savedListing(project, entry, limit, marks) };
-});
+// Each entry with its marks and, when one answers, its saved listing. `fresh` reads every home live. The saved file is
+// parsed once per call, and only when an unselected home may be answered from it.
+function withSaved(project, entries, limit, fresh, readSaved = readSavedListings) {
+  let all = null;
+  if (!fresh && entries.some((e) => !e.selected)) {
+    try { all = readSaved(statePath(project, SAVED_LISTINGS)); } catch { /* unreadable: every home reads live */ }
+  }
+  return entries.map((entry) => {
+    const marks = entry.selected ? null : runMarks(entry.home);
+    return { entry, marks, saved: fresh || entry.selected ? null : savedListing(all, entry, limit, marks) };
+  });
+}
 
 // Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
 // never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run, and an
 // idle unselected home is answered from its saved listing unless `fresh`. `list` (tests) answers for one home.
 // `selectedListing`, when given, is the selected home's list a caller has just read with the same arguments.
-export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing } = {}) {
+// `readSaved` (tests) parses the saved listings file.
+export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing, readSaved } = {}) {
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
-  return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh).map(({ entry, marks, saved }) => {
+  return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
     if (saved) return { ...entry, listing: saved };
     const listing = (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
     saveListing(project, entry, limit, marks, listing);

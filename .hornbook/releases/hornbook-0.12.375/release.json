@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.374",
+  "id": "hornbook-0.12.375",
   "name": "hornbook",
-  "version": "0.12.374",
-  "content": "33ada496ea5cce2badeaed2a2dfe186df4da39bfd11f66c649c71f1bea89f709",
+  "version": "0.12.375",
+  "content": "52b49a707af143050046c09d3644691ea655a69f655a244010713d1778170cc4",
   "lockFingerprint": "25e832f6e1abae59f5ffdd6fb9c9ffb1b5048e4ceb5573fc1fdedcc7b6c6c510",
   "builder": {
-    "version": "0.12.374",
-    "fingerprint": "dfd228fe7646315424d460532e2dcad03a1f4c3b1b16e35683bb81a6c9dee1e3",
-    "hostFingerprint": "87243bfe74c5d3fd4ed871d63605db63936687ddb47d515ac7a8828f6c7b65cd",
+    "version": "0.12.375",
+    "fingerprint": "f9222ca593d42238add76fde0cd99e71abb96a729bc213634b00dcf2239eb63b",
+    "hostFingerprint": "5b994c4d761e57dba43e5fc78c187bcba06da755351454495839c7fd76591e1a",
     "revision": null,
-    "sourceContent": "f861419443fcb6b59f3cf3effc6e0836e2953cd35e5d3b2973c1edc919f45934",
-    "source": "files:f861419443fcb6b59f3cf3effc6e0836e2953cd35e5d3b2973c1edc919f45934"
+    "sourceContent": "9cd5a07b6b5b14128c67f4ce90c3e6d4ad524cb1a88a85d565648761dd92b4f4",
+    "source": "files:9cd5a07b6b5b14128c67f4ce90c3e6d4ad524cb1a88a85d565648761dd92b4f4"
   },
   "components": {
     "archon": {
@@ -442,8 +442,8 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 1024,
-        "seconds": 1892,
+        "runs": 1027,
+        "seconds": 1893,
         "usd": null
       },
       "hornbook-groom": {
@@ -489,9 +489,9 @@
     },
     "classes": {
       "S": {
-        "tasks": 264,
+        "tasks": 265,
         "seconds": 2040,
-        "usd": 5.29
+        "usd": 5.27
       },
       "M": {
         "tasks": 447,
@@ -525,15 +525,15 @@
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 1.15,
+        "usd": 1.18,
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 0.62,
+        "usd": 0.7,
         "samples": 20
       },
       "grill-risk-r1": {
-        "usd": 0.69,
+        "usd": 0.74,
         "samples": 12
       },
       "synthesize-r1": {
@@ -541,7 +541,7 @@
         "samples": 8
       },
       "draft-r2": {
-        "usd": 0.39,
+        "usd": 0.47,
         "samples": 8
       },
       "grill-structure-r2": {
@@ -617,7 +617,7 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 1.36,
+        "usd": 1.19,
         "samples": 20
       },
       "fix-r1": {

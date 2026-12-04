@@ -1,5 +1,5 @@
 name: hornbook-conflict
-# hb:about Merges the integration branch into a task branch that no longer merges cleanly, and has one fresh agent resolve the conflicted files, the files their code was moved into and the task's own changed files. The coordinator starts it with hb run hornbook-conflict, or hb pump --land starts it for a lane that ended in a conflict. It produces one checked merge commit on the task branch; a recheck of that head is a separate run.
+# hb:about Merges the integration branch into a task branch that no longer merges cleanly, and has one fresh agent resolve it in the conflicted files, the files their code moved into and the task's changed files. The coordinator starts it with hb run hornbook-conflict, or hb pump --land for a lane that ended in a conflict. It produces one checked merge commit; a recheck of that head is a separate run.
 description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: {{provider}}
 model: {{model}}
@@ -24,7 +24,7 @@ nodes:
 
   # One fresh agent, only when git left a conflict. It edits the conflicted, carried and task-changed files; the finish gate judges and commits.
   - id: resolve
-    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted files, the carried files the other side moved their code into and, where main's change reaches them, the task's own changed files, so each keeps both sides' intent, without committing.
+    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted, carried and, where main's change reaches them, task-changed files so each keeps both sides' intent, without committing.
     # hb:lane Resolver
     depends_on: [prepare]
     when: "$prepare.output == 'conflict'"

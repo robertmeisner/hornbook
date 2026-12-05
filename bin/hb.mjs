@@ -285,8 +285,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.
-    With --all it waits on every run in flight instead: one CHANGED: line per run state change, lane lines as
-    NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes
+    With --all it waits on every run in flight instead: a PENDING: line per ended run not yet recorded and per
+    decision wait when it starts, one CHANGED: line per run state change (full run IDs), lane lines as
+    NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes, always
+    ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable; only settled means done
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example

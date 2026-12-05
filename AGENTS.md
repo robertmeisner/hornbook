@@ -147,6 +147,10 @@ The views of `hb ui` are for people, and people should enjoy working with them. 
 
 Acceptance of a task that changes a view includes the coordinator's look at the view in a browser at 1440 and 390 pixels wide, in dark and in light mode. A look that finds the view tiring to use is a reason to send the task back. `human:robert` set this rule in the coordinator session on 2026-12-03. Tracked by DH-1468.
 
+## Monitoring builds
+
+The coordinator keeps watching every build it started or inherited until its result is read and handled, as the hb-coordinator skill's "Keep watching every build until it settles" duty says: `hb watch --all --as <you>` (or the pump) runs in the background, each PENDING, CHANGED and NEEDS COORDINATOR line is acted on, and the watch starts again after any RESULT line other than `RESULT: settled`. Robert Meisner set this rule in the Hornbook Codex coordinator chat on 2026-12-05: "you should always monitor" and "coordiantor must monitor it must be part of the harness". Tracked by DH-1585.
+
 ## Standing facts about this machine and setup (DH-929)
 
 Two facts no file the groom generates can show; `facts.json` in a groom's artifacts folder carries the others (providers per workflow step, core count, the integration branch and its newest activation):

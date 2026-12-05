@@ -568,7 +568,7 @@ test('authentication case: one row per profile route with its type, reference an
     assert.equal(auth.split('Default for fresh runs').length - 1, 2, 'the label sits only on the default profile\'s rows');
     assert.ok(text(auth).includes("A key's presence in the UI process is configuration only; it does not prove API access."), 'the note says presence does not prove API access');
     for (const word of ['subscription', 'fall back', 'falls back']) assert.ok(!text(accounts).toLowerCase().includes(word), `the part never says "${word}"`);
-    assert.ok(auth.includes('<div class="setup-table-wrap"><table class="setup-table">'), 'the block is a Setup table');
+    assert.ok(auth.includes('<div class="setup-table-wrap auth"><table class="setup-table">'), 'the block is a Setup table');
     assert.ok(rowOf(auth, LONG_DIR).includes(`<code class="route-ref">${LONG_DIR}</code>`), 'the reference is wrappable code');
     assertHidden([res.body, (await get(at('/p/shop/help'))).body], out, [shop]);
   }, { doctor: async (p) => routesDoctor(p.name) });

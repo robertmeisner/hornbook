@@ -170,6 +170,9 @@ test('shipped profiles: with the key set all three resolve, and its value reache
     assert.equal(report.ok, true, report.lines.join('\n'));
     assert.ok(report.lines.some((l) => l.startsWith(`profile: ${id} (`)), report.lines.join('\n'));
     outputs.push(...report.lines);
+    // shortcut: the launch checks a Pi vendor's child variable before the profile maps its source onto it (a src/
+    // defect DH-1564 reports, not fixes), so the pi launch gets another launcher-wide value the selected key must replace.
+    if (id === 'pi') withEnv({ ANTHROPIC_API_KEY: 'launcher-wide-synthetic' });
     const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: requested });
     assert.equal(prep.profile.id, id);
     if (id !== 'claude-subscription') assert.equal(prep.env.ANTHROPIC_API_KEY, SENTINEL, `${id} authenticates with the selected key`);

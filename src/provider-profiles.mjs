@@ -113,6 +113,11 @@ export function resolveRunProfile(release, releaseDir, { workflow, requested, st
   return { id, workflow, profile, accounts, variant, configDir, models: profile.models?.[workflow] ?? {}, deepseek: deepseekRelease(profile.models) };
 }
 
+// Each Pi vendor's child variable of the selected profile, read from the source variable the profile names, never from
+// an ambient child. The launch applies it before the run's key check and profileEnv in the run environment (DH-1573).
+export const piChildVars = (selection, env) => Object.fromEntries(
+  Object.values(selection.profile.accounts?.pi?.apiKeyEnv ?? {}).map(({ child, source }) => [child, env[source]]));
+
 // The environment a profiled run gets: the selected account's route and no ambient credential the route did not choose.
 // A config folder goes in as HB_CLAUDE_CONFIG_DIR so runEnv validates and strips it exactly as an operator's folder; an
 // API-key route reads its value in memory and sets ANTHROPIC_API_KEY; a Pi vendor key is set to its child variable.
@@ -131,8 +136,7 @@ export function profileEnv(selection, env) {
   }
   const codex = selection.accounts.find((a) => a.provider === 'codex');
   if (codex) out.CODEX_HOME = codex.reference;
-  const pi = selection.profile.accounts?.pi?.apiKeyEnv ?? {};
-  for (const [vendor, { child, source }] of Object.entries(pi)) out[child] = env[source];
+  Object.assign(out, piChildVars(selection, env));
   if (selection.deepseek) {
     const token = (out[DEEPSEEK.key] ?? '').trim();
     if (!token) throw new Error(`${DEEPSEEK.key} is not set; provider profile ${selection.id} runs every AI step on DeepSeek. Set it in your environment, not in a file`);

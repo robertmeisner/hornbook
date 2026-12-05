@@ -21,7 +21,7 @@ import { fillResumedSteps, transcriptFolderOf } from './transcript-usage.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
-import { PROTECTED_PROFILE_REFUSAL, continuationProfile, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
+import { PROTECTED_PROFILE_REFUSAL, continuationProfile, piChildVars, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -2867,7 +2867,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     try { staleBin = archonBinFor(release); } catch { /* preflight or the launch names the missing tool */ }
     const unbound = kind === INTEGRATE && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length;
     let launchReady = true;
-    try { launchEnv(release, plain, unbound); } catch { launchReady = false; }
+    try { launchEnv(release, selection ? { ...plain, ...piChildVars(selection, plain) } : plain, unbound); } catch { launchReady = false; }
     if (staleBin && launchReady) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
       const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);
       console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: ${releaseCommand(staleBin, s.id, plain)}`, text));
@@ -2900,7 +2900,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // charge mode and steps are judged for the variant it will actually run, not the conventional render (DH-1170).
   const archonForRun = selection ? { ...release.archon, models: selection.profile.models, modelSource: null } : release.archon;
   // A config-folder profile is resolved as this launch's own folder, so runEnv validates and strips it exactly as one.
-  const folderPlain = selection?.configDir ? { ...plain, [HB_VAR]: selection.configDir } : plain;
+  // A Pi vendor's child is set from its selected source first, so the key check judges the key the run will get.
+  const selectedPlain = selection ? { ...plain, ...piChildVars(selection, plain) } : plain;
+  const folderPlain = selection?.configDir ? { ...selectedPlain, [HB_VAR]: selection.configDir } : selectedPlain;
   const launchResult = launchEnv(release, folderPlain, launch && !Object.keys(archonForRun?.models?.[INTEGRATE] ?? {}).length, archonForRun);
   const claude = selection ? { ...launchResult.claude, line: null } : launchResult.claude;
   const baseEnv = launchResult.env;

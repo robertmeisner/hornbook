@@ -567,6 +567,7 @@ test('authentication case: one row per profile route with its type, reference an
     ], 'one row per route: profile, type, reference and readiness; an API key is read from the UI process, not from the stored doctor state');
     assert.equal(auth.split('Default for fresh runs').length - 1, 2, 'the label sits only on the default profile\'s rows');
     assert.ok(text(auth).includes("A key's presence in the UI process is configuration only; it does not prove API access."), 'the note says presence does not prove API access');
+    assert.ok(text(auth).includes('Next ready fallback: none. Skipped: spare (unavailable), lab (unverified).'), 'DH-1565: the block names no ready fallback and why each profile after the default was skipped');
     for (const word of ['subscription', 'fall back', 'falls back']) assert.ok(!text(accounts).toLowerCase().includes(word), `the part never says "${word}"`);
     assert.ok(auth.includes('<div class="setup-table-wrap auth"><table class="setup-table">'), 'the block is a Setup table');
     assert.ok(rowOf(auth, LONG_DIR).includes(`<code class="route-ref">${LONG_DIR}</code>`), 'the reference is wrappable code');
@@ -599,6 +600,7 @@ test('no roster case: no profiles name the conventional route, an unavailable ro
     assert.match(text(roster), /This release's profiles are a roster only: fresh runs use the conventional route, the accounts and keys above\./);
     assert.ok(!roster.includes('Default for fresh runs'), 'a roster-only release names no default for fresh runs');
     assert.equal(bodyRows(roster).length, 6, 'its routes are still listed');
+    assert.ok(!roster.includes('Next ready fallback'), 'DH-1565: a roster-only release names no fallback');
     assertHidden(bodies, out, Object.values(dirs));
   }, { doctor: async (p) => doctors[p.name] });
 });

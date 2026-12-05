@@ -205,7 +205,7 @@ const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}
 const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const SET = 'set in the UI process';
 const NOT_SET = 'not set in the UI process';
-const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', missing: 'bad', unavailable: 'bad', [NOT_SET]: 'bad' };
+const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', 'Pi runtime unavailable': 'bad', missing: 'bad', unavailable: 'bad', [NOT_SET]: 'bad' };
 const state = (text) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`);
 const dash = '<span class="none">&mdash;</span>';
 const COMPUTING = 'being computed';
@@ -300,27 +300,64 @@ function accountsPart(project, { release, manifest, doctor, env }) {
   return part(project, { id: 'accounts', title: 'Providers and accounts', sources: [release, manifest, doctor, { label: 'the page environment (names only)' }], body: body + authentication(manifest, doctor, env) });
 }
 
-// DH-1562: one route of a profile as its type, its reference and its readiness. An API key is read from the UI process
+// DH-1565: one route's readiness, which both its row and the fallback line read. An API key is read from the UI process
 // itself, as the key rows above are, since a stored doctor result may come from a process with another environment.
+function readiness(r, env) {
+  if (r.mode === 'api-key') return typeof env[r.reference] === 'string' && env[r.reference] !== '' ? 'ready' : 'unavailable';
+  return r.state === 'ready' || r.state === 'unavailable' ? r.state : 'unverified';
+}
+const READY_TEXT = {
+  'api-key': { ready: SET, unavailable: NOT_SET },
+  keyless: { ready: 'Pi runtime ready', unavailable: 'Pi runtime unavailable', unverified: 'Pi runtime unknown' },
+  cli: { ready: 'signed in', unavailable: 'signed out', unverified: 'unknown' },
+};
+
+// DH-1562: one route of a profile as its type, its reference and its readiness.
 function routeCells(r, env) {
   const notes = [];
-  let type, ready;
-  if (r.mode === 'api-key') {
-    type = 'API key';
-    ready = typeof env[r.reference] === 'string' && env[r.reference] !== '' ? SET : NOT_SET;
-    if (r.provider === 'pi') notes.push('Pi runtime not probed');
-  } else if (r.mode === 'keyless') {
-    type = 'Keyless';
-    ready = r.state === 'ready' ? 'Pi runtime ready' : 'Pi runtime unknown';
-  } else {
-    type = 'CLI sign-in';
-    ready = { ready: 'signed in', unavailable: 'signed out' }[r.state] ?? 'unknown';
-    if (plain(r.detail) && r.detail !== ready) notes.push(plain(r.detail));
-  }
+  const kind = r.mode === 'api-key' || r.mode === 'keyless' ? r.mode : 'cli';
+  const ready = READY_TEXT[kind][readiness(r, env)];
+  const type = { 'api-key': 'API key', keyless: 'Keyless', cli: 'CLI sign-in' }[kind];
+  if (kind === 'api-key' && r.provider === 'pi') notes.push('Pi runtime not probed');
+  if (kind === 'cli' && plain(r.detail) && r.detail !== ready) notes.push(plain(r.detail));
   if (plain(r.reset)) notes.push(`resets ${plain(r.reset)}`);
   const by = [r.provider, r.vendor].map(plain).filter(Boolean).join(' ');
   return [`<span class="type">${type}</span>${by ? ` <span class="none sub">${esc(by)}</span>` : ''}`, `<code class="route-ref">${esc(plain(r.reference))}</code>`,
     `${state(ready)}${notes.length ? ` <span class="none sub">${esc(notes.join('; '))}</span>` : ''}`];
+}
+
+// DH-1565: the first profile after the roster's default whose routes are all ready, none held by a quota reset after
+// `now` and none on an account (mode and reference) of the default; each profile passed over before it, with its reason.
+// Null for a roster fresh runs cannot select. Advice only: nothing selects or starts the profile.
+export function nextFallback(profiles, { env = {}, now } = {}) {
+  const p = obj(profiles);
+  if (p.status !== 'ok' || p.selectable !== true) return null;
+  const all = list(p.profiles).map(obj);
+  const at = all.findIndex((x) => x.id === p.default);
+  const account = (r) => `${plain(r.mode)}\0${plain(r.reference)}`;
+  const taken = new Set(at < 0 ? [] : list(all[at].routes).map((r) => account(obj(r))));
+  const skipped = [];
+  for (const x of all.slice(at + 1)) {
+    const routes = list(x.routes).map(obj);
+    const states = routes.map((r) => readiness(r, env));
+    const held = routes.find((r) => Date.parse(plain(r.reset)) > now);
+    const reason = !routes.length ? 'no account route'
+      : states.includes('unavailable') ? 'unavailable'
+        : states.includes('unverified') ? 'unverified'
+          : held ? `held until ${plain(held.reset)}`
+            : routes.some((r) => taken.has(account(r))) ? 'same account as the default' : null;
+    if (!reason) return { profile: plain(x.id), skipped };
+    skipped.push({ id: plain(x.id), reason });
+  }
+  return { profile: null, skipped };
+}
+
+// DH-1565: the fallback line under the authentication table, for a roster fresh runs can select.
+function fallbackLine(next) {
+  if (!next) return '';
+  const id = next.profile && esc(next.profile);
+  const skipped = next.skipped.length ? `<p class="note">Skipped: ${next.skipped.map((s) => `${esc(s.id)} (${esc(s.reason)})`).join(', ')}.</p>` : '';
+  return `<p class="note">Next ready fallback: ${id ? `${id}. Nothing switches to it by itself; a run uses it only when started with --profile ${id}.` : 'none.'}</p>${skipped}`;
 }
 
 // The Workflow authentication block: each profile route of the active release, what a fresh run takes, and the manifest's
@@ -344,6 +381,7 @@ function authentication(manifest, doctor, env) {
   });
   return head + (p.selectable ? '' : `<p class="note">This release's profiles are a roster only: fresh runs use the conventional route, ${conventional}</p>`)
     + (rows.length ? table(['Profile', 'Type', 'Reference', 'Readiness'], rows, 'auth') : '<p class="empty">The release lists no profile.</p>')
+    + fallbackLine(nextFallback(p, { env, now: Date.now() }))
     + `<p class="note">A key's presence in the UI process is configuration only; it does not prove API access.</p>${extra}`;
 }
 
@@ -491,7 +529,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. Under Providers, Workflow authentication lists each profile's routes (an API key or a CLI sign-in), whether each is ready and which profile fresh runs take by default; an API key is named set or not set in the UI process, which does not prove API access. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. The view changes no setting and never shows a key's value.",
+  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. Under Providers, Workflow authentication lists each profile's routes (an API key or a CLI sign-in), whether each is ready and which profile fresh runs take by default; an API key is named set or not set in the UI process, which does not prove API access. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

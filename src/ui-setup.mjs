@@ -84,6 +84,9 @@ const BRIEF = 'the task script brief --json';
 // else doctor reports (its warnings or environment, for example).
 const prim = (v) => (['string', 'number', 'boolean'].includes(typeof v) ? v : undefined);
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, prim(obj(o)[k])]));
+const ROUTE_FIELDS = ['provider', 'mode', 'reference', 'vendor', 'state', 'detail', 'reset'];
+// DH-1562: a stored result of the earlier shape kept routes without their state, so it is read again.
+const currentShape = (result) => list(obj(obj(result).profiles).profiles).every((p) => list(obj(p).routes).every((r) => typeof obj(r).state === 'string'));
 function doctorFields(report) {
   const d = obj(report), q = obj(d.quota), p = obj(d.profiles);
   return {
@@ -91,7 +94,7 @@ function doctorFields(report) {
     components: list(d.components).map((c) => pick(c, ['id', 'installed', 'active', 'authenticated'])),
     quota: { unavailable: Boolean(q.unavailable), rows: list(q.rows).map((r) => pick(r, ['account', 'unknown', 'atLimit', 'usedPercent', 'reset'])) },
     ...(d.profiles && { profiles: { ...pick(p, ['status', 'reason', 'default', 'selectable']), allowed: list(p.allowed).map(prim),
-      profiles: list(p.profiles).map((x) => ({ ...pick(x, ['id']), routes: list(obj(x).routes).map((r) => pick(r, ['mode', 'reference'])) })) } }),
+      profiles: list(p.profiles).map((x) => ({ ...pick(x, ['id', 'default']), routes: list(obj(x).routes).map((r) => pick(r, ROUTE_FIELDS)) })) } }),
   };
 }
 
@@ -117,7 +120,7 @@ function doctorEntry(project, readers, signal) {
   try {
     const kept = key && readJson(file, null);
     const age = Date.now() - Date.parse(kept?.at);
-    if (kept?.key === key && age >= 0 && age <= DOCTOR_KEEP_MS && kept.result && typeof kept.result === 'object') {
+    if (kept?.key === key && age >= 0 && age <= DOCTOR_KEEP_MS && kept.result && typeof kept.result === 'object' && currentShape(kept.result)) {
       return { done: true, result: { label: doctorLabel(kept.at), value: doctorFields(kept.result) } };
     }
   } catch { /* an unreadable stored result is not used */ }
@@ -200,7 +203,9 @@ const problems = (sources) => {
 const sourcesLine = (sources) => `<p class="source">Read from ${sources.map((s) => `${esc(s.label)}${s.pending ? ' (being computed)' : ''}`).join(', ')}.</p>`;
 const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', 'signed out': 'bad', missing: 'bad', unavailable: 'bad' };
+const SET = 'set in the UI process';
+const NOT_SET = 'not set in the UI process';
+const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', missing: 'bad', unavailable: 'bad', [NOT_SET]: 'bad' };
 const state = (text) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`);
 const dash = '<span class="none">&mdash;</span>';
 const COMPUTING = 'being computed';
@@ -292,7 +297,54 @@ function accountsPart(project, { release, manifest, doctor, env }) {
     rows.push([`<strong>${esc(why)}</strong>`, `key <code>${esc(name)}</code>`, state(typeof value === 'string' && value !== '' ? 'present' : 'missing'), dash]);
   }
   const body = rows.length ? table(['Provider', 'Kind', 'State', 'Usage limit'], rows) : '<p class="empty">The release names no provider account or key.</p>';
-  return part(project, { id: 'accounts', title: 'Providers and accounts', sources: [release, manifest, doctor, { label: 'the page environment (names only)' }], body });
+  return part(project, { id: 'accounts', title: 'Providers and accounts', sources: [release, manifest, doctor, { label: 'the page environment (names only)' }], body: body + authentication(manifest, doctor, env) });
+}
+
+// DH-1562: one route of a profile as its type, its reference and its readiness. An API key is read from the UI process
+// itself, as the key rows above are, since a stored doctor result may come from a process with another environment.
+function routeCells(r, env) {
+  const notes = [];
+  let type, ready;
+  if (r.mode === 'api-key') {
+    type = 'API key';
+    ready = typeof env[r.reference] === 'string' && env[r.reference] !== '' ? SET : NOT_SET;
+    if (r.provider === 'pi') notes.push('Pi runtime not probed');
+  } else if (r.mode === 'keyless') {
+    type = 'Keyless';
+    ready = r.state === 'ready' ? 'Pi runtime ready' : 'Pi runtime unknown';
+  } else {
+    type = 'CLI sign-in';
+    ready = { ready: 'signed in', unavailable: 'signed out' }[r.state] ?? 'unknown';
+    if (plain(r.detail) && r.detail !== ready) notes.push(plain(r.detail));
+  }
+  if (plain(r.reset)) notes.push(`resets ${plain(r.reset)}`);
+  const by = [r.provider, r.vendor].map(plain).filter(Boolean).join(' ');
+  return [`${type}${by ? ` <span class="none">${esc(by)}</span>` : ''}`, `<code class="route-ref">${esc(plain(r.reference))}</code>`,
+    `${state(ready)}${notes.length ? ` <span class="none">${esc(notes.join('; '))}</span>` : ''}`];
+}
+
+// The Workflow authentication block: each profile route of the active release, what a fresh run takes, and the manifest's
+// profiles the release does not hold. It never names a value, a token or an account identity.
+function authentication(manifest, doctor, env) {
+  const head = '<h3>Workflow authentication</h3>';
+  if (doctor.pending) return `${head}<p class="note">${COMPUTING}</p>`;
+  if (!doctor.value) return '';
+  const p = doctor.value.profiles;
+  const conventional = 'the accounts and keys above.';
+  if (p?.status === 'unavailable') return `${head}<p class="source-problem">Provider profiles unavailable: ${esc(plain(p.reason))}</p>`;
+  const policy = obj(obj(manifest.value).providerProfiles);
+  const allowed = new Set(list(p?.allowed).map(plain));
+  const outside = [...new Set([...Object.keys(obj(policy.profiles)), ...list(policy.allowed).map(plain)])].filter((id) => id && !allowed.has(id));
+  const extra = outside.length ? `<p class="note">In the manifest, not in the active release: ${outside.map((id) => `<code>${esc(id)}</code>`).join(', ')}.</p>` : '';
+  if (!p) return `${head}<p class="note">No provider profile roster: runs use the conventional route, ${conventional}</p>${extra}`;
+  const rows = list(p.profiles).flatMap((x) => {
+    const id = `<strong class="profile">${esc(plain(x?.id))}</strong>${p.selectable && x?.default === true ? ` ${chip('Default for fresh runs', 'state ok')}` : ''}`;
+    const routes = list(x?.routes).map((r) => [id, ...routeCells(obj(r), env)]);
+    return routes.length ? routes : [[id, dash, dash, '<span class="none">no account route</span>']];
+  });
+  return head + (p.selectable ? '' : `<p class="note">This release's profiles are a roster only: fresh runs use the conventional route, ${conventional}</p>`)
+    + (rows.length ? table(['Profile', 'Type', 'Reference', 'Readiness'], rows) : '<p class="empty">The release lists no profile.</p>')
+    + `<p class="note">A key's presence in the UI process is configuration only; it does not prove API access.</p>${extra}`;
 }
 
 function modelsPart(project, { release, doctor }) {
@@ -415,6 +467,7 @@ table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-
 table.setup-table tbody tr:last-child>*{border-bottom:0}
 .setup code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 table.setup-table code{overflow-wrap:normal;white-space:nowrap}
+.setup code.route-ref{white-space:normal;overflow-wrap:anywhere}
 .setup .state{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 .setup .state.ok{background:var(--state-ok-bg);color:var(--state-ok)}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}
@@ -434,7 +487,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. The view changes no setting and never shows a key's value.",
+  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. Under Providers, Workflow authentication lists each profile's routes (an API key or a CLI sign-in), whether each is ready and which profile fresh runs take by default; an API key is named set or not set in the UI process, which does not prove API access. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

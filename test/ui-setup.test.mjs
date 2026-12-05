@@ -619,7 +619,7 @@ test('redaction and cache case: only the plain route fields are stored, and a st
   const profiles = kept.result.profiles;
   assert.deepEqual(Object.keys(profiles.profiles[0]).sort(), ['default', 'id', 'routes'], 'a profile keeps only its id, default and routes');
   assert.deepEqual(Object.keys(profiles.profiles[0].routes[0]).sort(), ['detail', 'mode', 'provider', 'reference', 'reset', 'state'], 'a route keeps only its plain fields');
-  assert.deepEqual(Object.keys(profiles.profiles[1].routes[1]).sort(), ['detail', 'mode', 'provider', 'reference', 'reset', 'state', 'vendor']);
+  assert.deepEqual(Object.keys(profiles.profiles[1].routes[1]).sort(), ['detail', 'mode', 'provider', 'reference', 'state', 'vendor'], 'a Pi route keeps its vendor; an unknown (null) reset is not kept');
   const second = await startLogged();
   assert.equal(calls.doctor, 1, 'control: a current stored entry is reused');
   assert.equal(text(bodyRows(authOf(partOf(main(second), 'accounts')))[0]), `work Default for fresh runs CLI sign-in claude ${LONG_DIR} signed in resets 2026-12-05T20:00:00.000Z`, 'the reused entry shows the routes');

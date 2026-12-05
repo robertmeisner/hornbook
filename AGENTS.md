@@ -97,6 +97,10 @@ Ask for a person's decision in chat, including READY approval, acceptance or rej
 
 If hb still requires the person's own command, the agent must leave it pending without asking the person to run it. Record the gap with `hb task lesson <text> --task <id>` or in a new task so a words form can be added, tell the person in chat what is waiting, and wait. `human:robert` set this follow-up rule in the coordinator session on 2026-11-28. Tracked by DH-1116.
 
+## Owner rule: offer Hornbook UI when work starts
+
+When the coordinator starts a coordinating session with a human operator, and when it starts each new batch of work the operator delegates, it asks the operator once in chat whether they want to see Hornbook UI (`hb ui`). The offer is optional and non-blocking: already-authorized work goes on while the answer is pending, and the coordinator opens the UI or gives its link only on a yes. It does not ask again for each task in the batch, and a bounded workflow node never asks. The owner set this rule in the Hornbook Codex project chat on 2026-12-05: "coosrdinator isntructions should always ask human operator if he /she wants to see hornbook ui when starting the work". The shipped hb-coordinator skill states the same duty. Tracked by DH-1545.
+
 ## Current owner reservation on publication
 
 The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Preserve existing private and local work and apply any narrower current scope or pause.

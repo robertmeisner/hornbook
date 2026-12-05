@@ -26,6 +26,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
@@ -4693,16 +4694,15 @@ function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');
   if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('--digest must be the 64-character lowercase sha256 shown by inspection; nothing recorded');
-  // The task and subject come from Archon's record of the run, not from a file inside it.
-  const m = String(detail.user_message ?? '').trim().match(/^(\S+) (task|code)$/);
-  if (!m) throw new Error(`run ${record.run} has no "<task> <subject>" message; nothing recorded`);
+  // The task and subject come from Archon's record of the run, not from a file inside it; a profile line must bind to the record.
+  const m = boundRunMessage(detail.user_message, record, 'adjudicate');
   const file = path.join(record.artifacts, 'proposal.json');
   if (!exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
   const route = runRoute(project);
   if (route.key) onRoute(project, route, ['fetch', '-q'], [`+refs/heads/*:${route.ref('*')}`]);
   else git(project, 'fetch', '-q', 'origin');
-  const out = taskScript(project, ['adjudicate', m[1], '--run', record.run, '--subject', m[2], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
-  return { task: m[1], subject: m[2], receipt: out.receipt, unchanged: out.unchanged };
+  const out = taskScript(project, ['adjudicate', m.task, '--run', record.run, '--subject', m.subject, '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
+  return { task: m.task, subject: m.subject, receipt: out.receipt, unchanged: out.unchanged };
 }
 
 // A recheck records the reviewer node as its actor and the coordinator who confirmed the digest as confirmedBy.
@@ -4711,16 +4711,15 @@ function confirmRecheck(project, record, detail, actor, digest, script) {
   if (!actor) throw new Error('name the coordinator with --as');
   if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('--digest must be the 64-character lowercase sha256 shown by inspection; nothing recorded');
-  const m = String(detail.user_message ?? '').trim().match(/^(\S+) (task|code) (\S+)$/);
-  if (!m) throw new Error(`run ${record.run} has no "<task> <subject> <target>" message; nothing recorded`);
+  const m = boundRunMessage(detail.user_message, record, 'recheck');
   const file = record.artifacts && path.join(record.artifacts, 'proposal.json');
   if (!file || !exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
   // The protected receipt transaction fetches the ledger and recognizes retries before checking freshness.
   if (!script) ledgerTip(project, runRoute(project));
   const node = 'review';
   const reviewer = nodeActor(record, node);
-  const out = taskScript(project, ['confirm-recheck', m[1], '--run', record.run, '--subject', m[2], '--target', m[3], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json'], { script });
-  return { task: m[1], subject: m[2], target: m[3], receipt: out.receipt, unchanged: out.unchanged };
+  const out = taskScript(project, ['confirm-recheck', m.task, '--run', record.run, '--subject', m.subject, '--target', m.target, '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json'], { script });
+  return { ...m, receipt: out.receipt, unchanged: out.unchanged };
 }
 
 // Unrolled rounds name their nodes <node>-r<n>; each node instance is its own session.

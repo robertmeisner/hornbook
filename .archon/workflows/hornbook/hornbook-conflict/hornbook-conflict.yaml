@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.384 71bd3c8e4e054e577e285da8cc56c6f085f98341d2e1702e5f3418cf7667bb92
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.385 b6191ba8637dd86b7e64d0e01204963869a5e9a62f256afe0243fddccaaf7186
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files, the carried files and the task's changed files (taskChanged).

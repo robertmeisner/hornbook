@@ -319,8 +319,8 @@ function routeCells(r, env) {
   }
   if (plain(r.reset)) notes.push(`resets ${plain(r.reset)}`);
   const by = [r.provider, r.vendor].map(plain).filter(Boolean).join(' ');
-  return [`${type}${by ? ` <span class="none">${esc(by)}</span>` : ''}`, `<code class="route-ref">${esc(plain(r.reference))}</code>`,
-    `${state(ready)}${notes.length ? ` <span class="none">${esc(notes.join('; '))}</span>` : ''}`];
+  return [`<span class="type">${type}</span>${by ? ` <span class="none sub">${esc(by)}</span>` : ''}`, `<code class="route-ref">${esc(plain(r.reference))}</code>`,
+    `${state(ready)}${notes.length ? ` <span class="none sub">${esc(notes.join('; '))}</span>` : ''}`];
 }
 
 // The Workflow authentication block: each profile route of the active release, what a fresh run takes, and the manifest's
@@ -343,7 +343,7 @@ function authentication(manifest, doctor, env) {
     return routes.length ? routes : [[id, dash, dash, '<span class="none">no account route</span>']];
   });
   return head + (p.selectable ? '' : `<p class="note">This release's profiles are a roster only: fresh runs use the conventional route, ${conventional}</p>`)
-    + (rows.length ? table(['Profile', 'Type', 'Reference', 'Readiness'], rows) : '<p class="empty">The release lists no profile.</p>')
+    + (rows.length ? table(['Profile', 'Type', 'Reference', 'Readiness'], rows, 'auth') : '<p class="empty">The release lists no profile.</p>')
     + `<p class="note">A key's presence in the UI process is configuration only; it does not prove API access.</p>${extra}`;
 }
 
@@ -467,7 +467,11 @@ table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-
 table.setup-table tbody tr:last-child>*{border-bottom:0}
 .setup code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 table.setup-table code{overflow-wrap:normal;white-space:nowrap}
-.setup code.route-ref{white-space:normal;overflow-wrap:anywhere}
+.setup code.route-ref{display:inline-block;min-width:14ch;white-space:normal;overflow-wrap:anywhere}
+.setup .auth .type{white-space:nowrap}
+.setup .auth .sub{display:block;margin-top:3px;font-size:12px}
+.setup .setup-table-wrap.auth{container-type:inline-size}
+@container (max-width:620px){.setup .auth thead{display:none}.setup .auth table,.setup .auth tbody,.setup .auth tr,.setup .auth td{display:block}.setup .auth tr{padding:6px 0;border-bottom:1px solid var(--line)}.setup .auth tbody tr:last-child{border-bottom:0}.setup .auth td{padding:3px 12px;border-bottom:0}}
 .setup .state{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 .setup .state.ok{background:var(--state-ok-bg);color:var(--state-ok)}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}

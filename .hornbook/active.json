@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.385",
-  "content": "8f71284bbff5637edb3b36f575d65e79625fe8861f706a1587a2bb3fbdfe8989",
+  "release": "hornbook-0.12.386",
+  "content": "ef138313446c825feac295b8749a9342e7415e6eeee7df53a30b87da0ae40f01",
   "lockFingerprint": "183fb290dd93bb7fcb5eaf2d79cfc4ed2cd674b1f20a51ec78b285857a2d431c",
   "builder": {
-    "version": "0.12.385",
-    "fingerprint": "a678b3920632b0be98b5858172c293d390c6c514860ff22580c4c131dcfc8760",
-    "hostFingerprint": "76c998385c91dddf6ae32b5c8adce06ae22a70474f09daa880675ea3c5032292",
+    "version": "0.12.386",
+    "fingerprint": "820f7f0828134533bd858209ca6b548d6bc3f49c7049f930edd5575a89a956da",
+    "hostFingerprint": "c195e30593b0026658c87bc309869cd0f3322072d8c25bc55242bbfd4d73aaaf",
     "revision": null,
-    "sourceContent": "953fd32783ec849a67a9961f3a6855658b4a2e8bfcb6cd09afc63c2c48039edc",
-    "source": "files:953fd32783ec849a67a9961f3a6855658b4a2e8bfcb6cd09afc63c2c48039edc"
+    "sourceContent": "987277c6ca7c5f193b512be98344b0ea673d98bd5ef7c6e7a7e724ab0f204810",
+    "source": "files:987277c6ca7c5f193b512be98344b0ea673d98bd5ef7c6e7a7e724ab0f204810"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -117,7 +117,7 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 1.65,
+        "usd": 1.66,
         "samples": 20
       },
       "fix-r1": {
@@ -382,7 +382,7 @@
           "samples": 0
         },
         "review-r1": {
-          "usd": 1.65,
+          "usd": 1.66,
           "samples": 20
         },
         "fix-r1": {
@@ -419,11 +419,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.385",
-    "fingerprint": "a678b3920632b0be98b5858172c293d390c6c514860ff22580c4c131dcfc8760",
+    "version": "0.12.386",
+    "fingerprint": "820f7f0828134533bd858209ca6b548d6bc3f49c7049f930edd5575a89a956da",
     "revision": null,
-    "source": "files:953fd32783ec849a67a9961f3a6855658b4a2e8bfcb6cd09afc63c2c48039edc",
-    "sourceContent": "953fd32783ec849a67a9961f3a6855658b4a2e8bfcb6cd09afc63c2c48039edc"
+    "source": "files:987277c6ca7c5f193b512be98344b0ea673d98bd5ef7c6e7a7e724ab0f204810",
+    "sourceContent": "987277c6ca7c5f193b512be98344b0ea673d98bd5ef7c6e7a7e724ab0f204810"
   },
   "previous": null,
   "history": []

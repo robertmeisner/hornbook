@@ -10,7 +10,7 @@ Each task is a card in a column for its [stage](glossary.md#stage), with its id,
 
 ### The rule
 
-The cards and lines come from one read of the backlog ledger at the page's revision: a child names its parent with `parent_task_id`, a task lists what it waits for in `dependencies` and what it relates to in `references`. A link to a task that is not on the ledger is not drawn and is named above the diagram. The run states come from the Workflows view's live run read; with no console started the cards carry no run text. A selected task lights its whole path, including the finished tasks on it; `?done=all` draws every task.
+The cards and lines come from one read of the backlog ledger at the page's revision: a child names its parent with `parent_task_id`, a task lists what it waits for in `dependencies` and what it relates to in `references`. A link to a task that is not on the ledger is not drawn and is named above the diagram. The run states come from the Workflows view's live run read; with no console started the cards carry no run text. A selected task lights its whole path, including the finished tasks on it as compact cards labelled `Done` or `Closed` beside their id; `?done=all` draws every task.
 
 ### How to use it
 

@@ -79,10 +79,13 @@ function node(link, t, run, x, y) {
 }
 
 // DH-1394: a finished task's compact card, hidden until a selection lights it; no data-stage, so no stage hook keys on it.
+// DH-1566: its status, Done or Closed, sits right of the id and in its accessible name.
 function endedCard(link, t, x, y) {
-  const name = `${t.id}: ${t.title ?? ''}`;
+  const status = t.stage.charAt(0) + t.stage.slice(1).toLowerCase();
+  const name = `${t.id}, ${status}: ${t.title ?? ''}`;
   return `<a class="node ended" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
-    + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-title" x="14" y="38">${esc(cut(t.title ?? ''))}</text></a>`;
+    + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="20" text-anchor="end">${esc(status)}</text>`
+    + `<text class="node-title" x="14" y="38">${esc(cut(t.title ?? ''))}</text></a>`;
 }
 
 // One edge between two placed nodes: a curve from side to side, its end labels for a dependency, and a title. `slot`

@@ -124,7 +124,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
 - [`guide/ui-overview.md`](guide/ui-overview.md): the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
 - [`guide/ui-tasks.md`](guide/ui-tasks.md): the Tasks board of stage columns at `/p/<project>/tasks`, its list layout and a task's stable address `/p/<project>/task/<id>`.
-  - [Links](guide/ui-tasks.md#links): the Links layout of parent, dependency and related links, with pan, zoom and path highlighting.
+  - [Links](guide/ui-tasks.md#links): the Links layout of parent, dependency and related links, with pan, zoom and path highlighting; a selected path shows its finished tasks as compact cards labelled Done or Closed.
 - [`guide/ui-documents.md`](guide/ui-documents.md): the read-only, searchable Documents view of the committed Markdown.
 - [`guide/ui-decisions.md`](guide/ui-decisions.md): the read-only Decisions view of the recorded decisions.
 - [`guide/ui-workflows.md`](guide/ui-workflows.md): the Workflows view of active and recorded runs, and each run's page.

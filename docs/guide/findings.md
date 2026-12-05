@@ -47,7 +47,7 @@ This prints the exact proposal on stdout and its sha256 on stderr, and records n
 hb run --check <run-id> --as claude:me --digest <sha256>
 ```
 
-Only a completed passing run can be confirmed, and only by the task's coordinator, a coordinator delegate named by a human coordinator, or a coordinator appointed by its human owner. If the proposal changed after you read it, or another change landed first, nothing is recorded; inspect it again, or run the workflow again.
+Only a completed passing run can be confirmed, and only by the task's coordinator, a coordinator delegate named by a human coordinator, or a coordinator appointed by its human owner. If the proposal changed after you read it, or another change landed first, nothing is recorded; inspect it again, or run the workflow again. A recheck or weighing launched with `--profile` is confirmed with the same `hb run --check <run-id> --digest <sha256>`; the `Provider profile:` line its run message carries must name the profile id and variant the run record holds, or nothing is recorded.
 
 Before the run reports a proposal, its final gate fetches the ledger again and reloads the task and subject's open findings. If a finding was added, removed or changed in its source receipt, the task version moved, or the task is paused, the run fails and names what changed; run `hb run hornbook-adjudicate --task APP-1 --as claude:me` again and confirm the new proposal, resuming a paused task first. A change that lands after that gate is still caught when you confirm: confirmation reads the ledger once more and records nothing when the proposal no longer covers the current findings or version, so inspect the run again or start it again.
 

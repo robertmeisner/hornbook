@@ -143,7 +143,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)
   - [Instructions planted in content](guide/roles.md#instructions-planted-in-content)
-  - [The coordinator's duties](guide/roles.md#the-coordinators-duties), including the one optional, non-blocking offer to show you the Hornbook UI when coordinator work or a new batch starts
+  - [The coordinator's duties](guide/roles.md#the-coordinators-duties). When a coordinating session with you or a new batch of work you delegate starts, the coordinator asks you once in the chat whether you want to see the Hornbook UI (`hb ui`): the offer is optional and does not hold up work already authorized, the coordinator opens the UI or gives its link only if you say yes, and it does not ask again for each task or from a workflow step.
   - [Roles and the skill of each role](guide/roles.md#roles-and-the-skill-of-each-role)
   - [Skills by situation](guide/roles.md#skills-by-situation)
   - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)

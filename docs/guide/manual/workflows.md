@@ -20,7 +20,7 @@ Filter by task to see every [build](glossary.md#build), [groom](glossary.md#groo
 
 ### What it shows
 
-The panel beside a run's graph, headed by the run's task: its workflow, current step, elapsed time, verdict and task, then Step timings, one bar per step that ran, its width proportional to the step's duration. The skipped steps fold into one `N skipped` line.
+The panel above a run's graph, headed by the run's task: its workflow, current step, elapsed time, verdict and task, then Step timings, one bar per step that ran, its width proportional to the step's duration. The skipped steps fold into one `N skipped` line.
 
 ### The rule
 
@@ -34,15 +34,15 @@ Read the longest bar first: that step is where the run spent its time. Compare i
 
 ### What it shows
 
-The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with a status icon, its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with a result chip such as `1 blocker` or `approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. Bookkeeping steps are small diamonds in the Gates lane.
+The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with a status icon, its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with a result chip such as `1 blocker` or `approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. A run's chart leaves out bookkeeping steps, the quiet script steps that are no gate; one closed `N bookkeeping steps` line under the chart lists them, each with its icon, name, duration and link. A workflow's own page draws them as small diamonds in the Gates lane.
 
 ### The rule
 
-The graph follows the workflow's installed definition and the run's record, so a new step or round needs no change to the page. A step the record does not name is pending. A round that was not needed draws no bar and is one line under the chart. The Flow switch places each bar in the column of its dependency level; Time starts each bar where the steps it waited for end and sizes it by its duration. A step that took over half the run is drawn shorter, with a `≈` break mark and its real duration as its label. On a narrow screen the chart becomes an ordered list, one item per Flow column.
+The graph follows the workflow's installed definition and the run's record, so a new step or round needs no change to the page. A step the record does not name is pending. A round that was not needed draws no bar and is one line under the chart. The Flow switch places each bar in the column of its dependency level; A long run is drawn in Flow as stacked strips, each at most 1,080 px wide. Time is a chart of its own that starts each bar where the steps it waited for end and sizes it by its duration; it is offered only when the run recorded its step durations, and otherwise one `Time unavailable` line says how many finished steps recorded none. A step that took over half the run is drawn shorter, with a `≈` break mark and its real duration as its label. On a narrow screen the chart becomes an ordered list, one item per Flow column.
 
 ### How to use it
 
-Hover a bar for its duration, cost and kind of step, and the reason when it was skipped, failed or waits. On a run's page a bar opens that step's card beside the chart: its description, runner, times, cost and tokens, and the steps it waited for and led to. A highlighted bar is the step that failed, stopped or waits for an answer; start there.
+Hover a bar for its duration, cost and kind of step, and the reason when it was skipped, failed or waits. On a run's page a bar opens that step's card above the chart, beside the panel: its description, runner, times, cost and tokens, and the steps it waited for and led to. A highlighted bar is the step that failed, stopped or waits for an answer; start there.
 
 ## A run's page
 

@@ -238,14 +238,18 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     const box = kind === 'time' ? 'time' : 'flow';
     return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
   };
-  const names = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
+  const checks = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
+  // DH-1584: a run's cycle ends in a step named after it (src/build.mjs), so a round's own `fix-check-rN` draws no bracket.
+  const ended = def ? [] : checks.filter((c) => all.some((n) => n.id === c));
+  const names = ended.length ? ended : checks;
   const charts = parts.map((p) => chart(p.nodes, p.layout, def ? 'both' : 'flow')).join('\n<p class="muted flow-cont">continued below</p>\n');
   // A run's Time chart is one chart in its own box, its track the strip's, so short steps keep a readable width.
   const drawing = def ? charts : `<div class="flow-strips">${charts}</div>${timed && nodes.length ? `\n${chart(nodes, place(nodes, false, level, STRIP - LABEL), 'time')}` : ''}`;
   const skipped = rounds.filter((r) => r.skipped).map((r) => `<p class="muted round-skip" data-round="${r.round}">Round ${r.round} skipped, not needed (${r.steps.length} step${r.steps.length === 1 ? '' : 's'} not drawn)</p>`).join('');
-  // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket; a definition counts its Gates lane.
+  // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket; a definition counts its
+  // Gates lane, a run lists every drawn step (its bookkeeping steps are folded already).
   const byLevel = new Map();
-  for (const n of nodes) if (laneOf(n) !== 'Gates') byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
+  for (const n of nodes) if (!def || laneOf(n) !== 'Gates') byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
   const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
   const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
   const gates = def ? nodes.filter((n) => laneOf(n) === 'Gates').length : 0;
@@ -392,7 +396,7 @@ export const FLOW_STYLE = `
 .fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted)}
 .fl-gates{font-size:13px}
 .flow-cont{margin:4px 0 10px;padding-top:4px;border-top:1px dashed var(--line);font-size:12px}
-@media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note,.time-off,.flow-cont{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}
+@media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note,.flow-cont{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}
 .run-header{margin:0 0 12px}.run-outcome{margin:0 0 6px;font-size:16px;font-weight:650}.run-outcome.bad{color:var(--bad)}
 .run-figures{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0;font-size:14px}.run-figures div{display:flex;gap:6px}.run-figures dt{color:var(--muted)}.run-figures dd{margin:0;font-variant-numeric:tabular-nums}
 .time-block{margin:0 0 14px}.time-block h3{margin:0 0 6px;font-size:15px}.time-lead{margin:0 0 6px;font-size:14px}

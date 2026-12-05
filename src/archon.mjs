@@ -38,7 +38,7 @@ import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repo
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
-import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
+import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { custodyHold, custodyOf, resumableFailure, settlementHold } from './quota-failover.mjs';
 
@@ -1096,6 +1096,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   const priorOperatorStop = recordStops ? operatorStops(project).get(runId) : null;
   // The quota stops observed so far stay in the record this check replaces; the journal holds them (DH-1172).
   const quotaStops = quotaStopsFor(project, runId);
+  const quotaDomain = recordedQuotaDomain(project, runId, detail);
   const record = {
     run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
@@ -1128,6 +1129,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     tokens, costUsd: tokens.run.costUsd, ...(tokens.run.cliEstimateUsd !== undefined && { cliEstimateUsd: tokens.run.cliEstimateUsd }),
     ...(deepseek && { deepseek: true }),
     ...(quotaStops.length && { quotaStops }),
+    ...(quotaDomain && { quotaDomain }),
     startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
@@ -1154,10 +1156,10 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // a later re-check of an old run must not re-add a hold the coordinator has cleared.
   const firstRecord = !readJson(path.join(artifacts, 'run-record.json'), null)?.verdict;
   recovery?.verify();
-  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [], detail });
+  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [], quotaDomain });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  const verdictRow = { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped };
+  const verdictRow = { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), ...(quotaDomain && { quotaDomain }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped };
   // A caller that writes the receipts after this read hands the line back and writes it once they are in, so a recording
   // killed partway leaves no verdict line that makes the run look recorded.
   if (deferVerdict) { deferVerdict.row = verdictRow; deferVerdict.unfinishedBefore = unfinishedBefore; } else appendRunsLine(project, verdictRow);

@@ -27,12 +27,14 @@ function stateProject() {
 }
 
 // One blocked run as `hb run --check` records it: its journal row and the run record it links.
-function blockedRun(project, { id = 'run-1', at, errors, bindings }) {
+function blockedRun(project, { id = 'run-1', at, errors, bindings, quotaDomain }) {
   const artifacts = path.join(project, 'artifacts', 'runs', id);
   fs.mkdirSync(artifacts, { recursive: true });
-  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: id, verdict: 'blocked', completedAt: at, nodeErrors: errors, bindings }));
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({
+    run: id, verdict: 'blocked', completedAt: at, nodeErrors: errors, bindings, quotaDomain,
+  }));
   const journal = statePath(project, 'runs.jsonl');
-  fs.appendFileSync(journal, `${JSON.stringify({ run: id, workflow: 'hornbook-task', verdict: 'blocked', at, artifacts })}\n`);
+  fs.appendFileSync(journal, `${JSON.stringify({ run: id, workflow: 'hornbook-task', verdict: 'blocked', at, artifacts, quotaDomain })}\n`);
 }
 
 const claudeBinding = { provider: 'claude', requestedModel: 'claude-sonnet-5-5' };
@@ -51,7 +53,7 @@ function quotaRows(id = 'paused-run') {
 test('only two proved different billing domains can ignore a hold on the same Claude model', () => {
   const project = stateProject();
   const runs = quotaRows();
-  const readDetail = () => ({ nodes: [claudeNode] });
+  const readDetail = () => ({ id: 'paused-run', nodes: [claudeNode] });
   const held = (domain, read = readDetail, steps = claudeSteps) => holdsForWorkflow(project, 'demo', { now: NOW, steps, runs, readDetail: read, domain });
   // A later accounting row which did not come from launch cannot turn unknown provenance into a known domain.
   fs.writeFileSync(statePath(project, 'runs.jsonl'), JSON.stringify({ run: 'paused-run', billing: 'charged', verdict: 'paused' }) + '\n');
@@ -60,8 +62,8 @@ test('only two proved different billing domains can ignore a hold on the same Cl
   assert.equal(held('charged')[0]?.domain, 'charged');
   assert.equal(held('subscription').length, 0);
   assert.equal(held(null).length, 1);
-  assert.equal(held('subscription', () => ({ nodes: [claudeNode, { nodeId: 'other', execution: { binding: { provider: 'pi' } } }] })).length, 1);
-  assert.equal(held('subscription', () => ({ nodes: [claudeNode, {
+  assert.equal(held('subscription', () => ({ id: 'paused-run', nodes: [claudeNode, { nodeId: 'other', execution: { binding: { provider: 'pi' } } }] })).length, 1);
+  assert.equal(held('subscription', () => ({ id: 'paused-run', nodes: [claudeNode, {
     nodeId: 'unbound', state: 'pending', execution: { node: { kind: 'agent' } },
   }] })).length, 1, 'a pending AI step without a verified provider does not prove a separate billing domain');
   assert.equal(held('subscription', readDetail, [...claudeSteps, { provider: 'pi', model: 'other' }]).length, 1);
@@ -77,7 +79,7 @@ test('journal and stored holds do not mask a hold that applies to the launch', (
   assert.equal(held('subscription').length, 0);
   launchBilling(project, 'subscription-run', 'estimate');
   blockedRun(project, { id: 'subscription-run', at: iso(NOW - 1000),
-    errors: { review: 'usage limit reached' }, bindings: { review: claudeBinding } });
+    errors: { review: 'usage limit reached' }, bindings: { review: claudeBinding }, quotaDomain: 'subscription' });
   assert.equal(held('subscription')[0]?.source, 'journal');
   assert.equal(held('subscription')[0]?.domain, 'subscription');
   recordHolds(project, { run: 'subscription-run', at: iso(NOW), nodes, billing: 'estimate' });
@@ -88,6 +90,17 @@ test('journal and stored holds do not mask a hold that applies to the launch', (
   assert.equal(clearHold(project, ROUTE), true);
   assert.equal(held('charged').length, 0);
   assert.equal(held('subscription')[0]?.source, 'journal');
+});
+
+test('a legacy journal failure with only the executed Claude binding stays unknown', () => {
+  const project = stateProject();
+  launchBilling(project, 'mixed-run', 'charged');
+  // Only the failing Claude step ran before the planned non-Claude step could produce a binding.
+  blockedRun(project, { id: 'mixed-run', at: iso(NOW - 1000),
+    errors: { review: 'HTTP 429' }, bindings: { review: claudeBinding } });
+  const [hold] = holdsForWorkflow(project, 'demo', { now: NOW, steps: claudeSteps, domain: 'subscription' });
+  assert.equal(hold?.source, 'journal');
+  assert.equal(hold.domain ?? null, null);
 });
 
 test('a usage limit with a named reset holds its route until that time', () => {

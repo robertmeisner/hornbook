@@ -134,11 +134,10 @@ export function storedHolds(project, now = Date.now()) {
 // Keeps a credits hold, or a limit whose reset is later than the five-minute window, from the failed nodes of a run the
 // check just recorded. A five-minute limit needs no stored entry: the journal row carries it while it lasts. Only the
 // route, run id, times, proven domain and recognised failure wording are kept.
-export function recordHolds(project, { run, at, nodes = [], billing, detail } = {}) {
+export function recordHolds(project, { run, at, nodes = [], billing, quotaDomain } = {}) {
   const stored = readStored(project);
   const atMs = Date.parse(at);
-  const evidence = detail && launchEvidenceOf(project, run);
-  const domain = detail ? domainOf(evidence?.billing, providersOf(project, detail, evidence?.launch)) : domainOf(billing, boundProviders(nodes));
+  const domain = quotaDomain === undefined ? domainOf(billing, providersOf(project, { nodes })) : knownDomain(quotaDomain);
   let changed = false;
   for (const node of nodes) {
     if (node?.state !== 'failed' || typeof node?.error !== 'string') continue;
@@ -190,8 +189,10 @@ function journalHolds(project, now, rows, evidence) {
     if (typeof row.artifacts !== 'string' || !Number.isFinite(recorded) || recorded > now + 60000 || now - recorded > HOLD_MS) continue;
     let record;
     try { record = readJson(path.resolve(project, row.artifacts, 'run-record.json')); } catch { continue; }
-    const providers = [...Object.values(record?.bindings ?? {}), ...Object.values(record?.steps ?? {})].map((b) => b?.provider).filter((p) => p != null);
-    const domain = domainOf(evidence.get(row.run)?.billing, providers);
+    // Both records must agree with the host's proof and launch billing. Old step bindings may omit unrun AI nodes.
+    const proved = knownDomain(row.quotaDomain);
+    const domain = proved && record?.run === row.run && record.quotaDomain === proved &&
+      domainOf(evidence.get(row.run)?.billing, ['claude']) === proved ? proved : null;
     for (const [node, error] of Object.entries(record?.nodeErrors ?? {})) {
       if (typeof error !== 'string') continue;
       const binding = record.bindings?.[node] ?? record.steps?.[node];
@@ -274,6 +275,17 @@ function providersOf(project, detail, row) {
   } catch { return []; }
 }
 
+function provedQuotaDomain(project, run, detail, evidence) {
+  if (!evidence?.billing || detail?.id !== run) return null;
+  return domainOf(evidence.billing, providersOf(project, detail, evidence.launch));
+}
+
+// The verdict records proof while it has Archon's full run detail. The journal reader cannot recover it from step receipts.
+export function recordedQuotaDomain(project, run, detail) {
+  if (!(detail?.nodes ?? []).some((node) => node?.state === 'failed' && classifyFailure(node.error))) return null;
+  return provedQuotaDomain(project, run, detail, launchEvidenceOf(project, run));
+}
+
 // The routes of this project's paused runs whose quota wait resumes in the future, named by the waiting node's recorded
 // provider binding. Archon keeps stale wait metadata on cancelled runs, so the status is checked here.
 const plainId = (id) => typeof id === 'string' && /^[A-Za-z0-9._-]+$/.test(id) ? id : null;
@@ -289,8 +301,7 @@ function quotaHolds(project, runs, readDetail, now, evidence) {
     const node = (detail?.nodes ?? []).find((n) => n.nodeId === row.metadata.wait.nodeId);
     const route = routeKey(node?.execution?.binding?.provider, node?.execution?.binding?.model?.requested);
     if (!route) continue;
-    const proved = evidence.get(row.id);
-    const domain = domainOf(proved?.billing, providersOf(project, detail, proved?.launch));
+    const domain = provedQuotaDomain(project, row.id, detail, evidence.get(row.id));
     const nodeId = plainId(row.metadata.wait.nodeId);
     out.push({ route, credits: false, until: new Date(until).toISOString(), domain, at: row.metadata.wait.waitingSince ?? null,
       error: nodeId ? `quota wait on ${nodeId}` : 'quota wait', run: row.id, source: 'quota' });

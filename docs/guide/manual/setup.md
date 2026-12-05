@@ -24,9 +24,13 @@ Check that the active release is the one you expect after an activation, and nam
 
 One row per model account the release uses, such as claude or codex, with whether it is signed in and how much of its usage limit is used and when it resets; then one row per key a step needs, with the key's name and whether it is present or missing.
 
+Under them, Workflow authentication lists each provider profile of the active release, one row per route: the profile, the route's type (an API key, a CLI sign-in or a keyless Pi vendor), the variable or account folder it uses, and whether it is ready. The profile a fresh run takes is marked "Default for fresh runs". Without a profile roster the block says runs use the conventional route, the account and key rows above; a profile in the manifest that the active release does not hold is listed as in the manifest, not in the active release.
+
 ### The rule
 
 The accounts come from the release's agents and their sign-in state and usage from `hb doctor`. The keys are those the project manifest's provider keys, the release's model picks and the provider profiles name; each is checked only for being set in the page's environment, and its value is never read into the page.
+
+The profile routes, their sign-in state and their reset times come from `hb doctor`; an API key is named set or not set in the UI process, read there like the keys above, and a CLI account signed in, signed out or unknown. A key that is set shows configuration only: it does not prove API access, and a Pi key says nothing of the Pi runtime, which is probed only for a keyless route. The default is shown only when the release can select a profile for a run.
 
 ### How to use it
 

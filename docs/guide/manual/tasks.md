@@ -24,7 +24,7 @@ One task in full: its id and title, its stage and condition, a row of facts (pri
 
 ### The rule
 
-Everything on the page is the task as the ledger holds it at the page's revision. A task newer than that revision says so and reloads itself while the page reads the newer one. The page only reads; the task changes only through `hb task` commands.
+Everything on the page is the task as the ledger holds it at the page's revision. A task newer than that revision says so and reloads itself while the page reads the newer one. The page shows the task as soon as the task itself is read: when its history or code findings take longer than a second, History shows a loading note, the code-review advice is left out, and the page reloads itself in 5 seconds to show them. The page only reads; the task changes only through `hb task` commands.
 
 ### How to use it
 

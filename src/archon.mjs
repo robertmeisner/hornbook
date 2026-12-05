@@ -38,7 +38,7 @@ import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repo
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
-import { holdRefusal, holdsForWorkflow, recordHolds } from './route-hold.mjs';
+import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { custodyHold, custodyOf, resumableFailure, settlementHold } from './quota-failover.mjs';
 
@@ -772,45 +772,6 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
-// Archon 0.14 records the launch workflow-source digest separately from its archived files. Its manifest names the Archon
-// version that captured them, which must be the version the run's release pinned (`pin`; no pin trusts no archive).
-function trustedGroomSource(detail, runId, releaseYaml, pin, layout) {
-  const meta = detail.metadata?.workflow_source;
-  if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
-      detail.metadata?.dispatch?.pack !== layout.pack || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
-      typeof meta.root !== 'string' || path.basename(meta.root) !== runId) return false;
-  const root = meta.root;
-  if (!fs.lstatSync(root).isDirectory() || fs.realpathSync(root) !== path.resolve(root)) return false;
-  const manifestFile = path.join(root, 'manifest.json');
-  if (!fs.lstatSync(manifestFile).isFile()) return false;
-  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== detail.workflow_name) return false;
-  for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
-  if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
-  const files = [];
-  const visit = (relative) => {
-    for (const e of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
-      const rel = relative ? relative + '/' + e.name : e.name;
-      if (rel === 'manifest.json') continue;
-      if (e.isDirectory()) visit(rel);
-      else if (e.isFile() && fs.lstatSync(path.join(root, rel)).isFile()) files.push(rel);
-      else throw new Error('non-regular workflow source');
-    }
-  };
-  visit('');
-  files.sort();
-  let size = 0;
-  const hash = createHash('sha256');
-  for (const file of files) {
-    const bytes = fs.readFileSync(path.join(root, file)); size += bytes.length;
-    hash.update(file + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
-  }
-  if (files.length !== meta.file_count || size !== meta.byte_count || hash.digest('hex') !== meta.digest) return false;
-  const name = detail.workflow_name;
-  const workflow = `project/${layout.installed}/${name}/${name}.yaml`;
-  return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
-}
-
 // Only a completed groom's own trusted final gate can attest a missing checkout. The proof is tied to the
 // pinned release, run, baseline ledger, provenance bytes and Git tree; old or incomplete runs remain blocked.
 function groomSurfaceProof(project, runId, detail, artifacts, provenance, started) {
@@ -828,7 +789,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     const layout = workflowLayout(dir);
     const trusted = layout === WORKFLOW_LAYOUT ? [GROOM_SURFACE_PROOF_COMMAND] : GROOM_SURFACE_PROOF_LEGACY_COMMANDS;
     if (!gate || !trusted.includes(commands.at(-1)?.trim())) return false;
-    if (!trustedGroomSource(detail, runId, yaml, started.release?.tools?.archon?.version, layout)) return false;
+    if (!trustedWorkflowSource(detail, runId, yaml, started.release?.tools?.archon?.version, layout)) return false;
     const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
     if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
     const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
@@ -1193,7 +1154,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // a later re-check of an old run must not re-add a hold the coordinator has cleared.
   const firstRecord = !readJson(path.join(artifacts, 'run-record.json'), null)?.verdict;
   recovery?.verify();
-  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
+  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [], detail });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
   const verdictRow = { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped };
@@ -2939,7 +2900,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
   // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before.
   const held = holdsForWorkflow(project, workflow, {
-    steps: aiSteps, runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
+    steps: aiSteps, domain: launchHoldDomain(aiSteps, env),
+    runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
   });
   if (held.length) throw new Error(holdRefusal(held[0], actor));
   const baselineRuns = guardedTaskLaunch?.rows ?? (namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs);

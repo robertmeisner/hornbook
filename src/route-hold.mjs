@@ -3,9 +3,14 @@
 // project's Archon run list (a paused run waiting on a quota and its resume time), the failures this project already
 // recorded (a blocked run record and its node errors), and a credits-exhausted failure, kept in the project state
 // folder until the coordinator clears it with `hb run --clear-route-hold <route> --as <actor>`.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { statePath } from './names.mjs';
+import { claudeConfig, claudeEnv } from './claude-config.mjs';
+import { chargeMode } from './limits.mjs';
+import { deepseekRelease, keyNeeds, parsedModels, parseNodes } from './models.mjs';
+import { readRelease } from './project.mjs';
+import { currentWorkflow, statePath, workflowFile, workflowLayout } from './names.mjs';
 import { readJson, writeJsonAtomic } from './util.mjs';
 
 // A usage-limit or 429 failure holds its route for the "few minutes" the failures were seen in, unless its text names a
@@ -27,6 +32,25 @@ const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7,
 const NAMED_RESET = /\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b/i;
 
 export const routeKey = (provider, model) => (provider && model ? `${provider}/${model}` : null);
+
+const knownDomain = (value) => value === 'charged' || value === 'subscription' ? value : null;
+
+export function domainOf(billing, providers = []) {
+  if (!providers.length || !providers.every((provider) => provider === 'claude')) return null;
+  return billing === 'charged' ? 'charged' : billing === 'estimate' ? 'subscription' : null;
+}
+
+export function holdApplies(hold, launchDomain) {
+  const held = knownDomain(hold.domain), launching = knownDomain(launchDomain);
+  return !held || !launching || held === launching;
+}
+
+export function launchHoldDomain(steps, env) {
+  const providers = steps.map((step) => step.provider);
+  return domainOf(chargeMode(providers, env), providers);
+}
+
+const boundProviders = (nodes) => nodes.map((n) => n?.execution?.binding?.provider).filter((p) => p != null);
 
 // The reset time a text names, or null.
 function resetTime(text) {
@@ -52,7 +76,37 @@ export function classifyFailure(text) {
   return { kind: 'limited', reset: resetTime(t) };
 }
 
+// Provider errors may echo credentials or paths; keep only the recognised failure wording.
+function failureLabel(error, kind) {
+  if (kind === 'credits') return CREDITS_WORDINGS.find((wording) => error.includes(wording)) ?? '';
+  return TOO_MANY.test(error) ? 'HTTP 429' : '';
+}
+
 const holdsFile = (project) => statePath(project, 'route-holds.json');
+
+function journalRows(project) {
+  let text;
+  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  return text.split('\n').flatMap((line) => {
+    try { const row = JSON.parse(line); return typeof row?.run === 'string' ? [row] : []; } catch { return []; }
+  });
+}
+
+// Only named launches provide billing evidence, never a verdict row or the accounting default.
+function launchEvidence(rows) {
+  const out = new Map();
+  for (const row of rows) {
+    if (typeof row.launch !== 'string' || !row.launch) continue;
+    const billing = row.billing === 'charged' || row.billing === 'estimate' ? row.billing : null;
+    const prior = out.get(row.run);
+    out.set(row.run, { billing: prior && prior.billing !== billing ? null : billing, launch: prior?.launch ?? row });
+  }
+  return out;
+}
+
+function launchEvidenceOf(project, run) {
+  try { return launchEvidence(journalRows(project)).get(run); } catch { return undefined; }
+}
 
 function readStored(project) {
   let data;
@@ -70,18 +124,21 @@ export function storedHolds(project, now = Date.now()) {
       const until = Date.parse(hold.until);
       if (!Number.isFinite(until) || until <= now) continue;
     }
-    out.set(route, { route, credits: hold.until === null || hold.until === undefined, until: hold.until ?? null,
-      at: hold.at ?? null, error: typeof hold.error === 'string' ? hold.error : '', run: hold.run ?? null, source: 'stored' });
+    const credits = hold.until === null || hold.until === undefined;
+    out.set(route, { route, credits, until: hold.until ?? null, domain: knownDomain(hold.domain),
+      at: hold.at ?? null, error: failureLabel(typeof hold.error === 'string' ? hold.error : '', credits ? 'credits' : 'limited'), run: hold.run ?? null, source: 'stored' });
   }
   return out;
 }
 
 // Keeps a credits hold, or a limit whose reset is later than the five-minute window, from the failed nodes of a run the
 // check just recorded. A five-minute limit needs no stored entry: the journal row carries it while it lasts. Only the
-// route, run id, times and the error line cut to 300 characters are kept.
-export function recordHolds(project, { run, at, nodes = [] } = {}) {
+// route, run id, times, proven domain and recognised failure wording are kept.
+export function recordHolds(project, { run, at, nodes = [], billing, detail } = {}) {
   const stored = readStored(project);
   const atMs = Date.parse(at);
+  const evidence = detail && launchEvidenceOf(project, run);
+  const domain = detail ? domainOf(evidence?.billing, providersOf(project, detail, evidence?.launch)) : domainOf(billing, boundProviders(nodes));
   let changed = false;
   for (const node of nodes) {
     if (node?.state !== 'failed' || typeof node?.error !== 'string') continue;
@@ -94,10 +151,17 @@ export function recordHolds(project, { run, at, nodes = [] } = {}) {
     const reset = failure.reset ? Date.parse(failure.reset) : NaN;
     const until = failure.kind === 'credits' ? null : Number.isFinite(reset) && reset > (atMs || 0) + HOLD_MS ? failure.reset : null;
     if (failure.kind !== 'credits' && !until) continue;
-    const prior = stored[route];
-    if (prior && (prior.until === null || prior.until === undefined)) continue;
-    if (prior?.until && until && Date.parse(prior.until) >= Date.parse(until)) continue;
-    stored[route] = { route, run: run ?? null, at: at ?? null, until, error };
+    const previous = stored[route], expiry = Date.parse(previous?.until);
+    const prior = previous?.until != null && (!Number.isFinite(expiry) || expiry <= atMs) ? null : previous;
+    const combined = prior && knownDomain(prior.domain) !== domain ? null : domain;
+    if (prior && (prior.until == null || (until && Date.parse(prior.until) >= Date.parse(until)))) {
+      if (knownDomain(prior.domain) !== combined) {
+        stored[route] = { ...prior, domain: combined, error: failureLabel(typeof prior.error === 'string' ? prior.error : '', prior.until == null ? 'credits' : 'limited') };
+        changed = true;
+      }
+      continue;
+    }
+    stored[route] = { route, run: run ?? null, at: at ?? null, until, error: failureLabel(error, failure.kind), domain: combined };
     changed = true;
   }
   if (changed) writeJsonAtomic(holdsFile(project), stored);
@@ -116,16 +180,9 @@ export function clearHold(project, route) {
 // The failures of the blocked runs this project recorded in the last five minutes, from the journal row and the run
 // record it links. A later reset time in the error text wins over the window. A credits failure is left to the stored
 // hold: its journal row must not keep a route held once the coordinator has cleared that hold.
-function journalHolds(project, now) {
-  let text;
-  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+function journalHolds(project, now, rows, evidence) {
   const latest = new Map();
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    let row;
-    try { row = JSON.parse(line); } catch { continue; }
-    if (typeof row?.run === 'string' && row.verdict) latest.set(row.run, row);
-  }
+  for (const row of rows) if (row.verdict) latest.set(row.run, row);
   const out = [];
   for (const row of latest.values()) {
     if (row.verdict !== 'blocked') continue;
@@ -133,6 +190,8 @@ function journalHolds(project, now) {
     if (typeof row.artifacts !== 'string' || !Number.isFinite(recorded) || recorded > now + 60000 || now - recorded > HOLD_MS) continue;
     let record;
     try { record = readJson(path.resolve(project, row.artifacts, 'run-record.json')); } catch { continue; }
+    const providers = [...Object.values(record?.bindings ?? {}), ...Object.values(record?.steps ?? {})].map((b) => b?.provider).filter((p) => p != null);
+    const domain = domainOf(evidence.get(row.run)?.billing, providers);
     for (const [node, error] of Object.entries(record?.nodeErrors ?? {})) {
       if (typeof error !== 'string') continue;
       const binding = record.bindings?.[node] ?? record.steps?.[node];
@@ -143,16 +202,83 @@ function journalHolds(project, now) {
       const reset = failure.reset ? Date.parse(failure.reset) : NaN;
       const untilMs = Math.max(recorded + HOLD_MS, Number.isFinite(reset) ? reset : 0);
       if (untilMs <= now) continue;
-      out.push({ route, credits: false, until: new Date(untilMs).toISOString(),
-        at: row.at ?? null, error: error.replace(/\s+/g, ' ').trim().slice(0, 300), run: row.run, source: 'journal' });
+      out.push({ route, credits: false, until: new Date(untilMs).toISOString(), domain,
+        at: row.at ?? null, error: failureLabel(error, failure.kind), run: row.run, source: 'journal' });
     }
   }
   return out;
 }
 
+// Archon 0.14 records the launch workflow-source digest separately from its archived files. Its manifest names the Archon
+// version that captured them, which must be the version the run's release pinned (`pin`; no pin trusts no archive).
+export function trustedWorkflowSource(detail, runId, releaseYaml, pin, layout) {
+  const meta = detail.metadata?.workflow_source;
+  if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
+      detail.metadata?.dispatch?.pack !== layout.pack || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
+      typeof meta.root !== 'string' || path.basename(meta.root) !== runId) return false;
+  const root = meta.root;
+  if (!fs.lstatSync(root).isDirectory() || fs.realpathSync(root) !== path.resolve(root)) return false;
+  const manifestFile = path.join(root, 'manifest.json');
+  if (!fs.lstatSync(manifestFile).isFile()) return false;
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== detail.workflow_name) return false;
+  for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
+  if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
+  const files = [];
+  const visit = (relative) => {
+    for (const e of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      const rel = relative ? relative + '/' + e.name : e.name;
+      if (rel === 'manifest.json') continue;
+      if (e.isDirectory()) visit(rel);
+      else if (e.isFile() && fs.lstatSync(path.join(root, rel)).isFile()) files.push(rel);
+      else throw new Error('non-regular workflow source');
+    }
+  };
+  visit('');
+  files.sort();
+  let size = 0;
+  const hash = createHash('sha256');
+  for (const file of files) {
+    const bytes = fs.readFileSync(path.join(root, file)); size += bytes.length;
+    hash.update(file + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
+  }
+  if (files.length !== meta.file_count || size !== meta.byte_count || hash.digest('hex') !== meta.digest) return false;
+  const name = detail.workflow_name;
+  const workflow = `project/${layout.installed}/${name}/${name}.yaml`;
+  return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
+}
+
+// The waiting run may not have reached all its AI steps. In that case the host launch and Archon's captured
+// workflow must agree with the historical release; observed provider bindings alone would lose the skipped steps.
+function providersOf(project, detail, row) {
+  const nodes = detail?.nodes ?? [], observed = boundProviders(nodes);
+  const unbound = nodes.some((n) => ['agent', 'loop'].includes(n?.execution?.node?.kind) && n.execution.binding?.provider == null);
+  if (!unbound || !domainOf('estimate', observed)) return observed;
+  const workflow = detail.workflow_name, launch = row?.deliveryLaunch;
+  if (!launch?.release || !launch.baseline || launch.baseline !== detail.checkout_baseline?.commit || row.profile ||
+      row.run !== detail.id || row.workflow !== workflow || !/^[A-Za-z0-9][\w-]*$/.test(workflow ?? '')) return [];
+  const metadata = detail.metadata, bindings = metadata?.model_bindings, ai = metadata?.ai_configuration;
+  if (Object.keys(bindings?.overrides ?? {}).length || Object.keys(bindings?.effective?.aliases ?? {}).length ||
+      Object.keys(ai?.modelOverrides ?? {}).length || Object.keys(ai?.baseAiProfile?.aliases ?? {}).length ||
+      Object.values(ai?.assistants ?? {}).some((settings) => Object.keys(settings ?? {}).length)) return [];
+  try {
+    const { release, dir } = readRelease(project, launch.release);
+    if (!release || release.id !== launch.release) return [];
+    const yaml = fs.readFileSync(workflowFile(dir, workflow));
+    if (!trustedWorkflowSource(detail, row.run, yaml, release.tools?.archon?.version, workflowLayout(dir))) return [];
+    const text = yaml.toString('utf8'), models = parsedModels(parseNodes, text);
+    const expected = parseNodes(text).nodes.filter((node) => node.ai).map((node) => models[node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.provider);
+    const billed = Object.values(release.archon?.models?.[currentWorkflow(workflow)] ?? {}).map((p) => p?.provider);
+    if (!domainOf('estimate', billed.length ? billed : [release.archon?.provider])) return [];
+    return [...observed, ...expected];
+  } catch { return []; }
+}
+
 // The routes of this project's paused runs whose quota wait resumes in the future, named by the waiting node's recorded
 // provider binding. Archon keeps stale wait metadata on cancelled runs, so the status is checked here.
-function quotaHolds(runs, readDetail, now) {
+const plainId = (id) => typeof id === 'string' && /^[A-Za-z0-9._-]+$/.test(id) ? id : null;
+
+function quotaHolds(project, runs, readDetail, now, evidence) {
   const out = [];
   for (const row of runs ?? []) {
     if (row?.status !== 'paused' || row?.metadata?.wait?.kind !== 'quota') continue;
@@ -163,17 +289,22 @@ function quotaHolds(runs, readDetail, now) {
     const node = (detail?.nodes ?? []).find((n) => n.nodeId === row.metadata.wait.nodeId);
     const route = routeKey(node?.execution?.binding?.provider, node?.execution?.binding?.model?.requested);
     if (!route) continue;
-    out.push({ route, credits: false, until: new Date(until).toISOString(), at: row.metadata.wait.waitingSince ?? null,
-      error: `quota wait on ${row.metadata.wait.nodeId}`, run: row.id, source: 'quota' });
+    const proved = evidence.get(row.id);
+    const domain = domainOf(proved?.billing, providersOf(project, detail, proved?.launch));
+    const nodeId = plainId(row.metadata.wait.nodeId);
+    out.push({ route, credits: false, until: new Date(until).toISOString(), domain, at: row.metadata.wait.waitingSince ?? null,
+      error: nodeId ? `quota wait on ${nodeId}` : 'quota wait', run: row.id, source: 'quota' });
   }
   return out;
 }
 
 // Every route held now, from the stored holds, fresh recorded failures and paused quota waits. The later clear time wins
 // for one route; an uncleared credits hold wins over both.
-export function routeHolds(project, { now = Date.now(), runs = [], readDetail } = {}) {
+export function routeHolds(project, { now = Date.now(), runs = [], readDetail, domain = null } = {}) {
+  const rows = journalRows(project), evidence = launchEvidence(rows);
   const byRoute = new Map();
   const add = (hold) => {
+    if (!holdApplies(hold, domain)) return;
     const prior = byRoute.get(hold.route);
     if (!prior) return byRoute.set(hold.route, hold);
     if (prior.credits && !prior.until) return;
@@ -183,30 +314,50 @@ export function routeHolds(project, { now = Date.now(), runs = [], readDetail } 
     if (after > before) byRoute.set(hold.route, hold);
   };
   for (const hold of storedHolds(project, now).values()) add(hold);
-  for (const hold of journalHolds(project, now)) add(hold);
-  for (const hold of quotaHolds(runs, readDetail, now)) add(hold);
+  for (const hold of journalHolds(project, now, rows, evidence)) add(hold);
+  for (const hold of quotaHolds(project, runs, readDetail, now, evidence)) add(hold);
   return [...byRoute.values()];
 }
 
+// The pump checks before choosing a variant. Only the ordinary Claude route can be proven at this point.
+function unprofiledDomain(project, steps, env) {
+  const providers = steps.map((step) => step.provider);
+  if (!domainOf('estimate', providers)) return null;
+  try {
+    const { release } = readJson(statePath(project, 'active.json'));
+    if (!release) return null;
+    const { archon, providerProfiles } = readJson(statePath(project, 'releases', release, 'release.json'));
+    if (!archon || providerProfiles || deepseekRelease(archon.models)) return null;
+    const prepared = claudeEnv(claudeConfig(archon, env), env).env;
+    if ([...keyNeeds(archon.models, archon.modelSource).keys()].some((key) => !String(prepared[key] ?? '').trim())) return null;
+    return launchHoldDomain(steps, prepared);
+  } catch { return null; }
+}
+
 // The held routes one workflow uses: only a route a step of it runs on holds its launch.
-export function holdsForWorkflow(project, workflow, { steps = [], ...options } = {}) {
+export function holdsForWorkflow(project, workflow, { steps = [], domain, env = process.env, ...options } = {}) {
   const routes = new Set(steps.map((step) => routeKey(step.provider, step.model)).filter(Boolean));
-  return routes.size ? routeHolds(project, options).filter((hold) => routes.has(hold.route)) : [];
+  if (!routes.size) return [];
+  const launch = domain === undefined ? unprofiledDomain(project, steps, env)
+    : steps.every((step) => step.provider === 'claude') ? domain : null;
+  return routeHolds(project, { ...options, domain: launch }).filter((hold) => routes.has(hold.route));
 }
 
 const failureText = (hold) => (hold.credits ? 'the provider credits are exhausted' : 'a provider usage limit');
 const withError = (hold) => (hold.error ? ` (${hold.error})` : '');
+const scopeText = (hold) => knownDomain(hold.domain) ? `${hold.domain} domain` : 'scope unknown, holds every launch on the route';
+const withRun = (hold) => plainId(hold.run) ? `; run ${hold.run}` : '';
 
 // Why a held route waits, and how it clears: the stored credits hold names the clear command, any other hold its time.
 export function holdLine(hold, actor) {
   return hold.credits && !hold.until
-    ? `holding ${hold.route}: ${failureText(hold)}${withError(hold)}; clear it with hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}`
-    : `holding ${hold.route}: ${failureText(hold)}${withError(hold)} until ${hold.until}`;
+    ? `holding ${hold.route}: ${failureText(hold)}${withError(hold)}; ${scopeText(hold)}; clear it with hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}`
+    : `holding ${hold.route}: ${failureText(hold)}${withError(hold)} until ${hold.until}; ${scopeText(hold)}`;
 }
 
 // The one refusal a launch gets for a held route: the route, the recorded failure and when it clears.
 export function holdRefusal(hold, actor) {
   return hold.credits && !hold.until
-    ? `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)}; clear it with hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}; this launch uses that route`
-    : `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)} until ${hold.until}; this launch uses that route`;
+    ? `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)}; clear it with hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}`
+    : `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)} until ${hold.until}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}`;
 }

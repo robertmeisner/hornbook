@@ -182,7 +182,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.2, gets its own provider and run store
-  - [Spend limits](guide/models.md#spend-limits)
+  - [Spend limits and provider-route holds](guide/models.md#spend-limits)
   - [Context compaction in steps](guide/models.md#context-compaction-in-steps): the 20 percent default, choosing your own percentage, and which runs it covers
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements
   - [Model classes](guide/models.md#model-classes): the frontier, mid and light classes `hb metrics` uses to group runs, and the `modelClasses` manifest key that overrides them

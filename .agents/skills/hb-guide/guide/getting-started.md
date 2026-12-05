@@ -166,6 +166,8 @@ Use `hb init --local-remote --as <host>:<name>` instead of `hb init` when the re
 
 RTK is a pinned tool: `hb apply` and `hb sync` install it before they write the Codex hook, so a normal run never prints the code's skip line `RTK tool not installed; Codex hook not added (run hb tools)`; that line covers a release without the RTK tool. In the test copy `.codex/hooks.json` held the RTK hook after `hb apply`, and git did not list that file. `hb doctor` showed `installed=true` and warned that the user's Claude hook on PATH runs `rtk 0.48.0` while the pinned version is `1.1.0`. Deleting the pinned RTK from the store and running `hb sync` downloaded it again and wrote no skip line.
 
+Pi is an optional pinned tool: the shared profile pins the Pi CLI (earendil-works/pi 1.8.0, each archive checked against the release's `SHA256SUMS`) but ships it off, so a project downloads nothing until it opts in. To turn it on, add `"pi": { "enabled": true }` under `components` in your `hornbook.json`; `hb apply`, `hb sync` and `hb tools` then install it in the tool store like Archon and RTK, with no global install. The Unix archives unpack into a `pi/` folder, so the executable is `pi/pi` there and `pi.exe` on Windows; the installer refuses an archive entry that would land outside the tool's folder. hb does not put this Pi on the PATH, and `hb doctor` shows its row apart from the Pi adapter Archon bundles for its Pi provider.
+
 ### Projects that use Git LFS
 
 A project that keeps large files in Git LFS pays for them at setup and in every run:

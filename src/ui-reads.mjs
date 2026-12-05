@@ -139,13 +139,17 @@ export function dropReads(project, ledger) {
 
 // Waits for every read in `list` and returns the synchronous reader a view takes: it answers those argument lists from
 // memory, a failed read throws its own error, and any other argument list throws an error naming the missed read.
-// DH-1567: the reads in `optional` are waited for at most `waitMs`; one still running then answers undefined, and goes on
-// in the page's reader, so a later request answers from it.
+// DH-1567: the reads in `optional` start with the others but are waited for at most `waitMs` once those have answered,
+// so a slow worker start delays them no more than it delays the rest; one still running then answers undefined and goes
+// on in the page's reader, so a later request answers from it.
 export async function fromMemory(project, read, list, { optional = [], waitMs = 0 } = {}) {
   const settle = (args) => read(project, args).then((value) => ({ value }), (error) => ({ error }));
+  const needed = list.map(settle);
+  const later = optional.map(settle);
+  const answers = await Promise.all(needed);
   let timer;
-  const late = new Promise((resolve) => { timer = optional.length ? setTimeout(resolve, waitMs, { pending: true }) : null; });
-  const answers = await Promise.all([...list.map(settle), ...optional.map((args) => Promise.race([settle(args), late]))]);
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, waitMs, { pending: true }); });
+  answers.push(...await Promise.all(later.map((answer) => Promise.race([answer, late]))));
   clearTimeout(timer);
   const done = new Map([...list, ...optional].map((args, i) => [key(args), answers[i]]));
   return (args) => {

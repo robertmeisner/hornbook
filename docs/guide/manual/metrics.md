@@ -40,7 +40,7 @@ A small line under each tile with its value for each of the last six weeks, and 
 
 ### The rule
 
-When the page starts it reads `hb metrics --json` three more times, for two-week spans ending tomorrow, and each tile plots the same figure for the shown cohort in each week. A week whose read is pending or failed, or in which the cohort has no value, is a gap in the line, never a zero. With fewer than two weeks with a value the finding gives no direction. While a read is pending the page says so and refreshes itself.
+When you open the page it reads `hb metrics --json` three more times, one report at a time, for two-week spans ending tomorrow, and each tile plots the same figure for the shown cohort in each week. A week whose read is pending or failed, or in which the cohort has no value, is a gap in the line, never a zero. With fewer than two weeks with a value the finding gives no direction. While a read is pending the page says so and refreshes itself.
 
 ### How to use it
 

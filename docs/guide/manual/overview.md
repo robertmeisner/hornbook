@@ -58,7 +58,7 @@ One block per project with two weekly lines over six weeks: Median lead time and
 
 ### The rule
 
-The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models. A read that is still running shows a grey placeholder of the block's size, and one that has failed leaves a gap and a note; neither holds the page.
+The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models. They are read when the Overview is opened, one report at a time, and kept; nothing is read while no one looks. A read that is still running shows a grey placeholder of the block's size, and one that has failed leaves a gap and a note; neither holds the page.
 
 ### How to use it
 

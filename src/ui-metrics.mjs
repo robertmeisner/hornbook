@@ -3,10 +3,10 @@
 // makes (DH-1390) sets two reported values side by side for one direction word: lower, higher or same. Measures are grouped by
 // model cohort (provider, model, class and thinking effort) and never pooled across cohorts; the current window sits beside
 // the previous one. The three cross-cohort comparisons (`hb metrics --view ...`, DH-1176) are separate, labelled addresses.
-// A missing measure is named as missing with its coverage, never shown as zero. DH-1258: the default report is read in the
-// background when the page starts; another period is read on its first request and kept until the page restarts, and a
-// page whose read is pending answers at once with a notice that refreshes itself. DH-1474: the page start also reads the
-// model comparison and the three trend reports, a timer refreshes those five kept reads, and a request answers from them.
+// A missing measure is named as missing with its coverage, never shown as zero. DH-1258: a page whose read is pending
+// answers at once with a notice that refreshes itself. DH-1474: a request answers from the kept reads of the report, the
+// model comparison and the three trend reports. DH-1571: nothing is read at page start or on a timer; each request
+// queues the reads it needs, one at a time per page, and a kept read 10 minutes old is served and read again.
 // A measure table shows at most five rows, with a link to the address that shows the whole table. DH-1264: the page opens
 // with a dashboard of one model cohort (a Period selector, five headline tiles, a build-time line chart, a step-time bar
 // chart and a model comparison) read from the same default report and `headline`. DH-1390: the dashboard answers five

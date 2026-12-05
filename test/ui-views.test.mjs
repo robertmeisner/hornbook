@@ -208,7 +208,7 @@ const plain = (html) => html.replace(/<[^>]*>/g, '').replace(/&[#\w]+;/g, "'").t
 const MOVED = {
   workflows: ['read when you load the page; reload to refresh', "A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon.",
     'A value that was never recorded is a dash; hover it for the reason.', 'Open a run for its steps, tools, log and artifacts; for controls open it in Archon.'],
-  setup: ['kept until it restarts', 'a recent hb doctor result is reused across a restart', "changes no setting and never shows a key's value"],
+  setup: ['kept until it restarts', 'a recent hb doctor result is reused across a restart', "changes no setting and never shows a key's value", 'Workflow authentication'],
   improvements: ['Everything here is recorded text shown as data; this view changes nothing and runs nothing.'],
   decisions: ["approvals and acceptances are on each task's page"],
 };

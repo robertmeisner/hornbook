@@ -73,7 +73,7 @@ Node 22+, Git and Git Bash on Windows, on a supported platform: `win32-x64`, `li
 - **Using either agent CLI as an editor is optional.** The harness installs the same skills and policy into Claude Code and Codex, so either may be your editor.
 - **Running workflows needs the provider the active mapping names.** The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in. A DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login.
 - **`hb validate` needs Claude Code**, which checks a candidate release. When `claude` cannot be started, `hb upgrade` and `hb validate` name the missing program and the fix (install it, or run `hb` from a shell that has it on the PATH); `hb upgrade` prints that cause once with the failed steps listed under it, while `hb validate` prints JSON with a `cause` field per step. On a handled failure before activation, `hb upgrade` restores its saved manifest, lock and `.hornbook/.gitignore`; incomplete restoration is reported with the original error. An error after the active switch can leave changes.
-- Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`.
+- Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`. Pi is an optional pinned tool, off until a project sets `components.pi.enabled` to true.
 
 Install `hb` once on a machine:
 
@@ -644,7 +644,7 @@ Outside the project, the harness uses these locations (`<store>` is the selected
 
 | Path | Contents |
 |---|---|
-| `<store>/tools` | SHA-256-verified Archon and RTK |
+| `<store>/tools` | SHA-256-verified Archon and RTK, and Pi where a project turns it on |
 | `<store>/cache` | Upstream snapshots |
 | `<store>/remotes` | Local bare remotes from `--local-remote` |
 | `~/.archon` | Archon's database, providers and run artifacts |

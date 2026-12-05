@@ -8,6 +8,7 @@ Not copied into a release: `hb tools` downloads each from its upstream release a
 
 - **archon** 0.17.2 (a6086a0e04f6be0bd73d596cb7923611f1cdea91), licence MIT, source https://github.com/coleam00/Archon
 - **rtk** 1.3.0 (b3693b49c56ce2bf8d6529600a8a586345a6f226), licence Apache-2.0, source https://github.com/rtk-ai/rtk
+- **pi** 1.8.0 (867444aa64f64a5dd69efe74a620530fa5fd37ea), licence MIT, source https://github.com/earendil-works/pi
 
 ## Components copied into a release
 

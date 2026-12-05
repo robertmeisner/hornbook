@@ -17,7 +17,7 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/hornbook.json');
 const SHIPPED_LOCK = lockPath(repoRoot);
 const examplePin = { kind: 'skills', enabled: false, source: { type: 'git', repo: 'fixture/example', commit: 'a'.repeat(40) } };
-const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm'];
+const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'pi'];
 const originalFetch = globalThis.fetch;
 let tmp;
 let base;
@@ -224,7 +224,7 @@ test('each shipped pin equals the release or commit locked in the project lock',
   const profile = readJson(SHIPPED).components;
   const lock = readJson(SHIPPED_LOCK).components;
   for (const id of OUTSIDE) assert.deepEqual(lock[id].source, profile[id].source, id);
-  for (const id of ['archon', 'rtk', 'ponytail', 'egm']) assert.equal(lock[id].version, profile[id].source.constraint, id);
+  for (const id of ['archon', 'rtk', 'ponytail', 'egm', 'pi']) assert.equal(lock[id].version, profile[id].source.constraint, id);
   assert.equal(profile.shunt, undefined);
 });
 

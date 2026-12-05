@@ -42,6 +42,9 @@
   "components": {
     "authoring": {
       "enabled": true
+    },
+    "pi": {
+      "enabled": true
     }
   },
   "policy": {

@@ -399,15 +399,15 @@ test('run page cards', async (t) => {
   assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
-test('run page order: the step graph and panel lead and no runs table follows (DH-1473); the list page keeps the table first', async (t) => {
+test('run page order: the run panel and the step card lead, the chart follows at full width and no runs table follows (DH-1473, DH-1584); the list page keeps the table first', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
   s.add(run, eventsFor({ provenance: { state: 'completed', ms: 1000 }, implement: { state: 'running', ms: 0, ...claude } }), buildDef);
   writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }, ...[62, 63, 64].map((n, i) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }))]);
   const where = (body, ...marks) => marks.map((m) => { const at = body.indexOf(m); assert.ok(at >= 0, `the page has ${m}`); return at; });
-  const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}`);
-  const [graph, panel] = where(body, '<section class="graph-section">', '<aside class="run-panel"');
-  assert.ok(graph < panel, 'the step graph comes first, its panel beside it');
+  const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}?step=implement`);
+  const [panel, card, chart] = where(body, '<aside class="run-panel"', '<aside class="step-card"', '<div class="flow"');
+  assert.ok(panel < chart && card < chart, 'the run panel and the step card come before the chart');
   assert.ok(!body.includes('<table class="runs"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
   const list = await page(s.url, '/p/shop/workflows');
   const [listTable, listGraph, listPanel] = where(list, '<table class="runs"', '<section class="graph-section">', '<aside class="run-panel"');

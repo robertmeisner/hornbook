@@ -32,22 +32,42 @@ const groom = () => ({
 test('lanes', () => {
   const html = renderFlow(groom(), 'run');
   const lanes = [...html.matchAll(/<div class="lane" data-lane="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(lanes, ['Gates', 'Prepare', 'Drafter', 'Structure reviewer', 'Risk reviewer', 'Synthesizer'], 'one lane per name, in first-appearance order');
+  assert.deepEqual(lanes, ['Prepare', 'Drafter', 'Structure reviewer', 'Risk reviewer', 'Synthesizer'], 'one lane per name, in first-appearance order, and no Gates lane');
+  const shown = groom().nodes.filter((n) => !n.bookkeeping);
   const drawn = bars(html);
-  assert.deepEqual(drawn.map((b) => b.id).sort(), groom().nodes.map((n) => n.id).sort(), 'one bar per step');
-  for (const n of groom().nodes) {
-    const lane = drawn.find((b) => b.id === n.id).lane;
-    assert.equal(lane, n.bookkeeping ? 'Gates' : n.lane, `${n.id} is marked with its lane`);
-    const section = html.slice(html.indexOf(`<div class="lane" data-lane="${lane}"`)).split('<div class="lane" ')[1];
+  assert.deepEqual(drawn.map((b) => b.id).sort(), shown.map((n) => n.id).sort(), 'one bar per step that is no bookkeeping step');
+  for (const n of shown) {
+    assert.equal(drawn.find((b) => b.id === n.id).lane, n.lane, `${n.id} is marked with its lane`);
+    const section = html.slice(html.indexOf(`<div class="lane" data-lane="${n.lane}"`)).split('<div class="lane" ')[1];
     assert.ok(section.includes(`data-node="${n.id}"`), `${n.id} sits in its lane`);
   }
   const edges = [...html.matchAll(/<g class="edge" data-from="([^"]+)" data-to="([^"]+)">/g)].map((m) => `${m[1]}>${m[2]}`);
-  const want = groom().nodes.flatMap((n) => n.deps.map((d) => `${d}>${n.id}`));
-  assert.deepEqual(edges.sort(), want.sort(), 'one connector per dependency edge');
+  const want = shown.flatMap((n) => n.deps.filter((d) => shown.some((x) => x.id === d)).map((d) => `${d}>${n.id}`));
+  assert.deepEqual(edges.sort(), want.sort(), 'one connector per dependency edge between drawn steps');
   const fx = (id) => varOf(barOf(html, id), 'fx');
   assert.equal(fx('structure-r1'), fx('risk-r1'), 'the parallel reviewers share a Flow position');
   assert.ok(fx('write-r1') < fx('risk-r1') && fx('risk-r1') < fx('merge-r1'), 'Flow places bars by dependency level');
   assert.equal(renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run').match(/data-lane="([^"]+)"/)[1], 'Steps', 'a step with no lane is in Steps');
+});
+
+// DH-1584: a run's bookkeeping steps are not drawn; one closed disclosure under the chart lists them, each linking its card.
+const folded = (html) => html.match(/<details class="flow-folded"( open)?><summary>([^<]*)<\/summary>([\s\S]*?)<\/details>/);
+test('bookkeeping disclosure', () => {
+  const stepHref = (id) => `?step=${id}`;
+  const html = renderFlow(groom(), 'run', { stepHref });
+  const fold = folded(html);
+  assert.ok(fold, 'one disclosure');
+  assert.equal(html.match(/class="flow-folded"/g).length, 1);
+  assert.ok(html.indexOf('class="flow-folded"') > html.indexOf('<ol class="flow-list">'), 'under the chart and the phone list');
+  assert.equal(fold[1], undefined, 'closed');
+  assert.equal(fold[2], '2 bookkeeping steps');
+  const entries = [...fold[3].matchAll(/<li><a [^>]*href="([^"]+)"[^>]*>(<span class="s-icon i-(\w+)"[^>]*>[^<]*<\/span>)<span class="name">([^<]+)<\/span>/g)].map((m) => [m[4], m[3], m[1]]);
+  assert.deepEqual(entries, [['provenance', 'completed', '?step=provenance'], ['loop-check-r1', 'completed', '?step=loop-check-r1']], 'each with its state and a link to its card');
+  for (const id of ['provenance', 'loop-check-r1']) assert.ok(!html.includes(`data-node="${id}"`), `${id} has no bar`);
+  const chosen = folded(renderFlow(groom(), 'run', { stepHref, current: 'provenance' }));
+  assert.equal(chosen[1], ' open', 'a selected folded step opens the disclosure');
+  assert.match(chosen[3], /href="\?step=provenance" aria-current="step"/, 'and marks its entry');
+  assert.equal(folded(renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run')), null, 'no bookkeeping step, no disclosure');
 });
 
 test('flow and time', () => {
@@ -125,22 +145,29 @@ test('diamonds and theme', () => {
 const rowOf = (bar, mode) => Number(bar.match(new RegExp(`--r${mode}:(\\d+)`))?.[1]);
 const edgeEnd = (html, from, to, mode) => Number(html.match(new RegExp(`data-from="${from}" data-to="${to}">[\\s\\S]*?class="e-${mode}" d="[^"]*V([\\d.]+)H`))?.[1]);
 
+const timeBarOf = (html, id) => html.slice(html.lastIndexOf('<', html.indexOf(`data-time-node="${id}"`))).split(/<\/(?:a|div)>/)[0];
+const timeEdgeEnd = (html, from, to) => Number(html.match(new RegExp(`data-time-from="${from}" data-time-to="${to}">[\\s\\S]*?class="e-time" d="[^"]*V([\\d.]+)H`))?.[1]);
+const timeOf = (html) => html.slice(Math.max(0, html.indexOf('<div class="time-chart"')));
+
 test('packed rows', () => {
   const nodes = [
     step('x', [], { lane: 'Other' }),
     step('long', ['x'], { lane: 'Pack' }),
-    step('p', ['x'], { lane: 'Pack', durationMs: null }),
-    step('q', ['p'], { lane: 'Pack', durationMs: null }),
-    step('r', ['q'], { lane: 'Pack', durationMs: null }),
+    step('p', ['x'], { lane: 'Pack', durationMs: 1000 }),
+    step('q', ['p'], { lane: 'Pack', durationMs: 1000 }),
+    step('r', ['q'], { lane: 'Pack', durationMs: 1000 }),
   ];
   const html = renderFlow({ nodes }, 'run');
-  assert.match(html, /<div class="lane" data-lane="Pack" style="--rows:4">/, 'the lane is as tall as its larger row count');
+  const flow = html.slice(0, html.indexOf('<div class="time-chart"')), time = timeOf(html);
+  assert.match(flow, /<div class="lane" data-lane="Pack" style="--rows:2">/, 'in Flow the lane is as tall as its Flow rows');
   const ids = ['long', 'p', 'q', 'r'];
-  assert.equal(Math.max(...ids.map((id) => rowOf(barOf(html, id), 'f'))), 1, 'Flow packs the lane into two rows');
-  assert.equal(Math.max(...ids.map((id) => rowOf(barOf(html, id), 't'))), 3, 'Time packs it into four');
+  assert.equal(Math.max(...ids.map((id) => rowOf(barOf(flow, id), 'f'))), 1, 'Flow packs the lane into two rows');
+  const rows = Math.max(...ids.map((id) => rowOf(timeBarOf(time, id), 't'))) + 1;
+  assert.ok(rows > 2, `Time packs it into more rows (${rows})`);
+  assert.match(time, new RegExp(`<div class="lane" data-lane="Pack" style="--rows:${rows}">`), 'in Time the lane is as tall as its Time rows');
   // The Pack lane sits under Other's one row: an edge ends on the row of its own mode.
-  assert.equal(edgeEnd(html, 'p', 'q', 'flow'), 1 + rowOf(barOf(html, 'q'), 'f') + 0.5, 'a Flow edge uses the Flow row');
-  assert.equal(edgeEnd(html, 'p', 'q', 'time'), 1 + rowOf(barOf(html, 'q'), 't') + 0.5, 'a Time edge uses the Time row');
+  assert.equal(edgeEnd(flow, 'p', 'q', 'flow'), 1 + rowOf(barOf(flow, 'q'), 'f') + 0.5, 'a Flow edge uses the Flow row');
+  assert.equal(timeEdgeEnd(time, 'p', 'q'), 1 + rowOf(timeBarOf(time, 'q'), 't') + 0.5, 'a Time edge uses the Time row');
 });
 
 test('not-needed round', () => {

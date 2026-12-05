@@ -65,7 +65,8 @@ test('AC 1: the shipped profile pins Pi 1.8.0 off, this repository opts in, and 
   const pi = readJson(path.join(repoRoot, 'profiles/default/hornbook.json')).components.pi;
   assert.equal(pi.kind, 'tool');
   assert.equal(pi.enabled, false);
-  assert.deepEqual(pi.source, { type: 'github-release', repo: 'earendil-works/pi', constraint: '1.8.0', checksums: 'SHA256SUMS' });
+  assert.deepEqual(pi.source, { type: 'github-release', repo: 'earendil-works/pi', constraint: '1.8.0' });
+  assert.equal(pi.checksums, 'SHA256SUMS');
   assert.deepEqual(pi.assets, { 'win32-x64': 'pi-windows-x64.zip', 'linux-x64': 'pi-linux-x64.tar.gz', 'darwin-arm64': 'pi-darwin-arm64.tar.gz' });
   assert.deepEqual(pi.bin, { 'win32-x64': 'pi.exe', 'linux-x64': 'pi/pi', 'darwin-arm64': 'pi/pi' });
   assert.deepEqual(readJson(path.join(repoRoot, 'hornbook.json')).components.pi, { enabled: true });

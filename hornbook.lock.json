@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "60e0ca8e72a0d998066a4c6229445aa7983ccdbf90b82675168e2fe8f10657a0",
+  "fingerprint": "0e36796aaf23772252a94d5af27f35488d823af41d2b5f7ad95fbebcd0dbabd3",
   "components": {
     "archon": {
       "kind": "tool",
@@ -54,6 +54,32 @@
         }
       },
       "license": "Apache-2.0"
+    },
+    "pi": {
+      "kind": "tool",
+      "source": {
+        "type": "github-release",
+        "repo": "earendil-works/pi",
+        "constraint": "1.8.0"
+      },
+      "version": "1.8.0",
+      "tag": "v1.8.0",
+      "commit": "867444aa64f64a5dd69efe74a620530fa5fd37ea",
+      "assets": {
+        "win32-x64": {
+          "name": "pi-windows-x64.zip",
+          "sha256": "0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879"
+        },
+        "linux-x64": {
+          "name": "pi-linux-x64.tar.gz",
+          "sha256": "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0"
+        },
+        "darwin-arm64": {
+          "name": "pi-darwin-arm64.tar.gz",
+          "sha256": "d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4"
+        }
+      },
+      "license": "MIT"
     },
     "ponytail": {
       "kind": "plugin",

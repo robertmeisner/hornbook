@@ -34,6 +34,13 @@ export function assertPlatform(tools, current = platform()) {
   if (text) throw new Error(text);
 }
 
+// A tool's executable path inside its version folder: one file name, or one wrapper folder plus a file name (Pi's Unix
+// archives unpack into pi/). The manifest check and the release check both use this one rule.
+export const toolBinPath = (bin) => typeof bin === 'string' && bin.split('/').length <= 2 && bin.split('/').every(bareFileName);
+
+// An archive entry that is absolute, names a drive or climbs with `..` would unpack outside the install folder.
+const leavesFolder = (entry) => /^[\\/]/.test(entry) || /^[A-Za-z]:/.test(entry) || entry.split(/[\\/]/).includes('..');
+
 export function toolPath(name, tool, env = process.env) {
   return path.join(storeDir(env), 'tools', name, tool.version, tool.bin[platform()] ?? '');
 }
@@ -81,6 +88,12 @@ export async function installTool(name, tool) {
   if (/\.(zip|tar\.gz)$/.test(asset.name)) {
     // Git for Windows puts a GNU tar on PATH that cannot read zip files.
     const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+    // shortcut: link entries are not checked against their targets; the archive is checksum-verified, so that is a follow-up.
+    const bad = run(tar, ['-tf', asset.name], { cwd: dir }).stdout.split(/\r?\n/).find(leavesFolder);
+    if (bad !== undefined) {
+      fs.rmSync(file);
+      throw new Error(`${name}: ${asset.name} holds the entry "${bad}", which leaves the install folder; nothing was extracted`);
+    }
     run(tar, ['-xf', asset.name], { cwd: dir });
     fs.rmSync(file);
   }

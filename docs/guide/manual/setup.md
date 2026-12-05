@@ -24,7 +24,7 @@ Check that the active release is the one you expect after an activation, and nam
 
 One row per model account the release uses, such as claude or codex, with whether it is signed in and how much of its usage limit is used and when it resets; then one row per key a step needs, with the key's name and whether it is present or missing.
 
-Under them, Workflow authentication lists each provider profile of the active release, one row per route: the profile, the route's type (an API key, a CLI sign-in or a keyless Pi vendor), the variable or account folder it uses, and whether it is ready. The profile a fresh run takes is marked "Default for fresh runs". Without a profile roster the block says runs use the conventional route, the account and key rows above; a profile in the manifest that the active release does not hold is listed as in the manifest, not in the active release.
+Under them, Workflow authentication lists each provider profile of the active release, one row per route: the profile, the route's type (an API key, a CLI sign-in or a keyless Pi vendor), the variable or account folder it uses, and whether it is ready. The profile a fresh run takes is marked "Default for fresh runs". Without a profile roster the block says runs use the conventional route, the account and key rows above; a profile in the manifest that the active release does not hold is listed as in the manifest, not in the active release. When a run can select a profile, a line under the table reads "Next ready fallback:" with the first other profile a run could start on, or "none", followed by "Skipped:" with each profile passed over and its reason.
 
 ### The rule
 
@@ -32,9 +32,11 @@ The accounts come from the release's agents and their sign-in state and usage fr
 
 The profile routes, their sign-in state and their reset times come from `hb doctor`; an API key is named set or not set in the UI process, read there like the keys above, and a CLI account signed in, signed out or unknown. A key that is set shows configuration only: it does not prove API access, and a Pi key says nothing of the Pi runtime, which is probed only for a keyless route. The default is shown only when the release can select a profile for a run.
 
+The next ready fallback is the first profile after the default, in the roster's order, whose routes all are ready (an API key set in the UI process, a CLI account signed in, a keyless Pi runtime that answers), none of which is held by a usage-limit reset still to come, and none of which uses the same account (the same type and reference) as a route of the default, so a Pi route on the default's own API key is never offered. A profile passed over gets the first reason that applies: `no account route`, `unavailable` (a key not set or an account signed out), `unverified` (a sign-in doctor could not check), `held until <reset>` or `same account as the default`. The line is advice only: nothing switches to that profile by itself, and a run uses it only when started with `--profile <id>`. A release without a roster, with an unavailable roster or with a roster only shows no such line.
+
 ### How to use it
 
-A signed-out account or a missing key stops the steps that need it, so fix it before starting a run. An account at its limit explains a run that waits; the reset time says when it can go on.
+A signed-out account or a missing key stops the steps that need it, so fix it before starting a run. An account at its limit explains a run that waits; the reset time says when it can go on. When the default profile's account is signed out or at its limit, the next ready fallback names the profile to start the next run on with `--profile`.
 
 ## Components
 

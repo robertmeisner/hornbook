@@ -2883,6 +2883,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const quotaDomain = launchHoldDomain(aiSteps, env);
   const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
@@ -2902,7 +2903,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
   // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before.
   const held = holdsForWorkflow(project, workflow, {
-    steps: aiSteps, domain: launchHoldDomain(aiSteps, env),
+    steps: aiSteps, domain: quotaDomain,
     runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
   });
   if (held.length) throw new Error(holdRefusal(held[0], actor));
@@ -2959,7 +2960,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
-    route, view, limits, dayBefore, billing, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
+    route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
     warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
@@ -3043,7 +3044,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
+    const folder = { quotaDomain: prep.quotaDomain ?? null, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });

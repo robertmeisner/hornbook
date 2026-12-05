@@ -9,7 +9,7 @@ import { prepareRun, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { CLAUDE_CHARGE_VARS } from '../src/limits.mjs';
 import { statePath } from '../src/names.mjs';
 import { projectIo } from '../src/pump.mjs';
-import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordHolds, routeHolds } from '../src/route-hold.mjs';
+import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordedQuotaDomain, recordHolds, routeHolds } from '../src/route-hold.mjs';
 import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -41,8 +41,8 @@ const claudeBinding = { provider: 'claude', requestedModel: 'claude-sonnet-5-5' 
 const claudeNode = { nodeId: 'review', execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } };
 const claudeSteps = [{ provider: 'claude', model: 'claude-sonnet-5-5' }];
 
-function launchBilling(project, run, billing) {
-  fs.appendFileSync(statePath(project, 'runs.jsonl'), `${JSON.stringify({ launch: `launch-${run}`, run, billing })}\n`);
+function launchBilling(project, run, billing, quotaDomain) {
+  fs.appendFileSync(statePath(project, 'runs.jsonl'), `${JSON.stringify({ launch: `launch-${run}`, run, workflow: 'demo', billing, quotaDomain })}\n`);
 }
 
 function quotaRows(id = 'paused-run') {
@@ -59,25 +59,27 @@ test('only two proved different billing domains can ignore a hold on the same Cl
   fs.writeFileSync(statePath(project, 'runs.jsonl'), JSON.stringify({ run: 'paused-run', billing: 'charged', verdict: 'paused' }) + '\n');
   assert.equal(held('subscription').length, 1);
   launchBilling(project, 'paused-run', 'charged');
+  assert.equal(held('subscription', () => ({ id: 'paused-run', nodes: [claudeNode, {
+    nodeId: 'unbound', state: 'pending', execution: { node: { kind: 'agent' } },
+  }] })).length, 1, 'a pending AI step without a verified provider does not prove a separate billing domain');
+  fs.writeFileSync(statePath(project, 'runs.jsonl'), '');
+  launchBilling(project, 'paused-run', 'charged', 'charged');
   assert.equal(held('charged')[0]?.domain, 'charged');
   assert.equal(held('subscription').length, 0);
   assert.equal(held(null).length, 1);
   assert.equal(held('subscription', () => ({ id: 'paused-run', nodes: [claudeNode, { nodeId: 'other', execution: { binding: { provider: 'pi' } } }] })).length, 1);
-  assert.equal(held('subscription', () => ({ id: 'paused-run', nodes: [claudeNode, {
-    nodeId: 'unbound', state: 'pending', execution: { node: { kind: 'agent' } },
-  }] })).length, 1, 'a pending AI step without a verified provider does not prove a separate billing domain');
   assert.equal(held('subscription', readDetail, [...claudeSteps, { provider: 'pi', model: 'other' }]).length, 1);
 });
 
 test('journal and stored holds do not mask a hold that applies to the launch', () => {
   const project = stateProject();
   const held = (domain) => holdsForWorkflow(project, 'demo', { now: NOW, steps: claudeSteps, domain });
-  launchBilling(project, 'api-run', 'charged');
+  launchBilling(project, 'api-run', 'charged', 'charged');
   const nodes = [{ ...claudeNode, state: 'failed', error: 'Credit balance is too low' }];
   recordHolds(project, { run: 'api-run', at: iso(NOW - 2000), nodes, billing: 'charged' });
   assert.equal(held('charged')[0]?.source, 'stored');
   assert.equal(held('subscription').length, 0);
-  launchBilling(project, 'subscription-run', 'estimate');
+  launchBilling(project, 'subscription-run', 'estimate', 'subscription');
   blockedRun(project, { id: 'subscription-run', at: iso(NOW - 1000),
     errors: { review: 'usage limit reached' }, bindings: { review: claudeBinding }, quotaDomain: 'subscription' });
   assert.equal(held('subscription')[0]?.source, 'journal');
@@ -297,7 +299,7 @@ test('build preparation and the pump distinguish an explicit Claude subscription
   fs.writeFileSync(path.join(STATE, 'details.json'), JSON.stringify({ 'paused-run': {
     id: 'paused-run', nodes: [{ ...claudeNode, state: 'running' }],
   } }));
-  launchBilling(project, 'paused-run', 'charged');
+  launchBilling(project, 'paused-run', 'charged', 'charged');
   const authVars = [...CLAUDE_CHARGE_VARS, 'HB_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR'];
   const saved = new Map(authVars.map((k) => [k, process.env[k]]));
   for (const k of authVars) delete process.env[k];
@@ -326,9 +328,21 @@ test('build preparation and the pump distinguish an explicit Claude subscription
       const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
       release.archon.provider = 'codex';
       fs.writeFileSync(releaseFile, JSON.stringify(release));
-      assert.deepEqual((await prepareRun(project, 'demo', '', options)).where, ['--no-worktree']);
+      const prepared = await prepareRun(project, 'demo', '', options);
+      assert.deepEqual(prepared.where, ['--no-worktree']);
+      assert.equal(prepared.billing, 'charged', 'existing accounting is unchanged');
+      assert.equal(prepared.quotaDomain, 'subscription', 'the host carries proof from the effective Claude route');
       assert.deepEqual(projectIo(project, options.actor).holds('demo'), [],
         'the rendered Claude workflow, not the Codex default for the release, determines the domain');
+      const id = 'subscription-run';
+      launchBilling(project, id, prepared.billing, prepared.quotaDomain);
+      const detail = { id, nodes: [{ ...claudeNode, state: 'failed', error: 'HTTP 429' }] };
+      const quotaDomain = recordedQuotaDomain(project, id, detail);
+      assert.equal(quotaDomain, 'subscription', 'the original launch domain wins over generic accounting');
+      blockedRun(project, { id, at: iso(NOW), errors: { review: 'HTTP 429' },
+        bindings: { review: claudeBinding }, quotaDomain });
+      assert.equal(holdsForWorkflow(project, 'demo', { now: NOW, steps: claudeSteps, domain: 'subscription' })[0]?.run, id,
+        'the subscription cannot skip its own provider hold');
       recordHolds(project, { run: 'paused-run', at: iso(NOW), billing: 'charged',
         nodes: [{ ...claudeNode, state: 'failed', error: 'Credit balance is too low' }] });
       for (const file of ['runs.jsonl', 'route-holds.json']) {

@@ -51,6 +51,7 @@ export function launchHoldDomain(steps, env) {
 }
 
 const boundProviders = (nodes) => nodes.map((n) => n?.execution?.binding?.provider).filter((p) => p != null);
+const unboundAI = (node) => ['agent', 'loop'].includes(node?.execution?.node?.kind) && node.execution.binding?.provider == null;
 
 // The reset time a text names, or null.
 function resetTime(text) {
@@ -92,14 +93,20 @@ function journalRows(project) {
   });
 }
 
-// Only named launches provide billing evidence, never a verdict row or the accounting default.
+// Only named launches provide proof. Foreground launch lines carry the domain without claiming a detached supervisor.
 function launchEvidence(rows) {
   const out = new Map();
   for (const row of rows) {
-    if (typeof row.launch !== 'string' || !row.launch) continue;
+    const recorded = Object.hasOwn(row, 'quotaDomain') && typeof row.workflow === 'string' && !row.recovery;
+    if (row.verdict || (!recorded && (typeof row.launch !== 'string' || !row.launch))) continue;
     const billing = row.billing === 'charged' || row.billing === 'estimate' ? row.billing : null;
     const prior = out.get(row.run);
-    out.set(row.run, { billing: prior && prior.billing !== billing ? null : billing, launch: prior?.launch ?? row });
+    // A continuation alone cannot supply proof of how the original run was launched.
+    if (row.recovery && !prior) continue;
+    const domain = recorded ? knownDomain(row.quotaDomain) : undefined;
+    const quotaDomain = prior && row.recovery ? (prior.billing === billing ? prior.quotaDomain : null)
+      : prior && prior.quotaDomain !== domain ? null : domain;
+    out.set(row.run, { billing: prior && prior.billing !== billing ? null : billing, quotaDomain, launch: prior?.launch ?? row });
   }
   return out;
 }
@@ -137,7 +144,7 @@ export function storedHolds(project, now = Date.now()) {
 export function recordHolds(project, { run, at, nodes = [], billing, quotaDomain } = {}) {
   const stored = readStored(project);
   const atMs = Date.parse(at);
-  const domain = quotaDomain === undefined ? domainOf(billing, providersOf(project, { nodes })) : knownDomain(quotaDomain);
+  const domain = quotaDomain === undefined ? domainOf(billing, nodes.some(unboundAI) ? [] : boundProviders(nodes)) : knownDomain(quotaDomain);
   let changed = false;
   for (const node of nodes) {
     if (node?.state !== 'failed' || typeof node?.error !== 'string') continue;
@@ -189,10 +196,11 @@ function journalHolds(project, now, rows, evidence) {
     if (typeof row.artifacts !== 'string' || !Number.isFinite(recorded) || recorded > now + 60000 || now - recorded > HOLD_MS) continue;
     let record;
     try { record = readJson(path.resolve(project, row.artifacts, 'run-record.json')); } catch { continue; }
-    // Both records must agree with the host's proof and launch billing. Old step bindings may omit unrun AI nodes.
+    // Both records must agree with the host's proof. Old step bindings may omit unrun AI nodes.
     const proved = knownDomain(row.quotaDomain);
-    const domain = proved && record?.run === row.run && record.quotaDomain === proved &&
-      domainOf(evidence.get(row.run)?.billing, ['claude']) === proved ? proved : null;
+    const source = evidence.get(row.run);
+    const launchDomain = source?.quotaDomain === undefined ? domainOf(source?.billing, ['claude']) : source.quotaDomain;
+    const domain = proved && record?.run === row.run && record.quotaDomain === proved && launchDomain === proved ? proved : null;
     for (const [node, error] of Object.entries(record?.nodeErrors ?? {})) {
       if (typeof error !== 'string') continue;
       const binding = record.bindings?.[node] ?? record.steps?.[node];
@@ -249,12 +257,9 @@ export function trustedWorkflowSource(detail, runId, releaseYaml, pin, layout) {
   return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
 }
 
-// The waiting run may not have reached all its AI steps. In that case the host launch and Archon's captured
-// workflow must agree with the historical release; observed provider bindings alone would lose the skipped steps.
-function providersOf(project, detail, row) {
-  const nodes = detail?.nodes ?? [], observed = boundProviders(nodes);
-  const unbound = nodes.some((n) => ['agent', 'loop'].includes(n?.execution?.node?.kind) && n.execution.binding?.provider == null);
-  if (!unbound || !domainOf('estimate', observed)) return observed;
+// Legacy accounting could fall back to another provider. Verify the archived workflow and the historical billing
+// cohort even when every observed binding is Claude, so a charged default cannot mislabel a subscription run.
+function legacyProviders(project, detail, row, observed) {
   const workflow = detail.workflow_name, launch = row?.deliveryLaunch;
   if (!launch?.release || !launch.baseline || launch.baseline !== detail.checkout_baseline?.commit || row.profile ||
       row.run !== detail.id || row.workflow !== workflow || !/^[A-Za-z0-9][\w-]*$/.test(workflow ?? '')) return [];
@@ -276,8 +281,12 @@ function providersOf(project, detail, row) {
 }
 
 function provedQuotaDomain(project, run, detail, evidence) {
-  if (!evidence?.billing || detail?.id !== run) return null;
-  return domainOf(evidence.billing, providersOf(project, detail, evidence.launch));
+  if (!evidence || detail?.id !== run || !Array.isArray(detail.nodes)) return null;
+  const observed = boundProviders(detail.nodes);
+  if (!domainOf('estimate', observed)) return null;
+  if (evidence.quotaDomain !== undefined) return evidence.quotaDomain;
+  if (!evidence.billing) return null;
+  return domainOf(evidence.billing, legacyProviders(project, detail, evidence.launch, observed));
 }
 
 // The verdict records proof while it has Archon's full run detail. The journal reader cannot recover it from step receipts.

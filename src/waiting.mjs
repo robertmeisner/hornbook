@@ -8,30 +8,38 @@ const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0]
 const FETCH_EVERY_MS = 5 * 60000;
 const IN_FLIGHT = new Set(['running', 'pending', 'paused', 'paused at a decision']);
 
-// What waits for the coordinator now, by part: { items: [{ part, kind, id, stage, since, action }], unavailable: { part: reason } }.
+// The decision and runs items of a waiting read: one per paused run at a decision wait ({ r, row }: its Archon row and
+// activeRow result) and per toRecordOf entry of kind run or adjudication. `id` is the short ID, `run` the full one.
+export function waitingItemsOf({ decisions = [], entries = [] }) {
+  const items = decisions.map(({ r, row }) => ({ part: 'decisions', kind: 'decision', id: row.id, run: String(r.id), stage: `${row.workflow} ${row.task ?? '-'}`, since: row.since, action: row.next }));
+  for (const e of entries) {
+    if (e.kind === 'run' || e.kind === 'adjudication') {
+      items.push({ part: 'runs', kind: e.kind, id: String(e.run).slice(0, 8), run: String(e.run), stage: `${e.status} ${e.workflow} ${e.task ?? '-'}`, since: e.since, action: e.action });
+    }
+  }
+  return items;
+}
+
+// What waits for the coordinator now, by part: { items: [{ part, kind, id, run, stage, since, action }], unavailable: { part: reason } }.
 // A part that cannot be read gives no items, so its items are never compared with a baseline that lacked them.
 export function readWaiting(project, { fetch = false, now = new Date().toISOString() } = {}) {
-  const items = [], unavailable = {};
-  let listing = null, client = null;
+  const decisions = [], unavailable = {};
+  let listing = null, client = null, entries = [];
   try { client = defaultArchon(project, 1000); listing = runList(client); } catch (e) { unavailable.decisions = `Archon runs: ${firstLine(e.message)}`; }
   for (const r of listing ?? []) {
     if (r.status !== 'paused') continue;
     const row = activeRow(r, now, client);
-    if (row.decision) items.push({ part: 'decisions', kind: 'decision', id: row.id, stage: `${row.workflow} ${row.task ?? '-'}`, since: row.since, action: row.next });
+    if (row.decision) decisions.push({ r, row });
   }
   try {
     if (!listing) throw new Error(unavailable.decisions);
     const route = runRoute(project);
     const backlog = backlogOf(project, { fetch, now });
     const read = toRecordOf({ project, listing, backlog, client, route });
-    const entries = Array.isArray(read) ? read : read.entries;
-    for (const e of entries) {
-      if (e.kind === 'run' || e.kind === 'adjudication') {
-        items.push({ part: 'runs', kind: e.kind, id: String(e.run).slice(0, 8), stage: `${e.status} ${e.workflow} ${e.task ?? '-'}`, since: e.since, action: e.action });
-      }
-    }
+    entries = Array.isArray(read) ? read : read.entries;
     if (!Array.isArray(read)) unavailable.runsPartly = read.unavailable.join('; ');
   } catch (e) { unavailable.runs = firstLine(e.message); }
+  const items = waitingItemsOf({ decisions, entries });
   items.push(...readLane(project, unavailable));
   return { items, unavailable };
 }
@@ -107,44 +115,67 @@ export async function watch(project, {
 
 // Reads a baseline, then polls every everySeconds: says one CHANGED: line per run whose state changed since its last
 // known state (a run first seen after the baseline was `new`) and lane items as plain watch's NEEDS COORDINATOR lines.
-// Returns 0 after the first read, the baseline included, whose run list holds no run in flight, or after maxMinutes.
+// At the first read it also says one PENDING: line per runs or decisions item of a waiting read (what already waits).
+// Returns 0 after the first read, the baseline included, whose run list holds no run in flight, or after maxMinutes,
+// and always ends with one RESULT: line from a final waiting read (the first one when the watch ends at once).
 // An unreadable run list keeps the last known states and never counts as ended. Reads only local state and Archon.
 export async function watchAll(project, {
-  actor = '<you>', maxMinutes = 30, everySeconds = 60, read = readInFlight, say = console.log,
-  sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = () => new Date().toISOString(),
+  actor = '<you>', maxMinutes = 30, everySeconds = 60, read = readInFlight, waiting = (p, o) => readWaiting(p, { ...o, fetch: false }),
+  say = console.log, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = () => new Date().toISOString(),
 } = {}) {
   const states = new Map(), knownLane = new Set(), said = new Set();
   let first = true, runsDown = false, laneDown = new Set();
-  const take = () => {
-    const { runs = [], lane = [], unavailable = {} } = read(project, { now: now() });
+  const unread = (unavailable) => {
     for (const reason of Object.values(unavailable)) {
       if (!said.has(reason)) { said.add(reason); say(`unavailable: ${reason}`); }
     }
+  };
+  const forYou = (action) => String(action).replaceAll('<you>', actor);
+  const take = () => {
+    const { runs = [], lane = [], unavailable = {} } = read(project, { now: now() });
+    unread(unavailable);
     runsDown = 'runs' in unavailable;
     if (!runsDown) {
       for (const r of runs) {
         const old = states.get(r.id) ?? (first ? null : 'new');
-        if (old !== null && old !== r.state) say(`CHANGED: run ${r.id.slice(0, 8)} ${r.workflow ?? '-'} ${r.task ?? '-'}: ${old} -> ${r.state}: ${String(r.next).replaceAll('<you>', actor)}`);
+        if (old !== null && old !== r.state) say(`CHANGED: run ${r.id} ${r.workflow ?? '-'} ${r.task ?? '-'}: ${old} -> ${r.state}: ${forYou(r.next)}`);
         states.set(r.id, r.state);
       }
     }
     // A lane read again after being unavailable joins the baseline, as in plain watch.
     for (const i of lane) {
-      if (!first && !laneDown.has('lane') && !knownLane.has(keyOf(i))) say(`NEEDS COORDINATOR: ${i.kind} ${i.id} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${String(i.action).replaceAll('<you>', actor)}`);
+      if (!first && !laneDown.has('lane') && !knownLane.has(keyOf(i))) say(`NEEDS COORDINATOR: ${i.kind} ${i.id} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${forYou(i.action)}`);
       knownLane.add(keyOf(i));
     }
     laneDown = new Set(Object.keys(unavailable));
     first = false;
     return runsDown || [...states.values()].some((s) => IN_FLIGHT.has(s));
   };
-  const done = () => { say('hb watch --all: nothing in flight'); return 0; };
-  if (!take()) return done();
+  // A waiting read's runs and decisions items, its unavailable reasons said once.
+  const pending = () => {
+    const { items = [], unavailable = {} } = waiting(project, { now: now() });
+    unread(unavailable);
+    return { items: items.filter((i) => i.part === 'runs' || i.part === 'decisions'), unavailable };
+  };
+  // The last line: unreadable, then needs-coordinator, then active (only at --max), then settled.
+  const result = ({ items, unavailable }, atMax) => {
+    const inFlight = [...states].filter(([, s]) => IN_FLIGHT.has(s)).map(([id]) => id);
+    if (runsDown || ['runs', 'runsPartly', 'decisions'].some((p) => p in unavailable)) say('RESULT: unreadable');
+    else if (items.length) say(`RESULT: needs-coordinator ${[...new Set(items.map((i) => i.run))].join(' ')}`);
+    else if (atMax && inFlight.length) say(`RESULT: active ${inFlight.join(' ')}`);
+    else say('RESULT: settled');
+    return 0;
+  };
+  const going = take();
+  const attach = pending();
+  for (const i of attach.items) say(`PENDING: ${i.kind} ${i.run} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${forYou(i.action)}`);
+  if (!going) { say('hb watch --all: nothing in flight'); return result(attach, false); }
   const limit = maxMinutes * 60000, step = everySeconds * 1000, started = Date.now();
   for (let waited = 0; waited < limit && Date.now() - started < limit;) {
     await sleep(Math.min(step, limit - waited));
     waited += step;
-    if (!take()) return done();
+    if (!take()) { say('hb watch --all: nothing in flight'); return result(pending(), false); }
   }
   say(runsDown ? `hb watch --all: run list unavailable after ${maxMinutes} minutes` : `hb watch --all: still in flight after ${maxMinutes} minutes`);
-  return 0;
+  return result(pending(), true);
 }

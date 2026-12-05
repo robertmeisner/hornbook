@@ -1,5 +1,5 @@
 // DH-1410: hb watch --all waits on every in-flight run and the lane, prints one CHANGED: line per run state change and
-// exits when no run is in flight. The in-process cases feed watchAll() a fixture sequence of reads with a sleep that
+// exits when no run is in flight, with a RESULT: line (DH-1587). The in-process cases feed watchAll() a fixture sequence of reads with a sleep that
 // returns at once; one case reads a fake Archon client; one spawned case runs the command in a project.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,7 +24,7 @@ async function watching(reads, opts = {}) {
   const lines = [];
   let n = 0;
   const read = () => reads[Math.min(n++, reads.length - 1)];
-  const code = await watchAll('/nowhere', { actor: 'claude:coord', maxMinutes: 5, everySeconds: 60, read, say: (l) => lines.push(l), sleep: async () => {}, now: () => NOW, ...opts });
+  const code = await watchAll('/nowhere', { actor: 'claude:coord', maxMinutes: 5, everySeconds: 60, read, waiting: () => ({ items: [], unavailable: {} }), say: (l) => lines.push(l), sleep: async () => {}, now: () => NOW, ...opts });
   return { code, lines, reads: n };
 }
 
@@ -39,23 +39,25 @@ test('two runs: one CHANGED: line per change in the order of the reads, and 0 af
   assert.equal(code, 0);
   assert.equal(reads, 4);
   assert.deepEqual(lines, [
-    'CHANGED: run aaaa1111 hornbook-task DH-1: running -> completed: hb run --check aaaa1111-run --as claude:coord',
-    'CHANGED: run bbbb2222 hornbook-deliver DH-2: running -> paused at a decision: hb run --check bbbb2222-run --as claude:coord',
-    'CHANGED: run bbbb2222 hornbook-deliver DH-2: paused at a decision -> completed: hb run --check bbbb2222-run --as claude:coord',
+    'CHANGED: run aaaa1111-run hornbook-task DH-1: running -> completed: hb run --check aaaa1111-run --as claude:coord',
+    'CHANGED: run bbbb2222-run hornbook-deliver DH-2: running -> paused at a decision: hb run --check bbbb2222-run --as claude:coord',
+    'CHANGED: run bbbb2222-run hornbook-deliver DH-2: paused at a decision -> completed: hb run --check bbbb2222-run --as claude:coord',
     'hb watch --all: nothing in flight',
+    'RESULT: settled',
   ]);
 });
 
 test('a run first seen after the baseline is new, and a baseline with nothing in flight ends at once', async () => {
   const started = await watching([{ runs: [A('running')] }, { runs: [A('running'), B('pending')] }, { runs: [A('completed'), B('failed')] }]);
   assert.deepEqual(started.lines, [
-    'CHANGED: run bbbb2222 hornbook-deliver DH-2: new -> pending: hb run --check bbbb2222-run --as claude:coord',
-    'CHANGED: run aaaa1111 hornbook-task DH-1: running -> completed: hb run --check aaaa1111-run --as claude:coord',
-    'CHANGED: run bbbb2222 hornbook-deliver DH-2: pending -> failed: hb run --check bbbb2222-run --as claude:coord',
+    'CHANGED: run bbbb2222-run hornbook-deliver DH-2: new -> pending: hb run --check bbbb2222-run --as claude:coord',
+    'CHANGED: run aaaa1111-run hornbook-task DH-1: running -> completed: hb run --check aaaa1111-run --as claude:coord',
+    'CHANGED: run bbbb2222-run hornbook-deliver DH-2: pending -> failed: hb run --check bbbb2222-run --as claude:coord',
     'hb watch --all: nothing in flight',
+    'RESULT: settled',
   ]);
   const idle = await watching([{ runs: [A('completed')] }]);
-  assert.deepEqual([idle.code, idle.reads, idle.lines], [0, 1, ['hb watch --all: nothing in flight']]);
+  assert.deepEqual([idle.code, idle.reads, idle.lines], [0, 1, ['hb watch --all: nothing in flight', 'RESULT: settled']]);
 });
 
 test('lane and max: lane lines never end the watch, and a run in flight at --max ends it with still in flight', async () => {
@@ -70,10 +72,11 @@ test('lane and max: lane lines never end the watch, and a run in flight at --max
     'NEEDS COORDINATOR: lane L1 checks passed, waiting 10m: hb lane land --as <coordinator>',
     'NEEDS COORDINATOR: landing DH-7 [moved-origin] refusal, waiting 5m: journal x.json',
     'hb watch --all: still in flight after 0.5 minutes',
+    'RESULT: active aaaa1111-run',
   ]);
   // The lane alone never keeps it open.
   const laneOnly = await watching([{ runs: [], lane: [lane('checks failed')] }]);
-  assert.deepEqual([laneOnly.reads, laneOnly.lines], [1, ['hb watch --all: nothing in flight']]);
+  assert.deepEqual([laneOnly.reads, laneOnly.lines], [1, ['hb watch --all: nothing in flight', 'RESULT: settled']]);
 });
 
 test('an unreadable run list is said once and never counts as ended; its runs keep their last known state', async () => {
@@ -82,11 +85,12 @@ test('an unreadable run list is said once and never counts as ended; its runs ke
   assert.equal(code, 0);
   assert.deepEqual(lines, [
     'unavailable: Archon runs: down',
-    'CHANGED: run aaaa1111 hornbook-task DH-1: running -> completed: hb run --check aaaa1111-run --as claude:coord',
+    'CHANGED: run aaaa1111-run hornbook-task DH-1: running -> completed: hb run --check aaaa1111-run --as claude:coord',
     'hb watch --all: nothing in flight',
+    'RESULT: settled',
   ]);
   const never = await watching([down], { maxMinutes: 0.2, everySeconds: 6 });
-  assert.deepEqual(never.lines, ['unavailable: Archon runs: down', 'hb watch --all: run list unavailable after 0.2 minutes']);
+  assert.deepEqual(never.lines, ['unavailable: Archon runs: down', 'hb watch --all: run list unavailable after 0.2 minutes', 'RESULT: unreadable']);
 });
 
 test('readInFlight gives each run its Archon status, a decision wait as paused at a decision, and its next command', () => {
@@ -127,7 +131,7 @@ test('project: hb watch --all in a project with no runs exits 0 and leaves the p
   assert.doesNotMatch(res.stdout, /nothing new/);
   // This project has no active release, so its run list cannot be read: the watch says so and never claims an end.
   assert.match(res.stdout, /^unavailable: Archon runs: no active harness in this project$/m);
-  assert.match(res.stdout, /^hb watch --all: run list unavailable after 0\.02 minutes$/m);
+  assert.match(res.stdout, /^hb watch --all: run list unavailable after 0\.02 minutes\nRESULT: unreadable\n$/m);
   assert.deepEqual(tree(project), before);
   assert.equal(fs.existsSync(path.join(project, '.git/hb/brief.json')), false);
 });

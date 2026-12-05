@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { renderFlow } from '../src/ui-flow.mjs';
+import { FLOW_STYLE, renderFlow } from '../src/ui-flow.mjs';
 import { buildGraph } from '../src/ui-workflows.mjs';
 import { parseDefinition } from '../src/workflow-definitions.mjs';
 
@@ -46,4 +46,28 @@ test('dense time', () => {
   assert.equal(bars.length, drawn.length, 'one Time bar per drawn step');
   for (const bar of bars) assert.ok(/--tx:[\d.]+%/.test(bar) && /--tw:[\d.]+%/.test(bar) && !bar.includes('aria-current'), bar);
   assert.deepEqual(ids(html, 'data-node').sort(), drawn.slice().sort(), 'the Flow bar stays the one flow-bar per step');
+});
+
+// The owner's 2026-12-05 browser look at 30ad38b85: overlapping cycle captions at 1440 px, and at 390 px a missing
+// final-gate and a hidden Time unavailable line.
+const boxOf = (s) => [Number(s.match(/--fx:([\d.]+)%/)[1]), Number(s.match(/--fw:([\d.]+)%/)[1])];
+test('dense cycles', () => {
+  const html = renderFlow(graph, 'run');
+  for (const strip of html.split('class="flow-chart"').slice(1)) {
+    const boxes = [...strip.matchAll(/<div class="cycle pos w" data-cycle="[^"]+" style="([^"]*)"/g)].map((m) => boxOf(m[1]));
+    for (const [i, [x, w]] of boxes.entries()) for (const [y, v] of boxes.slice(i + 1)) assert.ok(x + w <= y || y + v <= x, 'no two cycle captions of a strip overlap');
+  }
+  assert.deepEqual([...new Set([...html.matchAll(/data-cycle="([^"]+)"/g)].map((m) => m[1]))], ['review-cycle'], 'only the review cycle is a cycle; fix-check-rN checks a round');
+});
+
+test('dense phone', () => {
+  const html = renderFlow(graph, 'run');
+  const phone = html.slice(html.indexOf('<ol class="flow-list">'), html.indexOf('</ol>'));
+  assert.deepEqual([...phone.matchAll(/data-phone="([^"]+)"/g)].map((m) => m[1]).sort(), drawn.slice().sort(), 'every drawn step, final-gate included, is in the phone list');
+});
+
+test('dense phone time line', () => {
+  const narrow = FLOW_STYLE.slice(FLOW_STYLE.indexOf('@media (max-width:760px){'));
+  const hidden = [...narrow.matchAll(/([^{}]+)\{display:none\}/g)].flatMap((m) => m[1].split(',').map((s) => s.trim()));
+  assert.ok(hidden.length && !hidden.some((s) => /(^|[\s~>+])\.time-off\b/.test(s)), `the Time unavailable line shows on a phone (hidden there: ${hidden})`);
 });

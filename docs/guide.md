@@ -98,7 +98,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Weighing findings](guide/findings.md#weighing-findings)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)
   - [Answering a finding with a dated note](guide/findings.md#answering-a-finding-with-a-dated-note)
-- [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run and continuing a stopped one, and the `hb ui` page as a whole; each of its views has its own page, listed next.
+- [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run (`hb watch --all` and its PENDING and RESULT lines) and continuing a stopped one, and the `hb ui` page as a whole; each of its views has its own page, listed next.
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on): the `hb ui` page, with its Light, Dark and Green themes

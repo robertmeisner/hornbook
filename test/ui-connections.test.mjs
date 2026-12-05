@@ -637,6 +637,23 @@ test('DH-1394: the open-work view carries the finished tasks on open paths as hi
   }
 });
 
+// DH-1566: DH-3's path holds DONE DH-1 and, here, CLOSED DH-2; each compact card names its own terminal status.
+test('DH-1566: a selected path\'s compact Done and Closed cards show their status by the id and in their accessible name', () => {
+  const tasks = HISTORY.map((t) => (t.id === 'DH-2' ? { ...t, stage: 'CLOSED' } : t));
+  const page = render(tasks, { selected: 'DH-3' }).body;
+  for (const [id, title, stage, label] of [['DH-1', 'Shipped', 'DONE', 'Done'], ['DH-2', 'Shipped first', 'CLOSED', 'Closed']]) {
+    const c = card(page, id);
+    assert.ok(c, `${id} is a card`);
+    assert.match(c.tag, new RegExp(`^<a class="node ended" href="/p/shop/tasks\\?task=${id}&amp;links=1" [^>]*data-ended="${stage}" aria-label="${id}, ${label}: ${title}"`), `${id}: link, data-ended and accessible name`);
+    assert.doesNotMatch(c.tag, /data-stage/, `${id} has no data-stage`);
+    assert.equal(c.h, 48, `${id} stays compact`);
+    const inner = new RegExp(`data-id="${id}"[^>]*>([\\s\\S]*?)</a>`).exec(page)[1];
+    assert.equal(/<title>([^<]*)<\/title>/.exec(inner)[1], `${id}, ${label}: ${title}`, `${id}: the title says the status too`);
+    const head = [...inner.matchAll(/<text class="([^"]+)" x="(\d+)" y="(\d+)"[^>]*>([^<]*)<\/text>/g)].filter((m) => m[3] === '20').map((m) => [m[1], m[4]]);
+    assert.deepEqual(head, [['node-id', id], ['node-stage', label]], `${id}: the status sits on the id's line`);
+  }
+});
+
 // DH-1481 criterion 1: finished tasks hidden and no console started, the two notes of the old layout.
 test('DH-1481: one toolbar holds the legend, the three zoom buttons and the selection line, under at most one muted notice', () => {
   const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };

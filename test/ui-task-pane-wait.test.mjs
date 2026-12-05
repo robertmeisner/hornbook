@@ -43,7 +43,8 @@ async function page(t, name, { hold = () => false, limits = LIMITS, fork: forkIm
     if (!holding || !hold(args)) return go();
     return new Promise((resolve, reject) => { held.push(() => go().then(resolve, reject)); });
   };
-  const release = () => { holding = false; for (const go of held.splice(0)) go(); };
+  // Lets every held read go on and resolves once each has answered.
+  const release = () => { holding = false; return Promise.allSettled(held.splice(0).map((go) => go())); };
   // Released before the page stops, which waits for every read it started.
   t.after(release);
   const out = output();
@@ -84,7 +85,7 @@ async function heldThenFull(t, address) {
   assert.ok(!pane.includes('<h2>Code-review advice</h2>') && !pane.includes('Code-Advice-Marker'), 'no Code-review advice section');
   assert.ok(!/<p class="muted empty-sections">[^<]*code-review advice/.test(pane), 'no code-review advice on the empty line');
   assert.ok(pane.includes('<meta http-equiv="refresh" content="5">'), 'the pane reloads itself');
-  gated.release();
+  await gated.release();
   const full = paneOf(await gated.get(address));
   assert.ok(full.includes('Code-Advice-Marker') && full.includes('<h2>Workflow runs</h2>') && !full.includes(LOADING), `the full pane: ${full}`);
   assert.ok(!full.includes('http-equiv="refresh"'), 'the full pane does not reload itself');

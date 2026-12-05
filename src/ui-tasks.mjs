@@ -94,6 +94,9 @@ function itemText(text, render = esc, max = ITEM_MAX) {
 const paneArgs = (project, id) => [['show', id], ['findings', id, '--subject', 'code'], ['history', id]]
   .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
 
+// A pane that waits for a read reloads the whole page in 5 seconds (DH-1399, DH-1567).
+const RELOAD = '<meta http-equiv="refresh" content="5">';
+
 // DH-1479: task text split into paragraphs at blank lines.
 const paragraphs = (text) => String(text ?? '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 
@@ -139,13 +142,13 @@ function factsRow(project, show, href) {
 // actions; then the description folded after its first paragraph and, each only when not empty, the criteria, open
 // questions, notes folded with their paragraph count, open findings and review and code-review advice, with one muted
 // line naming the empty ones; last the history timeline (src/ui-history.mjs) and workflow runs. href: the page's address
-// with values replaced.
+// with values replaced. DH-1567: a code-findings read still running leaves out its advice section and its empty-line
+// name, a history read still running shows a loading line, and the pane then reloads itself.
 function taskPane(project, id, read, ctx, href) {
   const [show, code, history] = paneArgs(project, id).map(read);
   const key = project.key;
   const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
   const advice = show.derived?.advice ?? [];
-  const codeAdvice = code.advice ?? [];
   const text = (value) => `<div class="task-text">${markdown(key, value)}</div>`;
   const title = `${show.id} ${show.meta?.title ?? ''}`;
   const stable = `/p/${encodeURIComponent(key)}/task/${encodeURIComponent(show.id)}`;
@@ -170,14 +173,15 @@ function taskPane(project, id, read, ctx, href) {
     ['Implementation notes', 'implementation notes', notes.length && details(`Show ${notes.length} ${notes.length === 1 ? 'paragraph' : 'paragraphs'} of notes`, text(notes.join('\n\n')))],
     ['Open findings', 'open findings', folded(open, 'findings', ['finding', 'findings'], (f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${itemText(f.text)}</li>`), 'open-findings'],
     ['Review advice', 'review advice', folded(advice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${itemText(f.text)}</li>`), 'review-advice'],
-    ['Code-review advice', 'code-review advice', folded(codeAdvice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${itemText(f.text)}</li>`), 'review-advice'],
-  ];
+    code && ['Code-review advice', 'code-review advice', folded(code.advice ?? [], 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${itemText(f.text)}</li>`), 'review-advice'],
+  ].filter(Boolean);
   const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
   const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
   // shortcut: a description whose first block opens an unclosed code fence is not split; it shows whole.
   const whole = (first.match(/```/g) ?? []).length % 2 === 1;
   const description = whole || !rest.length ? text(show.sections?.description ?? '') : `${text(first)}${details('Show full description', text(rest.join('\n\n')))}`;
-  return `<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
+  const loading = !code || !history;
+  return `${loading ? RELOAD : ''}<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${show.derived?.condition ? chip(show.derived.condition, 'cond-chip') : ''}</div>
 ${factsRow(project, show, href)}
 <p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(tasksHref(key, { task: show.id, links: '1' }))}">Links</a></p></header>
@@ -185,13 +189,13 @@ ${factsRow(project, show, href)}
 <section><h2>Description</h2>${how('description')}${description}</section>
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
-<section><h2>History</h2>${how('history')}${historyCard(history.history, ctx?.now ?? Date.now())}</section>
+<section><h2>History</h2>${how('history')}${history ? historyCard(history.history, ctx?.now ?? Date.now()) : '<p class="muted pane-loading">Loading the history; this page reloads itself.</p>'}</section>
 ${taskRuns(project, show.id, ctx)}
 </div>`;
 }
 
 // DH-1399: the pane of a task the page's ledger revision does not hold yet; it reloads itself until the newer one is read.
-const newerPane = (project, id) => `<meta http-equiv="refresh" content="5"><h1>${esc(id)}</h1>
+const newerPane = (project, id) => `${RELOAD}<h1>${esc(id)}</h1>
 <p class="empty">${esc(id)} is newer than the page's ledger revision ${esc(String(project.ledger).slice(0, 12))}. The page is reading the newer revision; this page reloads itself.</p>`;
 
 // The finished stages, whose groups show only their newest FOLD_AT rows unless the page asks for all (DH-1342).
@@ -294,14 +298,17 @@ export const TASKS_VIEW = {
     const list = !links && query?.get('layout') === 'list';
     // The list with no id selects the first task that needs a person; the board selects nothing.
     const shown = list ? id ?? project.needsYou?.[0]?.id ?? null : id;
-    const reads = [links ? allArgs(project) : listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
+    // DH-1567: the pane needs its `show` read; its code findings and history are waited for at most paneWaitMs.
+    const [show, ...optional] = shown ? paneArgs(project, shown) : [];
+    const reads = [links ? allArgs(project) : listArgs(project), ...(show ? [show] : [])];
     // DH-1441: every link keeps the chosen task (not the default one), the layout, a Links value and the Done choice.
     const allDone = query?.get('done') === 'all';
     const at = { task: id, list, links: query?.get('links') ?? null, allDone };
     const href = (over) => tasksHref(project.key, { ...at, ...over });
     let runs = null;
     if (links) try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
-    const options = { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project) };
+    const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });
+    const options = { read: memory, selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project) };
     const render = (more) => `${layoutSwitch(href, list, links)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
     try {
       return render();

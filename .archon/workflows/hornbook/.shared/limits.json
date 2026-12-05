@@ -24,24 +24,24 @@
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 0.7,
+        "usd": 0.64,
         "samples": 20
       },
       "grill-risk-r1": {
         "usd": 0.74,
-        "samples": 16
+        "samples": 17
       },
       "synthesize-r1": {
         "usd": 0.03,
-        "samples": 9
+        "samples": 8
       },
       "draft-r2": {
         "usd": 0.47,
-        "samples": 9
+        "samples": 8
       },
       "grill-structure-r2": {
         "usd": 0.22,
-        "samples": 9
+        "samples": 8
       },
       "grill-structure-fresh-r2": {
         "usd": 9999,

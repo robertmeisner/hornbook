@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.377 ff081209e9f41a4c3fcffa782aaf895f426157576cf72424e09347ea71b13450
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.378 cf059f6955f88d359ab93f9ce7bb05c909fa741b141f928f0a02b82a66e52bec
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -183,7 +183,7 @@ nodes:
           items: { type: string }
       required: [findings, observations, rechecked]
       additionalProperties: false
-    maxBudgetUsd: 0.7
+    maxBudgetUsd: 0.64
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
@@ -1385,7 +1385,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.377 ff081209e9f41a4c3fcffa782aaf895f426157576cf72424e09347ea71b13450
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.378 cf059f6955f88d359ab93f9ce7bb05c909fa741b141f928f0a02b82a66e52bec
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

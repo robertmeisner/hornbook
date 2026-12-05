@@ -43,12 +43,31 @@ export function readMetrics(project, args, signal) {
 
 const reads = new WeakMap();
 const readsOf = (project) => reads.get(project) ?? reads.set(project, new Map()).get(project);
-// A read that never rejects: `done` is set when it settles.
-function begin(project, read, args, signal) {
-  const entry = { done: false };
-  entry.settled = Promise.resolve().then(() => read(project, args, signal))
-    .then((value) => { entry.value = value; }, (error) => { entry.error = error ?? new Error('unreadable'); })
-    .finally(() => { entry.done = true; });
+// DH-1571: one demand queue per page (its abort signal), or per project for a caller with no signal: one `read` call is
+// outstanding at a time, in demand order, and a queued read of a page that stopped is dropped.
+const queues = new WeakMap();
+function pump(queue) {
+  while (!queue.busy && queue.jobs.length) {
+    const job = queue.jobs.shift();
+    if (job.signal?.aborted) job.drop();
+    else { queue.busy = true; job.run().finally(() => { queue.busy = false; pump(queue); }); }
+  }
+}
+// A read that never rejects: `done` is set when it settles; `at` is the request clock of the request that asked for it.
+function begin(project, read, args, signal, at) {
+  const entry = { done: false, at };
+  entry.settled = new Promise((resolve) => {
+    const end = () => { entry.done = true; resolve(); };
+    const key = signal ?? project;
+    const queue = queues.get(key) ?? queues.set(key, { busy: false, jobs: [] }).get(key);
+    queue.jobs.push({
+      signal,
+      run: () => Promise.resolve().then(() => read(project, args, signal))
+        .then((value) => { entry.value = value; }, (error) => { entry.error = error ?? new Error('unreadable'); }).finally(end),
+      drop: () => { entry.error = new Error('the page stopped'); entry.forget?.(); end(); },
+    });
+    pump(queue);
+  });
   return entry;
 }
 function keep(project, args, entry) {
@@ -56,27 +75,29 @@ function keep(project, args, entry) {
   mine.set(key, Object.assign(entry, { forget: () => { if (mine.get(key) === entry) mine.delete(key); } }));
   return entry;
 }
-// One kept read per project and address; a request starts one only when none is kept.
-function cached(project, read, args, signal) {
-  return readsOf(project).get(JSON.stringify(args)) ?? keep(project, args, begin(project, read, args, signal));
+// DH-1571: a good kept read this much older than the request's clock is served as it is and renewed once.
+const STALE_MS = 10 * 60 * 1000;
+// One kept read per project and address; a request starts one only when none is kept, and renews a stale good one.
+function cached(project, read, args, signal, now) {
+  const kept = readsOf(project).get(JSON.stringify(args));
+  if (!kept) return keep(project, args, begin(project, read, args, signal, now));
+  if (kept.done && !kept.error && !kept.renewing && now - kept.at >= STALE_MS) renew(project, read, args, signal, now, kept);
+  return kept;
 }
-// A background refresh: the new read replaces the kept one when it settles, and a failure keeps a kept or pending read.
-async function renew(project, read, args, signal) {
-  const entry = begin(project, read, args, signal);
-  await entry.settled;
-  const old = readsOf(project).get(JSON.stringify(args));
-  if (!entry.error || !old || (old.done && old.error)) keep(project, args, entry);
+// The renewal replaces the kept read when it settles good; a failed or dropped one keeps it. The mark stops a second one.
+function renew(project, read, args, signal, now, old) {
+  old.renewing = true;
+  const entry = begin(project, read, args, signal, now);
+  entry.settled.then(() => {
+    old.renewing = false;
+    if (!entry.error && readsOf(project).get(JSON.stringify(args)) === old) keep(project, args, entry);
+  });
 }
 // A settled read's outcome; a failure is named once and then dropped, so the next request tries again.
 function outcome(entry) {
   if (!entry.error) return { value: entry.value };
   entry.forget();
   return { problem: `hb metrics could not be read: ${lastLine(entry.error.message ?? entry.error) || 'unreadable'}` };
-}
-async function attempt(project, read, args, signal) {
-  const entry = cached(project, read, args, signal);
-  await entry.settled;
-  return outcome(entry);
 }
 
 // ---- the address ----------------------------------------------------------------------------------------------------
@@ -253,12 +274,16 @@ ${rows ? `<div class="table-wrap"><table class="metrics ladder"><thead><tr><th r
 <p class="source">Source: hb metrics --view, from runs.jsonl, each run-record.json and the pinned ledger history.</p>` : '<p class="empty">No run of this step in the period falls in the selection.</p>'}`;
 }
 
-async function ladderView(project, id, query, read, signal, now) {
+// DH-1571: both reads (the default report, then the `--view` read) go through the queue, and the view answers the
+// pending notice at once while either is queued or running.
+function ladderView(project, id, query, read, signal, now) {
   const view = VIEWS[id];
   const when = periodOf(query, now);
   const head = (body) => `<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
-  const base = await attempt(project, read, when.args, signal);
+  const first = cached(project, read, when.args, signal, now);
+  if (!first.done) return head(PENDING);
+  const base = outcome(first);
   if (base.problem) return head(problems([base.problem]));
   const options = choices(base.value.projects?.[0]);
   if (!options.size) return head('<p class="empty">The report records no model step in this period, so there is nothing to compare. Try an earlier period with <code>?since=</code> and <code>?until=</code>.</p>');
@@ -274,9 +299,11 @@ async function ladderView(project, id, query, read, signal, now) {
     + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['class', c]]]), sel.class) : '');
   if (view.needs && !sel[view.needs]) return head(`<p class="cross-banner">${esc(view.label)}: ${esc(view.what(sel))}</p>${pickers}<p class="empty">This step has no ${view.needs} to compare.</p>`);
   const args = ['--view', id, '--step', sel.step, ...(sel.model ? ['--model', sel.model] : []), ...(sel.class ? ['--class', sel.class] : []), ...when.args];
-  const got = await attempt(project, read, args, signal);
+  const entry = cached(project, read, args, signal, now);
   const named = `${view.what(sel)}${sel.model ? ` for ${sel.model}` : ''}${sel.class ? ` in class ${sel.class}` : ''}`;
   const banner = `<p class="cross-banner"><strong>Cross-cohort comparison.</strong> ${esc(named)}. The columns are different model setups, set side by side on purpose. It is observational: cost or time alone says nothing about quality.</p>`;
+  if (!entry.done) return head(`${banner}${pickers}${PENDING}`);
+  const got = outcome(entry);
   if (got.problem) return head(`${banner}${pickers}${problems([got.problem])}`);
   const p = got.value.projects?.[0];
   return head(`${banner}${pickers}${p && Array.isArray(p.columns) ? ladderTable(p) : problems(['the report names no project or columns'])}`);
@@ -365,11 +392,9 @@ const WEEK_MS = 7 * DAY_MS;
 // the later week of its pair and its previous window the earlier one.
 const trendEnds = (now) => { const until = (Math.floor(now / DAY_MS) + 1) * DAY_MS; return [0, 2, 4].map((k) => until - k * WEEK_MS); };
 const weekArgs = (end) => ['--since', utcDate(end - WEEK_MS), '--until', utcDate(end)];
-// DH-1474: the week ends the page start or the last refresh read, so a request after UTC midnight keeps the old weeks
-// until the refresh of the new ones has settled; a page that started no read uses the request's clock.
-const keptEnds = new WeakMap();
+// DH-1571: the weeks end at the request clock's tomorrow, each read demanded through the queue.
 function trendReads(project, read, now, signal) {
-  return (keptEnds.get(project) ?? trendEnds(now)).map((end) => ({ end, entry: cached(project, read, weekArgs(end), signal) }));
+  return trendEnds(now).map((end) => ({ end, entry: cached(project, read, weekArgs(end), signal, now) }));
 }
 
 // The six weeks, oldest first, each `{ since, window }` with a null window while its read is pending or failed; the
@@ -422,12 +447,12 @@ function trendLine(t, { list, marks }, key) {
 }
 
 // DH-1438: one project's six-week trend for the Overview, from the reads the Metrics view keeps. The cohort is the one the
-// dashboard opens on in the default report; the three weekly reads are those the page start made (DH-1474). Answers `{ title, figures: [{ label, html }], note }`, or `{ line }` when no figure can be drawn.
+// dashboard opens on in the default report; the three weekly reads are demanded once it is read (DH-1571). Answers `{ title, figures: [{ label, html }], note }`, or `{ line }` when no figure can be drawn.
 // DH-1470: `pending` marks a 7-day report or a weekly read still running; the Overview then draws a placeholder, so the
 // answer carries only the refresh tag and no sentence (the Metrics view keeps its own note).
 const OVERVIEW_TILES = TILES.filter((t) => t.label === 'Median lead time' || t.label === 'First-pass build rate');
 export function overviewTrend(project, read, now, signal) {
-  const entry = cached(project, read, [], signal);
+  const entry = cached(project, read, [], signal, now);
   if (!entry.done) return { pending: true, line: REFRESH };
   const got = outcome(entry);
   const p = got.value?.projects?.[0];
@@ -444,8 +469,8 @@ export function overviewTrend(project, read, now, signal) {
 // reads, for the cohort the dashboard opens on. Answers `{ pending: true }` while it is read, else `{ rate, cost }` as HTML,
 // a gap when the read failed or no cohort ran. A failure is left for the trend to name, so it is not dropped here.
 const HEADLINE_TILES = ['First-pass build rate', 'Cost per task'].map((label) => TILES.find((t) => t.label === label));
-export function overviewHeadline(project, read, signal) {
-  const entry = cached(project, read, [], signal);
+export function overviewHeadline(project, read, now, signal) {
+  const entry = cached(project, read, [], signal, now);
   if (!entry.done) return { pending: true };
   const p = entry.error ? null : entry.value?.projects?.[0];
   const key = p ? dashCohort(p) : null;
@@ -538,6 +563,7 @@ function cohortChart(p, how = '') {
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
 const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
 const REFRESH = '<meta http-equiv="refresh" content="5">';
+const PENDING = `${REFRESH}<p class="empty">The report is being computed; this page refreshes itself.</p>`;
 function comparison(entry) {
   const block = (body) => `<section class="dash-panel compare"><h3>Model comparison</h3>${body}</section>`;
   if (!entry.done) return block(`${REFRESH}<p class="empty">The comparison is being computed; this page refreshes itself.</p>`);
@@ -580,16 +606,15 @@ async function metricsPage(project, query, read, signal, now) {
   const head = (body) => `<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
 <p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period and over six weeks.</p>
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same, and gives each tile's change over six weekly reports as lower, higher or same with its percent of the first week.</p>
-<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. The last seven days are read when the page starts and refreshed in the background every ${esc(Math.round(REFRESH_MS / 60000))} minutes; another period is read on its first request and kept until the page restarts.</p>`)}
+<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it, one report at a time, and kept; a request that finds a kept report ${esc(STALE_MS / 60000)} minutes old or more gets it at once and has it read again.</p>`)}
 ${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
-  // DH-1474: the default period's report, comparison and trend are the page start's kept reads; another period's
-  // report and comparison are read on its first request.
-  const compare = only ? null : cached(project, read, [...COMPARE, ...when.args], signal);
-  const entry = cached(project, read, when.args, signal);
+  // DH-1571: the request demands its reads, the report first, then the comparison and the trend; each is kept.
+  const entry = cached(project, read, when.args, signal, now);
+  const compare = only ? null : cached(project, read, [...COMPARE, ...when.args], signal, now);
   const trend = only ? null : trendReads(project, read, now, signal);
-  if (!entry.done) return head(`${REFRESH}<p class="empty">The report is being computed; this page refreshes itself.</p>`);
+  if (!entry.done) return head(PENDING);
   const got = outcome(entry);
   return head(got.problem ? problems([got.problem]) : defaultView(project, got.value, when.params, only, (p) => dashboard(project, p, when, query.get('cohort'), comparison(compare), trend), query.get('cohort')));
 }
@@ -693,18 +718,6 @@ table.metrics.compare{min-width:0;table-layout:auto}
 .trend-note{margin:0 0 14px;font-size:13px;color:var(--muted)}
 `;
 
-// DH-1474: how often the kept reads of the default period are read again.
-const REFRESH_MS = 10 * 60 * 1000;
-// Reads the default period's five reads again, the trend's weeks from the current clock; the new weeks replace the kept
-// ones once all have settled, and reads of weeks no longer shown are dropped.
-async function refresh(project, read, now, signal) {
-  const ends = trendEnds(now);
-  await Promise.all([[], COMPARE, ...ends.map(weekArgs)].map((args) => renew(project, read, args, signal)));
-  const old = keptEnds.get(project) ?? [];
-  keptEnds.set(project, ends);
-  for (const end of old) if (!ends.includes(end)) readsOf(project).delete(JSON.stringify(weekArgs(end)));
-}
-
 const ICON = '<svg class="icon metrics" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5v-4M6.2 13.5v-8M9.9 13.5V7.5M13.5 13.5v-10"/></svg>';
 
 export const METRICS_VIEW = {
@@ -715,22 +728,6 @@ export const METRICS_VIEW = {
   help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing.',
   style: STYLE,
   keepOnSwitch: true,
-  // DH-1474: the default report, the comparison and the three trend reads start with the page, with the reader and clock
-  // it hands over; every `refreshMs` a timer reads them again unless the last reads are still running. A project whose
-  // ledger did not load is not read.
-  load(project, { metrics, signal, now = () => new Date(), refreshMs = REFRESH_MS } = {}) {
-    if (!metrics || project.error) return;
-    const ends = trendEnds(now().getTime());
-    keptEnds.set(project, ends);
-    const started = [[], COMPARE, ...ends.map(weekArgs)].map((args) => cached(project, metrics, args, signal).settled);
-    let busy = Promise.all(started).then(() => { busy = null; });
-    const timer = setInterval(() => {
-      if (busy || signal?.aborted) return;
-      busy = refresh(project, metrics, now().getTime(), signal).finally(() => { busy = null; });
-    }, refreshMs);
-    timer.unref?.();
-    signal?.addEventListener('abort', () => clearInterval(timer), { once: true });
-  },
   route({ project, parts, query, ctx, metrics = readMetrics, signal }) {
     if (parts[2] !== 'metrics') return null;
     const now = ctx?.now ?? Date.now();

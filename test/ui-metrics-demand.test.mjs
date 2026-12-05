@@ -127,6 +127,9 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
   const after = await metricsAt(b, reader.read, signal);
   assert.ok(!after.includes(NOTICE), 'the report is read');
   assert.equal(tileValue(after, 'First-pass build rate'), '50 %', 'the Metrics answer shows the report values');
+  // The ladder's `--view` read is demanded once its default report is read, so the next request queues it.
+  assert.ok((await metricsAt(b, reader.read, signal, NOW, ['class-ladder'])).includes(NOTICE), 'the ladder waits for its --view read');
+  await drain();
   assert.ok((await metricsAt(b, reader.read, signal, NOW, ['class-ladder'])).includes('<strong>0.5</strong> <span class="unit">rate</span>'), 'the ladder shows its column');
   assert.equal(reader.max(), 1);
 });

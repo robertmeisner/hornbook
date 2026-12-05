@@ -47,9 +47,9 @@ const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true"></div>';
 const MISSING = '<span class="gap">missing</span>';
 
 // DH-1470: one project's key figures, each linking the view behind it; on All projects the project's tag leads the row.
-function figuresRow(p, runCount, metrics, signal, all) {
+function figuresRow(p, runCount, metrics, now, signal, all) {
   const view = (name) => `/p/${encodeURIComponent(p.key)}/${name}`;
-  const h = overviewHeadline(p, metrics, signal);
+  const h = overviewHeadline(p, metrics, now, signal);
   const fig = (href, value, label) => `<a class="ov-figure" href="${href}">${value === null ? WAIT : `<span class="ov-figure-value">${value}</span>`}<span class="ov-figure-label">${label}</span></a>`;
   return `<div class="ov-figures">${all ? chip(p.name, 'ov-tag') : ''}${fig(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size, 'waiting on you')}${fig(view('workflows'), runCount, 'running')}${fig('#landed', p.done?.length ?? 0, 'landed today')}${fig(view('metrics'), h.pending ? null : h.rate, 'first-pass, 7 days')}${fig(view('metrics'), h.pending ? null : h.cost, 'per task, 7 days')}</div>`;
 }
@@ -76,7 +76,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal) {
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
   // The figures read the 7-day report before the trend, which drops a failed read once it has named it.
-  const figures = readable.map((p, i) => figuresRow(p, runs[i].unknown ? MISSING : runs[i].rows.length, metrics, signal, all)).join('');
+  const figures = readable.map((p, i) => figuresRow(p, runs[i].unknown ? MISSING : runs[i].rows.length, metrics, ctx.now, signal, all)).join('');
   const notes = runs.flatMap((r) => r.notes);
   return `<h1>Overview</h1>${how('overview')}
 <p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>

@@ -239,7 +239,7 @@ export async function openUi(named = [], options = {}) {
     // builds its model meanwhile; it is the Tasks view's own read whenever the report pins that tip.
     const fetched = (ledger) => { read(project, listArgs({ ledger })).catch(() => {}); };
     try { loadProject(project, now().toISOString(), fetched); healthy += 1; } catch (e) { project.error = e.message; }
-    for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now, refreshMs: options.metricsRefreshMs });
+    for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now });
   }
   if (!healthy) {
     reads.abort();

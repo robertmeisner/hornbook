@@ -94,6 +94,10 @@ test('refuses tools the pinned lock cannot prove, and needs no lock when no tool
   fails((r) => { r.tools.extra = tool(); }, /release\.json records archon, extra but the lock pins archon/);
   fails((r) => { r.tools.archon.bin = {}; }, /archon records no executable names/);
   fails((r) => { r.tools.archon.bin = { linux: '../archon' }; }, /archon records an unsafe executable name for linux/);
+  // DH-1563: one wrapper folder plus a file name, as Pi's Unix archives unpack, is the only deeper path accepted.
+  for (const file of ['../x', '/x', 'C:x', 'a/b/c', '']) fails((r) => { r.tools.archon.bin = { linux: file }; }, /archon records an unsafe executable name for linux/);
+  const wrapped = fixture({ tools: { pi: { version: '1.8.0', bin: { [PLATFORM]: 'pi/pi' } } } });
+  assert.equal(releaseTools(wrapped.record, wrapped.dir).pi.bin[PLATFORM], 'pi/pi');
   fails((r) => { r.lockFingerprint = '0'.repeat(64); }, /its lock does not hash to the recorded lock fingerprint/);
   fs.rmSync(path.join(f.dir, 'harness.lock.json'));
   assert.throws(() => releaseFacts(f.record, f.dir, parser), /harness\.lock\.json is missing or unreadable/);

@@ -300,8 +300,8 @@ test('Trend, last six weeks over All projects: each project its own block, and t
   const reader = stubReader({ shop: lead([1, 1, 1, 1, 1, 1]), lab: lead([3, 3, 3, 3, 3, 2]) });
   const s = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { metrics: reader.read });
   const four = (key) => [[], ...WEEKLY].map((args) => reader.calls.filter((c) => c.key === key && same(c.args, args)));
-  // DH-1474: the page start makes the default and weekly reads, before any request.
-  for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: the page start made each read once`);
+  // DH-1571: the page start reads nothing; the Overview's requests read the default and weekly reports.
+  for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [0, 0, 0, 0], `${key}: the page start made no read`);
   const body = await settle(s.url, '/overview');
   const found = blocks(body);
   assert.deepEqual(Object.keys(found).sort(), ['lab', 'shop'], 'two blocks');
@@ -309,7 +309,7 @@ test('Trend, last six weeks over All projects: each project its own block, and t
   assert.deepEqual(figure(found.shop, 'Median lead time').points.map(([, v]) => v), Array(6).fill(HOUR), "shop's own values");
   assert.match(figure(found.lab, 'Median lead time').finding, /^Six weeks: lower/);
   assert.deepEqual(figure(found.lab, 'Median lead time').points.map(([, v]) => v), [3, 3, 3, 3, 3, 2].map((h) => h * HOUR), "lab's own values");
-  for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: the Overview added no read`);
+  for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: the Overview made each read once`);
   await settle(s.url, '/overview');
   await read(s.url, '/p/shop/metrics');
   await read(s.url, '/p/lab/metrics');
@@ -323,6 +323,8 @@ test('Trend, last six weeks: a pending weekly read shows a placeholder, a failed
   const reader = stubReader({ shop: lead([1, 2, 3, 4, 5, 6]), lab: lead([2, 2, 2, 2, 2, 2]) }, { hold });
   const dirs = [fixture(), fixture()];
   const s = await start(t, [{ dir: dirs[0], name: 'shop' }, { dir: dirs[1], name: 'lab' }], { metrics: reader.read });
+  // DH-1571: the page runs one read at a time, so lab is read first; a held shop read would hold any lab read behind it.
+  await settle(s.url, '/p/lab/overview');
   const body = await settle(s.url, '/overview', (b) => b.includes('ledger-unreadable-marker') && !waiting(blocks(b).lab));
   const { shop, lab } = blocks(body);
   assert.ok(waiting(shop) && !shop.includes('<figure'), 'the pending weeks hold a placeholder in place of the lines');
@@ -341,7 +343,7 @@ test('Trend, last six weeks: a default report with no cohort that ran gives one 
   const hold = (key, k) => (key === 'lab' && k < 0 ? new Promise(() => {}) : null);
   const reader = stubReader({}, { hold, cohort: () => false });
   const s = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { metrics: reader.read });
-  const atStart = reader.calls.length;
+  assert.equal(reader.calls.length, 0, 'the page start makes no read');
   const body = await settle(s.url, '/overview', (b) => blocks(b).shop.includes('No model cohort ran'));
   const { shop, lab } = blocks(body);
   for (const [key, block] of [['shop', shop], ['lab', lab]]) assert.ok(!block.includes('<figure') && !block.includes('ov-trend-cohort'), `${key}: no figure`);
@@ -351,7 +353,7 @@ test('Trend, last six weeks: a default report with no cohort that ran gives one 
   assert.ok(lab.includes('<meta http-equiv="refresh" content="5">') && waiting(lab), 'the pending default shows a placeholder and carries the refresh tag');
   assert.ok(!lab.includes('trend-note') && !body.includes('is being read'), 'and no sentence');
   await read(s.url, '/overview');
-  assert.equal(reader.calls.length, atStart, 'the Overview makes no read of its own; the page start made them');
+  assert.deepEqual(reader.calls.map((c) => [c.key, c.args]), [['shop', []], ['lab', []]], 'each default report is read once, and no weekly read is made without a cohort');
 });
 
 // ---- DH-1470: the figures row, one-line empty cards and the read placeholder, in-process over fake reads ------------

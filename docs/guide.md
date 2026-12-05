@@ -130,7 +130,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/ui-workflows.md`](guide/ui-workflows.md): the Workflows view of active and recorded runs, and each run's page.
   - [The Workflows view in hb ui](guide/ui-workflows.md#the-workflows-view-in-hb-ui)
   - [The run detail in hb ui](guide/ui-workflows.md#the-run-detail-in-hb-ui)
-- [`guide/ui-metrics.md`](guide/ui-metrics.md): the read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views).
+- [`guide/ui-metrics.md`](guide/ui-metrics.md): the read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views), read on demand one report at a time.
 - [`guide/ui-setup.md`](guide/ui-setup.md): the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
 - [`guide/ui-manual.md`](guide/ui-manual.md): the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.

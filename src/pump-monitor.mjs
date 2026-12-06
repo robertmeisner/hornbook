@@ -1,0 +1,357 @@
+// DH-1596: hb monitor. One detached, observe-only process per project names the pump's state from DH-1594's status file,
+// a connect-only probe of the pump lock and, sparingly, the project's runs, and writes each change to the DH-1595 feed.
+// It only reads Archon, Git and the state folder; its only writes are under monitor/ (monitor.json, monitor.log,
+// monitor.key and the feed). It never starts, stops or changes the pump or a run.
+import { spawn } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkExecution } from './integrate.mjs';
+import { readActive } from './project.mjs';
+import { appendEvent } from './project-events.mjs';
+import { monitorDir, pumpLockAddress } from './pump-status.mjs';
+import { readInFlight } from './waiting.mjs';
+
+const HERE = fileURLToPath(import.meta.url);
+const MINUTE = 60000;
+const HANDOFF_MS = 5 * MINUTE;
+const STALL_FLOOR_MS = 10 * MINUTE;
+const LANDING_GRACE_MS = 10 * MINUTE;
+const READS_EVERY_MS = 5 * MINUTE;
+const PROBE_MS = 2000;
+const NO_LISTENER = new Set(['ECONNREFUSED', 'ENOENT']);
+const IN_FLIGHT = new Set(['running', 'pending']);
+
+const age = (iso, now) => now - Date.parse(iso);
+const minutes = (ms) => Math.round(ms / MINUTE);
+
+// The pump status file: the parsed object, null when there is none, or an Error when it cannot be read or parsed.
+export function readStatusFile(project) {
+  try { return JSON.parse(fs.readFileSync(path.join(monitorDir(project), 'pump-status.json'), 'utf8')); } catch (e) {
+    return e.code === 'ENOENT' ? null : new Error(`the pump status file is unreadable (${String(e.message).split('\n')[0]})`);
+  }
+}
+
+// The pump's one state, the first that applies. status: readStatusFile's answer; holder: probePump's (null for none,
+// { pid } with pid null when unknown, an Error when the probe failed); inFlight: { runs } from the last good runs read,
+// or null; limits.checkSeconds: the release's check limit; now: milliseconds. Holds come from the status's held list:
+// an entry with a route is one hold, an { unknown: true } entry is no hold and is listed in unknown.
+export function classifyPump(status, holder, inFlight, { checkSeconds = 3600 } = {}, now = Date.now()) {
+  const holds = [], unknown = [];
+  const known = status && !(status instanceof Error) ? status : null;
+  for (const h of Array.isArray(known?.held) ? known.held : []) {
+    if (h?.unknown) unknown.push(String(h.workflow ?? 'unknown'));
+    else if (h?.route) holds.push({ workflow: h.workflow ?? null, route: String(h.route), until: h.until ?? null });
+  }
+  const out = (state, reason) => ({ state, reason, holds, unknown });
+  if (holder instanceof Error) return out('unavailable', holder.message);
+  if (status instanceof Error) return out('unavailable', status.message);
+  if (known && known.schema !== 1) return out('unavailable', `the pump status file has an unknown schema (${JSON.stringify(known.schema ?? null)})`);
+  if (!holder) {
+    if (!known) return out('stopped', 'no pump has run');
+    if (known.phase === 'handoff') return age(known.phaseAt, now) < HANDOFF_MS ? out('working', 'handing over to the new release') : out('stopped', 'handoff not taken up');
+    if (known.phase === 'ended') return out('stopped', `ended: ${known.endedReason ?? 'unknown'}`);
+    return out('stopped', `gone without ending in phase ${known.phase}`);
+  }
+  const who = holder.pid === null ? 'a pump' : `pump ${holder.pid}`;
+  if (!known) return out('unavailable', `${who} holds the lock but has no status file`);
+  // The file of an earlier pump says nothing about the holder until the holder writes its own.
+  if ((holder.pid !== null && known.pid !== holder.pid) || ['ended', 'handoff'].includes(known.phase)) {
+    return out('unavailable', `${who} holds the lock but has not written its status yet (the file is pump ${known.pid}'s)`);
+  }
+  const interval = Number.isFinite(known.intervalMs) && known.intervalMs > 0 ? known.intervalMs : MINUTE;
+  const cycleAge = age(known.lastCycleAt ?? known.startedAt, now);
+  const landingOk = known.landingSince && age(known.landingSince, now) < checkSeconds * 1000 + LANDING_GRACE_MS;
+  if (cycleAge > Math.max(3 * interval, STALL_FLOOR_MS) && !landingOk) return out('stalled', `no completed cycle for ${minutes(cycleAge)} minutes`);
+  const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
+  if (running.length) return out('working', `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`);
+  if (known.landingSince) return out('working', `landing since ${known.landingSince}`);
+  if (holds.length) return out('quota-held', holds.map((h) => `${h.route} held until ${h.until ?? 'no reset'}`).join('; '));
+  return out('idle', inFlight ? 'no run in flight' : 'no run in flight known (runs unreadable)');
+}
+
+// Connect-only probe of the pump lock: it never listens or binds. null when no pump listens, { pid } (null when the
+// holder sends no pid within timeoutMs), or an Error for any other failure.
+export function probePump(project, { timeoutMs = PROBE_MS } = {}) {
+  let at;
+  try { at = pumpLockAddress(project); } catch (e) { return Promise.resolve(e); }
+  return new Promise((resolve) => {
+    let data = '', accepted = false, done = false;
+    const socket = net.createConnection(at);
+    const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
+    const timer = setTimeout(() => finish(accepted ? { pid: null } : new Error(`the pump lock did not answer within ${timeoutMs} ms`)), timeoutMs);
+    socket.setEncoding('utf8');
+    socket.on('connect', () => { accepted = true; });
+    socket.on('data', (d) => { data += d; });
+    socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : new Error(`the pump lock probe failed (${e.code ?? e.message})`)));
+    socket.on('close', () => finish({ pid: /^\d+$/.test(data.trim()) ? Number(data.trim()) : null }));
+  });
+}
+
+// The monitor's own socket: the pump lock's rule with the hb-monitor- prefix, so it is keyed on the Git common directory.
+export const monitorAddress = (project) => pumpLockAddress(project).replace('hb-pump-', 'hb-monitor-');
+
+// Asks the project's monitor: null when none listens, { pid, reply } when it answers, { error } otherwise.
+export function askMonitor(project, { request = '', timeoutMs = PROBE_MS } = {}) {
+  return new Promise((resolve) => {
+    let data = '', done = false;
+    const socket = net.createConnection(monitorAddress(project));
+    const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
+    const timer = setTimeout(() => finish({ error: `no answer within ${timeoutMs} ms` }), timeoutMs);
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.end(request));
+    socket.on('data', (d) => { data += d; });
+    socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : { error: e.code ?? e.message }));
+    socket.on('close', () => {
+      const [pid, reply = ''] = data.split('\n');
+      finish(/^\d+$/.test(pid) ? { pid: Number(pid), reply } : { error: 'no answer' });
+    });
+  });
+}
+
+// One monitor per project: a listening socket that answers each connection with this process id, and a request
+// `stop <key>` with the key only this monitor's monitor.key holds (owner-only), by calling stop. Resolves to the release
+// function, or rejects when a monitor already listens.
+// shortcut: on macOS the socket is a file a killed monitor leaves behind, as for the pump lock; remove that file.
+function monitorLock(project, key, stop) {
+  const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  return new Promise((resolve, reject) => {
+    const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+      let request = '';
+      socket.on('error', () => {});
+      socket.setTimeout(5000, () => socket.destroy());
+      socket.write(`${process.pid}\n`);
+      socket.on('data', (d) => { request += d; if (request.length > 1024) socket.destroy(); });
+      socket.on('end', () => {
+        const asked = request.trim();
+        if (!asked) return socket.end();
+        const ok = asked.startsWith('stop ') && same(asked.slice(5), key);
+        socket.end(ok ? 'stopping\n' : 'refused\n');
+        if (ok) stop();
+      });
+    });
+    server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? new Error('a monitor already runs for this project') : e));
+    server.listen(monitorAddress(project), () => resolve(() => new Promise((done) => server.close(() => done()))));
+  });
+}
+
+function writeJson(file, value) {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
+  fs.renameSync(temp, file);
+}
+
+const activeReleaseOf = (project) => { try { return readActive(project).release ?? null; } catch { return null; } };
+// The release's check limit, or an hour when it cannot be read.
+function limitsOf(project) {
+  try { return { checkSeconds: checkExecution(project, activeReleaseOf(project))?.limitSeconds ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
+}
+const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project, o) => readInFlight(project, o) };
+
+// The monitor loop: a tick every `every` ms reads the status file and probes the lock; the runs and the lane are read
+// only when the status's phase, lastOutput, landingSince or held changed, else at most every 5 minutes, and a failing
+// read is retried no more often than that. The first read is a baseline with one `monitor started` event. Each tick
+// writes monitor.json. `ticks` and `signal` end it; tests inject io, now and sleep.
+export async function monitorLoop(project, {
+  io = defaultIo, every = MINUTE, ticks = Infinity, signal, limits = limitsOf(project), now = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log,
+  append = (event) => appendEvent(project, event, { now: () => new Date(now()).toISOString() }),
+  state = { pid: process.pid, startedAt: new Date(now()).toISOString(), lastPollAt: null, release: activeReleaseOf(project) },
+} = {}) {
+  const failing = new Map();
+  const add = (event) => { try { append(event); recover('feed'); } catch (e) { fail('feed', e.message, false); } };
+  // A failure is said once, in the log and as an unavailable event, and its recovery once.
+  function fail(what, reason, event = true) {
+    if (failing.has(what)) return;
+    failing.set(what, reason);
+    log(`unavailable: ${what}: ${reason}`);
+    if (event) add({ kind: 'unavailable', state: 'failing', detail: `${what}: ${reason}` });
+  }
+  function recover(what) {
+    if (!failing.has(what)) return;
+    failing.delete(what);
+    log(`recovered: ${what}`);
+    if (what !== 'feed') add({ kind: 'unavailable', state: 'recovered', detail: what });
+  }
+  let first = true, pump = null, statusKey, readAt = -Infinity, inFlight = null, runs = null, lane, holds = null;
+  for (let tick = 0; tick < ticks && !signal?.aborted; tick++) {
+    if (tick) { await sleep(every); if (signal?.aborted) break; }
+    const t = now();
+    try {
+      const status = io.readStatus(project);
+      if (status instanceof Error) fail('status', status.message); else recover('status');
+      const holder = await io.probe(project);
+      if (holder instanceof Error) fail('probe', holder.message); else recover('probe');
+      const known = status && !(status instanceof Error) ? status : null;
+      const key = JSON.stringify([known?.phase, known?.lastOutput, known?.landingSince, known?.held]);
+      const retry = failing.has('runs') || failing.has('lane');
+      if (t - readAt >= READS_EVERY_MS || (!retry && key !== statusKey)) {
+        readAt = t;
+        const read = io.readInFlight(project, { now: new Date(t).toISOString() });
+        if ('runs' in read.unavailable) fail('runs', read.unavailable.runs);
+        else {
+          recover('runs');
+          for (const r of runs ? read.runs : []) {
+            const old = runs.get(r.id);
+            if (old !== r.state) add({ kind: 'run', run: r.id, workflow: r.workflow, task: r.task, state: r.state, previous: old ?? null });
+          }
+          runs = new Map(read.runs.map((r) => [r.id, r.state]));
+          inFlight = { runs: read.runs };
+        }
+        if ('lane' in read.unavailable) fail('lane', read.unavailable.lane);
+        else {
+          recover('lane');
+          const item = read.lane.find((i) => i.kind === 'lane');
+          const current = item ? { task: item.id, stage: item.stage } : { task: null, stage: 'none' };
+          if (lane && (lane.task !== current.task || lane.stage !== current.stage)) add({ kind: 'lane', task: current.task ?? lane.task, state: current.stage, previous: lane.stage });
+          lane = current;
+        }
+      }
+      statusKey = key;
+      const c = classifyPump(status, holder, inFlight, limits, t);
+      if (known || status === null) {
+        const next = new Map(c.holds.map((h) => [`${h.workflow} ${h.route}`, h]));
+        for (const [k, h] of holds ? next : []) if (!holds.has(k)) add({ kind: 'hold', state: 'held', workflow: h.workflow, route: h.route, reset: h.until });
+        for (const [k, h] of holds ?? []) if (!next.has(k)) add({ kind: 'hold', state: 'released', workflow: h.workflow, route: h.route, reset: h.until });
+        holds = next;
+      }
+      if (first) {
+        add({ kind: 'monitor', state: 'started', detail: `${c.state}: ${c.reason}` });
+        log(`pump ${c.state}: ${c.reason}`);
+      } else if (c.state !== pump) {
+        add({ kind: 'pump', state: c.state, previous: pump, detail: c.reason, cycle: known?.cycle ?? null });
+        log(`pump ${pump} -> ${c.state}: ${c.reason}`);
+      }
+      pump = c.state;
+      first = false;
+      recover('tick');
+    } catch (e) { fail('tick', String(e?.message ?? e).split('\n')[0]); }
+    state.lastPollAt = new Date(t).toISOString();
+    try { writeJson(path.join(monitorDir(project), 'monitor.json'), state); recover('monitor.json'); } catch (e) { fail('monitor.json', e.message); }
+  }
+}
+
+// The detached monitor process: takes the monitor socket, writes its key and monitor.json, tells the stager it is up
+// (or exits 1 with the reason as its last log line) and runs the loop until a stop request or the host ends it.
+async function main([project, every, actor]) {
+  const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
+  const control = new AbortController();
+  const wake = new Set();
+  const sleep = (ms) => new Promise((r) => { const timer = setTimeout(done, ms); function done() { clearTimeout(timer); wake.delete(done); r(); } wake.add(done); });
+  const stop = () => { control.abort(); for (const done of [...wake]) done(); };
+  const key = randomBytes(32).toString('hex');
+  let release;
+  try { release = await monitorLock(project, key, stop); } catch (e) { log(e.message); process.exitCode = 1; return; }
+  const dir = monitorDir(project);
+  const keyFile = path.join(dir, 'monitor.key');
+  const state = { pid: process.pid, startedAt: new Date().toISOString(), lastPollAt: null, release: activeReleaseOf(project) };
+  try {
+    fs.rmSync(keyFile, { force: true });
+    fs.writeFileSync(keyFile, key, { mode: 0o600 });
+    writeJson(path.join(dir, 'monitor.json'), state);
+  } catch (e) {
+    log(`cannot write the monitor's files: ${e.message}`);
+    fs.rmSync(keyFile, { force: true });
+    await release();
+    process.exitCode = 1;
+    return;
+  }
+  // The terminal or chat that started it may close; the monitor is in its own session and ignores a hangup.
+  process.on('SIGHUP', () => {});
+  log(`monitor started (process ${process.pid}) by ${actor}, polling every ${Number(every) / 1000} seconds`);
+  process.send?.(String(process.pid), () => process.disconnect?.());
+  await monitorLoop(project, { every: Number(every), signal: control.signal, sleep, state, log });
+  try { appendEvent(project, { kind: 'monitor', state: 'stopped', detail: 'stopped by hb monitor stop' }); } catch { /* the feed may be gone */ }
+  log('monitor stopped');
+  fs.rmSync(keyFile, { force: true });
+  await release();
+  process.exit(0);
+}
+
+// Started detached by hb monitor start; the stager below starts it in its own session and exits, so the monitor leaves
+// the launcher's process tree (the detached-supervisor pattern of src/detach.mjs). The stager prints the monitor's pid
+// once it is up and exits 0, or exits 1 when the monitor ends first.
+const STAGER = `const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const [script, log, ...rest] = process.argv.slice(1);
+const fd = fs.openSync(log, 'a');
+const child = spawn(process.execPath, [script, ...rest], { stdio: ['ignore', fd, fd, 'ipc'], detached: true, windowsHide: true });
+child.on('message', (m) => process.stdout.write(String(m), () => process.exit(0)));
+child.on('exit', () => process.exit(1));
+child.on('error', () => process.exit(1));`;
+
+const lastLine = (file) => { try { return fs.readFileSync(file, 'utf8').trim().split('\n').pop() || 'no log output'; } catch { return 'no log output'; } };
+
+// hb monitor start: { code, line }. Asks the socket first; otherwise starts the monitor and waits up to waitMs for the
+// socket to answer.
+export async function startMonitor(project, { actor, every = MINUTE, waitMs = 15000 } = {}) {
+  const running = await askMonitor(project);
+  if (running?.pid) return { code: 0, line: `monitor already running (process ${running.pid})` };
+  const deadline = Date.now() + waitMs;
+  const logFile = path.join(monitorDir(project), 'monitor.log');
+  const stager = spawn(process.execPath, ['-e', STAGER, HERE, logFile, project, String(every), actor], { cwd: project, detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  const up = await new Promise((resolve) => {
+    let out = '';
+    const timer = setTimeout(() => resolve(false), waitMs);
+    stager.stdout.on('data', (d) => { out += d; });
+    stager.on('error', () => { clearTimeout(timer); resolve(false); });
+    stager.on('close', (code) => { clearTimeout(timer); resolve(code === 0 && /^\d+$/.test(out.trim())); });
+  });
+  stager.unref();
+  stager.stdout.destroy();
+  const answer = up ? await askMonitor(project, { timeoutMs: Math.max(PROBE_MS, deadline - Date.now()) }) : null;
+  if (answer?.pid) return { code: 0, line: `monitor started (process ${answer.pid})` };
+  return { code: 1, line: `monitor did not start: ${lastLine(logFile)}` };
+}
+
+// hb monitor stop: { code, line }. Asks the monitor over its socket with the key from its owner-only key file, then waits
+// until the socket no longer answers; it never signals a process.
+export async function stopMonitor(project, { waitMs = 15000 } = {}) {
+  const running = await askMonitor(project);
+  if (!running) return { code: 0, line: 'monitor not running' };
+  if (!running.pid) return { code: 1, line: `the monitor does not answer (${running.error}); nothing was stopped` };
+  let key;
+  try { key = fs.readFileSync(path.join(monitorDir(project), 'monitor.key'), 'utf8').trim(); } catch (e) {
+    return { code: 1, line: `cannot read the monitor's key file (${e.code ?? e.message}); nothing was stopped` };
+  }
+  const asked = await askMonitor(project, { request: `stop ${key}` });
+  if (asked?.reply.trim() !== 'stopping') return { code: 1, line: `monitor ${running.pid} refused the stop request; nothing was stopped` };
+  for (const deadline = Date.now() + waitMs; Date.now() < deadline;) {
+    if (!(await askMonitor(project))?.pid) return { code: 0, line: `monitor stopped (process ${running.pid})` };
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return { code: 1, line: `monitor ${running.pid} accepted the stop request but still answers after ${waitMs / 1000} seconds` };
+}
+
+// hb monitor status: whether a monitor answers, and the pump's state classified here, with the last completed cycle and
+// the last delivery output.
+export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = limitsOf(project) } = {}) {
+  const answer = await askMonitor(project);
+  let monitor = { state: 'not running' };
+  if (answer?.pid) {
+    let lastPollAt = null;
+    try { lastPollAt = JSON.parse(fs.readFileSync(path.join(monitorDir(project), 'monitor.json'), 'utf8')).lastPollAt ?? null; } catch { /* not written yet */ }
+    monitor = { state: 'running', pid: answer.pid, lastPollAt };
+  } else if (answer) monitor = { state: 'not answering', reason: answer.error };
+  const status = io.readStatus(project);
+  const holder = await io.probe(project);
+  const read = io.readInFlight(project, { now: new Date(now).toISOString() });
+  const pump = classifyPump(status, holder, 'runs' in read.unavailable ? null : { runs: read.runs }, limits, now);
+  const known = status && !(status instanceof Error) ? status : null;
+  return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null };
+}
+
+export function monitorStatusText(r) {
+  const m = r.monitor;
+  return [
+    m.state === 'running' ? `monitor: running (process ${m.pid}), last poll ${m.lastPollAt ?? 'not yet'}` : `monitor: ${m.state}${m.reason ? ` (${m.reason})` : ''}`,
+    `pump: ${r.pump.state}: ${r.pump.reason}`,
+    ...r.pump.unknown.map((w) => `hold unknown: ${w}`),
+    `last completed cycle: ${r.lastCycleAt ?? 'none'}`,
+    `last output: ${r.lastOutput ? `${r.lastOutput.kind} ${r.lastOutput.ref} at ${r.lastOutput.at}` : 'none'}`,
+  ].join('\n');
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === HERE) await main(process.argv.slice(2));

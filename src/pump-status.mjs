@@ -9,8 +9,10 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git } from '../components/backlog/lib/ledger.mjs';
 import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { workflowSteps } from './archon.mjs';
 import { statePath } from './names.mjs';
 import { hbDrift, hbState, projectIo, pump, pumpLock } from './pump.mjs';
+import { routeKey } from './route-hold.mjs';
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
@@ -86,10 +88,14 @@ export function observePump(project, actor, options = {}) {
   const lock = options.lock ?? pumpLock;
   const drift = options.drift ?? (() => hbState(project));
   const sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  // The routes a workflow's hold read covers: the routes its installed steps select, as projectIo's holds reads them.
+  const routesOf = options.holdRoutes ?? ((workflow) => [...new Set(workflowSteps(project, workflow).map((s) => routeKey(s.provider, s.model)).filter(Boolean))]);
   const now = () => new Date().toISOString();
   // status is null until the lock is held and again after its release write: nothing is written outside that window.
   let status = null, warned = false;
-  let seen, first = true, handoff = false, open = false, held = [];
+  // read: the workflows whose holds this cycle read, each with the routes that read proves free of any hold it did not
+  // list; a failed read, or one whose routes cannot be named, proves nothing and is left out.
+  let seen, first = true, handoff = false, open = false, held = [], read = [];
   const write = (changes = {}) => {
     if (!status) return;
     Object.assign(status, changes);
@@ -108,6 +114,7 @@ export function observePump(project, actor, options = {}) {
   const startCycle = (changes = {}) => {
     open = true;
     held = [];
+    read = [];
     write({ ...changes, cycle: status ? status.cycle + 1 : 0, phase: 'cycle', phaseAt: now() });
   };
 
@@ -119,14 +126,14 @@ export function observePump(project, actor, options = {}) {
       schema: 1, pid: process.pid, actor: actor ?? null, release: null, startedAt: at, intervalMs: options.intervalMs ?? null,
       limit: options.once ? 1 : options.cycles ?? null, cycle: 0, phase: 'starting', phaseAt: at, lastCycleAt: null,
       lastOutput: previous && typeof previous === 'object' && previous.kind && previous.ref ? previous : null,
-      held: [], landingSince: null, endedReason: null,
+      held: [], holdsRead: null, landingSince: null, endedReason: null,
     };
     write();
     return (...rest) => {
       const end = now();
       write({
         phase: handoff ? 'handoff' : 'ended', phaseAt: end, endedReason: handoff ? 'handoff' : status.cycle ? 'limit' : 'error',
-        landingSince: null, ...(open && { lastCycleAt: end, held }),
+        landingSince: null, ...(open && { lastCycleAt: end, held, holdsRead: { at: end, workflows: read } }),
       });
       status = null;
       return release(...rest);
@@ -144,7 +151,7 @@ export function observePump(project, actor, options = {}) {
   // The pump sleeps only after a cycle that is not its last.
   const observedSleep = (ms) => {
     const at = now();
-    write({ lastCycleAt: at, intervalMs: ms, held, phase: 'sleeping', phaseAt: at });
+    write({ lastCycleAt: at, intervalMs: ms, held, holdsRead: { at, workflows: read }, phase: 'sleeping', phaseAt: at });
     open = false;
     return sleep(ms);
   };
@@ -153,9 +160,15 @@ export function observePump(project, actor, options = {}) {
   if (io.start) wrapped.start = (...args) => tap(io.start, io, args, (r) => { if (r?.run) output('run-started', r.run); });
   if (io.handoff) wrapped.handoff = (...args) => tap(io.handoff, io, args, (r) => { if (r?.state === 'started' && r.successor) output('run-started', r.successor); });
   if (io.holds) {
-    const record = (workflow, entries) => { held = [...held.filter((h) => h.workflow !== workflow), ...entries]; };
+    // holdsRead says which workflows' holds a completed cycle read (stamped with its lastCycleAt), so an observer tells a
+    // released hold from one a cycle did not read: held alone is empty in both.
+    const record = (workflow, entries, routes = null) => {
+      held = [...held.filter((h) => h.workflow !== workflow), ...entries];
+      read = [...read.filter((r) => r.workflow !== workflow), ...(routes ? [{ workflow, routes }] : [])];
+    };
+    const covered = (workflow) => { try { return routesOf(workflow); } catch { return null; } };
     wrapped.holds = (workflow, ...rest) => tap(io.holds, io, [workflow, ...rest],
-      (found) => record(workflow, (found ?? []).map((h) => ({ workflow, route: h?.route ?? null, until: h?.until ?? null }))),
+      (found) => record(workflow, (found ?? []).map((h) => ({ workflow, route: h?.route ?? null, until: h?.until ?? null })), covered(workflow)),
       () => record(workflow, [{ workflow, unknown: true }]));
   }
   if (io.lane) {

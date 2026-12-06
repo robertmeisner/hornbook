@@ -41,15 +41,12 @@ export function readStatusFile(project) {
 
 // The pump's one state, the first that applies. status: readStatusFile's answer; holder: probePump's (null for none,
 // { pid } with pid null when unknown, an Error when the probe failed); inFlight: { runs } from the last good runs read,
-// or null; limits.checkSeconds: the release's check limit; now: milliseconds. Holds come from the status's held list:
-// an entry with a route is one hold, an { unknown: true } entry is no hold and is listed in unknown.
-export function classifyPump(status, holder, inFlight, { checkSeconds = 3600 } = {}, now = Date.now()) {
-  const holds = [], unknown = [];
+// or null; limits.checkSeconds: the release's check limit; now: milliseconds. Holds come from the status's held list
+// (holdsOf), or from `verified`, the holds the monitor loop keeps until a read proves them clear.
+export function classifyPump(status, holder, inFlight, { checkSeconds = 3600 } = {}, now = Date.now(), verified = null) {
   const known = status && !(status instanceof Error) ? status : null;
-  for (const h of Array.isArray(known?.held) ? known.held : []) {
-    if (h?.unknown) unknown.push(String(h.workflow ?? 'unknown'));
-    else if (h?.route) holds.push({ workflow: h.workflow ?? null, route: String(h.route), until: h.until ?? null });
-  }
+  const { unknown, ...seen } = holdsOf(known);
+  const holds = verified ?? seen.holds;
   const out = (state, reason) => ({ state, reason, holds, unknown });
   if (holder instanceof Error) return out('unavailable', holder.message);
   if (status instanceof Error) return out('unavailable', status.message);
@@ -75,6 +72,16 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600 } =
   if (known.landingSince) return out('working', `landing since ${known.landingSince}`);
   if (holds.length) return out('quota-held', holds.map((h) => `${h.route} held until ${h.until ?? 'no reset'}`).join('; '));
   return out('idle', inFlight ? 'no run in flight' : 'no run in flight known (runs unreadable)');
+}
+
+// A status's held list: an entry with a route is one hold, an { unknown: true } entry is no hold and is listed in unknown.
+function holdsOf(known) {
+  const holds = [], unknown = [];
+  for (const h of Array.isArray(known?.held) ? known.held : []) {
+    if (h?.unknown) unknown.push(String(h.workflow ?? 'unknown'));
+    else if (h?.route) holds.push({ workflow: h.workflow ?? null, route: String(h.route), until: h.until ?? null });
+  }
+  return { holds, unknown };
 }
 
 // Connect-only probe of the pump lock: it never listens or binds. null when no pump listens, { pid } (null when the
@@ -173,11 +180,15 @@ export function readRunsAndLane(project) {
 const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project) => readRunsAndLane(project) };
 
 // The holds a status verifies, keyed by workflow and route, or null when it verifies none: only a status whose pump has
-// completed a cycle (a new pump's first status holds no route yet); an unknown entry keeps that workflow's last holds.
-function verifiedHolds(known, c, last) {
+// completed a cycle (a new pump's first status holds no route yet). A last hold the status no longer lists is released
+// only when that completed cycle read its workflow's holds over its route (holdsRead, stamped with that lastCycleAt): a
+// cycle that skipped or failed the read, or a pump that writes no holdsRead, proves nothing and keeps it.
+function verifiedHolds(known, last) {
   if (known?.schema !== 1 || !known.lastCycleAt) return null;
-  const next = new Map(c.holds.map((h) => [`${h.workflow} ${h.route}`, h]));
-  for (const [k, h] of last ?? []) if (c.unknown.includes(String(h.workflow ?? 'unknown')) && !next.has(k)) next.set(k, h);
+  const next = new Map(holdsOf(known).holds.map((h) => [`${h.workflow} ${h.route}`, h]));
+  const proof = known.holdsRead?.at === known.lastCycleAt && Array.isArray(known.holdsRead.workflows) ? known.holdsRead.workflows : [];
+  const clear = (h) => proof.some((r) => r?.workflow === h.workflow && Array.isArray(r.routes) && r.routes.includes(h.route));
+  for (const [k, h] of last ?? []) if (!next.has(k) && !clear(h)) next.set(k, h);
   return next;
 }
 
@@ -249,14 +260,14 @@ export async function monitorLoop(project, {
         }
       }
       statusKey = key;
-      const c = classifyPump(status, holder, inFlight, limits, t);
       // The first read is the baseline; a status that verifies no hold keeps the last verified ones.
-      const next = verifiedHolds(known, c, holds) ?? (first ? new Map() : null);
+      const next = verifiedHolds(known, holds) ?? (first ? new Map() : null);
       if (next) {
         for (const [k, h] of holds ? next : []) if (!holds.has(k)) add({ kind: 'hold', state: 'held', workflow: h.workflow, route: h.route, reset: h.until });
         for (const [k, h] of holds ?? []) if (!next.has(k)) add({ kind: 'hold', state: 'released', workflow: h.workflow, route: h.route, reset: h.until });
         holds = next;
       }
+      const c = classifyPump(status, holder, inFlight, limits, t, holds && [...holds.values()]);
       if (first) {
         add({ kind: 'monitor', state: 'started', detail: `${c.state}: ${c.reason}` });
         log(`pump ${c.state}: ${c.reason}`);

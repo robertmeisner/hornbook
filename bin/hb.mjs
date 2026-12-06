@@ -21,6 +21,7 @@ import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
 import { watch, watchAll } from '../src/waiting.mjs';
+import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
@@ -289,6 +290,12 @@ const USAGE = `hb <command> [--project dir] [--help]
     decision wait when it starts, one CHANGED: line per run state change (full run IDs), lane lines as
     NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes, always
     ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable; only settled means done
+  events read --consumer host:name [--json]
+    the project's events this consumer has not seen, oldest first, at most 50 (MORE: <n> unread when more wait);
+    a new consumer gets the last 20; moves only this consumer's bookmark
+  events wait --consumer host:name [--max <minutes>] [--every <seconds>]
+    prints unread events at once; else (a new consumer starts at the feed's end) checks the feed every --every
+    seconds (10) until events arrive or --max minutes (30) pass, ending with RESULT: <n> new|none and exit 0
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
@@ -498,6 +505,7 @@ const HELP = {
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   watch: 'hb watch --as host:name [--all] [--max <minutes>] [--every <seconds>]',
+  events: 'hb events read --consumer host:name [--json] | hb events wait --consumer host:name [--max <minutes>] [--every <seconds>]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
@@ -550,6 +558,7 @@ const EXAMPLE = {
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
   watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits); hb watch --all --as claude:coordinator --max 120 waits on every run in flight',
+  events: 'hb events wait --consumer claude:chat-2 (run it in the background; it exits on new output), then hb events read --consumer claude:chat-2 for more',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
@@ -587,7 +596,7 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -641,6 +650,13 @@ function readMessageFile() {
   }
 }
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+// A positive number option, or its fallback when absent (hb watch, hb events wait).
+const positive = (flag, fallback) => {
+  if (opts[flag] === undefined) return fallback;
+  const n = Number(opts[flag]);
+  if (!/^\d*\.?\d+$/.test(opts[flag]) || !(n > 0)) throw new Error(`--${flag} needs a positive number, not "${opts[flag]}"`);
+  return n;
+};
 function showOperatorStop(r) {
   const references = [{ kind: 'run', value: `${r.run}:run-record.json` }];
   show({ ...r, actionable: { blockers: r.problems.map((message) => ({ message, references })), next_action: r.nextAction, references } });
@@ -1674,13 +1690,21 @@ const commands = {
   async watch() {
     if (args.length) throw new Error(`usage: ${HELP.watch}`);
     const actor = makeActor({ as: opts.as }).id;
-    const positive = (flag, fallback) => {
-      if (opts[flag] === undefined) return fallback;
-      const n = Number(opts[flag]);
-      if (!/^\d*\.?\d+$/.test(opts[flag]) || !(n > 0)) throw new Error(`--${flag} needs a positive number, not "${opts[flag]}"`);
-      return n;
-    };
     process.exitCode = await (opts.all ? watchAll : watch)(project, { actor, maxMinutes: positive('max', 30), everySeconds: positive('every', 60) });
+  },
+  // DH-1595: the project event feed, read from this consumer's own bookmark; writes only that bookmark.
+  async events() {
+    const [sub, ...rest] = args;
+    if (!['read', 'wait'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.events}`);
+    if (sub === 'read') {
+      if (opts.max !== undefined || opts.every !== undefined) throw new Error('--max and --every apply only to hb events wait');
+      const r = readEvents(project, opts.consumer);
+      if (opts.json) show({ events: r.events, more: r.more, bookmark: r.bookmark });
+      else for (const line of r.lines) console.log(line);
+      return;
+    }
+    if (opts.json) throw new Error('--json applies only to hb events read');
+    await waitEvents(project, opts.consumer, { maxMinutes: positive('max', 30), everySeconds: positive('every', 10) });
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

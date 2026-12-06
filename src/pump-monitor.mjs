@@ -75,11 +75,13 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600 } =
 }
 
 // A status's held list: an entry with a route is one hold, an { unknown: true } entry is no hold and is listed in unknown.
+// A profiled pump's hold (DH-1593) also keeps its domain and the status's profile; an unprofiled one has neither key.
 function holdsOf(known) {
   const holds = [], unknown = [];
+  const profile = known && 'profile' in known ? { profile: known.profile } : {};
   for (const h of Array.isArray(known?.held) ? known.held : []) {
     if (h?.unknown) unknown.push(String(h.workflow ?? 'unknown'));
-    else if (h?.route) holds.push({ workflow: h.workflow ?? null, route: String(h.route), until: h.until ?? null });
+    else if (h?.route) holds.push({ workflow: h.workflow ?? null, route: String(h.route), until: h.until ?? null, ...('domain' in h && { domain: h.domain }), ...profile });
   }
   return { holds, unknown };
 }
@@ -179,15 +181,18 @@ export function readRunsAndLane(project) {
 }
 const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project) => readRunsAndLane(project) };
 
-// The holds a status verifies, keyed by workflow and route, or null when it verifies none: only a status whose pump has
-// completed a cycle (a new pump's first status holds no route yet). A last hold the status no longer lists is released
-// only when that completed cycle read its workflow's holds over its route (holdsRead, stamped with that lastCycleAt): a
-// cycle that skipped or failed the read, or a pump that writes no holdsRead, proves nothing and keeps it.
+// The holds a status verifies, keyed by workflow, route and domain, or null when it verifies none: only a status whose
+// pump has completed a cycle (a new pump's first status holds no route yet). A last hold the status no longer lists is
+// released only when that completed cycle read its workflow's holds over its route (holdsRead, stamped with that
+// lastCycleAt): a cycle that skipped or failed the read, or a pump that writes no holdsRead, proves nothing and keeps it.
+// A read of one domain proves only holds of that domain or of none (an unscoped hold applies to every domain); a hold
+// whose domain is unknown (an unprofiled pump's) or another is kept. A read with no domain lists every domain's holds.
 function verifiedHolds(known, last) {
   if (known?.schema !== 1 || !known.lastCycleAt) return null;
-  const next = new Map(holdsOf(known).holds.map((h) => [`${h.workflow} ${h.route}`, h]));
+  const next = new Map(holdsOf(known).holds.map((h) => [`${h.workflow} ${h.route} ${h.domain}`, h]));
   const proof = known.holdsRead?.at === known.lastCycleAt && Array.isArray(known.holdsRead.workflows) ? known.holdsRead.workflows : [];
-  const clear = (h) => proof.some((r) => r?.workflow === h.workflow && Array.isArray(r.routes) && r.routes.includes(h.route));
+  const domainProved = (r, h) => r.domain == null || ('domain' in h && (h.domain === null || h.domain === r.domain));
+  const clear = (h) => proof.some((r) => r?.workflow === h.workflow && Array.isArray(r.routes) && r.routes.includes(h.route) && domainProved(r, h));
   for (const [k, h] of last ?? []) if (!next.has(k) && !clear(h)) next.set(k, h);
   return next;
 }
@@ -267,7 +272,8 @@ export async function monitorLoop(project, {
         for (const [k, h] of holds ?? []) if (!next.has(k)) add({ kind: 'hold', state: 'released', workflow: h.workflow, route: h.route, reset: h.until });
         holds = next;
       }
-      const c = classifyPump(status, holder, inFlight, limits, t, holds && [...holds.values()]);
+      // The pump is judged only on its own profile's holds; another profile's stay remembered for their release events.
+      const c = classifyPump(status, holder, inFlight, limits, t, holds && [...holds.values()].filter((h) => h.profile === known?.profile));
       if (first) {
         add({ kind: 'monitor', state: 'started', detail: `${c.state}: ${c.reason}` });
         log(`pump ${c.state}: ${c.reason}`);

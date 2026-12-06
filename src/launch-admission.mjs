@@ -39,18 +39,23 @@ function installedWorkflows(project) {
 
 // The pump io with holds and quota read for `profile`; `io` itself without a profile. A workflow the profile does not
 // resolve for keeps io's own conservative read, and the pump's checkProfile still refuses its start.
-// options: env (default process.env), now, and the Archon run reads runs() and readDetail(id).
+// A selected read's holds carry a non-enumerable scope { profile, routes, domain } from the one resolution that read
+// used, the proof the pump's status records; the fallback read carries none, so it proves nothing.
+// options: env (default process.env), now, the Archon run reads runs() and readDetail(id), and facts (default
+// launchFacts), the holds read's profile resolver.
 export function profileAdmission(io, project, profile, options = {}) {
   if (profile === undefined) return io;
   const env = options.env ?? process.env;
+  const resolve = options.facts ?? launchFacts;
   const facts = (workflow) => launchFacts(project, workflow, profile, env);
   const adapter = Object.create(io);
   adapter.holds = (workflow) => {
     let f;
-    try { f = facts(workflow); } catch { return io.holds(workflow); }
+    try { f = resolve(project, workflow, profile, env); } catch { return io.holds(workflow); }
     const runs = options.runs ? options.runs() : archonJson(project, ['workflow', 'runs', '--limit', '1000']).runs;
     const readDetail = options.readDetail ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
-    return holdsForWorkflow(project, workflow, { steps: f.steps, domain: f.domain, runs, readDetail, now: options.now });
+    const found = holdsForWorkflow(project, workflow, { steps: f.steps, domain: f.domain, runs, readDetail, now: options.now });
+    return Object.defineProperty(found, 'scope', { value: { profile, routes: f.routes, domain: f.domain ?? null } });
   };
   adapter.quota = () => {
     let archon = {};

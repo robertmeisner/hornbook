@@ -102,8 +102,9 @@ export function observePump(project, actor, options = {}) {
       if (!warned) { warned = true; process.stderr.write(`hb pump: the pump status file could not be written (${e.message}); the pump goes on without it\n`); }
     }
   };
-  const output = (kind, ref) => { if (status) status.lastOutput = { at: now(), kind, ref }; };
-  const landing = (since) => { if (status) status.landingSince = since; };
+  // Output and landing changes are written as they happen, so a long lane check or release never looks like a stalled cycle.
+  const output = (kind, ref) => write({ lastOutput: { at: now(), kind, ref } });
+  const landing = (since) => { if (status && status.landingSince !== since) write({ landingSince: since }); };
   const startCycle = (changes = {}) => {
     open = true;
     held = [];
@@ -160,18 +161,28 @@ export function observePump(project, actor, options = {}) {
   if (io.lane) {
     // A landing begins with prep and ends when prep is refused, drop settles or land answers; a land that throws keeps
     // it, since refresh and a second land may follow. The pump begins a landing only after the last one ended, and each
-    // begins with status, so status clears a landing left to the coordinator.
+    // begins with status, so status clears a landing left to the coordinator. A land whose release may follow (the io
+    // has release and releaseOn) keeps it until releaseOn says no or the release settles.
     const clear = () => landing(null);
+    const releaseMayFollow = typeof io.release === 'function' && typeof io.releaseOn === 'function';
     wrapped.lane = (sub, ...rest) => {
       if (sub === 'status') clear();
       if (sub === 'prep') landing(now());
       const [ok, fail] = {
         prep: [() => {}, clear],
         drop: [clear, clear],
-        land: [(r) => { clear(); if (r?.ok !== false) output('landed', r?.integrated ?? null); }, () => {}],
+        land: [(r) => {
+          if (r?.ok === false) return clear();
+          output('landed', r?.integrated ?? null);
+          if (!releaseMayFollow) clear();
+        }, () => {}],
       }[sub] ?? [() => {}, () => {}];
       return tap(io.lane, io, [sub, ...rest], ok, fail);
     };
+    if (releaseMayFollow) {
+      wrapped.releaseOn = (...args) => tap(io.releaseOn, io, args, (on) => { if (!on) clear(); }, clear);
+      wrapped.release = (...args) => tap(io.release, io, args, clear, clear);
+    }
   }
   return pump(project, actor, { ...options, io: wrapped, lock: observedLock, drift: observedDrift, sleep: observedSleep });
 }

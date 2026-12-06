@@ -99,7 +99,12 @@ test('holds: a workflow whose holds cannot be read is unknown, and a cycle that 
 test('output: a started run, then a landing, and a new pump starts with the last output', async () => {
   const dir = repo();
   const started = fakeIo({ refining: ['DH-1'], start: (workflow, task) => ({ run: `run-${task}` }) });
-  await observePump(dir, ACTOR, options({ io: started, once: true, builds: 0, grooms: 1 }));
+  // The file already names the run when the pump says it started, before the cycle ends.
+  let live;
+  const say = (line) => { if (line.includes('run-DH-1')) live ??= read(dir); };
+  await observePump(dir, ACTOR, options({ io: started, once: true, builds: 0, grooms: 1, say }));
+  assert.equal(live.phase, 'cycle');
+  assert.equal(live.lastOutput.ref, 'run-DH-1');
   const first = read(dir);
   assert.equal(first.limit, 1);
   assert.equal(first.lastOutput.kind, 'run-started');
@@ -204,7 +209,7 @@ test('live landing: a one-cycle pump writes landingSince while its lane check ru
   assert.equal(s.lastOutput.ref, LANDED);
 });
 
-test('shared and ignored:a pump in a linked worktree writes the primary checkout\'s file, which git status does not list', async () => {
+test('shared and ignored: a pump in a linked worktree writes the primary checkout\'s file, which git status does not list', async () => {
   const main = repo(undefined, { commit: true });
   const linked = path.join(TEST_TMP, `linked-${n}`);
   assert.ok(git(main, 'worktree', 'add', '-q', '--detach', linked).ok);

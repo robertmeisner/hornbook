@@ -111,15 +111,6 @@ test('API-key profile stays held', async () => {
   assert.equal(JSON.stringify(held).includes(SYNTHETIC), false);
 });
 
-test('an unresolvable profile keeps the conservative read', async () => {
-  const { profileAdmission } = await admission();
-  const { p, env } = project();
-  const base = baseIo(p);
-  const adapter = profileAdmission(base, p, 'no-such-profile', reads(env));
-  assert.deepEqual(adapter.holds(WF), base.holds(WF));
-  assert.equal(adapter.quota(), base.quota());
-});
-
 test('pacing reads the selected account', async () => {
   const { profileAdmission } = await admission();
   const { p, subFolder, env } = project();
@@ -142,15 +133,39 @@ const fakeIo = () => ({
   claim() { throw new Error('nothing is claimed here'); }, start: () => ({ noWork: 'nothing' }),
 });
 
-test('status proves the selected routes', async () => {
+// One pump cycle of observePump with `profile` over the real adapter on fakeIo merged with baseIo; the status it writes.
+async function statusOf(p, profile, options) {
+  const { profileAdmission } = await admission();
+  const io = profileAdmission({ ...fakeIo(), ...baseIo(p) }, p, profile, options);
+  await observePump(p, ACTOR, { io, profile, env: options.env, builds: 1, grooms: 0, cycles: 1, say: () => {}, sleep: async () => {},
+    drift: () => ({ release: 'hornbook-0.0.1', fingerprint: 'x' }), lock: async () => async () => {} });
+  return readJson(statePath(p, 'monitor', 'pump-status.json'));
+}
+
+test('an unresolvable profile keeps the conservative read and proves nothing', async () => {
+  const { profileAdmission } = await admission();
   const { p, env } = project();
-  const proved = async (profile) => {
-    await observePump(p, ACTOR, { io: fakeIo(), profile, env, builds: 1, grooms: 0, cycles: 1, say: () => {}, sleep: async () => {},
-      drift: () => ({ release: 'hornbook-0.0.1', fingerprint: 'x' }), lock: async () => async () => {} });
-    return readJson(statePath(p, 'monitor', 'pump-status.json')).holdsRead.workflows;
-  };
-  assert.deepEqual(await proved('claude-api'), [{ workflow: WF, routes: [API_ROUTE] }]);
-  assert.deepEqual(await proved('no-such-profile'), []);
+  const base = baseIo(p);
+  const adapter = profileAdmission(base, p, 'no-such-profile', reads(env));
+  assert.deepEqual(adapter.holds(WF), base.holds(WF));
+  assert.equal(adapter.quota(), base.quota());
+  const status = await statusOf(p, 'no-such-profile', reads(env));
+  assert.deepEqual(status.held.map((h) => [h.workflow, h.route]), [[WF, SUB_ROUTE]], 'the base read\'s charged hold is held');
+  assert.deepEqual(status.holdsRead.workflows, []);
+});
+
+test('status evidence comes from the exact read', async () => {
+  const { launchFacts } = await admission();
+  const { p, env } = project();
+  // The release changes under the cycle: every resolution after the first names another route and no domain.
+  let calls = 0;
+  const facts = (...args) => (calls++ ? { steps: [{ provider: 'codex', model: 'gpt-6' }], routes: ['codex/gpt-6'] } : launchFacts(...args));
+  const status = await statusOf(p, 'claude-api', { ...reads(env), facts });
+  assert.deepEqual(status.held, [{ workflow: WF, route: API_ROUTE, until: '2099-01-01T00:00:00.000Z', domain: 'charged' }]);
+  assert.deepEqual(status.holdsRead.workflows, [{ workflow: WF, routes: [API_ROUTE], domain: 'charged', profile: 'claude-api' }]);
+  assert.equal(status.profile, 'claude-api');
+  assert.equal(status.schema, 1);
+  assert.equal(JSON.stringify(status).includes(SYNTHETIC), false);
 });
 
 test('no profile keeps the base io', async () => {

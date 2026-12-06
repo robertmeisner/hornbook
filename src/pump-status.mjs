@@ -1,0 +1,177 @@
+// DH-1594: what a running pump is doing, for an outside observer. observePump runs pump() with its own lock, drift, sleep
+// and io, each wrapping the one the pump would use and answering exactly what it answers, and writes
+// monitor/pump-status.json in the state folder of the project's primary checkout only while it holds the pump lock.
+// No scheduler, launch, quota or hold rule is copied here, and nothing is read from the pump's lines.
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { git } from '../components/backlog/lib/ledger.mjs';
+import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { statePath } from './names.mjs';
+import { hbDrift, hbState, projectIo, pump, pumpLock } from './pump.mjs';
+
+const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
+const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
+
+// The Git directory a checkout's own .git names: a folder, or a gitdir: pointer file.
+function gitDirOf(checkout) {
+  const dot = path.join(checkout, '.git');
+  if (fs.statSync(dot).isDirectory()) return dot;
+  return path.resolve(checkout, fs.readFileSync(dot, 'utf8').replace(/[\r\n]+$/, '').replace(/^gitdir: /, ''));
+}
+
+// The primary checkout of the project's repository, found by hb's workflow routing resolver (a --separate-git-dir
+// checkout included) and verified to own the shared Git directory: a checkout that cannot be proven is refused, never
+// guessed from the folder above the Git directory. Resolved once per process and project, a refusal included.
+const primaries = new Map();
+function primaryOf(project) {
+  const key = path.resolve(project);
+  if (!primaries.has(key)) {
+    let found;
+    try {
+      const common = commonDir(project);
+      if (!common) throw new Error('no Git common directory');
+      const primary = workflowConfig(project, git).primary;
+      let own = null;
+      try { own = real(gitDirOf(primary)); } catch { /* no .git: not proven */ }
+      if (!own || own !== real(common)) throw new Error('its Git directory is not the shared one');
+      found = primary;
+    } catch (e) { found = new Error(`cannot identify the project's primary checkout (${e.message})`); }
+    primaries.set(key, found);
+  }
+  const found = primaries.get(key);
+  if (found instanceof Error) throw found;
+  return found;
+}
+
+// The monitor folder in the primary checkout's state folder, created with a .gitignore of * so it and everything in it
+// stay out of git status (and so out of hb release's untracked-path refusal) before any release ignores it.
+export function monitorDir(project) {
+  const dir = statePath(primaryOf(project), 'monitor');
+  fs.mkdirSync(dir, { recursive: true });
+  const ignore = path.join(dir, '.gitignore');
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+  return dir;
+}
+
+// The status file a pump of this project writes, parsed; null when there is none or it cannot be read.
+export function readPumpStatus(project) {
+  try { return JSON.parse(fs.readFileSync(path.join(statePath(primaryOf(project), 'monitor'), 'pump-status.json'), 'utf8')); } catch { return null; }
+}
+
+// The address pumpLock listens on for this project, so a probe can ask the holder for its process id.
+// shortcut: repeats the rule of pumpLock in src/pump.mjs, which cannot be edited now; move pumpLock onto this after DH-1541.
+export function pumpLockAddress(project) {
+  const common = commonDir(project);
+  if (!common) throw new Error('cannot identify the project Git common directory');
+  const key = createHash('sha256').update(norm(fs.realpathSync(common))).digest('hex').slice(0, 24);
+  return process.platform === 'win32' ? `\\\\.\\pipe\\hb-pump-${key}` : process.platform === 'linux' ? `\0hb-pump-${key}` : path.join(os.tmpdir(), `hb-pump-${key}.sock`);
+}
+
+// Calls fn and hands its answer, or what it threw, to ok or fail, for a promise once it settles; returns or throws
+// exactly what fn did.
+function tap(fn, self, args, ok, fail = () => {}) {
+  let out;
+  try { out = fn.apply(self, args); } catch (e) { fail(e); throw e; }
+  if (typeof out?.then === 'function') out.then(ok, fail);
+  else ok(out);
+  return out;
+}
+
+// hb pump with its status file. Same arguments and result as pump().
+export function observePump(project, actor, options = {}) {
+  const io = options.io ?? projectIo(project, actor);
+  const lock = options.lock ?? pumpLock;
+  const drift = options.drift ?? (() => hbState(project));
+  const sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const now = () => new Date().toISOString();
+  // status is null until the lock is held and again after its release write: nothing is written outside that window.
+  let status = null, warned = false;
+  let seen, first = true, handoff = false, open = false, held = [];
+  const write = (changes = {}) => {
+    if (!status) return;
+    Object.assign(status, changes);
+    try {
+      const file = path.join(monitorDir(project), 'pump-status.json');
+      const temp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, `${JSON.stringify(status, null, 2)}\n`);
+      fs.renameSync(temp, file);
+    } catch (e) {
+      if (!warned) { warned = true; process.stderr.write(`hb pump: the pump status file could not be written (${e.message}); the pump goes on without it\n`); }
+    }
+  };
+  const output = (kind, ref) => { if (status) status.lastOutput = { at: now(), kind, ref }; };
+  const landing = (since) => { if (status) status.landingSince = since; };
+  const startCycle = (changes = {}) => {
+    open = true;
+    held = [];
+    write({ ...changes, cycle: status ? status.cycle + 1 : 0, phase: 'cycle', phaseAt: now() });
+  };
+
+  const observedLock = async (...args) => {
+    const release = await lock(...args);
+    const previous = readPumpStatus(project)?.lastOutput;
+    const at = now();
+    status = {
+      schema: 1, pid: process.pid, actor: actor ?? null, release: null, startedAt: at, intervalMs: options.intervalMs ?? null,
+      limit: options.once ? 1 : options.cycles ?? null, cycle: 0, phase: 'starting', phaseAt: at, lastCycleAt: null,
+      lastOutput: previous && typeof previous === 'object' && previous.kind && previous.ref ? previous : null,
+      held: [], landingSince: null, endedReason: null,
+    };
+    write();
+    return (...rest) => {
+      const end = now();
+      write({
+        phase: handoff ? 'handoff' : 'ended', phaseAt: end, endedReason: handoff ? 'handoff' : status.cycle ? 'limit' : 'error',
+        landingSince: null, ...(open && { lastCycleAt: end, held }),
+      });
+      status = null;
+      return release(...rest);
+    };
+  };
+  // The first read starts cycle 1; each later read starts the next cycle, unless it finds hb changed: then the pump
+  // hands over and the release write says so.
+  const observedDrift = (...args) => {
+    const value = drift(...args);
+    if (first) { first = false; seen = value; startCycle({ release: value?.release ?? null }); }
+    else if (hbDrift(seen, value)) handoff = true;
+    else startCycle();
+    return value;
+  };
+  // The pump sleeps only after a cycle that is not its last.
+  const observedSleep = (ms) => {
+    const at = now();
+    write({ lastCycleAt: at, intervalMs: ms, held, phase: 'sleeping', phaseAt: at });
+    open = false;
+    return sleep(ms);
+  };
+
+  const wrapped = Object.create(io);
+  if (io.start) wrapped.start = (...args) => tap(io.start, io, args, (r) => { if (r?.run) output('run-started', r.run); });
+  if (io.handoff) wrapped.handoff = (...args) => tap(io.handoff, io, args, (r) => { if (r?.state === 'started' && r.successor) output('run-started', r.successor); });
+  if (io.holds) {
+    const record = (workflow, entries) => { held = [...held.filter((h) => h.workflow !== workflow), ...entries]; };
+    wrapped.holds = (workflow, ...rest) => tap(io.holds, io, [workflow, ...rest],
+      (found) => record(workflow, (found ?? []).map((h) => ({ workflow, route: h?.route ?? null, until: h?.until ?? null }))),
+      () => record(workflow, [{ workflow, unknown: true }]));
+  }
+  if (io.lane) {
+    // A landing begins with prep and ends when prep is refused, drop settles or land answers; a land that throws keeps
+    // it, since refresh and a second land may follow. The pump begins a landing only after the last one ended, and each
+    // begins with status, so status clears a landing left to the coordinator.
+    const clear = () => landing(null);
+    wrapped.lane = (sub, ...rest) => {
+      if (sub === 'status') clear();
+      if (sub === 'prep') landing(now());
+      const [ok, fail] = {
+        prep: [() => {}, clear],
+        drop: [clear, clear],
+        land: [(r) => { clear(); if (r?.ok !== false) output('landed', r?.integrated ?? null); }, () => {}],
+      }[sub] ?? [() => {}, () => {}];
+      return tap(io.lane, io, [sub, ...rest], ok, fail);
+    };
+  }
+  return pump(project, actor, { ...options, io: wrapped, lock: observedLock, drift: observedDrift, sleep: observedSleep });
+}

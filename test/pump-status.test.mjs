@@ -186,6 +186,7 @@ test('shared and ignored: a pump in a linked worktree writes the primary checkou
 
 test('separate Git directories side by side keep a file each, and a worktree whose primary cannot be proven writes none', async () => {
   const meta = path.join(TEST_TMP, `meta-${++n}`);
+  fs.mkdirSync(meta);
   const a = repo(`sgd-${n}/A`, { args: ['--separate-git-dir', path.join(meta, 'a.git')] });
   const b = repo(`sgd-${n}/B`, { args: ['--separate-git-dir', path.join(meta, 'b.git')] });
   await observePump(a, ACTOR, options({ io: fakeIo(), once: true }));

@@ -238,12 +238,41 @@ test('holds: a new pump generation and an unknown hold read keep the last verifi
     2: (t) => writeStatus(dir, at({ pid: 5151 }, t)),
     // The hold read of that workflow failed in the last cycle.
     3: (t) => writeStatus(dir, at({ pid: 5151, held: [{ workflow: HOLD.workflow, unknown: true }] }, t)),
-    4: (t) => writeStatus(dir, at({ pid: 5151, held: [] }, t)),
+    // A completed cycle that read the workflow's holds over the held route and found none.
+    4: (t) => { const s = at({ pid: 5151, held: [] }, t); writeStatus(dir, { ...s, holdsRead: { at: s.lastCycleAt, workflows: [{ workflow: HOLD.workflow, routes: [HOLD.route] }] } }); },
   };
   const io = { readStatus: readStatusFile, probe: async () => holder, readInFlight: () => inFlight() };
   await monitorLoop(dir, { io, ticks: 5, ...clock((tick, t) => steps[tick]?.(t)), limits: LIMITS, log: () => {} });
   const holds = events(dir).filter((e) => e.kind === 'hold');
   assert.deepEqual(holds.map((e) => [e.state, e.route, e.reset]), [['released', HOLD.route, HOLD.until]]);
+});
+
+test('hold release needs proof: a cycle that skipped or failed the hold read keeps the hold; a successful clear read releases it', async () => {
+  const dir = project();
+  // A completed cycle numbered `cycle`, its hold read proving `proof` (the workflows and routes it read), stamped `stamp`.
+  const cycle = (t, cycleNo, held, proof, stamp) => {
+    const s = pumpStatus({ cycle: cycleNo, held }, t);
+    writeStatus(dir, proof === undefined ? s : { ...s, holdsRead: { at: stamp ?? s.lastCycleAt, workflows: proof } });
+  };
+  const read = [{ workflow: HOLD.workflow, routes: [HOLD.route] }];
+  cycle(T0, 3, [HOLD], read);
+  const steps = {
+    // The inventory was unreadable, or no groom was eligible: the cycle read no hold.
+    1: (t) => cycle(t, 4, [], []),
+    2: (t) => cycle(t, 5, [HOLD], read),
+    // A pump that writes no holdsRead, a proof stamped for another cycle, and a read whose routes left the held one out.
+    3: (t) => cycle(t, 6, []),
+    4: (t) => cycle(t, 7, [], read, ago(5 * MIN, t)),
+    5: (t) => cycle(t, 8, [], [{ workflow: HOLD.workflow, routes: ['codex/gpt-6'] }]),
+    // The successful clear read.
+    6: (t) => cycle(t, 9, [], read),
+  };
+  const io = { readStatus: readStatusFile, probe: async () => ({ pid: 4242 }), readInFlight: () => inFlight() };
+  await monitorLoop(dir, { io, ticks: 7, ...clock((tick, t) => steps[tick]?.(t)), limits: LIMITS, log: () => {} });
+  const all = events(dir);
+  assert.match(all[0].detail, /^quota-held/);
+  assert.deepEqual(all.filter((e) => e.kind === 'hold').map((e) => [e.state, e.route, e.reset]), [['released', HOLD.route, HOLD.until]]);
+  assert.deepEqual(all.filter((e) => e.kind === 'pump').map((e) => [e.state, e.previous, e.cycle]), [['idle', 'quota-held', 9]]);
 });
 
 // Stand-in engines for the monitor's default reader: this Node executable placed in the tool store per version, with a

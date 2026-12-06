@@ -96,6 +96,25 @@ test('holds: a workflow whose holds cannot be read is unknown, and a cycle that 
   assert.deepEqual(s.held, []);
 });
 
+test('holdsRead: a cycle that read a workflow\'s holds names it with its routes; a failed or skipped read names none', async () => {
+  const dir = repo();
+  const seen = [];
+  const io = fakeIo({ holds: [[], new Error('archon is unreachable')] });
+  // The third cycle cannot read the runs and returns before any hold read.
+  let cycles = 0;
+  io.runs = () => { if (++cycles === 3) throw new Error('archon is unreachable'); return []; };
+  await observePump(dir, ACTOR, options({ io, cycles: 3, holdRoutes: () => [HOLD.route], sleep: async () => { seen.push(read(dir)); } }));
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0].held, []);
+  assert.deepEqual(seen[0].holdsRead, { at: seen[0].lastCycleAt, workflows: [{ workflow: 'hornbook-task', routes: [HOLD.route] }] });
+  assert.deepEqual(seen[1].held, [{ workflow: 'hornbook-task', unknown: true }]);
+  assert.deepEqual(seen[1].holdsRead, { at: seen[1].lastCycleAt, workflows: [] });
+  const s = read(dir);
+  assert.equal(s.cycle, 3);
+  assert.deepEqual(s.held, []);
+  assert.deepEqual(s.holdsRead, { at: s.lastCycleAt, workflows: [] });
+});
+
 test('output: a started run, then a landing, and a new pump starts with the last output', async () => {
   const dir = repo();
   const started = fakeIo({ refining: ['DH-1'], start: (workflow, task) => ({ run: `run-${task}` }) });

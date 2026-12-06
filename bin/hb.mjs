@@ -23,6 +23,7 @@ import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, N
 import { uiState } from '../src/ui-state.mjs';
 import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
+import { monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
@@ -297,6 +298,13 @@ const USAGE = `hb <command> [--project dir] [--help]
   events wait --consumer host:name [--max <minutes>] [--every <seconds>]
     prints unread events at once; else (a new consumer starts at the feed's end) checks the feed every --every
     seconds (10) until events arrive or --max minutes (30) pass, ending with RESULT: <n> new|none and exit 0
+  monitor start --as host:name [--every <seconds>] [--wait <seconds>]
+    starts the project's one pump monitor, detached, unless one answers; it reads the pump's status file and lock every
+    --every seconds (60), names the pump's state and writes each change to the event feed; it only reads
+  monitor status [--json]
+    whether a monitor runs, and the pump's state (idle, working, quota-held, stalled, stopped, unavailable) with its reason
+  monitor stop --as host:name
+    asks the project's monitor to end
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
@@ -507,6 +515,7 @@ const HELP = {
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   watch: 'hb watch --as host:name [--all] [--max <minutes>] [--every <seconds>]',
   events: 'hb events read --consumer host:name [--json] | hb events wait --consumer host:name [--max <minutes>] [--every <seconds>]',
+  monitor: 'hb monitor start --as host:name [--every <seconds>] [--wait <seconds>] | hb monitor status [--json] | hb monitor stop --as host:name',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
@@ -560,6 +569,7 @@ const EXAMPLE = {
   brief: 'hb brief --as claude:coordinator',
   watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits); hb watch --all --as claude:coordinator --max 120 waits on every run in flight',
   events: 'hb events wait --consumer claude:chat-2 (run it in the background; it exits on new output), then hb events read --consumer claude:chat-2 for more',
+  monitor: 'hb monitor start --as claude:coordinator, then hb monitor status',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
@@ -1708,6 +1718,23 @@ const commands = {
     }
     if (opts.json) throw new Error('--json applies only to hb events read');
     await waitEvents(project, opts.consumer, { maxMinutes: positive('max', 30), everySeconds: positive('every', 10), say: (line) => out(`${line}\n`) });
+  },
+  // DH-1596: the project's one pump monitor; it only reads, and writes only under monitor/.
+  async monitor() {
+    const [sub, ...rest] = args;
+    if (!['start', 'status', 'stop'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.monitor}`);
+    if (sub !== 'status' && opts.json) throw new Error('--json applies only to hb monitor status');
+    if (sub !== 'start' && (opts.every !== undefined || opts.wait !== undefined)) throw new Error('--every and --wait apply only to hb monitor start');
+    if (sub === 'status') {
+      const r = await monitorStatus(project);
+      return opts.json ? show(r) : console.log(monitorStatusText(r));
+    }
+    const actor = makeActor({ as: opts.as }).id;
+    const r = sub === 'start'
+      ? await startMonitor(project, { actor, every: positive('every', 60) * 1000, waitMs: positive('wait', 15) * 1000 })
+      : await stopMonitor(project);
+    (r.code ? console.error : console.log)(r.line);
+    process.exitCode = r.code;
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

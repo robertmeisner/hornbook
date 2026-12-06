@@ -310,13 +310,13 @@ function withSaved(project, entries, limit, fresh, readSaved = readSavedListings
 // never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run, and an
 // idle unselected home is answered from its saved listing unless `fresh`. `list` (tests) answers for one home.
 // `selectedListing`, when given, is the selected home's list a caller has just read with the same arguments.
-// `readSaved` (tests) parses the saved listings file.
-export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing, readSaved } = {}) {
+// `readSaved` (tests) parses the saved listings file. `save: false` writes no saved listing (an observe-only reader).
+export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing, readSaved, save = true } = {}) {
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
     if (saved) return { ...entry, listing: saved };
     const listing = (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
-    saveListing(project, entry, limit, marks, listing);
+    if (save) saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
   }));
 }
@@ -368,8 +368,8 @@ function mergeListings(listings) {
 }
 
 // Both known homes' complete run list as one (mergeListings).
-export function allRunsListing(project, { limit = 1000 } = {}) {
-  return mergeListings(engineListings(project, { limit }));
+export function allRunsListing(project, { limit = 1000, save } = {}) {
+  return mergeListings(engineListings(project, { limit, save }));
 }
 
 // allRunsListing, read by children that start now, so the read goes on beside other work (DH-1386). Each home's list

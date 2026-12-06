@@ -214,6 +214,8 @@ hb watch --as <you>
 hb watch --all --as <you>
 hb events read --consumer <host>:<name>
 hb events wait --consumer <host>:<name>
+hb monitor start --as <you>
+hb monitor status
 ```
 
 `hb watch --as <you> [--max <minutes>] [--every <seconds>]` waits for you: it reads what waits for the coordinator once as a baseline (ended runs not yet recorded, runs paused at a decision wait, the open lane's stage and refused landings), then reads again every `--every` seconds (60). At the first new item, or a lane whose stage changed, it prints one `NEEDS COORDINATOR: <kind> <id> <stage>, waiting <age>: <action>` line for each new item and exits 0; after `--max` minutes (30, decimals allowed) with nothing new it prints `hb watch: nothing new in <n> minutes` and exits 0. The baseline read and one read every 5 minutes fetch the backlog ledger as `hb brief` does; the others read local state. A part it cannot read is named once as `unavailable: <reason>` and the polling goes on. It writes no file of its own and never saves the brief's snapshot. Run it in the background on a host that wakes you when a command ends; when it ends, act on its line and start it again.
@@ -223,6 +225,12 @@ hb events wait --consumer <host>:<name>
 `hb events read --consumer <host>:<name> [--json]` prints the project's events this consumer has not seen, oldest first and at most 50, with `MORE: <n> unread` when more wait, and moves only this consumer's own bookmark, once the page is printed; a new consumer gets the last 20. See [Event feed](guide/monitor.md#event-feed).
 
 `hb events wait --consumer <host>:<name> [--max <minutes>] [--every <seconds>]` prints unread events at once; a new consumer starts at the feed's end. It then checks the feed every `--every` seconds (10) until events arrive or `--max` minutes (30) pass, never sleeping past `--max`, and ends with `RESULT: <n> new` or `RESULT: none` and exit 0.
+
+`hb monitor start --as <host>:<name> [--every <seconds>] [--wait <seconds>]` starts the project's one pump monitor, detached so it outlives the chat, or prints `monitor already running (process <pid>)`; it names the pump's state and writes each change to the event feed, and only reads. See [Pump monitor](guide/monitor.md#pump-monitor).
+
+`hb monitor status [--json]` says whether a monitor runs (its process and last poll) or `not running`, and the pump's state with its reason, the last completed cycle and the last delivery output.
+
+`hb monitor stop --as <host>:<name>` asks the project's monitor over its socket to end; it never signals a process.
 
 `hb start --as <host>:<name>` is the one screen that starts work: the project's goal, your roles from the ledger, your exact next command, what never to do and the skills to load; without `--as` it lists the names the ledger gives each role. Every `hb task` command that changes a task ends its text with `next:` lines for the actor that ran it (`--json` is unchanged), and `hb help <command>` prints any command's usage with an example. The skills `hb-batch` (several tasks at once) and `hb-review` (an independent review: defects only, with a checklist per kind of change) ship beside `hb-delivery`, and the generated `hb-guide` routes to each by situation. When the committed `AGENTS.md` does not name hb, `hb doctor` and `hb brief` print the lines to paste into it, safe for every agent that reads it; hb never writes that file. `hb brief --as <host>:<name>` opens with your role from the ledger, your next step and the skill to load.
 

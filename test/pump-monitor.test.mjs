@@ -400,7 +400,7 @@ test('status: --json names the running monitor, and not running with the pump st
     assert.deepEqual([r.monitor.state, r.monitor.pid, r.pump.state], ['running', pid, 'stopped']);
     await until('a poll', () => Boolean(JSON.parse(hb(dir, 'monitor', 'status', '--json').stdout).monitor.lastPollAt));
     // A stop request whose key is 64 characters but more bytes is refused, and the monitor goes on answering.
-    assert.deepEqual(await askMonitor(dir, { request: `stop ${'\u00e9'.repeat(64)}` }), { pid, reply: 'refused\n' });
+    assert.deepEqual(await askMonitor(dir, { request: `stop ${'\u00e9'.repeat(64)}` }), { pid, reply: 'refused' });
     assert.deepEqual([JSON.parse(hb(dir, 'monitor', 'status', '--json').stdout).monitor.state, alive(pid)], ['running', true]);
     assert.equal(hb(dir, 'monitor', 'stop', '--as', 'claude:test').status, 0);
     await until('the monitor to end', () => !alive(pid), 30000);

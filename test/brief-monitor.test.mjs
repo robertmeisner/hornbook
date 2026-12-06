@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { brief, briefMonitor, briefText } from '../src/brief.mjs';
 import { monitorAddress } from '../src/pump-monitor.mjs';
+import { statePath } from '../src/names.mjs';
 import { monitorDir } from '../src/pump-status.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 
@@ -19,10 +20,10 @@ const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
 const { project } = fixtures.tasks(0);
 const briefed = (monitor) => brief(project, { fetch: false, now: NOW, archon, ...(monitor && { monitor }) });
 
-// Runs fn while a stand-in listener on the project's monitor socket answers every connection with `answer`.
-async function listening(answer, fn) {
+// Runs fn while a stand-in listener on the project's (or `at`'s) monitor socket answers every connection with `answer`.
+async function listening(answer, fn, at = project) {
   const server = net.createServer((s) => { s.on('error', () => {}); s.end(answer); });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(project), resolve); });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(at), resolve); });
   try { return await fn(); } finally { await new Promise((resolve) => server.close(resolve)); }
 }
 
@@ -56,6 +57,16 @@ test('running: a pump status file names the last cycle and the last output', asy
 test('not running: no listener on the monitor socket gives the start line', async () => {
   const monitor = await briefMonitor(project, { archon });
   assert.ok(briefText(briefed(monitor), NOW).split('\n').includes('monitor: not running; start it with hb monitor start --as <you>'));
+});
+
+test('read only: the monitor read creates no monitor folder in a project that never had one, running or not', async () => {
+  const { project: fresh } = fixtures.tasks(0);
+  const dir = statePath(fresh, 'monitor');
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal((await briefMonitor(fresh, { archon })).monitor.state, 'not running');
+  assert.equal(fs.existsSync(dir), false, 'the not-running read created the monitor folder');
+  assert.equal((await listening('4242\n', () => briefMonitor(fresh, { archon }), fresh)).monitor.state, 'running');
+  assert.equal(fs.existsSync(dir), false, 'the running read created the monitor folder');
 });
 
 test('unavailable: a socket that answers no pid, and a read that throws, give the unavailable line with the reason', async () => {

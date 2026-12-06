@@ -169,7 +169,42 @@ test('landing and handoff: a moved-origin land keeps landingSince, and the hando
   }
 });
 
-test('shared and ignored: a pump in a linked worktree writes the primary checkout\'s file, which git status does not list', async () => {
+test('live landing: a one-cycle pump writes landingSince while its lane check runs, and the landing while its release runs', async () => {
+  const dir = repo();
+  const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
+  const checking = deferred(), checked = deferred(), releasing = deferred(), released = deferred();
+  const lane = async (sub, tasks = []) => {
+    if (sub === 'status') return { lane: null, steps: [] };
+    if (sub === 'prep') return { ok: true, steps: tasks.map((task) => ({ task, reviewedHead: `${task}-head` })), missing: [], lines: [] };
+    if (sub === 'check') { checking.resolve(); return checked.p; }
+    if (sub === 'land') return { ok: true, tasks: ['DH-4'], integration: 'main', integrated: LANDED, lines: [] };
+    throw new Error(`unknown lane command ${sub}`);
+  };
+  const io = { ...fakeIo({ verify: ['DH-4'], lane }), releaseOn: () => true, release: () => { releasing.resolve(); return released.p; } };
+  const pumping = observePump(dir, ACTOR, options({ io, once: true, builds: 0, land: true }));
+  await checking.p;
+  const during = read(dir);
+  assert.equal(during.phase, 'cycle');
+  assert.equal(during.cycle, 1);
+  assert.ok(!Number.isNaN(Date.parse(during.landingSince)), JSON.stringify(during));
+  assert.equal(during.lastOutput, null);
+  checked.resolve({ ok: true, lines: [] });
+  await releasing.p;
+  // Landed, and the release of what landed still runs: the output is out, and the landing is not over yet.
+  const releasingNow = read(dir);
+  assert.equal(releasingNow.phase, 'cycle');
+  assert.equal(releasingNow.lastOutput.kind, 'landed');
+  assert.equal(releasingNow.lastOutput.ref, LANDED);
+  assert.equal(releasingNow.landingSince, during.landingSince);
+  released.resolve([]);
+  await pumping;
+  const s = read(dir);
+  assert.equal(s.phase, 'ended');
+  assert.equal(s.landingSince, null);
+  assert.equal(s.lastOutput.ref, LANDED);
+});
+
+test('shared and ignored:a pump in a linked worktree writes the primary checkout\'s file, which git status does not list', async () => {
   const main = repo(undefined, { commit: true });
   const linked = path.join(TEST_TMP, `linked-${n}`);
   assert.ok(git(main, 'worktree', 'add', '-q', '--detach', linked).ok);

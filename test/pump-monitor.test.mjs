@@ -11,7 +11,10 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { pumpLock } from '../src/pump.mjs';
 import { pumpLockAddress } from '../src/pump-status.mjs';
-import { classifyPump, monitorAddress, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
+import { askMonitor, classifyPump, monitorAddress, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
+import { engineHome } from '../src/archon-home.mjs';
+import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,7 +33,8 @@ function project({ args = [] } = {}) {
   git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
   return dir;
 }
-const monitorFolder = (dir) => path.join(dir, '.hornbook', 'monitor');
+// The project's state folder: .harness where a fixture made one, else .hornbook.
+const monitorFolder = (dir) => path.join(dir, fs.existsSync(path.join(dir, '.harness')) ? '.harness' : '.hornbook', 'monitor');
 const statusFile = (dir) => path.join(monitorFolder(dir), 'pump-status.json');
 function writeStatus(dir, status) {
   fs.mkdirSync(monitorFolder(dir), { recursive: true });
@@ -204,6 +208,112 @@ test('a failing runs read is said once, retried at most every 5 minutes, and its
   assert.equal(lines.filter((l) => /boom/.test(l)).length, 1);
 });
 
+test('a failed feed append keeps its events: the next unchanged poll appends them once, in order', async () => {
+  const dir = project();
+  writeStatus(dir, pumpStatus());
+  let runs = [], holder = { pid: 4242 }, failures = 0;
+  const appended = [];
+  const append = (event) => { if (failures > 0) { failures -= 1; throw new Error('EIO: i/o error'); } appended.push(event); };
+  const io = { readStatus: readStatusFile, probe: async () => holder, readInFlight: () => inFlight(runs) };
+  // Tick 1: the pump is gone and a run was started, and the first append fails; tick 2 sees the same state.
+  const between = (tick, t) => {
+    if (tick !== 1) return;
+    runs = [run('running', 'd')];
+    holder = null;
+    failures = 1;
+    writeStatus(dir, pumpStatus({ lastOutput: { at: ago(0, t), kind: 'run-started', ref: 'd' } }, t));
+  };
+  await monitorLoop(dir, { io, append, ticks: 3, ...clock(between), limits: LIMITS, log: () => {} });
+  assert.deepEqual(appended.map((e) => [e.kind, e.state, e.run ?? null]), [['monitor', 'started', null], ['run', 'running', 'd'], ['pump', 'stopped', null]]);
+});
+
+test('holds: a new pump generation and an unknown hold read keep the last verified hold; a verified read releases it', async () => {
+  const dir = project();
+  const at = (over, t) => pumpStatus({ held: [HOLD], ...over }, t);
+  let holder = { pid: 4242 };
+  writeStatus(dir, at({}));
+  const steps = {
+    // A release handoff: the new pump's first status, written before its first cycle, holds no route yet.
+    1: (t) => { holder = { pid: 5151 }; writeStatus(dir, at({ pid: 5151, startedAt: ago(0, t), cycle: 0, phase: 'starting', phaseAt: ago(0, t), lastCycleAt: null, held: [] }, t)); },
+    2: (t) => writeStatus(dir, at({ pid: 5151 }, t)),
+    // The hold read of that workflow failed in the last cycle.
+    3: (t) => writeStatus(dir, at({ pid: 5151, held: [{ workflow: HOLD.workflow, unknown: true }] }, t)),
+    4: (t) => writeStatus(dir, at({ pid: 5151, held: [] }, t)),
+  };
+  const io = { readStatus: readStatusFile, probe: async () => holder, readInFlight: () => inFlight() };
+  await monitorLoop(dir, { io, ticks: 5, ...clock((tick, t) => steps[tick]?.(t)), limits: LIMITS, log: () => {} });
+  const holds = events(dir).filter((e) => e.kind === 'hold');
+  assert.deepEqual(holds.map((e) => [e.state, e.route, e.reset]), [['released', HOLD.route, HOLD.until]]);
+});
+
+// Stand-in engines for the monitor's default reader: this Node executable placed in the tool store per version, with a
+// --require shim that records each call's arguments and answers `workflow runs` from runs-<version>.json. While the
+// fixture's `block` file exists, a runs call waits until its `go` file appears (at most 60 seconds), as a slow first
+// read does.
+const ENGINE_SHIM = `const fs = require('fs'), path = require('path');
+if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  const version = (/[\\\\/]tools[\\\\/]archon[\\\\/]([^\\\\/]+)[\\\\/]/.exec(process.execPath) || [])[1];
+  const root = process.env.PM_ROOT;
+  const args = [path.basename(process.argv[1] || ''), ...process.argv.slice(2)];
+  fs.appendFileSync(path.join(root, 'calls'), JSON.stringify([version, ...args]) + '\\n');
+  if (args[0] === 'workflow' && args[1] === 'runs') {
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    for (const end = Date.now() + 60000; fs.existsSync(path.join(root, 'block')) && !fs.existsSync(path.join(root, 'go')) && Date.now() < end;) Atomics.wait(pause, 0, 0, 50);
+    process.stdout.write(fs.readFileSync(path.join(root, 'runs-' + version + '.json'), 'utf8')); process.exit(0);
+  }
+  process.exit(1);
+}
+`;
+const PLATFORM = `${process.platform}-${process.arch}`;
+const EXE = path.basename(process.execPath);
+const OLD_ENGINE = '0.14.0', ENGINE = '0.17.1';
+// A project whose active release pins ENGINE, beside the old engine's home (the Archon base) holding this project's
+// paused hornbook-task run. env: what a process needs to use these engines.
+function engineFixture() {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'monitor-engines-'));
+  const base = path.join(root, 'archon-base');
+  const dir = path.join(root, 'p');
+  const store = path.join(root, 'hb-home', '.dev-harness');
+  git(root, 'init', '-q', '-b', 'main', dir);
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  fs.mkdirSync(engineHome(ENGINE, { ARCHON_HOME: base }), { recursive: true });
+  fs.mkdirSync(path.join(base, 'workspaces', 'owner', 'repo', 'artifacts', 'runs', 'old-1'), { recursive: true });
+  for (const v of [OLD_ENGINE, ENGINE]) placeStandIn(path.join(store, 'tools/archon', v, EXE));
+  const release = `project-${ENGINE}`;
+  const tool = { version: ENGINE, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: 'unused', sha256: 'x' } } };
+  writeJson(path.join(dir, '.harness/releases', release, 'release.json'), { id: release, gates: {}, tools: { archon: tool }, archon: { provider: 'claude' }, components: { archon: { enabled: true } } });
+  writeJson(path.join(dir, '.harness/active.json'), { release, history: [] });
+  writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
+  const origin = { workflow_source: { origin: fs.realpathSync(dir) } };
+  writeJson(path.join(root, `runs-${OLD_ENGINE}.json`), { runs: [{ id: 'old-1', workflow_name: 'hornbook-task', status: 'paused', metadata: origin }], total: 1 });
+  writeJson(path.join(root, `runs-${ENGINE}.json`), { runs: [{ id: 'new-1', workflow_name: 'hornbook-task', status: 'running', metadata: origin }], total: 1 });
+  const shim = path.join(root, 'shim.cjs');
+  writeFile(shim, ENGINE_SHIM);
+  const env = { HB_HOME: path.join(root, 'hb-home'), ARCHON_HOME: base, PM_ROOT: root, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require=${JSON.stringify(shim)}`.trim() };
+  const calls = () => { try { return fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); } catch { return []; } };
+  return { dir, root, env, calls };
+}
+// Runs fn with the fixture's variables in this process's environment, restored after.
+async function withEnv(env, fn) {
+  const previous = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try { return await fn(); } finally { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+
+test("default reader custody: the monitor lists every home's runs without saving a listing or reading a run's detail", async () => {
+  const f = engineFixture();
+  writeStatus(f.dir, pumpStatus());
+  const before = snapshot(f.dir);
+  await withEnv(f.env, () => monitorLoop(f.dir, { ticks: 1, ...clock(), limits: LIMITS, log: () => {}, state: { pid: 1, startedAt: ago(0), lastPollAt: null, release: null } }));
+  const calls = f.calls();
+  assert.deepEqual(calls.filter((c) => c[1] === 'workflow' && c[2] === 'runs').map((c) => c[0]).sort(), [OLD_ENGINE, ENGINE], JSON.stringify(calls));
+  assert.deepEqual(calls.filter((c) => !(c[1] === 'workflow' && c[2] === 'runs')), [], 'no call but the run lists');
+  const after = snapshot(f.dir);
+  const changed = [...after].filter(([p, v]) => before.get(p) !== v).map(([p]) => p);
+  for (const p of changed) assert.match(p, /^\.harness\/monitor\//, p);
+  assert.match(events(f.dir)[0].detail, /^stopped/);
+});
+
 test('separate Git directories sharing a parent never share monitor records or a monitor socket', async () => {
   const parent = path.join(TEST_TMP, `gitdirs${n++}`);
   fs.mkdirSync(parent);
@@ -289,12 +399,35 @@ test('status: --json names the running monitor, and not running with the pump st
     const r = JSON.parse(running.stdout);
     assert.deepEqual([r.monitor.state, r.monitor.pid, r.pump.state], ['running', pid, 'stopped']);
     await until('a poll', () => Boolean(JSON.parse(hb(dir, 'monitor', 'status', '--json').stdout).monitor.lastPollAt));
+    // A stop request whose key is 64 characters but more bytes is refused, and the monitor goes on answering.
+    assert.deepEqual(await askMonitor(dir, { request: `stop ${'\u00e9'.repeat(64)}` }), { pid, reply: 'refused\n' });
+    assert.deepEqual([JSON.parse(hb(dir, 'monitor', 'status', '--json').stdout).monitor.state, alive(pid)], ['running', true]);
     assert.equal(hb(dir, 'monitor', 'stop', '--as', 'claude:test').status, 0);
     await until('the monitor to end', () => !alive(pid), 30000);
     const stopped = JSON.parse(hb(dir, 'monitor', 'status', '--json').stdout);
     assert.deepEqual([stopped.monitor.state, stopped.pump.state, stopped.pump.reason], ['not running', 'stopped', 'no pump has run']);
     assert.match(hb(dir, 'monitor', 'status').stdout, /^monitor: not running$/m);
   } finally { await cleanup(dir, pid); }
+});
+
+test('a start is answered by the ready monitor while its first runs read is still pending', async () => {
+  const f = engineFixture();
+  writeFile(path.join(f.root, 'block'), '');
+  const env = { ...SPAWN_ENV, ...f.env };
+  const hbHere = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { cwd: f.dir, env, encoding: 'utf8', timeout: 120000, windowsHide: true });
+  let pid;
+  try {
+    const started = hbHere('monitor', 'start', '--as', 'claude:test', '--every', '1', '--wait', '3');
+    pid = startedPid(started);
+    assert.equal(started.status, 0);
+    await until('the first runs read', () => f.calls().some((c) => c[2] === 'runs'));
+    assert.equal(fs.existsSync(path.join(f.root, 'go')), false, 'the read is still pending');
+    assert.equal(alive(pid), true);
+  } finally {
+    writeFile(path.join(f.root, 'go'), '');
+    hbHere('monitor', 'stop', '--as', 'claude:test');
+    if (pid) { try { await until('the monitor to end', () => !alive(pid), 30000); } finally { if (alive(pid)) process.kill(pid); } }
+  }
 });
 
 test('a start whose monitor fails at once exits 1 with the last log line', async () => {

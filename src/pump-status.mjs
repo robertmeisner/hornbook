@@ -48,10 +48,13 @@ export function primaryOf(project) {
   return found;
 }
 
-// The monitor folder in the primary checkout's state folder, created with a .gitignore of * so it and everything in it
-// stay out of git status (and so out of hb release's untracked-path refusal) before any release ignores it.
+// The monitor folder's path in the primary checkout's state folder, never created: for reads, which write nothing.
+export const monitorPath = (project) => statePath(primaryOf(project), 'monitor');
+
+// The monitor folder, created with a .gitignore of * so it and everything in it stay out of git status (and so out of
+// hb release's untracked-path refusal) before any release ignores it.
 export function monitorDir(project) {
-  const dir = statePath(primaryOf(project), 'monitor');
+  const dir = monitorPath(project);
   fs.mkdirSync(dir, { recursive: true });
   const ignore = path.join(dir, '.gitignore');
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
@@ -60,7 +63,7 @@ export function monitorDir(project) {
 
 // The status file a pump of this project writes, parsed; null when there is none or it cannot be read.
 export function readPumpStatus(project) {
-  try { return JSON.parse(fs.readFileSync(path.join(statePath(primaryOf(project), 'monitor'), 'pump-status.json'), 'utf8')); } catch { return null; }
+  try { return JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'pump-status.json'), 'utf8')); } catch { return null; }
 }
 
 // The address pumpLock listens on for this project, so a probe can ask the holder for its process id.

@@ -134,8 +134,9 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/ui-setup.md`](guide/ui-setup.md): the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
 - [`guide/ui-manual.md`](guide/ui-manual.md): the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
-- [`guide/monitor.md`](guide/monitor.md): the project event feed, which each chat reads and waits on from its own bookmark with `hb events read` and `hb events wait`.
+- [`guide/monitor.md`](guide/monitor.md): the project event feed, which each chat reads and waits on from its own bookmark with `hb events read` and `hb events wait`, and `hb monitor`, which watches the pump and writes its state changes to that feed.
   - [Event feed](guide/monitor.md#event-feed)
+  - [Pump monitor](guide/monitor.md#pump-monitor)
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)

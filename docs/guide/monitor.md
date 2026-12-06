@@ -17,3 +17,36 @@ hb events wait --consumer claude:chat-2
 - `hb events wait --consumer <host>:<name> [--max <minutes>] [--every <seconds>]` waits for new output. With a bookmark and unread events it prints them at once, as read does. A consumer with no bookmark first sets its bookmark at the feed's end and prints nothing older, so it wakes only on new output. It then checks the feed's size every `--every` seconds (10) until events arrive or `--max` minutes (30) pass, never sleeping past `--max`; an event that arrives once `--max` has passed stays unread for the next read or wait, and always ends with one `RESULT: <n> new` or `RESULT: none` line and exit 0. Run it in the background on a host that wakes you when a command ends; when it ends, act on what it printed and start it again.
 
 A malformed consumer name, or a project whose Git common directory cannot be found (for example a folder outside Git), is refused with exit 1 and nothing written. A missing feed reads as empty, and a bookmark past the feed's end counts as none.
+
+## Pump monitor
+
+`hb pump` stops at its cycle limit, on an error or when its terminal closes, and no chat may be open to notice. `hb monitor` is one detached process per project that watches the pump without acting on it: it names the pump's state, writes each change to the event feed above, and goes on after the terminal or chat that started it closes, until `hb monitor stop` or the machine stops. It is not started again after a restart of the machine or WSL; start it again then.
+
+```bash
+hb monitor start --as claude:coordinator
+hb monitor status
+hb monitor stop --as claude:coordinator
+```
+
+- `hb monitor start --as <host>:<name> [--every <seconds>] [--wait <seconds>]` first asks the project's monitor socket; when a monitor answers it prints `monitor already running (process <pid>)` and exits 0, from the primary checkout or any linked `git worktree`, so a project has one monitor. Otherwise it starts the monitor in its own session, outside the starting command's process tree, with its output in `monitor/monitor.log`, and waits up to `--wait` seconds (15) for the socket to answer: then it prints `monitor started (process <pid>)` and exits 0, else `monitor did not start: <last log line>` and exits 1. `--every` sets the poll interval (60 seconds), for tests.
+- `hb monitor status [--json]` says `monitor: running (process <pid>), last poll <time>` (the `lastPollAt` of `monitor/monitor.json`) or `monitor: not running`, then classifies the pump itself, whether or not a monitor runs: `pump: <state>: <reason>`, one `hold unknown: <workflow>` line per hold the pump could not read, the last completed cycle and the last delivery output. `--json` gives the same as one object.
+- `hb monitor stop --as <host>:<name>` asks the monitor over its socket to end and waits until it no longer answers: `monitor stopped (process <pid>)`, or `monitor not running`. The request carries a key only the monitor's own `monitor/monitor.key` (readable by its owner alone) holds; it never signals a process id, and the key never reaches the feed or the log.
+
+The pump's state is the first of these that applies:
+
+| State | When |
+| --- | --- |
+| `unavailable` | The lock probe fails, the status file is present but unreadable or of an unknown schema, a pump holds the lock but has no status file, or the holder is not the pump the status file names (a new pump that has not written its status yet). |
+| `stopped` | No pump holds the lock. The reason is `ended: limit`, `ended: error`, `handoff not taken up`, `gone without ending in phase <phase>` (killed, terminal closed, WSL stopped) or `no pump has run`; a `handoff` under 5 minutes old is `working` instead, while the next pump starts. |
+| `stalled` | A holder whose cycle is older than the larger of 3 intervals and 10 minutes, unless its landing is younger than the release's check limit plus 10 minutes. |
+| `working` | A holder with a run in flight (Archon says `running` or `pending`; a paused or finished run is not) or a landing. |
+| `quota-held` | A holder with a held route, named with its reset. |
+| `idle` | A holder with none of the above. |
+
+A cycle's age runs from the status file's `lastCycleAt`, or from `startedAt` before the first cycle ends; the interval is `intervalMs`, or 60 seconds while it is null; a handoff's age runs from `phaseAt`. Each `held` entry with a route is one hold, keyed by workflow and route, its reset the entry's `until` (none for a credits hold); an entry the pump could not read is no hold and status lists it as `hold unknown: <workflow>`.
+
+The pump probe only connects to the pump lock and reads the holder's process id; it never listens. No listener means no holder; a connection accepted with no process id within 2 seconds is a holder whose process id is unknown (a busy pump); any other error makes the state `unavailable`.
+
+Every 60 seconds the monitor reads only the status file and probes the lock. It reads the project's runs and the lane (an Archon run list) only when the status's `phase`, `lastOutput`, `landingSince` or `held` changed, and otherwise at most every 5 minutes. Its first read is a baseline: one `monitor` event with state `started` and the pump's state as its detail, and no run, lane or hold event. Later it appends a `pump` event for a state change (state, previous state, reason, cycle), a `run` event for a run not in the previous read or whose Archon status changed, a `lane` event for a lane stage change, and a `hold` event (`held` or `released`, workflow, route, reset) for each hold added or released, whatever the pump's state, so a held route beside running work is said on its own while the pump stays `working`. Each poll writes `monitor/monitor.json` (pid, startedAt, lastPollAt, release). A read that fails is said once in the log and as one `unavailable` event with state `failing`, and its recovery once with state `recovered`; a failing runs or lane read is retried at most every 5 minutes. `hb monitor stop` adds a `monitor` event with state `stopped`.
+
+The monitor only reads Archon, Git and the state folder; it writes only under `monitor/`. It never starts, stops or changes the pump, a workflow, a route or a run, and it keeps running on the release it started on: after a release, stop it and start it again to take the new one.

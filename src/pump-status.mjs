@@ -11,6 +11,7 @@ import { git } from '../components/backlog/lib/ledger.mjs';
 import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { workflowSteps } from './archon.mjs';
 import { statePath } from './names.mjs';
+import { profileAdmission } from './launch-admission.mjs';
 import { hbDrift, hbState, projectIo, pump, pumpLock } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 
@@ -87,11 +88,15 @@ function tap(fn, self, args, ok, fail = () => {}) {
 
 // hb pump with its status file. Same arguments and result as pump().
 export function observePump(project, actor, options = {}) {
-  const io = options.io ?? projectIo(project, actor);
+  // An explicit --profile judges holds and pacing on that profile's own route and account (DH-1593).
+  const env = options.env ?? process.env;
+  const io = options.io ?? profileAdmission(projectIo(project, actor), project, options.profile, { env });
   const lock = options.lock ?? pumpLock;
   const drift = options.drift ?? (() => hbState(project));
   const sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-  // The routes a workflow's hold read covers: the routes its installed steps select, as projectIo's holds reads them.
+  // Without a profile, the routes a workflow's hold read covers: the routes its installed steps select, as projectIo
+  // reads them. With one, only the read's own scope proves anything (DH-1593).
+  const profiled = options.profile !== undefined;
   const routesOf = options.holdRoutes ?? ((workflow) => [...new Set(workflowSteps(project, workflow).map((s) => routeKey(s.provider, s.model)).filter(Boolean))]);
   const now = () => new Date().toISOString();
   // status is null until the lock is held and again after its release write: nothing is written outside that window.
@@ -129,7 +134,7 @@ export function observePump(project, actor, options = {}) {
       schema: 1, pid: process.pid, actor: actor ?? null, release: null, startedAt: at, intervalMs: options.intervalMs ?? null,
       limit: options.once ? 1 : options.cycles ?? null, cycle: 0, phase: 'starting', phaseAt: at, lastCycleAt: null,
       lastOutput: previous && typeof previous === 'object' && previous.kind && previous.ref ? previous : null,
-      held: [], holdsRead: null, landingSince: null, endedReason: null,
+      held: [], holdsRead: null, landingSince: null, endedReason: null, ...(profiled && { profile: options.profile }),
     };
     write();
     return (...rest) => {
@@ -165,14 +170,17 @@ export function observePump(project, actor, options = {}) {
   if (io.holds) {
     // holdsRead says which workflows' holds a completed cycle read (stamped with its lastCycleAt), so an observer tells a
     // released hold from one a cycle did not read: held alone is empty in both.
-    const record = (workflow, entries, routes = null) => {
+    const record = (workflow, entries, proof = null) => {
       held = [...held.filter((h) => h.workflow !== workflow), ...entries];
-      read = [...read.filter((r) => r.workflow !== workflow), ...(routes ? [{ workflow, routes }] : [])];
+      read = [...read.filter((r) => r.workflow !== workflow), ...(proof ? [proof] : [])];
     };
-    const covered = (workflow) => { try { return routesOf(workflow); } catch { return null; } };
-    wrapped.holds = (workflow, ...rest) => tap(io.holds, io, [workflow, ...rest],
-      (found) => record(workflow, (found ?? []).map((h) => ({ workflow, route: h?.route ?? null, until: h?.until ?? null })), covered(workflow)),
-      () => record(workflow, [{ workflow, unknown: true }]));
+    const covered = (workflow) => { try { return { workflow, routes: routesOf(workflow) }; } catch { return null; } };
+    // A profiled read proves only its own scope, the routes, domain and profile it read with; one with no scope, nothing.
+    const scoped = (workflow, scope) => scope && { workflow, routes: scope.routes, domain: scope.domain, profile: scope.profile };
+    wrapped.holds = (workflow, ...rest) => tap(io.holds, io, [workflow, ...rest], (found) => record(workflow,
+      (found ?? []).map((h) => ({ workflow, route: h?.route ?? null, until: h?.until ?? null, ...(profiled && { domain: h?.domain ?? null }) })),
+      profiled ? scoped(workflow, found?.scope) : covered(workflow)),
+    () => record(workflow, [{ workflow, unknown: true }]));
   }
   if (io.lane) {
     // A landing begins with prep and ends when prep is refused, drop settles or land answers; a land that throws keeps

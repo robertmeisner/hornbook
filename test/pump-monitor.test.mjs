@@ -275,6 +275,41 @@ test('hold release needs proof: a cycle that skipped or failed the hold read kee
   assert.deepEqual(all.filter((e) => e.kind === 'pump').map((e) => [e.state, e.previous, e.cycle]), [['idle', 'quota-held', 9]]);
 });
 
+test('a profiled read releases and counts holds only in its own scope', async () => {
+  const WF = 'hornbook-task', SUB = 'claude/opus', API = 'claude/claude-opus-5-5', until = '2026-12-06T18:00:00.000Z';
+  // A completed cycle of a pump on `profile` (none: an unprofiled pump) holding `held`, whose hold read proves `proof`.
+  const status = (profile, held, proof, t) => {
+    const s = pumpStatus({ ...(profile && { profile }), held }, t);
+    return { ...s, holdsRead: { at: s.lastCycleAt, workflows: proof } };
+  };
+  const hold = (route, domain) => ({ workflow: WF, route, until, ...(domain !== undefined && { domain }) });
+  const read = (route, domain, profile) => [{ workflow: WF, routes: [route], ...(profile && { domain, profile }) }];
+  const subClear = (t) => status('claude-subscription', [], read(SUB, 'subscription', 'claude-subscription'), t);
+  // The monitor's events over one status per tick.
+  const watch = async (...statuses) => {
+    const dir = project();
+    writeStatus(dir, statuses[0](T0));
+    const io = { readStatus: readStatusFile, probe: async () => ({ pid: 4242 }), readInFlight: () => inFlight() };
+    await monitorLoop(dir, { io, ticks: statuses.length, ...clock((tick, t) => writeStatus(dir, statuses[tick](t))), limits: LIMITS, log: () => {} });
+    return events(dir);
+  };
+  const released = (all) => all.filter((e) => e.kind === 'hold' && e.state === 'released').map((e) => e.route);
+  const pumpStates = (all) => all.filter((e) => e.kind === 'pump').map((e) => e.state);
+  // (a) A subscription read of claude/opus does not prove a legacy (no domain) or a charged claude/opus hold released.
+  const legacy = await watch((t) => status(null, [hold(SUB)], read(SUB), t), subClear, subClear);
+  assert.deepEqual(released(legacy), []);
+  const charged = await watch((t) => status('claude-api', [hold(SUB, 'charged')], read(SUB, 'charged', 'claude-api'), t), subClear, subClear);
+  assert.deepEqual(released(charged), []);
+  // (b) An API hold on another route does not hold an idle subscription pump.
+  const api = await watch((t) => status('claude-api', [hold(API, 'charged')], read(API, 'charged', 'claude-api'), t), subClear);
+  assert.match(api[0].detail, /^quota-held/);
+  assert.deepEqual(pumpStates(api), ['idle']);
+  // (c) The subscription's own hold is released by its own clear read.
+  const own = await watch((t) => status('claude-subscription', [hold(SUB, 'subscription')], read(SUB, 'subscription', 'claude-subscription'), t), subClear);
+  assert.deepEqual(released(own), [SUB]);
+  assert.deepEqual(pumpStates(own), ['idle']);
+});
+
 // Stand-in engines for the monitor's default reader: this Node executable placed in the tool store per version, with a
 // --require shim that records each call's arguments and answers `workflow runs` from runs-<version>.json. While the
 // fixture's `block` file exists, a runs call waits until its `go` file appears (at most 60 seconds), as a slow first

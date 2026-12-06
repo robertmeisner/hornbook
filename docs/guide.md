@@ -137,6 +137,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/monitor.md`](guide/monitor.md): the project event feed, which each chat reads and waits on from its own bookmark with `hb events read` and `hb events wait`, and `hb monitor`, which watches the pump and writes its state changes to that feed.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)
+  - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)

@@ -19,7 +19,7 @@ import { listRuns } from '../src/pump.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
-import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
+import { brief, briefMonitor, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
 import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
@@ -1693,7 +1693,9 @@ const commands = {
     // DH-1386: Archon's run list is read from now on, beside the ui read and the task script inside brief().
     const archon = harness ? prefetchedArchon(project) : undefined;
     const ui = harness ? await uiState(project) : undefined;
-    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui, archon });
+    // DH-1597: the pump monitor's line, read like ui; it reuses the brief's Archon client for the runs.
+    const monitor = harness ? await briefMonitor(project, { archon }) : undefined;
+    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui, monitor, archon });
     if (opts.json) show(result);
     else console.log(briefText(result, now));
   },

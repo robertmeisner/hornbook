@@ -14,7 +14,7 @@ import { checkExecution } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
 import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
-import { monitorDir, primaryOf, pumpLockAddress } from './pump-status.mjs';
+import { monitorDir, monitorPath, primaryOf, pumpLockAddress } from './pump-status.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const MINUTE = 60000;
@@ -34,7 +34,7 @@ const minutes = (ms) => Math.round(ms / MINUTE);
 
 // The pump status file: the parsed object, null when there is none, or an Error when it cannot be read or parsed.
 export function readStatusFile(project) {
-  try { return JSON.parse(fs.readFileSync(path.join(monitorDir(project), 'pump-status.json'), 'utf8')); } catch (e) {
+  try { return JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'pump-status.json'), 'utf8')); } catch (e) {
     return e.code === 'ENOENT' ? null : new Error(`the pump status file is unreadable (${String(e.message).split('\n')[0]})`);
   }
 }
@@ -388,7 +388,7 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   let monitor = { state: 'not running' };
   if (answer?.pid) {
     let lastPollAt = null;
-    try { lastPollAt = JSON.parse(fs.readFileSync(path.join(monitorDir(project), 'monitor.json'), 'utf8')).lastPollAt ?? null; } catch { /* not written yet */ }
+    try { lastPollAt = JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'monitor.json'), 'utf8')).lastPollAt ?? null; } catch { /* not written yet */ }
     monitor = { state: 'running', pid: answer.pid, lastPollAt };
   } else if (answer) monitor = { state: 'not answering', reason: answer.error };
   const status = io.readStatus(project);

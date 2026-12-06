@@ -730,6 +730,28 @@ export function checksBlockedProblem(artifacts) {
   return `checks cannot start at ${line(stop.step ?? 'the checks step', 40)} (check ${line(stop.check, 100)}): ${line(stop.cause, 300)}`;
 }
 
+// DH-1580: a task run whose review cycle hit its limit after a committed last fix with passing post-fix checks stopped
+// for want of an approving review, not for its checks: one line names the unreviewed head and its recheck; else null.
+export function reviewLimitProblem(workflow, nodes, artifacts, task) {
+  if (currentWorkflow(workflow) !== 'hornbook-task') return null;
+  const state = (id) => nodes.find((n) => n.nodeId === id)?.state;
+  if (state('review-cycle') !== 'failed' || state('final-gate') !== 'failed') return null;
+  const round = Math.max(0, ...readDir(path.join(artifacts, 'reviews')).map((f) => /^\d{2,}\.json$/.test(f) ? Number(f.slice(0, -5)) : 0));
+  if (!round || state(`fix-check-r${round}`) !== 'completed') return null;
+  if (nodes.some((n) => n.state === 'failed' && /^(?:review|review-head|save-review|fix|fix-check)-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.match(/\d+$/)[0]) > round)) return null;
+  const page = String(round).padStart(2, '0');
+  const reviewFile = path.join(artifacts, 'reviews', `${page}.json`), fixFile = path.join(artifacts, 'fixes', `${page}.json`);
+  let review, fix, entries;
+  try {
+    review = readJson(reviewFile); fix = readJson(fixFile);
+    entries = readJson(path.join(artifacts, 'post-fix', String(round), 'checks.json'));
+  } catch { return null; }
+  if (review?.verdict !== 'changes' || typeof fix?.head !== 'string' || !/^[0-9a-f]{7,64}$/.test(fix.head)) return null;
+  if (!Array.isArray(entries) || !entries.length || entries.some((r) => r?.exitCode !== 0 || typeof r.name !== 'string' || typeof r.log !== 'string')) return null;
+  const id = typeof task === 'string' && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) ? task : '<task id>';
+  return `review rounds exhausted after round ${round}: no approving review covers head ${fix.head}; last findings ${reviewFile}, last fix ${fixFile}; recheck that exact head: hb run hornbook-recheck --task ${id} --subject code --head ${fix.head} --as <reviewer>`;
+}
+
 // Check output is captured by the gate, while its original environment is available. Never reopen raw logs here.
 export function failedCheckDetails(workflow, nodes, artifacts) {
   workflow = currentWorkflow(workflow);
@@ -747,6 +769,7 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
     !nodes.some((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.slice(11)) > Number(source.file.split('/')[1]) && n.state === 'completed');
   if (!root && !post) {
     const gate = workflow === 'hornbook-selftest' ? ['required-check'] : ['verify', 'final-gate'];
+    if (reviewLimitProblem(workflow, nodes, artifacts, null)) return [];
     if (gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? '')))) return ['failed check evidence unavailable'];
     if (workflow === 'hornbook-task' && failed('review-cycle') && failed('final-gate')) {
       const fixes = nodes.filter((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId)).sort((a, b) => Number(b.nodeId.slice(11)) - Number(a.nodeId.slice(11)));
@@ -957,6 +980,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     }
     if (!contract) problems.push('review unconfirmed: pinned review output schema is missing or unknown');
     else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
+    const limitLine = reviewLimitProblem(workflow, detail.nodes ?? [], artifacts, String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1]);
+    if (limitLine) problems.push(limitLine);
   }
   // An implement stop on a coordinator item ends the run before review; name it, so the skipped gates do not read as
   // failed review attempts. Archon's own node output and the gates stay in the record as evidence. A run paused at the

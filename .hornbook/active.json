@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.388",
-  "content": "244f6de92dec31d8fe330a2052f94cf26969cffafa76ab5112015c67ac581d77",
+  "release": "hornbook-0.12.389",
+  "content": "c12823e1328a0b833273db7f3fe417980a8aa783fff0dba8f7bd22d39de2d704",
   "lockFingerprint": "eb438f2fb202659d50567a4e633fdc6dbc64a7f35dfc449d27e9186169140960",
   "builder": {
-    "version": "0.12.388",
-    "fingerprint": "03134625f45adc2428046b55de340766554d7bcbc1321b97ee9c70499964e01f",
-    "hostFingerprint": "e49a3b0457df904b228c824712806e8e3567987340f209c70e26aa6f5928abbf",
+    "version": "0.12.389",
+    "fingerprint": "29182e36c510252eb0cb032acf315d8710600afaf9b029b612a1bcaf0eff4f93",
+    "hostFingerprint": "7bd2febb7e3e6369ee83b6ea46ff8acbcf91bac3ad67021c042502e1ef87fceb",
     "revision": null,
-    "sourceContent": "3c45a18194fb6da8fe2038b33bcdfb137ef06f10dab089e59383ef99242c54d4",
-    "source": "files:3c45a18194fb6da8fe2038b33bcdfb137ef06f10dab089e59383ef99242c54d4"
+    "sourceContent": "7b0be5b723ac1386176bc48241493a24f164f60f7fb0ee689232f7cfdb89c534",
+    "source": "files:7b0be5b723ac1386176bc48241493a24f164f60f7fb0ee689232f7cfdb89c534"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -25,36 +25,36 @@
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 1.1,
-        "samples": 10
+        "usd": 9999,
+        "samples": 0
       },
       "grill-structure-r1": {
-        "usd": 0.57,
-        "samples": 10
+        "usd": 9999,
+        "samples": 0
       },
       "grill-risk-r1": {
-        "usd": 0.62,
-        "samples": 8
+        "usd": 9999,
+        "samples": 0
       },
       "synthesize-r1": {
-        "usd": 0.02,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "draft-r2": {
-        "usd": 0.45,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "grill-structure-r2": {
-        "usd": 0.22,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "grill-structure-fresh-r2": {
         "usd": 9999,
         "samples": 0
       },
       "grill-risk-r2": {
-        "usd": 0.24,
-        "samples": 5
+        "usd": 9999,
+        "samples": 0
       },
       "grill-risk-fresh-r2": {
         "usd": 9999,
@@ -290,36 +290,36 @@
       },
       "hornbook-groom": {
         "draft-r1": {
-          "usd": 4.06,
-          "samples": 10
+          "usd": 3.86,
+          "samples": 20
         },
         "grill-structure-r1": {
-          "usd": 1.86,
-          "samples": 10
+          "usd": 1.95,
+          "samples": 20
         },
         "grill-risk-r1": {
-          "usd": 2.14,
-          "samples": 10
+          "usd": 2.23,
+          "samples": 19
         },
         "synthesize-r1": {
-          "usd": 9999,
-          "samples": 0
+          "usd": 0.5,
+          "samples": 10
         },
         "draft-r2": {
-          "usd": 9999,
-          "samples": 0
+          "usd": 1.47,
+          "samples": 10
         },
         "grill-structure-r2": {
-          "usd": 9999,
-          "samples": 0
+          "usd": 0.59,
+          "samples": 10
         },
         "grill-structure-fresh-r2": {
           "usd": 9999,
           "samples": 0
         },
         "grill-risk-r2": {
-          "usd": 9999,
-          "samples": 0
+          "usd": 0.6,
+          "samples": 10
         },
         "grill-risk-fresh-r2": {
           "usd": 9999,
@@ -419,11 +419,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.388",
-    "fingerprint": "03134625f45adc2428046b55de340766554d7bcbc1321b97ee9c70499964e01f",
+    "version": "0.12.389",
+    "fingerprint": "29182e36c510252eb0cb032acf315d8710600afaf9b029b612a1bcaf0eff4f93",
     "revision": null,
-    "source": "files:3c45a18194fb6da8fe2038b33bcdfb137ef06f10dab089e59383ef99242c54d4",
-    "sourceContent": "3c45a18194fb6da8fe2038b33bcdfb137ef06f10dab089e59383ef99242c54d4"
+    "source": "files:7b0be5b723ac1386176bc48241493a24f164f60f7fb0ee689232f7cfdb89c534",
+    "sourceContent": "7b0be5b723ac1386176bc48241493a24f164f60f7fb0ee689232f7cfdb89c534"
   },
   "previous": null,
   "history": []

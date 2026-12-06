@@ -26,7 +26,7 @@ function gitDirOf(checkout) {
 // checkout included) and verified to own the shared Git directory: a checkout that cannot be proven is refused, never
 // guessed from the folder above the Git directory. Resolved once per process and project, a refusal included.
 const primaries = new Map();
-function primaryOf(project) {
+export function primaryOf(project) {
   const key = path.resolve(project);
   if (!primaries.has(key)) {
     let found;

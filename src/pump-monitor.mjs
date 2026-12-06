@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { checkExecution } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
-import { monitorDir, pumpLockAddress } from './pump-status.mjs';
+import { monitorDir, primaryOf, pumpLockAddress } from './pump-status.mjs';
 import { readInFlight } from './waiting.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
@@ -291,7 +291,9 @@ export async function startMonitor(project, { actor, every = MINUTE, waitMs = 15
   if (running?.pid) return { code: 0, line: `monitor already running (process ${running.pid})` };
   const deadline = Date.now() + waitMs;
   const logFile = path.join(monitorDir(project), 'monitor.log');
-  const stager = spawn(process.execPath, ['-e', STAGER, HERE, logFile, project, String(every), actor], { cwd: project, detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  // The monitor watches from the primary checkout, so removing the linked worktree it was started from never stops it.
+  const primary = primaryOf(project);
+  const stager = spawn(process.execPath, ['-e', STAGER, HERE, logFile, primary, String(every), actor], { cwd: primary, detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   const up = await new Promise((resolve) => {
     let out = '';
     const timer = setTimeout(() => resolve(false), waitMs);
@@ -317,7 +319,7 @@ export async function stopMonitor(project, { waitMs = 15000 } = {}) {
     return { code: 1, line: `cannot read the monitor's key file (${e.code ?? e.message}); nothing was stopped` };
   }
   const asked = await askMonitor(project, { request: `stop ${key}` });
-  if (asked?.reply.trim() !== 'stopping') return { code: 1, line: `monitor ${running.pid} refused the stop request; nothing was stopped` };
+  if (asked?.reply?.trim() !== 'stopping') return { code: 1, line: `monitor ${running.pid} refused the stop request; nothing was stopped` };
   for (const deadline = Date.now() + waitMs; Date.now() < deadline;) {
     if (!(await askMonitor(project))?.pid) return { code: 0, line: `monitor stopped (process ${running.pid})` };
     await new Promise((r) => setTimeout(r, 100));

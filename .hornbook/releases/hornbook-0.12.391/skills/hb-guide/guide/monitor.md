@@ -1,0 +1,52 @@
+# Hornbook guide: Project events
+
+Several chats can work on one project. Each one needs to learn what happened while it was closed, without taking those updates away from the other chats. The project event feed keeps what happened, and every chat reads it from a bookmark of its own.
+
+## Event feed
+
+The feed is `monitor/events.jsonl` in the state folder (`.hornbook/`) of the project's primary checkout, so every linked checkout of the project (`git worktree`) shares one feed and no other project sees it. hb finds the primary checkout as it does for a private workflow route, including a repository made with `--separate-git-dir` (see [Private workflow remote](tasks.md#private-workflow-remote)), and checks that it owns the repository's Git directory; when it cannot, the command is refused rather than guessing. Each line is one event: its `seq` number, its time `at` and only the fields `kind`, `state`, `previous`, `run`, `workflow`, `task`, `verdict`, `route`, `reset`, `cycle` and `detail`, each a short string (at most 200 characters), a number, `true`, `false` or `null`. Any other field, and any nested value, is dropped when the event is written, so the feed never carries a prompt, an environment value or a command line. The project's monitor writes the feed; there is no command that appends to it.
+
+Each chat names itself as a consumer, `<host>:<name>` of letters, digits, `_` and `-` (for example `claude:chat-2`), and hb keeps its bookmark in `monitor/cursors/<host>%3A<name>.json`: the last event it saw and the byte offset after it. A read takes only the feed's bytes after that offset, and moves only that consumer's own bookmark, so one chat reading never hides an event from another. The bookmark moves only after the page has been written out, so a chat closed or a command stopped before the output arrives sees the same page again on its next read. `monitor/.gitignore` holds `*`, so the feed and the bookmarks never show in `git status` and never stop `hb release`.
+
+```bash
+hb events read --consumer claude:chat-2
+hb events wait --consumer claude:chat-2
+```
+
+- `hb events read --consumer <host>:<name> [--json]` prints the events this consumer has not seen, oldest first and at most 50, one line each (`<seq> <at> <kind> <field>=<value> ...`), then `MORE: <n> unread` when more wait; read again for the next page. A consumer with no bookmark gets the last 20 events, so a new chat starts with recent context and never pages through old history. `--json` prints the events, the count still unread and the new bookmark.
+- `hb events wait --consumer <host>:<name> [--max <minutes>] [--every <seconds>]` waits for new output. With a bookmark and unread events it prints them at once, as read does. A consumer with no bookmark first sets its bookmark at the feed's end and prints nothing older, so it wakes only on new output. It then checks the feed's size every `--every` seconds (10) until events arrive or `--max` minutes (30) pass, never sleeping past `--max`; an event that arrives once `--max` has passed stays unread for the next read or wait, and always ends with one `RESULT: <n> new` or `RESULT: none` line and exit 0. Run it in the background on a host that wakes you when a command ends; when it ends, act on what it printed and start it again.
+
+A malformed consumer name, or a project whose Git common directory cannot be found (for example a folder outside Git), is refused with exit 1 and nothing written. A missing feed reads as empty, and a bookmark past the feed's end counts as none.
+
+## Pump monitor
+
+`hb pump` stops at its cycle limit, on an error or when its terminal closes, and no chat may be open to notice. `hb monitor` is one detached process per project that watches the pump without acting on it: it names the pump's state, writes each change to the event feed above, and goes on after the terminal or chat that started it closes, until `hb monitor stop` or the machine stops. It is not started again after a restart of the machine or WSL; start it again then.
+
+```bash
+hb monitor start --as claude:coordinator
+hb monitor status
+hb monitor stop --as claude:coordinator
+```
+
+- `hb monitor start --as <host>:<name> [--every <seconds>] [--wait <seconds>]` first asks the project's monitor socket; when a monitor answers it prints `monitor already running (process <pid>)` and exits 0, from the primary checkout or any linked `git worktree`, so a project has one monitor. Otherwise it starts the monitor in its own session, outside the starting command's process tree, with its output in `monitor/monitor.log`, and waits up to `--wait` seconds (15) for the monitor to say it holds its socket: then it prints `monitor started (process <pid>)` and exits 0, even while the monitor's first reads still run; when a monitor started at the same moment took the socket first it prints `monitor already running (process <pid>)`, else `monitor did not start: <last log line>` and exits 1. `--every` sets the poll interval (60 seconds), for tests.
+- `hb monitor status [--json]` says `monitor: running (process <pid>), last poll <time>` (the `lastPollAt` of `monitor/monitor.json`) or `monitor: not running`, then classifies the pump itself, whether or not a monitor runs: `pump: <state>: <reason>`, one `hold unknown: <workflow>` line per hold the pump could not read, the last completed cycle and the last delivery output. `--json` gives the same as one object.
+- `hb monitor stop --as <host>:<name>` asks the monitor over its socket to end and waits until it no longer answers: `monitor stopped (process <pid>)`, or `monitor not running`. The request carries a key only the monitor's own `monitor/monitor.key` (readable by its owner alone) holds; it never signals a process id, and the key never reaches the feed or the log.
+
+The pump's state is the first of these that applies:
+
+| State | When |
+| --- | --- |
+| `unavailable` | The lock probe fails, the status file is present but unreadable or of an unknown schema, a pump holds the lock but has no status file, or the holder is not the pump the status file names (a new pump that has not written its status yet). |
+| `stopped` | No pump holds the lock. The reason is `ended: limit`, `ended: error`, `handoff not taken up`, `gone without ending in phase <phase>` (killed, terminal closed, WSL stopped) or `no pump has run`; a `handoff` under 5 minutes old is `working` instead, while the next pump starts. |
+| `stalled` | A holder whose cycle is older than the larger of 3 intervals and 10 minutes, unless its landing is younger than the release's check limit plus 10 minutes. |
+| `working` | A holder with a run in flight (Archon says `running` or `pending`; a paused or finished run is not) or a landing. |
+| `quota-held` | A holder with a held route, named with its reset. |
+| `idle` | A holder with none of the above. |
+
+A cycle's age runs from the status file's `lastCycleAt`, or from `startedAt` before the first cycle ends; the interval is `intervalMs`, or 60 seconds while it is null; a handoff's age runs from `phaseAt`. Each `held` entry with a route is one hold, keyed by workflow and route, its reset the entry's `until` (none for a credits hold); an entry the pump could not read is no hold and status lists it as `hold unknown: <workflow>`. For `hold` events the monitor keeps the last holds a pump verified: a new pump's status before its first completed cycle (after a release handoff, say) and an unreadable status leave them as they were, and a hold is released only by a status written after a completed cycle that no longer holds it and whose `holdsRead` (stamped with that cycle's `lastCycleAt`) shows the cycle read that workflow's holds over that route. A cycle that skipped the hold read (its runs were unreadable, say), failed it (an unknown entry), or comes from a pump that writes no `holdsRead` keeps the hold, and so does the monitor's own `quota-held` state.
+
+The pump probe only connects to the pump lock and reads the holder's process id; it never listens. No listener means no holder; a connection accepted with no process id within 2 seconds is a holder whose process id is unknown (a busy pump); any other error makes the state `unavailable`.
+
+Every 60 seconds the monitor reads only the status file and probes the lock. It reads the project's runs and the lane (each known Archon home's run list, without saving a listing or reading any run's detail) only when the status's `phase`, `lastOutput`, `landingSince` or `held` changed, and otherwise at most every 5 minutes. Its first read is a baseline: one `monitor` event with state `started` and the pump's state as its detail, and no run, lane or hold event. Later it appends a `pump` event for a state change (state, previous state, reason, cycle), a `run` event for a run not in the previous read or whose Archon status changed, a `lane` event for a lane stage change, and a `hold` event (`held` or `released`, workflow, route, reset) for each hold added or released, whatever the pump's state, so a held route beside running work is said on its own while the pump stays `working`. Each poll writes `monitor/monitor.json` (pid, startedAt, lastPollAt, release). A read that fails is said once in the log and as one `unavailable` event with state `failing`, and its recovery once with state `recovered`; a failing runs or lane read is retried at most every 5 minutes. An event the feed cannot take waits and is appended, once and in order, at the next poll the feed takes it. `hb monitor stop` adds a `monitor` event with state `stopped`.
+
+The monitor only reads Archon, Git and the state folder; it writes only under `monitor/`. It never starts, stops or changes the pump, a workflow, a route or a run, and it keeps running on the release it started on: after a release, stop it and start it again to take the new one.

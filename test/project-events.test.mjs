@@ -29,27 +29,27 @@ const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 const append = (dir, n) => { for (let i = 0; i < n; i++) appendEvent(dir, { kind: 'run-state', run: `r${i}` }); };
 const hb = (dir, args) => spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { cwd: dir, env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
 
-test('pages and consumers: 50 a page with MORE, a new consumer gets the last 20, each bookmark moves alone', () => {
+test('pages and consumers: 50 a page with MORE, a new consumer gets the last 20, each bookmark moves alone', async () => {
   const dir = project();
-  const empty = readEvents(dir, 'chat:a');
+  const empty = await readEvents(dir, 'chat:a');
   assert.deepEqual(empty.events, []);
   assert.equal(empty.more, 0);
   append(dir, 60);
-  const first = readEvents(dir, 'chat:a');
+  const first = await readEvents(dir, 'chat:a');
   assert.deepEqual(seqs(first), range(1, 50));
   assert.equal(first.more, 10);
   assert.ok(first.lines.includes('MORE: 10 unread'));
-  assert.deepEqual(seqs(readEvents(dir, 'chat:b')), range(41, 60));
-  const second = readEvents(dir, 'chat:a');
+  assert.deepEqual(seqs(await readEvents(dir, 'chat:b')), range(41, 60));
+  const second = await readEvents(dir, 'chat:a');
   assert.deepEqual(seqs(second), range(51, 60));
   assert.equal(second.more, 0);
-  assert.deepEqual(readEvents(dir, 'chat:b').events, []);
+  assert.deepEqual((await readEvents(dir, 'chat:b')).events, []);
 });
 
 test('catch-up: a bookmarked consumer with 2 unread events gets both on the first read and never sleeps', async () => {
   const dir = project();
   append(dir, 3);
-  readEvents(dir, 'chat:a');
+  await readEvents(dir, 'chat:a');
   append(dir, 2);
   let sleeps = 0;
   const lines = [];
@@ -93,13 +93,13 @@ test('spawned wait: a new consumer skips the 3 earlier events and prints only th
   assert.equal(lines[1], 'RESULT: 1 new');
 });
 
-test('isolation: an event appended in project A is read from its linked worktree and never from project B', () => {
+test('isolation: an event appended in project A is read from its linked worktree and never from project B', async () => {
   const a = project(), b = project();
   const linked = path.join(TEST_TMP, `linked${seq++}`);
   git(a, 'worktree', 'add', '-q', '-b', 'side', linked);
   appendEvent(a, { kind: 'run-state', run: 'only-a' });
-  assert.deepEqual(readEvents(linked, 'chat:a').events.map((e) => e.run), ['only-a']);
-  assert.deepEqual(readEvents(b, 'chat:a').events, []);
+  assert.deepEqual((await readEvents(linked, 'chat:a')).events.map((e) => e.run), ['only-a']);
+  assert.deepEqual((await readEvents(b, 'chat:a')).events, []);
   assert.equal(fs.existsSync(path.join(linked, '.hornbook/monitor')), false);
 });
 
@@ -114,35 +114,35 @@ test('allowlist: unknown fields, objects and arrays are dropped and a long detai
   assert.equal(line.detail.length, 200);
 });
 
-test('offset: bytes before the bookmark are never read again', () => {
+test('offset: bytes before the bookmark are never read again', async () => {
   const dir = project();
   append(dir, 4);
-  readEvents(dir, 'chat:a');
+  await readEvents(dir, 'chat:a');
   const { offset } = JSON.parse(fs.readFileSync(cursor(dir, 'chat%3Aa'), 'utf8'));
   const fd = fs.openSync(feed(dir), 'r+');
   fs.writeSync(fd, Buffer.alloc(offset, ' '), 0, offset, 0);
   fs.closeSync(fd);
   appendEvent(dir, { kind: 'run-state', run: 'after' });
-  assert.deepEqual(readEvents(dir, 'chat:a').events.map((e) => e.run), ['after']);
+  assert.deepEqual((await readEvents(dir, 'chat:a')).events.map((e) => e.run), ['after']);
 });
 
-test('a bookmark past the feed end counts as none: the read gets the last 20', () => {
+test('a bookmark past the feed end counts as none: the read gets the last 20', async () => {
   const dir = project();
   append(dir, 25);
-  readEvents(dir, 'chat:a');
+  await readEvents(dir, 'chat:a');
   fs.writeFileSync(cursor(dir, 'chat%3Aa'), JSON.stringify({ seq: 99, offset: 1e9 }));
-  assert.deepEqual(seqs(readEvents(dir, 'chat:a')), range(6, 25));
+  assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), range(6, 25));
 });
 
 test('a malformed consumer and a project outside Git are refused with nothing written', async () => {
   const dir = project();
   for (const bad of ['chat', 'a:b:c', 'chat:a b', '../x:y', ':a', 'a:']) {
-    assert.throws(() => readEvents(dir, bad), /consumer/);
+    await assert.rejects(async () => readEvents(dir, bad), /consumer/);
     await assert.rejects(waitEvents(dir, bad, { sleep: async () => {}, say: () => {} }), /consumer/);
   }
   assert.equal(fs.existsSync(path.join(dir, '.hornbook')), false);
   const outside = fs.mkdtempSync(path.join(TEST_TMP, 'no-git-'));
-  assert.throws(() => readEvents(outside, 'chat:a'), /Git common directory/);
+  await assert.rejects(async () => readEvents(outside, 'chat:a'), /Git common directory/);
   assert.throws(() => appendEvent(outside, { kind: 'x' }), /Git common directory/);
   assert.deepEqual(fs.readdirSync(outside), []);
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'events', 'read', '--consumer', 'chat'], { cwd: dir, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
@@ -156,4 +156,62 @@ test('ignored: after a new consumer waits, git status lists nothing under monito
   await waitEvents(dir, 'chat:i', { maxMinutes: 0.01, everySeconds: 1, sleep: async () => {}, now: (() => { let t = 0; return () => (t += 1000); })(), say: () => {} });
   assert.ok(fs.existsSync(cursor(dir, 'chat%3Ai')));
   assert.equal(git(dir, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+// Repairs of review 3f441861: EA1 (delivery before the bookmark), EA2 (separate Git directories), EA3 (the deadline).
+test('delivery: a page whose output fails stays unread for the same consumer, in read and in wait', async () => {
+  const dir = project();
+  await readEvents(dir, 'chat:a');
+  append(dir, 3);
+  const broken = () => { throw new Error('EPIPE: the chat closed'); };
+  await assert.rejects(async () => readEvents(dir, 'chat:a', { emit: broken }), /EPIPE/);
+  await assert.rejects(async () => waitEvents(dir, 'chat:a', { sleep: async () => {}, say: broken }), /EPIPE/);
+  assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), [1, 2, 3]);
+});
+
+// A checkout whose Git data lives in a sibling folder, as git init --separate-git-dir makes it.
+function separate(root, name) {
+  const dir = path.join(root, name);
+  fs.mkdirSync(path.join(root, 'gitdata'), { recursive: true });
+  git(root, 'init', '-q', '-b', 'main', '--separate-git-dir', path.join(root, 'gitdata', `${name}.git`), dir);
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'app');
+  return dir;
+}
+
+test('separate Git directories: sibling projects keep their own feeds, and a linked checkout uses its verified primary', async () => {
+  const root = path.join(TEST_TMP, `sep${seq++}`);
+  const a = separate(root, 'A'), b = separate(root, 'B');
+  appendEvent(a, { kind: 'run-state', run: 'only-a' });
+  assert.deepEqual((await readEvents(b, 'chat:a')).events, []);
+  assert.ok(fs.existsSync(feed(a)));
+  assert.equal(fs.existsSync(path.join(root, 'gitdata/.hornbook')), false);
+  const linked = path.join(root, 'LA');
+  git(a, 'worktree', 'add', '-q', '-b', 'side', linked);
+  await assert.rejects(async () => readEvents(linked, 'chat:l'), /primary checkout/);
+  git(a, 'config', 'core.worktree', a);
+  assert.deepEqual((await readEvents(linked, 'chat:l')).events.map((e) => e.run), ['only-a']);
+});
+
+test('deadline: a sleep never runs past the time left', async () => {
+  const dir = project();
+  let t = 0;
+  const sleeps = [];
+  await waitEvents(dir, 'chat:d', { maxMinutes: 1, everySeconds: 120, now: () => t, sleep: async (ms) => { sleeps.push(ms); t += ms; }, say: () => {} });
+  assert.deepEqual(sleeps, [60000]);
+  sleeps.length = 0;
+  t = 0;
+  await waitEvents(dir, 'chat:d', { maxMinutes: 1, everySeconds: 25, now: () => t, sleep: async (ms) => { sleeps.push(ms); t += ms; }, say: () => {} });
+  assert.deepEqual(sleeps, [25000, 25000, 10000]);
+});
+
+test('deadline: an event appended once the deadline is reached stays unread for the next read', async () => {
+  const dir = project();
+  await readEvents(dir, 'chat:a');
+  let t = 0;
+  const lines = [];
+  const sleep = async (ms) => { t += ms; if (t >= 60000) appendEvent(dir, { kind: 'run-state', run: 'late' }); };
+  const r = await waitEvents(dir, 'chat:a', { maxMinutes: 1, everySeconds: 10, now: () => t, sleep, say: (l) => lines.push(l) });
+  assert.deepEqual(r.events, []);
+  assert.deepEqual(lines, ['RESULT: none']);
+  assert.deepEqual((await readEvents(dir, 'chat:a')).events.map((e) => e.run), ['late']);
 });

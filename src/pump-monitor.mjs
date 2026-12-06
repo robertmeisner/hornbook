@@ -8,11 +8,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { allRunsListing, taskOf } from './archon.mjs';
+import { runList } from './brief.mjs';
 import { checkExecution } from './integrate.mjs';
+import { laneWaiting } from './lane.mjs';
 import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
 import { monitorDir, primaryOf, pumpLockAddress } from './pump-status.mjs';
-import { readInFlight } from './waiting.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const MINUTE = 60000;
@@ -24,7 +26,10 @@ const PROBE_MS = 2000;
 const NO_LISTENER = new Set(['ECONNREFUSED', 'ENOENT']);
 const IN_FLIGHT = new Set(['running', 'pending']);
 
+const KEY = /^[0-9a-f]{64}$/;
+
 const age = (iso, now) => now - Date.parse(iso);
+const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 const minutes = (ms) => Math.round(ms / MINUTE);
 
 // The pump status file: the parsed object, null when there is none, or an Error when it cannot be read or parsed.
@@ -116,7 +121,8 @@ export function askMonitor(project, { request = '', timeoutMs = PROBE_MS } = {})
 // function, or rejects when a monitor already listens.
 // shortcut: on macOS the socket is a file a killed monitor leaves behind, as for the pump lock; remove that file.
 function monitorLock(project, key, stop) {
-  const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  // Only a key of the exact form is compared, so the two buffers always have the same length.
+  const same = (asked) => KEY.test(asked) && timingSafeEqual(Buffer.from(asked), Buffer.from(key));
   return new Promise((resolve, reject) => {
     const server = net.createServer({ allowHalfOpen: true }, (socket) => {
       let request = '';
@@ -127,7 +133,7 @@ function monitorLock(project, key, stop) {
       socket.on('end', () => {
         const asked = request.trim();
         if (!asked) return socket.end();
-        const ok = asked.startsWith('stop ') && same(asked.slice(5), key);
+        const ok = asked.startsWith('stop ') && same(asked.slice(5));
         socket.end(ok ? 'stopping\n' : 'refused\n');
         if (ok) stop();
       });
@@ -148,7 +154,32 @@ const activeReleaseOf = (project) => { try { return readActive(project).release 
 function limitsOf(project) {
   try { return { checkSeconds: checkExecution(project, activeReleaseOf(project))?.limitSeconds ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
 }
-const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project, o) => readInFlight(project, o) };
+// The runs and the lane as the monitor needs them: each run's own Archon status from every known home's run list, read
+// without saving a listing and without any run's detail, and the lane's stage. { runs, lane, unavailable } as
+// readInFlight of src/waiting.mjs answers, whose run reader saves listings and reads paused runs' detail.
+export function readRunsAndLane(project) {
+  const unavailable = {};
+  let runs = [], lane = [];
+  try {
+    runs = runList({ runs: () => allRunsListing(project, { save: false }) })
+      .map((r) => ({ id: String(r.id), workflow: r.workflow_name ?? null, task: taskOf(r), state: r.status }));
+  } catch (e) { unavailable.runs = `Archon runs: ${firstLine(e.message)}`; }
+  try {
+    const { lane: item } = laneWaiting(project);
+    if (item) lane = [{ kind: 'lane', id: item.id, stage: item.stage }];
+  } catch (e) { unavailable.lane = `lane: ${firstLine(e.message)}`; }
+  return { runs, lane, unavailable };
+}
+const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project) => readRunsAndLane(project) };
+
+// The holds a status verifies, keyed by workflow and route, or null when it verifies none: only a status whose pump has
+// completed a cycle (a new pump's first status holds no route yet); an unknown entry keeps that workflow's last holds.
+function verifiedHolds(known, c, last) {
+  if (known?.schema !== 1 || !known.lastCycleAt) return null;
+  const next = new Map(c.holds.map((h) => [`${h.workflow} ${h.route}`, h]));
+  for (const [k, h] of last ?? []) if (c.unknown.includes(String(h.workflow ?? 'unknown')) && !next.has(k)) next.set(k, h);
+  return next;
+}
 
 // The monitor loop: a tick every `every` ms reads the status file and probes the lock; the runs and the lane are read
 // only when the status's phase, lastOutput, landingSince or held changed, else at most every 5 minutes, and a failing
@@ -161,7 +192,14 @@ export async function monitorLoop(project, {
   state = { pid: process.pid, startedAt: new Date(now()).toISOString(), lastPollAt: null, release: activeReleaseOf(project) },
 } = {}) {
   const failing = new Map();
-  const add = (event) => { try { append(event); recover('feed'); } catch (e) { fail('feed', e.message, false); } };
+  // Events wait here, in order, until the feed takes them: an append that fails keeps them for the next attempt.
+  // shortcut: the queue has no bound; a feed that stays unwritable while the state keeps changing grows it, log-only then.
+  const queue = [];
+  const flush = () => {
+    try { while (queue.length) { append(queue[0]); queue.shift(); } } catch (e) { fail('feed', e.message, false); return; }
+    recover('feed');
+  };
+  const add = (event) => { queue.push(event); flush(); };
   // A failure is said once, in the log and as an unavailable event, and its recovery once.
   function fail(what, reason, event = true) {
     if (failing.has(what)) return;
@@ -179,6 +217,7 @@ export async function monitorLoop(project, {
   for (let tick = 0; tick < ticks && !signal?.aborted; tick++) {
     if (tick) { await sleep(every); if (signal?.aborted) break; }
     const t = now();
+    if (queue.length) flush();
     try {
       const status = io.readStatus(project);
       if (status instanceof Error) fail('status', status.message); else recover('status');
@@ -189,7 +228,7 @@ export async function monitorLoop(project, {
       const retry = failing.has('runs') || failing.has('lane');
       if (t - readAt >= READS_EVERY_MS || (!retry && key !== statusKey)) {
         readAt = t;
-        const read = io.readInFlight(project, { now: new Date(t).toISOString() });
+        const read = io.readInFlight(project);
         if ('runs' in read.unavailable) fail('runs', read.unavailable.runs);
         else {
           recover('runs');
@@ -211,8 +250,9 @@ export async function monitorLoop(project, {
       }
       statusKey = key;
       const c = classifyPump(status, holder, inFlight, limits, t);
-      if (known || status === null) {
-        const next = new Map(c.holds.map((h) => [`${h.workflow} ${h.route}`, h]));
+      // The first read is the baseline; a status that verifies no hold keeps the last verified ones.
+      const next = verifiedHolds(known, c, holds) ?? (first ? new Map() : null);
+      if (next) {
         for (const [k, h] of holds ? next : []) if (!holds.has(k)) add({ kind: 'hold', state: 'held', workflow: h.workflow, route: h.route, reset: h.until });
         for (const [k, h] of holds ?? []) if (!next.has(k)) add({ kind: 'hold', state: 'released', workflow: h.workflow, route: h.route, reset: h.until });
         holds = next;
@@ -227,7 +267,7 @@ export async function monitorLoop(project, {
       pump = c.state;
       first = false;
       recover('tick');
-    } catch (e) { fail('tick', String(e?.message ?? e).split('\n')[0]); }
+    } catch (e) { fail('tick', firstLine(e?.message ?? e)); }
     state.lastPollAt = new Date(t).toISOString();
     try { writeJson(path.join(monitorDir(project), 'monitor.json'), state); recover('monitor.json'); } catch (e) { fail('monitor.json', e.message); }
   }
@@ -284,8 +324,8 @@ child.on('error', () => process.exit(1));`;
 
 const lastLine = (file) => { try { return fs.readFileSync(file, 'utf8').trim().split('\n').pop() || 'no log output'; } catch { return 'no log output'; } };
 
-// hb monitor start: { code, line }. Asks the socket first; otherwise starts the monitor and waits up to waitMs for the
-// socket to answer.
+// hb monitor start: { code, line }. Asks the socket first; otherwise starts the monitor and waits up to waitMs for it to
+// say it holds the socket, or else for the socket to answer (a monitor started at the same time).
 export async function startMonitor(project, { actor, every = MINUTE, waitMs = 15000 } = {}) {
   const running = await askMonitor(project);
   if (running?.pid) return { code: 0, line: `monitor already running (process ${running.pid})` };
@@ -294,17 +334,20 @@ export async function startMonitor(project, { actor, every = MINUTE, waitMs = 15
   // The monitor watches from the primary checkout, so removing the linked worktree it was started from never stops it.
   const primary = primaryOf(project);
   const stager = spawn(process.execPath, ['-e', STAGER, HERE, logFile, primary, String(every), actor], { cwd: primary, detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  const up = await new Promise((resolve) => {
+  // The pid the monitor sends once it holds its socket and wrote its files: then it is up, whatever its first reads take.
+  const ready = await new Promise((resolve) => {
     let out = '';
-    const timer = setTimeout(() => resolve(false), waitMs);
+    const timer = setTimeout(() => resolve(null), waitMs);
     stager.stdout.on('data', (d) => { out += d; });
-    stager.on('error', () => { clearTimeout(timer); resolve(false); });
-    stager.on('close', (code) => { clearTimeout(timer); resolve(code === 0 && /^\d+$/.test(out.trim())); });
+    stager.on('error', () => { clearTimeout(timer); resolve(null); });
+    stager.on('close', (code) => { clearTimeout(timer); resolve(code === 0 && /^\d+$/.test(out.trim()) ? Number(out.trim()) : null); });
   });
   stager.unref();
   stager.stdout.destroy();
-  const answer = up ? await askMonitor(project, { timeoutMs: Math.max(PROBE_MS, deadline - Date.now()) }) : null;
-  if (answer?.pid) return { code: 0, line: `monitor started (process ${answer.pid})` };
+  if (ready) return { code: 0, line: `monitor started (process ${ready})` };
+  // A monitor started at the same time may have taken the socket first.
+  const winner = await askMonitor(project, { timeoutMs: Math.max(PROBE_MS, deadline - Date.now()) });
+  if (winner?.pid) return { code: 0, line: `monitor already running (process ${winner.pid})` };
   return { code: 1, line: `monitor did not start: ${lastLine(logFile)}` };
 }
 
@@ -339,7 +382,7 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   } else if (answer) monitor = { state: 'not answering', reason: answer.error };
   const status = io.readStatus(project);
   const holder = await io.probe(project);
-  const read = io.readInFlight(project, { now: new Date(now).toISOString() });
+  const read = io.readInFlight(project);
   const pump = classifyPump(status, holder, 'runs' in read.unavailable ? null : { runs: read.runs }, limits, now);
   const known = status && !(status instanceof Error) ? status : null;
   return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null };

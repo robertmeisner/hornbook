@@ -215,3 +215,16 @@ test('deadline: an event appended once the deadline is reached stays unread for 
   assert.deepEqual(lines, ['RESULT: none']);
   assert.deepEqual((await readEvents(dir, 'chat:a')).events.map((e) => e.run), ['late']);
 });
+
+test('a long unread range is walked in chunks: 50 a page, the rest counted, nothing lost at a chunk edge', async () => {
+  const dir = project();
+  await readEvents(dir, 'chat:a');
+  for (let i = 0; i < 600; i++) appendEvent(dir, { kind: 'run-state', run: `r${i}`, detail: 'x'.repeat(200) });
+  assert.ok(fs.statSync(feed(dir)).size > 2 * 64 * 1024);
+  const seen = [];
+  for (let r; (r = await readEvents(dir, 'chat:a')).events.length;) {
+    assert.equal(r.more, 600 - seen.length - r.events.length);
+    seen.push(...seqs(r));
+  }
+  assert.deepEqual(seen, range(1, 600));
+});

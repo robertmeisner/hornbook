@@ -1696,15 +1696,17 @@ const commands = {
   async events() {
     const [sub, ...rest] = args;
     if (!['read', 'wait'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.events}`);
+    // The bookmark moves only once stdout has taken the page, so a closed chat or a failed write leaves it unread.
+    const out = (text) => new Promise((resolve, reject) => process.stdout.write(text, (e) => (e ? reject(e) : resolve())));
     if (sub === 'read') {
       if (opts.max !== undefined || opts.every !== undefined) throw new Error('--max and --every apply only to hb events wait');
-      const r = readEvents(project, opts.consumer);
-      if (opts.json) show({ events: r.events, more: r.more, bookmark: r.bookmark });
-      else for (const line of r.lines) console.log(line);
+      await readEvents(project, opts.consumer, { emit: (r) => out(opts.json
+        ? `${JSON.stringify({ events: r.events, more: r.more, bookmark: r.bookmark }, null, 2)}\n`
+        : r.lines.map((line) => `${line}\n`).join('')) });
       return;
     }
     if (opts.json) throw new Error('--json applies only to hb events read');
-    await waitEvents(project, opts.consumer, { maxMinutes: positive('max', 30), everySeconds: positive('every', 10) });
+    await waitEvents(project, opts.consumer, { maxMinutes: positive('max', 30), everySeconds: positive('every', 10), say: (line) => out(`${line}\n`) });
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

@@ -11,6 +11,7 @@ import { git } from '../components/backlog/lib/ledger.mjs';
 import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { workflowSteps } from './archon.mjs';
 import { statePath } from './names.mjs';
+import { launchFacts, profileAdmission } from './launch-admission.mjs';
 import { hbDrift, hbState, projectIo, pump, pumpLock } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 
@@ -87,12 +88,16 @@ function tap(fn, self, args, ok, fail = () => {}) {
 
 // hb pump with its status file. Same arguments and result as pump().
 export function observePump(project, actor, options = {}) {
-  const io = options.io ?? projectIo(project, actor);
+  // An explicit --profile judges holds and pacing on that profile's own route and account (DH-1593).
+  const env = options.env ?? process.env;
+  const io = options.io ?? profileAdmission(projectIo(project, actor), project, options.profile, { env });
   const lock = options.lock ?? pumpLock;
   const drift = options.drift ?? (() => hbState(project));
   const sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-  // The routes a workflow's hold read covers: the routes its installed steps select, as projectIo's holds reads them.
-  const routesOf = options.holdRoutes ?? ((workflow) => [...new Set(workflowSteps(project, workflow).map((s) => routeKey(s.provider, s.model)).filter(Boolean))]);
+  // The routes a workflow's hold read covers: the selected profile's compiled routes, which throws (so proves nothing)
+  // when the profile does not resolve; without a profile, the routes its installed steps select, as projectIo reads them.
+  const routesOf = options.holdRoutes ?? (options.profile !== undefined ? (workflow) => launchFacts(project, workflow, options.profile, env).routes
+    : (workflow) => [...new Set(workflowSteps(project, workflow).map((s) => routeKey(s.provider, s.model)).filter(Boolean))]);
   const now = () => new Date().toISOString();
   // status is null until the lock is held and again after its release write: nothing is written outside that window.
   let status = null, warned = false;

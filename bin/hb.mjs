@@ -15,7 +15,8 @@ import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
-import { listRuns, pump } from '../src/pump.mjs';
+import { listRuns } from '../src/pump.mjs';
+import { observePump } from '../src/pump-status.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
@@ -1405,7 +1406,7 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    await pump(project, opts.as ?? process.env.HB_ACTOR, { ...limits, profile: opts.profile, land: opts.land === true });
+    await observePump(project, opts.as ?? process.env.HB_ACTOR, { ...limits, profile: opts.profile, land: opts.land === true });
   },
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;

@@ -222,7 +222,7 @@ function lines(child) {
 test('real restart keeps pid and port: hb ui replaces itself and answers a new boot id on the same port', { timeout: 120000 }, async (t) => {
   const dir = install(shop(), { release: 'rel-1' });
   const env = { ...process.env, HB_HOME: path.join(TEST_TMP, 'real-hb-home'), ARCHON_HOME: path.join(TEST_TMP, 'real-archon-home') };
-  const child = spawn(process.execPath, [HB, 'ui', '--project', dir, '--port', '0'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [HB, 'ui', '--project', dir, '--port', '0'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => { stderr += chunk; });

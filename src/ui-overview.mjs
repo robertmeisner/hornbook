@@ -74,9 +74,9 @@ function trendBlock(p, metrics, ctx, signal) {
 // DH-1603: Quality and cost, closed unless the request asks `?quality=1`; closed, it reads nothing (DH-1571). Open, each
 // project's 7-day first-pass rate and cost per task (read before the trend, which drops a failed read once it has named
 // it), then its six-week trend.
-function quality(readable, open, how, metrics, ctx, signal) {
+function quality(readable, open, how, metrics, ctx, signal, self) {
   const title = `<h2>Quality and cost</h2>${how('quality-and-cost')}`;
-  if (!open) return `<section class="ov-panel ov-quality" id="quality"><div class="ov-line">${title}<a class="ov-open" href="?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div></section>`;
+  if (!open) return `<section class="ov-panel ov-quality" id="quality"><div class="ov-line">${title}<a class="ov-open" href="${self}?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div></section>`;
   const rows = readable.map((p) => {
     const h = overviewHeadline(p, metrics, ctx.now, signal);
     const value = (v) => `<td class="ov-num"><a href="/p/${encodeURIComponent(p.key)}/metrics">${h.pending ? WAIT : v}</a></td>`;
@@ -105,7 +105,7 @@ ${problems(unread)}<section class="ov-panel ov-needs">${needs.length ? `<h2>Need
 <section class="ov-panel ov-running">${runRows.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join(''))) : ''}`
     : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>
 <section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}</h2>${how('done-last-24-hours')}${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing done in the last 24 hours.</p>'}</section>
-${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal)}`;
+${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}`;
 }
 
 const OVERVIEW_STYLE = `

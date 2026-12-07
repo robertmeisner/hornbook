@@ -82,7 +82,8 @@ test('Quality and cost is read only on demand: a default request calls no metric
   assert.equal(calls.length, 0, 'no metrics read');
   assert.ok(!body.includes('ov-wait'), 'no placeholder');
   assert.match(body, /<h2>Quality and cost<\/h2>/, 'the closed section is there');
-  assert.match(body, /href="\?quality=1[^"]*"/, 'and links ?quality=1');
+  assert.match(body, /href="\/overview\?quality=1[^"]*"/, 'and links ?quality=1 on its own address, a local link');
+  assert.match(await render([shop()], { metrics, one: true }), /href="\/p\/shop\/overview\?quality=1[^"]*"/, 'a project page links its own address');
   const open = await render([shop(), laboratory()], { metrics, query: 'quality=1' });
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   assert.ok(calls.length > 0, 'the open section reads metrics');

@@ -46,7 +46,8 @@ function heldReader(answer = (args) => report(args)) {
 const project = (key) => ({ key, name: key, ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-metrics-demand-none') });
 const ctxAt = (now) => ({ now, ownRuns: async () => ({ runs: [] }) });
 const metricsAt = (p, read, signal, now = NOW, tail = []) => METRICS_VIEW.route({ project: p, parts: ['p', p.key, 'metrics', ...tail], query: new URLSearchParams(), ctx: ctxAt(now), metrics: read, signal });
-const overviewAt = (p, read, signal, now = NOW) => OVERVIEW_VIEW.route({ project: p, parts: ['p', p.key, 'overview'], ctx: ctxAt(now), projects: [p], read: async () => ({ tasks: [] }), metrics: read, signal });
+// DH-1603: the Overview reads Metrics only for its open Quality and cost section.
+const overviewAt = (p, read, signal, now = NOW) => OVERVIEW_VIEW.route({ project: p, parts: ['p', p.key, 'overview'], query: new URLSearchParams('quality=1'), ctx: ctxAt(now), projects: [p], read: async () => ({ tasks: [] }), metrics: read, signal });
 // Lets every settled fake read and the queue's next start run; the fakes settle within a few turns of the event loop.
 const drain = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 const tileValue = (body, label) => {
@@ -119,7 +120,7 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
     assert.ok(body.includes(NOTICE), `the ${name} answer holds the pending notice`);
     assert.ok(body.includes(REFRESH), `the ${name} answer refreshes itself in 5 seconds`);
   }
-  assert.match(overview, /class="ov-figure-value ov-wait"/, 'the Overview answer holds the grey placeholder');
+  assert.match(overview, /<section class="ov-panel ov-quality"[\s\S]*class="ov-value ov-wait"/, 'the Overview answer holds the Quality and cost placeholder');
   assert.ok(overview.includes(REFRESH), 'and the refresh tag');
   assert.deepEqual(reader.calls, [['a', []]], 'nothing ran beside the held read');
   reader.release();

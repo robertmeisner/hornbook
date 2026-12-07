@@ -1,12 +1,12 @@
 # Overview
 
-The Overview is the page's landing view: what waits on a person, what runs now, what landed today and how the work trends. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. A row of figures per project leads it: tasks waiting on you, runs in progress, tasks landed today, and the first-pass build rate and cost per task of the last 7 days, each a link to the view behind it; a figure that cannot be read, such as the runs when Archon's run list is unavailable, shows missing, never 0. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Overview is the page's landing view: what waits on a person, a summary of each project, what runs now, what was done in the last 24 hours and, when you ask, quality and cost. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. Needs you leads it, so the first decision is on the first screen even on a phone. Below it one table summarises the projects, a row each with aligned columns: Waiting on you, Running, Paused and Done, last 24 h, each value a link to the view behind it (Tasks, Workflows, or the Done list on the page); Running counts runs running, pending or queued, Paused the paused ones, and a value that cannot be read, such as the runs when Archon's run list is unavailable, shows missing, never 0. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## Needs you
 
 ### What it shows
 
-One card per decision that waits on a person: the project, the task's link and one action line, which is Accept result, Answer groom question or Approve READY. With nothing waiting the panel is one line.
+One card per decision that waits on a person: the project, the task's link, its title and one action line, which is Accept result, Answer groom question or Approve READY. With nothing waiting the panel is one line.
 
 ### The rule
 
@@ -26,7 +26,7 @@ Open the task's link to read what is asked, then give your answer in the chat wi
 
 ### What it shows
 
-One row per workflow run that is running now: the task, the workflow, the current step and how long it has run. With nothing running the panel is one line.
+One row per workflow run in progress: the task, the workflow, the current step and how long it has run; a paused run is listed too, marked Paused. With nothing running the panel is one line.
 
 ### The rule
 
@@ -36,7 +36,7 @@ The rows come from the Archon console's list of active runs, matched with the pr
 
 Open the task to see its stage and history, or open the Archon console from the sidebar to follow the run step by step. A run that stays on one step much longer than usual is worth a question to the coordinator.
 
-## Landed today
+## Done, last 24 hours
 
 ### What it shows
 
@@ -50,15 +50,15 @@ A task counts when it is DONE and its latest owner decision is an acceptance rec
 
 Open a task to read what was delivered and the decisions in its history. The Metrics view shows how these deliveries add up over weeks.
 
-## Trend, last six weeks
+## Quality and cost
 
 ### What it shows
 
-One block per project with two weekly lines over six weeks: Median lead time and First-pass build rate, with their direction from the first week to the last.
+Closed, one line with a link that opens it (`?quality=1`). Open, each project's first-pass build rate and cost per task of the last 7 days, each linking Metrics, then Trend, last six weeks: one block per project with two weekly lines over six weeks, Median lead time and First-pass build rate, with their direction from the first week to the last.
 
 ### The rule
 
-The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models. They are read when the Overview is opened, one report at a time, and kept; nothing is read while no one looks. A read that is still running shows a grey placeholder of the block's size, and one that has failed leaves a gap and a note; neither holds the page.
+The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models and the rate and cost are never summed across projects. They are read only when the section is opened, one report at a time, and kept; the closed section and a page no one looks at read nothing. A read that is still running shows a grey placeholder of the block's size, and one that has failed leaves a gap and a note; neither holds the page.
 
 ### How to use it
 

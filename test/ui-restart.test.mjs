@@ -185,7 +185,7 @@ test('button states: Restarting… on click, Ready and one reload on a new boot 
   const ready = runScript(source, { post: accepted, boots: [new Error('down'), 'boot-1', 'boot-2'] });
   await ready.click();
   assert.equal(ready.elements['restart-status'].textContent, 'Restarting…');
-  assert.deepEqual(ready.calls[0], { address: '/hb-ui/restart', method: 'POST', headers: { 'x-hb-restart-token': 'tok-1' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(ready.calls[0])), { address: '/hb-ui/restart', method: 'POST', headers: { 'x-hb-restart-token': 'tok-1' } });
   for (let i = 0; i < 6; i += 1) await ready.tick();
   assert.equal(ready.elements['restart-status'].textContent, 'Ready');
   assert.equal(ready.reloads(), 1, 'a new boot id reloads the same address once');

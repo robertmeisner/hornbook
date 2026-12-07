@@ -1685,7 +1685,11 @@ const commands = {
     if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of ${stateRel(project, 'releases')} (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
-  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
+  async ui() {
+    // DH-1599: the restart facts let the page's Restart dashboard button replace this process with the same hb program.
+    const restart = { execve: process.execve, execPath: process.execPath, execArgv: process.execArgv, entry: process.argv[1] };
+    process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart });
+  },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
     const now = isoTime('--now', opts.now) ?? new Date().toISOString();

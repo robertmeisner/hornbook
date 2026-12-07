@@ -23,7 +23,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way
   - The backlog follows the ledger within a minute and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
-  - A running page shows a newer-release banner with the restart command when a newer release is active, and open pages reload by themselves after the restart.
+  - A running page shows a newer-release banner when a newer release is active, with the exact restart command (port kept) and a Restart dashboard button: one guarded POST restarts only the page, same port and options; open pages then reload.
 - Ready-made workflows that refine a task, build it, review it, merge a conflicting integration branch into it and land it, with checks between the steps.
 - A choice of model for each step, and spend limits per run, per step and per day.
 - Workflow steps compact their context at about 200,000 tokens, so `hb run` sets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=20` for the steps it starts; you can set your own percentage in the environment before `hb run`, and runs started outside `hb run` are not covered. See [context compaction in steps](models.md#context-compaction-in-steps).

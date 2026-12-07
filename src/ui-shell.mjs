@@ -5,6 +5,7 @@ import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { dash, escapeHtml as escape, newTab } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
+import { restartScript } from './ui-restart.mjs';
 
 // DH-1017: the page's glyphs are drawn inline in code and the logo is embedded as a data address (DH-1314), so it
 // fetches no asset and names no URL of its own. Each view's own icon is in its descriptor.
@@ -120,7 +121,8 @@ details.more{margin:0 0 14px}
 details.more>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content}
 details.more[open]>summary{margin-bottom:6px}
 .release-banner{margin:0;padding:10px clamp(20px,3vw,32px);background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--line);font-weight:600}
-.release-banner code{font:13px var(--font-mono)}
+.release-banner code{font:13px var(--font-mono);overflow-wrap:anywhere}
+.release-banner .control{margin-left:4px}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
 th{overflow-wrap:normal}
@@ -235,8 +237,9 @@ function nav(views, view, key, all) {
 export const reloadScript = (boot) => `(function(){var B=${JSON.stringify(String(boot)).replace(/</g, '\\u003c')},done=false;
 setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(!done&&j&&j.boot&&j.boot!==B){done=true;location.reload()}},function(){})},10000);})();`;
 
-// DH-1430: the newer-release banner, when the active release is no longer the one the page started on.
-const releaseBanner = ({ running, active, command }) => `<p class="release-banner" id="release-banner" role="status">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code></p>`;
+// DH-1430: the newer-release banner, when the active release is no longer the one the page started on. DH-1599: it
+// carries the restart token, and the Restart dashboard button, its status line and script only with an owned restart path.
+const releaseBanner = ({ running, active, command, token = '', owned = false }, boot) => `<p class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''}</p>${owned ? `<script id="release-restart">${restartScript(boot, token, command)}</script>` : ''}`;
 
 // DH-1469: `running` is a count, or `{ error }` when Archon's run list cannot be read.
 const unread = (why) => `Active runs are not counted: Archon's run list cannot be read (${why}). The next page load asks again`;
@@ -287,7 +290,7 @@ ${THEME_SWITCH}
 </aside>
 <div class="content">
 <header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
-${notice ? releaseBanner(notice) : ''}<main class="main">${content}</main>
+${notice ? releaseBanner(notice, boot) : ''}<main class="main">${content}</main>
 </div>
 </div>
 ${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;

@@ -11,7 +11,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro retro
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro "$ARGUMENTS"
 
   - id: evidence
     # hb:about Reads the run journal and the ledger through hb runs report, hb metrics and hb task list and writes evidence.json with the counts of this period and the one before.

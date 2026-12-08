@@ -429,6 +429,8 @@ export function laneCheck(project) {
         }
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
+        // Each passed check's accepted results list, by tier and name, for the coverage line only (DH-1622).
+        const lists = { afterFix: new Map(), full: new Map() };
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
           const key = randomBytes(8).toString('hex'), results = path.join(hostFolder, `results-${key}.json`), notes = [];
@@ -453,7 +455,9 @@ export function laneCheck(project) {
             failure = log;
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
           }
-          return r.exitCode === 0 && whole && fs.existsSync(whole) && resultsList(results) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
+          const list = r.exitCode === 0 && resultsList(results);
+          if (list) lists[tier].set(name, list);
+          return list && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
         // A passed afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone, except
         // that a passed afterFix record marked wholeSuite stands in its full check's place, which does not run (DH-1455).
@@ -467,6 +471,13 @@ export function laneCheck(project) {
           if (ran) lines.push(`${name}: the changed tier ran the whole suite; not run again`);
           records.push(ran ?? check(name, command, 'full'));
           if (failure !== null) break;
+        }
+        // DH-1622: how much of the whole suite a passed afterFix check had already passed; it changes no decision.
+        for (const c of changed) {
+          const mine = !c.timing?.wholeSuite && lists.afterFix.get(c.name), all = lists.full.get(c.name);
+          if (!mine || !all) continue;
+          const passed = new Set(mine.filter((x) => x.status === 'passed').map((x) => x.id)), n = all.filter((x) => passed.has(x.id)).length;
+          lines.push(`${c.name}: the changed tier passed ${n} of the ${all.length} tests the whole suite ran${n === all.length ? '; it already ran the whole suite, so the afterFix command should write HB_CHANGED_WHOLE_SUITE and the whole suite will not run twice (docs/guide/checks.md)' : ''}`);
         }
         // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
         // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be

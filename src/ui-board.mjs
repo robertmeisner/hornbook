@@ -60,6 +60,9 @@ export function readCreated(project) {
   return new Map([...files.values()].filter((f) => f.id && f.created_date).map((f) => [f.id, f.created_date]));
 }
 
+// DH-1578: the line that stands in for what waits on people and agents while the page's start report runs.
+export const LOADING_WAITING = 'Loading what waits on people and agents; this page reloads itself.';
+
 // The newest-created first (the highest ordinal), a task with no ordinal last.
 export const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infinity);
 
@@ -69,8 +72,9 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // project: { key, name, ledger, needsYou, agentQueue }; read: the pinned task read; now: ms; dates: () => Map of id ->
 // created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link
 // to `allHref`; selected: the task whose stage-column card is marked current; href: a card's address for a task id, by
-// default its stable address (DH-1441).
-export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null }) {
+// default its stable address (DH-1441); loading: the page's start report still runs, so one loading line stands in place of
+// the Needs you and With agents columns (DH-1578).
+export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id));
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
@@ -85,7 +89,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   // DH-1480: a narrow window starts on the selected task's stage, else Needs you when it holds a task, else the first
   // stage that does; With agents repeats tasks of the stages, so it is never the start.
   const groups = byStage(tasks);
-  const start = tasks.find((t) => t.id === selected)?.stage ?? (project.needsYou?.length ? 'needs-you'
+  const start = tasks.find((t) => t.id === selected)?.stage ?? (!loading && project.needsYou?.length ? 'needs-you'
     : [...groups].find(([, list]) => list.length)?.[0] ?? 'needs-you');
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
@@ -102,7 +106,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     const when = age(n.since, now);
     return `<li class="stage-card"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span></li>`;
   };
-  const columns = [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting)), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting))];
+  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting)), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting))];
   for (const [stage, list] of groups) {
     if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
     const done = [...list].sort(byOrdinalDesc);
@@ -112,6 +116,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, newest Done first; decisions happen in chat.</p>
 ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
+${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
 <nav class="stage-tabs" aria-label="Stages" onclick="${PICK}">${tabs.join('')}</nav>
 <div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><p class="stage-hint">Scroll sideways for more stages</p><div class="stage-board picked">${columns.join('')}</div></div>`;
 }

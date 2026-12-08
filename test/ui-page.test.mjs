@@ -12,7 +12,7 @@ import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openConsole, runObject, stubArchon } from './ui-workflow-helpers.mjs';
-import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
+import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, readyUrl, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -392,7 +392,7 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
-  const url = await pageUrl(out);
+  const url = await readyUrl(out); // DH-1578: Needs you comes from the start report
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
   // DH-1440: the board's Needs you column holds one card per item: the task's id link and one sentence.
   const needs = column(body, 'needs-you');
@@ -454,7 +454,7 @@ test('Needs you and the counter hold only what waits on a person; With agents li
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(oldest + 2 * 86400000 + 3600000) } }));
   // The page opens on the Overview (DH-1284), so Tasks is read at its own address.
-  const body = await readAt(new URL('/p/shop/tasks', await pageUrl(out)).toString());
+  const body = await readAt(new URL('/p/shop/tasks', await readyUrl(out)).toString());
   const items = (html) => [...html.matchAll(/<li class="stage-card">([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<span class="age">[^<]*<\/span>/, '').replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ').trim());
   assert.deepEqual(items(column(body, 'needs-you')), ['DH-1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 waits on human:robert for PO approval: Task 4'], 'Needs you lists the person items, each naming who it waits on');
   const agents = column(body, 'with-agents');
@@ -995,7 +995,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const signals = new EventEmitter();
   const live = async (port) => (port === stub.port ? { version: '0.17.1' } : null);
   const run = startUi(t, [a, b], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live, countMs: 30000, runList } }));
-  const url = await pageUrl(out);
+  const url = await readyUrl(out); // DH-1578: the counters come from the start reports
   await openConsole(url);
   const board = await readAt(new URL('/p/shop/tasks', url).toString());
   const bar = section(board, /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');

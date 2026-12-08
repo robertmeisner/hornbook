@@ -99,6 +99,13 @@ export async function pageUrl(out) {
   return out.said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
 }
 
+// DH-1578: the page's URL once its start reads are done, so Tasks, which answers before the start report, shows its data.
+export async function readyUrl(out, ms = 60000) {
+  const url = await pageUrl(out);
+  await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', ms);
+  return url;
+}
+
 // Reads the page over loopback the way a browser would; redirects are followed.
 export async function readPage(url) {
   const res = await fetch(url);

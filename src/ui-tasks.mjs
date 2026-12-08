@@ -7,7 +7,7 @@
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399). DH-1442: `?links=1` draws the tasks with their links (src/ui-connections.mjs) in place
 // of the board, from the kept `list --all` read and the Workflows run states.
-import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
+import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
@@ -230,12 +230,13 @@ ${ledgerToggle(project)}</div>`;
 // project: { key, name, ledger, needsYou, agentQueue }; read: the list and pane reads, from memory; selected: a task id or
 // null (the first task that needs a person, never an agent's); ctx: the page context the workflow-runs card reads;
 // allDone: every finished row (`?done=all`); href: the page's address with some values replaced (tasksHref);
-// newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail.
-export function tasksView(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { list: true, allDone, ...over }), newer = false }) {
+// newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail;
+// loading: the page's start report still runs, so no task is selected by default (DH-1578).
+export function tasksView(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { list: true, allDone, ...over }), newer = false, loading = false }) {
   const needs = project.needsYou ?? [];
   const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(listArgs(project)).tasks ?? [];
-  const id = selected ?? needs[0]?.id ?? null;
+  const id = selected ?? (loading ? null : needs[0]?.id ?? null);
   const groups = byStage(tasks);
   const row = (t) => {
     const on = t.id === id;
@@ -255,7 +256,8 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
     return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
   const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href)
-    : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
+    : loading ? `<h1>Tasks</h1><p class="empty">${LOADING_WAITING}</p>`
+      : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">
 <nav class="task-list" aria-label="Tasks of ${esc(project.name)}">${list || '<p class="empty">No tasks on the ledger.</p>'}</nav>
 <article class="task-pane">${pane}</article>
@@ -265,9 +267,9 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
 // DH-1440: the default layout: the stage board with the selected task's stage-column card marked, and the task's detail
 // pane beside it in one tasks view (DH-1441); with nothing selected, the board alone. dates: the board's creation-date
 // read; href: as for tasksView; runs: the Workflows run states, which draw the Links layout in place of the board.
-export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { allDone, ...over }), newer = false, runs = null }) {
+export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { allDone, ...over }), newer = false, runs = null, loading = false }) {
   const board = runs ? linksView(project, { read, selected, runs, allDone, href })
-    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }) });
+    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
 <article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href)}</article>
@@ -296,8 +298,10 @@ export const TASKS_VIEW = {
     // DH-1442: `links=1` draws the links in place of the board; the list has no links, so it gives way.
     const links = query?.get('links') === '1';
     const list = !links && query?.get('layout') === 'list';
-    // The list with no id selects the first task that needs a person; the board selects nothing.
-    const shown = list ? id ?? project.needsYou?.[0]?.id ?? null : id;
+    // The list with no id selects the first task that needs a person; the board selects nothing. DH-1578: while the
+    // page's start report runs, nothing is known to need a person, and the page reloads itself.
+    const loading = Boolean(ctx?.loading);
+    const shown = list && !loading ? id ?? project.needsYou?.[0]?.id ?? null : id;
     // DH-1567: the pane needs its `show` read; its code findings and history are waited for at most paneWaitMs.
     const [show, ...optional] = shown ? paneArgs(project, shown) : [];
     const reads = [links ? allArgs(project) : listArgs(project), ...(show ? [show] : [])];
@@ -308,8 +312,8 @@ export const TASKS_VIEW = {
     let runs = null;
     if (links) try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
     const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });
-    const options = { read: memory, selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project) };
-    const render = (more) => `${layoutSwitch(href, list, links)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
+    const options = { read: memory, selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project), loading };
+    const render = (more) => `${loading ? RELOAD : ''}${layoutSwitch(href, list, links)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
     try {
       return render();
     } catch (e) {

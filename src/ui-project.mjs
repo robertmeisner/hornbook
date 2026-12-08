@@ -73,18 +73,38 @@ export function assignKeys(projects) {
   }
 }
 
-// Refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views read that
-// revision through the same verified script (src/ui-reads.mjs). `now` (the page clock, ISO) sets the report's 24-hour window, whose
-// accepted tasks are the Overview's Landed today. The first project's engine and home still choose the console.
-// `fetched` (DH-1324) gets the fetched ledger tip before the report read, so the page's reader builds its model meanwhile.
-export function loadProject(project, now, fetched) {
+// The native read: refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views
+// read that revision through the same verified script (src/ui-reads.mjs). `now` (the page clock, ISO) sets the report's
+// 24-hour window, whose accepted tasks are the Overview's Landed today.
+export function loadProject(project, now) {
   verifyScript(project);
-  fetched?.(fetchLedger(project.dir, runRoute(project.dir)));
+  fetchLedger(project.dir, runRoute(project.dir));
   const report = readSync(project, ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   project.ledger = report.ledger;
   Object.assign(project, splitWaiting(report.needsYou ?? []));
   project.done = report.done ?? [];
+}
+
+// DH-1578: the page's start: verifies the script, fetches the ledger and pins the fetched tip, so the page listens and
+// Tasks reads its list before the start report (startReport) answers. The report's data stays empty until then.
+export function pinProject(project) {
+  verifyScript(project);
+  const ledger = fetchLedger(project.dir, runRoute(project.dir));
+  if (!ledger) throw new Error('its ledger has no revision to read');
+  Object.assign(project, { ledger, needsYou: [], agentQueue: [], done: [] });
+  return ledger;
+}
+
+// DH-1578: the page's start report, read by `read` (a child process of its own, never the project's worker, so the Tasks
+// list read never queues behind it). On the pinned revision the project takes its waiting items and done list; on another
+// revision it moves there as a refresh does (moveTo). Returns the project's revision; a failure throws.
+export async function startReport(project, { read, now, warm, idle }) {
+  const report = await read(project, ['report', ...(now ? ['--now', now] : [])]);
+  if (!report?.ledger) throw new Error('its report named no ledger revision');
+  if (report.ledger !== project.ledger) return moveTo(project, report, { warm, idle });
+  Object.assign(project, splitWaiting(report.needsYou ?? []), { done: report.done ?? [] });
+  return project.ledger;
 }
 
 // DH-1318: the report's waiting items, split once for every view: `needsYou` holds what waits on a person (an item with
@@ -111,6 +131,12 @@ export async function refreshProject(project, { tipOf, read, now, warm, idle }) 
   const report = await read(aside(project), ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   if (report.ledger === project.ledger) return null;
+  return moveTo(project, report, { warm, idle });
+}
+
+// Warms the views on a copy of the project that carries the report's revision and shares the kept reads, then, once no
+// request is in flight, moves the project to that revision in one step and drops the old revision's reads.
+async function moveTo(project, report, { warm, idle }) {
   project.reads ??= new Map();
   const next = aside(project, { ledger: report.ledger, ...splitWaiting(report.needsYou ?? []), done: report.done ?? [], decisionData: null });
   await warm(next);

@@ -1211,7 +1211,8 @@ export function briefOf(model) {
     if (!c) return [];
     const lease = model.lease(t.id);
     return [{ task: t.id, actor: c.actor, branch: c.branch, paths: c.paths, since: c.at,
-      lastActivity: lease?.lastActivity ?? null, expires: lease?.expires ?? null, expired: lease?.expired ?? false, legacy: c.legacy }];
+      lastActivity: lease?.lastActivity ?? null, expires: lease?.expires ?? null, expired: lease?.expired ?? false, legacy: c.legacy,
+      paused: model.derived(t.id).condition === 'PAUSED' }];
   });
   const next = ordered.flatMap((t) => {
     const d = model.derived(t.id);

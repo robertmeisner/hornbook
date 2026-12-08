@@ -155,7 +155,8 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(claim.actor.id, 'codex:w1');
     assert.equal(claim.branch, 'hb/task/DH-9');
     assert.deepEqual(claim.paths, ['src/dh-9']);
-    for (const key of ['task', 'actor', 'branch', 'paths', 'since', 'lastActivity', 'expires', 'expired', 'legacy']) assert.ok(key in claim, key);
+    for (const key of ['task', 'actor', 'branch', 'paths', 'since', 'lastActivity', 'expires', 'expired', 'legacy', 'paused']) assert.ok(key in claim, key);
+    assert.equal(claim.paused, false);
     assert.match(b.text, /(?:^|\n)claims\n {2}DH-9 codex:w1 since /);
     assert.equal(claim.expired, false);
     assert.doesNotMatch(b.text, /EXPIRED/);
@@ -164,6 +165,9 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(expired.claims[0].expired, true);
     assert.match(expired.text, /(?:^|\n)claims\n {2}DH-9 codex:w1 since [^\n]* EXPIRED /);
     assert.match(expired.short, /(?:^|\n)claims: 1 — DH-9 codex:w1 EXPIRED(?:\n|$)/);
+    // A paused claimed task stays claimed and says it is paused, so hb release leaves its branch as it is (DH-1639).
+    task(project, ['pause', 'DH-9', '--reason', 'hold'], { as: 'claude:coord' });
+    assert.deepEqual(briefJson(project).claims.map((c) => [c.task, c.paused]), [['DH-9', true]]);
   });
 
   test('next lists every unfinished task in ordinal order with its one action', () => {

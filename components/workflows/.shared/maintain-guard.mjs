@@ -80,9 +80,10 @@ function attribution(target, roots) {
   return fail('outside the project, its state folder, its Archon workspace, its worktrees and their session temp folders');
 }
 
-// One walk of the target, symlinks not followed: newest change against its window, bytes, and any .hb-keep inside.
+// One walk of the target, symlinks not followed: newest change against its window, bytes, any .hb-keep inside, and every
+// checkout below the target (a folder holding a .git folder or file), which git-safe judges as well.
 function walk(target, now) {
-  const out = { bytes: 0, recent: null, keep: null };
+  const out = { bytes: 0, recent: null, keep: null, checkouts: [] };
   const visit = (p) => {
     let st;
     try { st = fs.lstatSync(p); } catch { return; }
@@ -90,6 +91,7 @@ function walk(target, now) {
     const window = GIT_TEMP.test(path.basename(p)) ? HOUR : 24 * HOUR;
     if (!out.recent && now - st.mtimeMs < window) out.recent = p;
     if (path.basename(p) === '.hb-keep') out.keep ??= p;
+    if (path.basename(p) === '.git' && path.dirname(p) !== target) out.checkouts.push(path.dirname(p));
     if (!st.isDirectory()) return;
     let names;
     try { names = fs.readdirSync(p); } catch { out.recent ??= `${p} (unreadable)`; return; }
@@ -118,27 +120,50 @@ function idle(target, procFolder) {
   return holder ? fail(`process ${holder.pid} holds ${holder.path}`) : ok('no process holds a working folder or open file inside');
 }
 
-function gitSafe(target, isDir) {
+// A checkout that would go as a whole: nothing untracked or changed, and no commit on no remote-tracking branch. A linked
+// worktree loses only its HEAD; a repository loses every ref it holds.
+function checkoutSafe(top) {
+  const status = git(top, ['status', '--porcelain', '--untracked-files=all']);
+  if (status.status !== 0) return fail(`git status: ${status.stderr.trim()}`);
+  const changed = status.stdout.split('\n').filter(Boolean);
+  if (changed.length) return fail(`${changed.length} untracked or changed file(s), first: ${changed[0]}`);
+  const lost = git(top, ['rev-list', '-n', '1', fs.statSync(path.join(top, '.git')).isFile() ? 'HEAD' : '--all', '--not', '--remotes']);
+  if (lost.status !== 0) return fail(`git rev-list: ${lost.stderr.trim()}`);
+  return lost.stdout.trim() ? fail(`commit ${lost.stdout.trim()} is on no remote-tracking branch`) : ok('clean, and every commit is on a remote-tracking branch');
+}
+
+function gitSafe(target, isDir, checkouts) {
+  for (const top of checkouts) {
+    const r = checkoutSafe(top);
+    if (!r.ok) return fail(`checkout ${top} inside: ${r.detail}`);
+  }
+  const nested = checkouts.length ? `; ${checkouts.length} checkout(s) inside are clean and pushed` : '';
+  const own = enclosingSafe(target, isDir);
+  return own.ok ? ok(own.detail + nested) : own;
+}
+
+// The checkout the target lies in, if any: every file in the target tracked and unchanged or ignored; a target that is
+// the checkout or repository itself is judged as a whole.
+function enclosingSafe(target, isDir) {
   const dir = isDir ? target : path.dirname(target);
   const where = git(dir, ['rev-parse', '--is-inside-git-dir', '--is-inside-work-tree', '--absolute-git-dir']);
   if (where.status !== 0) return /not a git repository/.test(where.stderr) ? ok('not in a git checkout') : fail(`git rev-parse: ${where.stderr.trim()}`);
   const [inGitDir, inWorkTree, gitDir] = where.stdout.trim().split('\n');
-  let repoTarget = inGitDir === 'true' && real(gitDir) === target;
-  let linked = false;
+  const repoTarget = inGitDir === 'true' && real(gitDir) === target;
   if (inWorkTree === 'true') {
     const top = real(git(dir, ['rev-parse', '--show-toplevel']).stdout.trim());
-    const status = git(top, ['status', '--porcelain', '--untracked-files=all', '--', path.relative(top, target) || '.']);
+    if (top === target) return checkoutSafe(top);
+    const status = git(top, ['status', '--porcelain', '--untracked-files=all', '--', path.relative(top, target)]);
     if (status.status !== 0) return fail(`git status: ${status.stderr.trim()}`);
     const changed = status.stdout.split('\n').filter(Boolean);
     if (changed.length) return fail(`${changed.length} untracked or changed file(s), first: ${changed[0]}`);
-    repoTarget = top === target;
-    linked = repoTarget && fs.statSync(path.join(target, '.git')).isFile();
-  } else if (!repoTarget) return ok('inside a git folder');
-  if (!repoTarget) return ok('every file tracked and unchanged, or ignored');
-  // A linked worktree loses only its HEAD; a repository loses every ref it holds.
-  const lost = git(target, ['rev-list', '-n', '1', linked ? 'HEAD' : '--all', '--not', '--remotes']);
+    return ok('every file tracked and unchanged, or ignored');
+  }
+  if (!repoTarget) return ok('inside a git folder');
+  // A bare repository target: every ref it holds goes with it.
+  const lost = git(target, ['rev-list', '-n', '1', '--all', '--not', '--remotes']);
   if (lost.status !== 0) return fail(`git rev-list: ${lost.stderr.trim()}`);
-  return lost.stdout.trim() ? fail(`commit ${lost.stdout.trim()} is on no remote-tracking branch`) : ok('clean, and every commit is on a remote-tracking branch');
+  return lost.stdout.trim() ? fail(`commit ${lost.stdout.trim()} is on no remote-tracking branch`) : ok('every commit is on a remote-tracking branch');
 }
 
 function unprotected(target, found, roots) {
@@ -187,7 +212,7 @@ export function prove(p, evidence, roots, { now = Date.now(), procFolder = '/pro
     attribution: () => attribution(target, roots),
     quiet: () => { w = walk(target, now); return w.recent ? fail(`${w.recent} changed within its window`) : ok('nothing changed in 24 h (1 h for git temp files)'); },
     idle: () => idle(target, procFolder),
-    'git-safe': () => gitSafe(target, st.isDirectory()),
+    'git-safe': () => gitSafe(target, st.isDirectory(), w.checkouts),
     unprotected: () => unprotected(target, w.keep, roots),
   };
   for (const name of PATH_PROOFS) {

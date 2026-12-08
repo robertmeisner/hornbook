@@ -88,9 +88,37 @@ Archon lists every folder it has registered as a project in its Web UI, and each
 
 - Every probe, scratch or test run sets `ARCHON_HOME` to a folder of its own. The `hb-testing` skill says how, and the test suite does it for its own processes.
 - `hb run` and `hb run --check` do not read the shared project list when they decide a run's verdict. A project another job registers while a run goes cannot be shown to be that run's, so it never blocks the run and is not attributed to it. [Archon projects left by runs](../workflows.md#archon-projects-left-by-runs) describes this.
-- `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. When the list cannot be read it prints `archon projects unavailable: <reason>`. These warnings describe the folder, never a run's registration time, and they do not change a run's verdict.
+- `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. A project registered for this checkout's remote at another folder, while none is registered here, gets one relocation line in place of that advice: it names the project and its folder, gone or still present, and prints the exact relocation command (see [A checkout that replaces a registered clone](#a-checkout-that-replaces-a-registered-clone)); two or more such projects get one line naming every folder and no command. When the list cannot be read it prints `archon projects unavailable: <reason>`. These warnings describe the folder, never a run's registration time, and they do not change a run's verdict.
 
 Archon 0.13.2 has no command to remove a project, so removal happens in the Archon Web UI, and hb never removes or changes one. Removing a project is cleanup of the list alone: it is not a recovery step for a run, whose verdict never depends on another project being there.
+
+#### A checkout that replaces a registered clone
+
+Archon registers one folder per remote in each Archon home. When you move a project to a new checkout of the same remote, for example from an app worktree back to the main checkout, Archon keeps the old folder registered and refuses every run from the new one:
+
+> Project "demo" is already registered at /old/demo, a different clone of the same remote than /new/demo. Two clones of one remote cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` from /old/demo, or run workflows with --branch). If this checkout replaces the registered one, run /update-project "demo" "/new/demo"
+
+Archon counts two remotes as the same when they differ only in scheme, user part (`git@host:path` and `https://host/path`), trailing slashes, a trailing `.git` or letter case; a different host is a different remote. `hb doctor`, run in the new checkout, finds that registration and prints one line naming it, its folder and whether that folder is gone or still exists, with the command that moves it here:
+
+```bash
+ARCHON_HOME=<engine home> DEFAULT_AI_ASSISTANT=<provider> <archon> chat '/update-project "<name>" "<this checkout>"'
+```
+
+The binary and home are the active release's engine, and the provider is one whose receipt that home holds. On Windows the line gives the PowerShell form (`$env:ARCHON_HOME=...; & '<archon>' chat ...`). When doctor cannot build the command, for example because the home holds no provider receipt, the line gives the reason and no command. Doctor only prints the command: it never changes a registration. A checkout inside a git worktree of the registered clone gets no line.
+
+To relocate the registration:
+
+1. Let the project's running and paused runs finish; `hb brief` lists the runs in progress.
+2. Note the project's `id` and `key` from `ARCHON_HOME=<engine home> <archon> project list --json`.
+3. Run the command `hb doctor` printed.
+4. List the projects again and compare: the project's `id` and `key` are unchanged and its `default_cwd` is the new checkout. A changed `key` (for example to `_local/<folder>`) is worth recording in the task that prompted the move.
+5. Run `hb doctor` again: the relocation line is gone.
+
+To reverse it, run the same command with the old folder as the path. Archon checks the checkout at that path, so the old folder must exist again, and the new checkout's runs stay with the project.
+
+When the registered folder still exists and both clones stay, do not relocate: that would break the old clone's runs. Give this checkout its own `ARCHON_HOME`, as a second clone needs, or work in a git worktree of the registered clone (`git worktree add` from it), which Archon accepts.
+
+Do not remove the registration in the Archon Web UI to make room: the project's runs and history belong to that registration and go with it, while `/update-project` keeps its `id`. This is why the relocation line replaces the "has no folder" and "is in a temporary folder" advice for the projects it names.
 
 ### Archon worktree entries in your Git settings
 

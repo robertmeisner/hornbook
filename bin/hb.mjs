@@ -298,7 +298,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     With --all it waits on every run in flight instead: a PENDING: line per ended run not yet recorded and per
     decision wait when it starts, one CHANGED: line per run state change (full run IDs), lane lines as
     NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes, always
-    ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable; only settled means done
+    ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable; only settled means done;
+    a run parked with hb run --park prints PARKED, leaves the wait and ends settled <n> parked
   events read --consumer host:name [--json]
     the project's events this consumer has not seen, oldest first, at most 50 (MORE: <n> unread when more wait);
     a new consumer gets the last 20; moves only this consumer's bookmark

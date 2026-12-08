@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1407,9 +1408,12 @@ test('a legacy reclaim marker cannot dislodge a version-2 registration guard', l
 // DH-1241: every check a gate runs, the runner and a host check run under a held slot and say so with HB_HEAVY_ADMITTED.
 const ADMITTED = ADMITTED_ENV;
 const CUSTODY = 'HB_HEAVY_CUSTODY';
+// DH-1644: a check under a held slot also carries its worker budget, max(1, floor(cores / limit)); a check without one, none.
+const WORKERS = 'HB_HEAVY_WORKERS';
+const budget = (limit) => String(Math.max(1, Math.floor(os.availableParallelism() / limit)));
 const linux = process.platform === 'linux';
 // One line of a test's slot environment: the marker, and whether a custody token came with it.
-const slotEnv = (labelExpr) => `JSON.stringify({ label: ${labelExpr}, admitted: process.env.${ADMITTED} ?? null, custody: !!process.env.${CUSTODY} })`;
+const slotEnv = (labelExpr) => `JSON.stringify({ label: ${labelExpr}, admitted: process.env.${ADMITTED} ?? null, custody: !!process.env.${CUSTODY}, workers: process.env.${WORKERS} ?? null })`;
 const probed = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 // A held slot of a scratch store: a lock file that names this live test process.
 function holdSlot(home) {
@@ -1418,7 +1422,7 @@ function holdSlot(home) {
   fs.writeFileSync(lockFile, JSON.stringify({ version: 1, slot: 1, pid: process.pid, start: processStart(process.pid), project: '/work/holder', run: 'holder-run', at: new Date().toISOString() }));
   return lockFile;
 }
-const cleanEnv = (env) => Object.fromEntries(Object.entries(env).filter(([k, v]) => v !== undefined && k !== ADMITTED && k !== CUSTODY));
+const cleanEnv = (env) => Object.fromEntries(Object.entries(env).filter(([k, v]) => v !== undefined && k !== ADMITTED && k !== CUSTODY && k !== WORKERS));
 
 test('the runner takes a slot unless it is named admitted, names its test process admitted, and keeps an outer custody token', async () => {
   const home = heavyHome('runner');
@@ -1457,10 +1461,11 @@ test('the runner takes a slot unless it is named admitted, names its test proces
   // Named admitted: no second slot, so the tests start while another run holds the only one.
   fs.rmSync(probe);
   holdSlot(home);
-  const res = await launch('admitted', { [ADMITTED]: '1' }).done;
+  // An outer worker budget is honoured by the runner but not handed to its test process (DH-1644).
+  const res = await launch('admitted', { [ADMITTED]: '1', [WORKERS]: '3' }).done;
   assert.equal(res.status, 0, res.stderr);
   assert.doesNotMatch(res.stderr, /waiting for a slot/);
-  assert.deepEqual(probed(probe).map((r) => r.admitted), ['1']);
+  assert.deepEqual(probed(probe).map((r) => [r.admitted, r.workers]), [['1', null]]);
   assert.equal(fs.existsSync(path.join(lockDir(home), slotName(1))), true, 'the holder kept its slot');
   // An outer custody token counts as admitted too, and the test process keeps it.
   fs.rmSync(probe);
@@ -1517,18 +1522,18 @@ test('every check the gate runs takes a slot and runs admitted: the implement qu
     const res = await gate.done;
     assert.equal(res.status, 0, res.stdout + res.stderr);
   } finally { stop(gate.child); }
-  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux }]);
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1) }]);
   // The failing full check, its baseline run and its isolated rerun each take a slot of their own.
   fs.rmSync(p.log);
   const verify = runGate(p.repo, p.out, env, 'verify');
   assert.equal(verify.status, 1, verify.stdout + verify.stderr);
-  assert.deepEqual(probed(p.log).map((r) => [r.label, r.admitted, r.custody]), [['full', '1', linux], ['baseline', '1', linux], ['isolated', '1', linux]]);
+  assert.deepEqual(probed(p.log).map((r) => [r.label, r.admitted, r.custody, r.workers]), [['full', '1', linux, budget(1)], ['baseline', '1', linux, budget(1)], ['isolated', '1', linux, budget(1)]]);
   assert.deepEqual(fs.readdirSync(lockDir(home)), [], verify.stderr);
-  // With the limit off there is no slot, and a marker in the gate's own environment never reaches a check.
+  // With the limit off there is no slot, and a marker or budget in the gate's own environment never reaches a check.
   fs.rmSync(p.log);
-  const off = runGate(p.repo, p.out, { ...env, HB_HEAVY_CHECKS: '0', [ADMITTED]: '1', [CUSTODY]: 'outer-marker' }, 'implement');
+  const off = runGate(p.repo, p.out, { ...env, HB_HEAVY_CHECKS: '0', [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' }, 'implement');
   assert.equal(off.status, 0, off.stdout + off.stderr);
-  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: null, custody: false }]);
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: null, custody: false, workers: null }]);
 });
 
 test('the groom baseline checks run admitted, with and without check tiers', () => {
@@ -1544,7 +1549,7 @@ test('the groom baseline checks run admitted, with and without check tiers', () 
     const env = heavyEnv(home, `groom-${tiered}`, { HB_TEST_GROOM_RETENTION_MS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
     const res = spawnSync(process.execPath, [GATE, 'groom-baseline', art], { cwd: p.repo, encoding: 'utf8', env, windowsHide: true });
     assert.equal(res.status, 0, res.stdout + res.stderr);
-    assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux }], `tiered ${tiered}: ${res.stderr}`);
+    assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1) }], `tiered ${tiered}: ${res.stderr}`);
     assert.deepEqual(fs.readdirSync(lockDir(home)), [], res.stderr);
   }
 });
@@ -1562,31 +1567,32 @@ test('a host check is named admitted while its host still holds the slot, and ca
   const custody = 'b'.repeat(32);
   const lock = (extra = {}) => fs.writeFileSync(lockFile, JSON.stringify({ version: extra.custody ? 2 : 1, slot: 1, pid: process.pid, start, project: p.repo, run: 'host-run', at: new Date().toISOString(), ...extra }));
   const runner = path.join(root, 'components/backlog/lib/heavy-check-run.mjs');
-  const outer = { ...process.env, [ADMITTED]: '1', [CUSTODY]: 'outer-marker' };
+  const outer = { ...process.env, [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' };
+  const workers = budget(heavyCheckSettings(outer).limit);
   const run = (held) => {
     fs.rmSync(log, { force: true });
     const res = spawnSync(process.execPath, [runner, lockFile, held ? JSON.stringify(held) : '', path.join(p.dir, 'handoff.json'), command], { cwd: p.repo, encoding: 'utf8', env: outer, windowsHide: true });
     assert.equal(res.status, 0, res.stderr);
-    return probed(log).map((r) => [r.admitted, r.custody]);
+    return probed(log).map((r) => [r.admitted, r.custody, r.workers]);
   };
   const held = { pid: process.pid, start, slot: 1 };
   // Registration succeeded: the marker, and the custody token a version-2 slot recorded.
   lock({ custody });
-  assert.deepEqual(run({ ...held, custody }), [['1', true]]);
+  assert.deepEqual(run({ ...held, custody }), [['1', true, workers]]);
   lock();
-  assert.deepEqual(run(held), [['1', false]]);
+  assert.deepEqual(run(held), [['1', false, workers]]);
   // Registration failed but the host kept its slot (the slot folder cannot be written): the marker and no token.
   if (process.getuid?.() !== 0) {
     lock({ custody });
     fs.chmodSync(dir, 0o555);
-    try { assert.deepEqual(run({ ...held, custody }), [['1', false]]); } finally { fs.chmodSync(dir, 0o755); }
+    try { assert.deepEqual(run({ ...held, custody }), [['1', false, workers]]); } finally { fs.chmodSync(dir, 0o755); }
   }
-  // No slot, a removed slot, or a slot that names another holder: neither marker, whatever the environment held.
+  // No slot, a removed slot, or a slot that names another holder: neither marker nor budget, whatever the environment held.
   fs.rmSync(lockFile, { force: true });
-  assert.deepEqual(run(null), [[null, false]]);
-  assert.deepEqual(run({ ...held, custody }), [[null, false]]);
+  assert.deepEqual(run(null), [[null, false, null]]);
+  assert.deepEqual(run({ ...held, custody }), [[null, false, null]]);
   lock({ custody: 'c'.repeat(32) });
-  assert.deepEqual(run({ ...held, custody }), [[null, false]]);
+  assert.deepEqual(run({ ...held, custody }), [[null, false, null]]);
 });
 
 test('a waiter keeps waiting while a live holder occupies the slot, however long, and takes it once it is free', async () => {

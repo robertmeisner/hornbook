@@ -1151,6 +1151,18 @@ test('available workflows', async (t) => {
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
 
+// DH-1669: a release built before DH-1421 has no # hb:about line, only the workflow's top-level description: key.
+test('available workflows: a workflow with no # hb:about line shows its description: value; a marker still wins', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const file = path.join(s.dir, '.archon', 'workflows', 'hornbook', 'hornbook-old', 'hornbook-old.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'name: hornbook-old\ndescription: Builds the task. # a comment\nnodes:\n  - id: sweep\n    description: not the workflow\'s\n    bash: |\n      true\n');
+  const body = await page(s.url, '/p/shop/workflows');
+  assert.equal(catalogueRow(body, 'hornbook-old')[1], 'Builds the task.', 'the description: value, not no description');
+  assert.equal(catalogueRow(body, 'hornbook-groom')[1], GROOM_ABOUT, 'the marker\'s text, not the description: value');
+});
+
 test('definition page', async (t) => {
   const s = await start(t, { up: false });
   catalogueProject(s.dir);

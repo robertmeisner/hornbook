@@ -697,6 +697,7 @@ test('DH-1481: Fit with a task selected frames that task\'s lit path, not the fi
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 160, clientY: 140 });
   fire(scroll, 'pointerup', { clientX: 160, clientY: 140 });
+  fire(scroll, 'click'); // the click a browser sends at the end of a drag
   assert.notDeepEqual(box(), framed, 'zoomed and panned away');
   fire(button('fit'), 'click');
   nearAll(box(), framed, 'Fit frames the lit path of DH-6');
@@ -717,6 +718,7 @@ const zoomAndPan = ({ scroll, button }) => {
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 160, clientY: 140 });
   fire(scroll, 'pointerup', { clientX: 160, clientY: 140 });
+  fire(scroll, 'click'); // the click a browser sends at the end of a drag
 };
 
 test('DH-1680: after a zoom and pan, clicking a task highlights its path and clicking it again clears it, the view staying put', () => {

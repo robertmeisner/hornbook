@@ -643,6 +643,9 @@ export async function deliver(project, id, actor, {
       let adopted;
       try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       if (adopted) return adopted;
+      // A groom hold (DH-1627) stops before the fast lane, which can record a selection, and before any groom.
+      const hold = state.status.groomHold;
+      if (hold) return stop(`${id} is held from grooming (${hold.reason}); delivery starts its groom once hb task groom-hold ${shellArg(id)} --clear --reason <why> --as ${shellArg(actor)} is recorded; nothing launched`, state);
       const proposal = state.status.fastLaneProposal;
       if (proposal?.eligible) {
         if (proposal.auto === true) {

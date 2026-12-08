@@ -1,0 +1,148 @@
+// DH-1671: readLedgerHistory keeps its stable git answers in <git common dir>/hb/cache/history-answers.json between reads.
+import assert from 'node:assert/strict';
+import cp from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import path from 'node:path';
+import { test } from 'node:test';
+import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
+import { makeLedgerFixture } from './ledger-history-fixture.mjs';
+
+const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
+const answersFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-answers.json');
+const readAnswers = (f) => JSON.parse(fs.readFileSync(answersFile(f), 'utf8'));
+
+// The gate git processes (their arguments) readLedgerHistory starts; `onGate(args, n)` runs before the nth one starts.
+function read(f, { onGate, ...opts } = {}) {
+  const gates = [];
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && GATES.includes(args[0])) {
+      gates.push(args);
+      onGate?.(args, gates.length);
+    }
+    return original.call(this, command, args, options);
+  };
+  syncBuiltinESMExports();
+  try {
+    const { tipModel, ...history } = readLedgerHistory(f.project, opts);
+    return { history, gates };
+  } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+}
+
+// One task taken from draft to verify on a real code commit, so the replay asks git about baseline and head.
+function deliveredTask(name, head = (f) => f.makeCodeCommit(f.baseCommit, 'c1')) {
+  const f = makeLedgerFixture(name);
+  f.ledger.init('2026-11-01T00:00:00Z');
+  const t = f.ledger.taskSpec('APP-1', { created_date: '2026-11-02 00:00' });
+  const c1 = head(f);
+  f.ledger.commit('2026-11-02T01:00:00Z', [
+    [t.file, t.raw],
+    f.ledger.receipt('APP-1', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T00:00:00Z', { taskVersion: t.version }),
+    f.ledger.receipt('APP-1', 'grill', 'codex:rev', 'coordinator', '2026-11-02T00:00:00Z', { taskVersion: t.version, findings: [] }),
+    f.ledger.receipt('APP-1', 'po-decision', 'human:alice', 'po', '2026-11-02T00:00:00Z', { outcome: 'approve', taskVersion: t.version, channel: 'ok' }),
+    f.ledger.receipt('APP-1', 'claim', 'codex:w1', 'implementer', '2026-11-02T00:00:00Z', { taskVersion: t.version, branch: 'hb/task/APP-1', baseline: f.baseCommit }),
+  ]);
+  f.ledger.commit('2026-11-02T02:00:00Z', [
+    f.ledger.receipt('APP-1', 'run', 'codex:w1', 'implementer', '2026-11-02T01:00:00Z', { run: 'r1', head: c1, verdict: 'passed' }),
+    f.ledger.receipt('APP-1', 'review', 'claude:rev', 'coordinator', '2026-11-02T01:30:00Z', { base: f.baseCommit, head: c1, findings: [] }),
+    f.ledger.receipt('APP-1', 'verify', 'claude:coord', 'coordinator', '2026-11-02T02:00:00Z', {
+      integrated: c1, integration: 'main', range: { base: f.baseCommit, head: c1 }, reviewedHead: c1, checks: [{ name: 'test', exitCode: 0 }],
+    }),
+  ]);
+  return { ...f, c1 };
+}
+
+test('AC #1 a warm read returns the same history and starts no merge-base, rev-list, diff or patch-id process', () => {
+  const f = deliveredTask('warm');
+  const cold = read(f);
+  assert.ok(cold.gates.length > 0, 'the fixture makes the replay ask git');
+  const warm = read(f);
+  assert.deepEqual(warm.history, cold.history);
+  assert.deepEqual(warm.gates, []);
+});
+
+test('AC #2 after a new ledger commit, the next read asks git only about the new code commit', () => {
+  const f = deliveredTask('new-history');
+  read(f);
+  const c2 = f.makeCodeCommit(f.c1, 'c2');
+  f.ledger.commit('2026-11-02T03:00:00Z', [
+    f.ledger.receipt('APP-1', 'run', 'codex:w1', 'implementer', '2026-11-02T03:00:00Z', { run: 'r2', head: c2, verdict: 'passed' }),
+    f.ledger.receipt('APP-1', 'review', 'claude:rev', 'coordinator', '2026-11-02T03:00:00Z', { base: f.baseCommit, head: c2, findings: [] }),
+  ]);
+  const { gates } = read(f);
+  assert.ok(gates.length > 0, 'the new receipts make the replay ask git');
+  // patch-id reads the diff on stdin, so it is judged by the diff process just before it.
+  gates.forEach((args, i) => assert.ok(args[0] === 'patch-id' ? gates[i - 1]?.[0] === 'diff' && gates[i - 1].join(' ').includes(c2)
+    : args.join(' ').includes(c2), `git ${args.join(' ')} names an old question`));
+});
+
+test('AC #3 a corrupt or other-format answers file is ignored and replaced', () => {
+  const f = deliveredTask('bad-cache');
+  const fresh = read(f).history;
+  const saved = readAnswers(f);
+  assert.equal(saved.format, 1);
+  for (const bad of ['{"format": 1, "answers": {', JSON.stringify({ format: 2, answers: Object.fromEntries(Object.keys(saved.answers).map((k) => [k, 7])) })]) {
+    fs.writeFileSync(answersFile(f), bad);
+    assert.deepEqual(read(f).history, fresh);
+    assert.deepEqual(readAnswers(f), saved);
+  }
+});
+
+test('AC #3 an entry that fails its validator is asked again, and a save keeps the file\'s other answers', () => {
+  const f = deliveredTask('merge-cache');
+  const fresh = read(f).history;
+  const saved = readAnswers(f).answers;
+  const [count] = Object.keys(saved).filter((k) => k.startsWith('c:'));
+  const other = `a:${'1'.repeat(40)}:${'2'.repeat(40)}`;
+  fs.writeFileSync(answersFile(f), JSON.stringify({ format: 1, answers: { ...saved, [count]: -1, [other]: true } }));
+  const again = read(f);
+  assert.deepEqual(again.history, fresh);
+  assert.deepEqual(again.gates.map((g) => g[0]), ['rev-list']);
+  assert.deepEqual(readAnswers(f).answers, { ...saved, [other]: true });
+});
+
+test('AC #4 a read stopped by an error keeps the answers it saved every saveEvery answers', () => {
+  const f = deliveredTask('stopped');
+  let first;
+  let heldAtStop;
+  assert.throws(() => read(f, {
+    saveEvery: 1,
+    onGate(args, n) {
+      if (n === 1) first = args;
+      if (n < 2) return;
+      heldAtStop = fs.existsSync(answersFile(f)) ? readAnswers(f) : null;
+      throw new Error('stopped');
+    },
+  }), /stopped/);
+  // The first gate process is the one-process question rev-list --count <base>..<head>.
+  assert.deepEqual(first.slice(0, 2), ['rev-list', '--count']);
+  const [a, b] = first[2].split('..');
+  assert.deepEqual(heldAtStop, { format: 1, answers: { [`c:${a}:${b}`]: 1 } }, 'saved before the read stopped');
+  assert.equal(readAnswers(f).answers[`c:${a}:${b}`], 1);
+});
+
+test('AC #5 no answer about a commit absent from the repository is kept', () => {
+  const absent = 'f'.repeat(40);
+  const f = deliveredTask('absent', () => absent);
+  // A second task on a real commit, so the read keeps answers and writes the file.
+  const c2 = f.makeCodeCommit(f.baseCommit, 'c2');
+  const t = f.ledger.taskSpec('APP-2', { created_date: '2026-11-02 00:00' });
+  f.ledger.commit('2026-11-02T04:00:00Z', [
+    [t.file, t.raw],
+    f.ledger.receipt('APP-2', 'claim', 'codex:w1', 'implementer', '2026-11-02T04:00:00Z', { taskVersion: t.version, branch: 'hb/task/APP-2', baseline: f.baseCommit }),
+    f.ledger.receipt('APP-2', 'run', 'codex:w1', 'implementer', '2026-11-02T04:00:00Z', { run: 'r2', head: c2, verdict: 'passed' }),
+    f.ledger.receipt('APP-2', 'review', 'claude:rev', 'coordinator', '2026-11-02T04:00:00Z', { base: f.baseCommit, head: c2, findings: [] }),
+  ]);
+  read(f);
+  const keys = Object.keys(readAnswers(f).answers);
+  assert.ok(keys.length > 0);
+  assert.deepEqual(keys.filter((k) => k.includes(absent)), []);
+});
+
+test('a shallow repository reads and writes no answers file', () => {
+  const f = deliveredTask('shallow');
+  fs.writeFileSync(path.join(f.project, '.git', 'shallow'), `${f.baseCommit}\n`);
+  read(f);
+  assert.equal(fs.existsSync(path.join(f.project, '.git', 'hb')), false);
+});

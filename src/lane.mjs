@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { atLoad, checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -218,9 +218,9 @@ function addTask(project, lane, task, lines, earlier = []) {
   if (lane.steps.some((s) => s.task === task)) return lines.push(`${task}: already on the lane`);
   const show = fresh(project, ['show', task, '--json']);
   const d = show.derived, rh = d.reviewedHead, base = head(lane), wt = lane.worktree;
-  // Every git call here that checks files out in the lane worktree runs with the release's lfs environment (DH-1527).
-  const lfs = lfsEnv(project, readActive(project).release);
-  const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: { ...process.env, ...lfs } });
+  // Every git call here that checks files out in the lane worktree runs with the release's run environment (DH-1527, DH-1551).
+  const lfs = runGitEnv(project, readActive(project).release);
+  const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: lfs });
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
   if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
@@ -295,7 +295,7 @@ function prepare(project, tasks, earlier = [], start = null) {
     if (!base) throw new Error(`${route.alias} has no readable ${integration}`);
     const id = `lane-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const worktree = path.join(os.tmpdir(), `hb-${id}`);
-    outIn(lfsEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
+    outIn(runGitEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
     lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now() };
     fs.mkdirSync(folder(project, lane), { recursive: true });
     save(project, lane);
@@ -401,7 +401,7 @@ export function laneCheck(project) {
       if (!validSetup(checkSetup)) throw new Error(`release ${release} has malformed checkSetup`);
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
-      const lfs = lfsEnv(project, release), env = { ...process.env, ...lfs };
+      const env = runGitEnv(project, release);
       const singleTest = singleTestOf(project, release);
       const candidate = steps.at(-1).merge;
       // The recheck is asked for before the suite is spent; it can be made while the checks run.
@@ -418,7 +418,7 @@ export function laneCheck(project) {
       const records = [];
       let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null;
       try {
-        outIn(lfs, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
+        outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
         if (checkSetup) {
           cleanupConfirmed = false;

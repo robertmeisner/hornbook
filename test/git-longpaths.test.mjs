@@ -72,7 +72,7 @@ test('hb doctor prints one longpaths line on Windows and none for a Linux report
     const out = [];
     const say = console.log;
     console.log = (...a) => out.push(...a.join(' ').split('\n'));
-    try { printDoctor({ project: '/p', spend: { unavailable: 'none' }, backlog: { state: 'absent' }, ...report }); } finally { console.log = say; }
+    try { printDoctor({ project: '/p', spend: { unavailable: 'none' }, backlog: { state: 'absent' }, claimReleases: { guidance: '', claims: [] }, components: [], warnings: [], drift: [], ...report }); } finally { console.log = say; }
     return out.filter((l) => l.startsWith('longpaths'));
   };
   assert.deepEqual(longPathsState({}, 'win32-x64'), { source: 'hb', value: 'true' });

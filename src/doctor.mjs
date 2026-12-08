@@ -9,6 +9,7 @@ import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/bac
 import { boundaryLine } from './step-boundary.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
+import { longPathsState } from './git-longpaths.mjs';
 import { runsInProgress } from './activation.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
@@ -736,6 +737,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // The pinned tools of the active release, else of the builder's profile, say which platforms hb supports.
   const pinned = manualRelease ? manualRelease.tools ?? {} : builderTools();
   report.platform = { platform: probe.platform ?? hostPlatform(), supported: supportedPlatforms(pinned) };
+  // DH-1551: on Windows, whether runs get core.longpaths=true from hb or keep the one the environment sets.
+  const longpaths = longPathsState(env, report.platform.platform);
+  if (longpaths) report.longpaths = longpaths;
   const refusal = platformRefusal(pinned, report.platform.platform);
   if (refusal) report.warnings.push(refusal);
   const agents = manualRelease?.agents ?? [];
@@ -951,6 +955,8 @@ export function printDoctor(r) {
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
     ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`
     : `runs of ${r.active} get the LFS content; when worktree creation is slow or times out, try "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
+  if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
+    : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);
   if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
   console.log(r.claimReleases.guidance);

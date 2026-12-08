@@ -73,7 +73,7 @@ test('a retry starts no second build', async () => {
 });
 
 test('no admission, no launch', async () => {
-  const f = deps({ admission: undefined });
+  const f = deps({ admission: null });
   const result = await deliver(f.project, 'DH-1', AT, f.deps);
   assert.deepEqual(f.calls, []);
   assert.equal(result.outcome, 'blocked');

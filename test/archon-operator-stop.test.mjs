@@ -234,7 +234,7 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   f.publish(cancelled);
   assertHold(await build.run());
   f.publish(abandoned);
-  assert.doesNotMatch((await build.run()).nextAction, /inspect.*step/i);
+  assert.doesNotMatch((await build.run()).nextAction ?? '', /inspect.*step/i);
   assert.match(f.record().operatorStop.cause, /outcome of node/);
 
   const resumed = fixture();

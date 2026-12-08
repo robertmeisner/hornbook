@@ -68,6 +68,16 @@ before(async () => {
     archonRun: write(path.join(archon, 'artifacts/runs/r1/log.txt')),
   };
   write(path.join(project, 'build/shelf/inner/f.txt'));
+  // Checkouts nested below a target: one with an untracked file in a folder outside any checkout, one with a commit
+  // on no remote-tracking branch in a folder the project ignores.
+  const dirty = path.join(archon, 'worktrees/x');
+  git(root, 'init', '-q', dirty);
+  write(path.join(dirty, 'precious.txt'));
+  const unpushed = path.join(project, 'build/nest/y');
+  git(root, 'init', '-q', unpushed);
+  write(path.join(unpushed, 'a.txt'));
+  git(unpushed, 'add', '-A');
+  git(unpushed, '-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-qm', 'local');
   age(root, 48);
   age(p.recent, 1);
   age(p.gitTemp, 2);
@@ -100,7 +110,12 @@ test('activity and protection: a recent file, a .hb-keep and a live working fold
 });
 
 test('git-safe: an untracked file and a worktree commit on no remote-tracking branch stop a proposal', () => {
-  const result = run([pathDraft(fx.dir(fx.p.untracked)), pathDraft(fx.wt, 'worktrees')]);
+  const nested = [path.join(fx.archon, 'worktrees'), path.join(fx.project, 'build/nest')];
+  const result = run([pathDraft(fx.dir(fx.p.untracked)), pathDraft(fx.wt, 'worktrees'), ...nested.map((t) => pathDraft(t, 'worktrees'))]);
+  // A folder that holds a checkout is judged by that checkout too, inside a checkout's ignored folder or outside any.
+  assert.match(dropOf(result, nested[0])?.detail ?? JSON.stringify(result.kept), /worktrees\/x.*precious\.txt/);
+  assert.match(dropOf(result, nested[1])?.detail ?? JSON.stringify(result.kept), /nest\/y.*no remote-tracking branch/);
+  for (const t of nested) assert.equal(dropOf(result, t).reason, 'git-safe');
   const untracked = dropOf(result, fx.dir(fx.p.untracked));
   assert.equal(untracked?.reason, 'git-safe', JSON.stringify(result.dropped));
   assert.match(untracked.detail, /new\.txt/);

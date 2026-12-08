@@ -129,9 +129,10 @@ test("the default list reads in one child process and returns that child's answe
 
 test('a child alive past its bound is ended and its read gives an error', async () => {
   const p = project();
-  const got = await ownRunsReader({ childScript: HANGS, childMs: 50, timeoutMs: 20000 })(p);
-  assert.ok(got.error, JSON.stringify(got));
   const file = path.join(p.dir, 'pid');
+  // The bound starts once the stand-in has recorded its pid, so a slow start on a busy machine cannot end it first.
+  const got = await ownRunsReader({ childScript: HANGS, childMs: 50, childReady: file, timeoutMs: 20000 })(p);
+  assert.ok(got.error, JSON.stringify(got));
   assert.ok(fs.existsSync(file), 'the stand-in recorded its pid');
   assert.throws(() => process.kill(Number(fs.readFileSync(file, 'utf8')), 0), 'the stand-in is no longer alive');
 });

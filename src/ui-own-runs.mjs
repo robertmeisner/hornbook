@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { DETACHED, endTree, whenReady } from '../components/backlog/lib/process-tree.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { checkoutOf, runOwner } from './report.mjs';
 import { ACTIVE, readJournal } from './ui-workflows.mjs';
@@ -20,15 +20,17 @@ const CHILD = path.join(builderRoot, 'src/ui-runs-child.mjs');
 
 // One project's run list read in a child hb (src/ui-runs-child.mjs), so no listing step (saved-listing parse, run marks,
 // saving) runs on the page server's thread. The child writes { listed } or { error } to a file; one alive after `ms` is
-// ended with its process tree and the read fails, so a hung child never keeps its project in flight.
-export function listInChild(dir, { script = CHILD, ms = CHILD_MS } = {}) {
+// ended with its process tree and the read fails, so a hung child never keeps its project in flight. A test names in
+// `ready` the file its stand-in writes once started, so the bound cannot run out while the stand-in is still starting.
+export function listInChild(dir, { script = CHILD, ms = CHILD_MS, ready = '' } = {}) {
   return new Promise((resolve, reject) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ui-runs-'));
     const out = path.join(tmp, 'answer.json');
-    let late = false, settled = false, timer;
+    let late = false, settled = false, timer, cancel = () => {};
     const done = (failure) => {
       if (settled) return;
       settled = true;
+      cancel();
       clearTimeout(timer);
       let answer = null;
       try { answer = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* the child wrote no answer */ }
@@ -39,12 +41,12 @@ export function listInChild(dir, { script = CHILD, ms = CHILD_MS } = {}) {
     };
     let child;
     try {
-      child = spawn(process.execPath, [script, JSON.stringify({ dir, limit: 1000, timeout: LIST_MS, out })], { stdio: 'ignore', windowsHide: true, detached: DETACHED, ...startEnv(process.env) });
+      child = spawn(process.execPath, [script, JSON.stringify({ dir, limit: 1000, timeout: LIST_MS, out })], { ...startEnv(process.env), stdio: 'ignore', detached: DETACHED, windowsHide: true });
     } catch (e) { done(e); return; }
     child.on('error', done);
     child.on('close', () => done());
     // The answer waits for close, so a killed child is reaped before the read fails.
-    timer = setTimeout(() => { late = true; endTree(child, { graceMs: 0 }); }, ms);
+    cancel = whenReady(ready, () => { timer = setTimeout(() => { late = true; endTree(child, { graceMs: 0 }); }, ms); });
   });
 }
 const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infinity);
@@ -61,8 +63,8 @@ function inProgress(listed, dir) {
 // A reader `(project) => Promise<{ runs } | { error }>`: one list read per project, kept while it runs and for 15 seconds
 // after it answered, so a load past the bound (`timeoutMs`) gets an error and the late answer serves the next load. A
 // read still in flight `timeoutMs` after it started answers its error at once (DH-1579). A failed read is never kept.
-// `childScript` and `childMs` name the default list's child and its bound, for tests.
-export function ownRunsReader({ childScript = CHILD, childMs = CHILD_MS, list = (dir) => listInChild(dir, { script: childScript, ms: childMs }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
+// `childScript`, `childMs` and `childReady` name the default list's child, its bound and its ready file, for tests.
+export function ownRunsReader({ childScript = CHILD, childMs = CHILD_MS, childReady = '', list = (dir) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
   const kept = new Map();
   return (project) => {
     const { dir } = project;

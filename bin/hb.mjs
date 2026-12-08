@@ -384,7 +384,7 @@ function localOrientationGate(projectDir, name, rest, flags, called, personOnly,
   // The way out of gate 1 passes gate 2 too (there the hb run forms that wait for, check or cancel a run count as reads),
   // or an agent could neither update the project nor orient.
   if (name !== 'run' && wayOut(name, rest, flags)) return;
-  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), session });
+  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), as: flags.as, session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
   return { state: gate.state, active: JSON.stringify(active) };

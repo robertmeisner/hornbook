@@ -438,7 +438,7 @@ export const activatedAt = (active) => (Array.isArray(active?.history) ? active.
 // is oriented on this hb and release, or not an agent's, or a workflow step's. A pair counts only when it was marked
 // after the release's last activation (activated): after a rollback to a release the session knew, it learnt newer
 // rules since, so it reads this release's again.
-export function orientation({ project, release, hb, reads, activated = null, env = process.env, session = agentSession({ env }) }) {
+export function orientation({ project, release, hb, reads, as, activated = null, env = process.env, session = agentSession({ env }) }) {
   if (!release || !session || workflowStep(project, env)) return { state: 'exempt', lines: [] };
   const steps = (who) => [
     `  1. hb start --as ${who}: your role card, what changed for agents and your next command; it marks this session as knowing this release`,
@@ -458,7 +458,8 @@ export function orientation({ project, release, hb, reads, activated = null, env
   const why = here?.hb === hb ? `${release} was made active again, by a rollback or an activation, after this session's hb start on it`
     : here ? `hb changed from ${here.hb}`
       : !mark ? 'it has not run hb start here' : mark.hb !== hb ? `hb changed from ${mark.hb}` : `the active release changed from ${mark.release}`;
-  const who = mark?.actor ?? '<host>:<name>';
+  // The caller's own actor, as the release gate takes it: a shared session's earlier mark may be another agent's (DH-1628).
+  const who = [as, env.HB_ACTOR].find((a) => /^[a-z]+:\S+$/.test(a ?? '')) ?? '<host>:<name>';
   const notice = [`hb: this agent session does not know this project's harness at ${release} with hb ${hb} (${why}); what you remember about hb may be out of date. Before you go on:`, ...steps(who)];
   if (reads) return { state: 'stale', lines: [...notice, '  until step 1, commands that write refuse'] };
   if (!recordable(env)) return { state: 'unrecordable', lines: [...notice, `  hb cannot record hb start in ${dirOf(env)}, so this write is not refused`] };

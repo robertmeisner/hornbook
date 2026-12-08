@@ -174,7 +174,7 @@ export function prove(p, evidence, roots, { now = Date.now(), procFolder = '/pro
     return { proofs: { running: ok(`pid ${pid} runs with start time ${live}`) } };
   }
   if (LEDGER[p.kind]) {
-    const listed = (evidence[LEDGER[p.kind]] ?? []).some((e) => String(e.id ?? e.tasks?.join('+')) === String(p.target));
+    const listed = (evidence[LEDGER[p.kind]] ?? []).some((e) => { const id = e?.id ?? e?.tasks?.join('+'); return id != null && String(id) === String(p.target); });
     return listed ? { proofs: { listed: ok(`${p.target} is in evidence.json ${LEDGER[p.kind]}`) } } : { failed: 'gone', detail: `${p.target} is not in evidence.json ${LEDGER[p.kind]}` };
   }
   const abs = path.resolve(roots.project, String(p.target));

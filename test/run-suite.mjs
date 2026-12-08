@@ -64,6 +64,8 @@ const QUICK_NAMES = [
   'dh-31-apply', 'dh-829-untracked-release-files',
   // DH-1007's usage-line test starts three hb processes in empty folders and ran in 0.4 s solo on 2026-11-19.
   'dh-849-cli-usage',
+  // DH-1626's Claude Code executable check starts only stand-in scripts and ran in 0.3 s solo on 2026-12-08.
+  'dh-1626-claude-bin-path',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto', 'groom-budget',

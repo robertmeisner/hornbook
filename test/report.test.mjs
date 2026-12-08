@@ -374,6 +374,19 @@ test('running: a run launched from a per-run workflow source stays this checkout
   assert.ok(!running.some((i) => i.id === 'DH-99'));
 });
 
+test('running: a run launched with a provider profile stays this checkout\'s run when its launch line names it', async () => {
+  // DH-1642: `hb run --profile` reads the workflow from a hb-profile-source-* folder, so the origin is that folder.
+  const { project } = fixture();
+  const here = 'pppppppp-1111-2222-3333-444444444444', elsewhere = 'qqqqqqqq-1111-2222-3333-444444444444';
+  const runOf = (id) => ({ id, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-4 (version 8847127a7e77): build it',
+    started_at: new Date(BASE_MS - 5 * 60000).toISOString(), current_step_name: 'implement',
+    metadata: { workflow_source: { origin: path.join(TEST_TMP, `hb-profile-source-${id.slice(0, 6)}`) } } });
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: here, workflow: 'hornbook-task', at: AT(2) })}\n`);
+  const { running } = await panel(project, { runs: async () => ({ runs: [runOf(here), runOf(elsewhere)] }) });
+  assert.deepEqual(running[0], { id: 'pppppppp', outcome: 'task', result: 'implement, 5m' });
+  assert.ok(!running.some((i) => i.id === 'qqqqqqqq'));
+});
+
 test('running: an unreadable run list is an unavailable item and the claims still print', async () => {
   const { project } = readOnlyFixture();
   const { running } = await panel(project, { runs: async () => ({ error: 'archon unreachable' }) });

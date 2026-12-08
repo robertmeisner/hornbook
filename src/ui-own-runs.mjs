@@ -13,7 +13,7 @@ import { ACTIVE, readJournal } from './ui-workflows.mjs';
 
 export const OWN_REUSE_MS = 15000;
 // The list children end with their process tree after 30 s; a slower list is kept from the page by its own bound.
-const LIST_MS = 30000;
+export const LIST_MS = 30000;
 // DH-1579: the child that runs the list is ended with its process tree 15 s after the list's own bound.
 const CHILD_MS = LIST_MS + 15000;
 const CHILD = path.join(builderRoot, 'src/ui-runs-child.mjs');

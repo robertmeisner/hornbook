@@ -2,9 +2,9 @@
 // journal, ledger walk or provider is read; the page itself is a real one over a real harness project, and the console is
 // a fake child process. No network, no browser and no real Archon. DH-1258: the default report is read at page start, a
 // pending read answers a self-refreshing notice, and each measure table shows five rows with a link to the whole table.
-// DH-1264: the page opens with a dashboard of one cohort, whose model comparison has a read of its own. DH-1474: the page
-// start reads the default report, the comparison and the three trend reports, a timer refreshes them, and a request
-// answers from what is kept.
+// DH-1264: the page opens with a dashboard of one cohort, whose model comparison has a read of its own. DH-1474: a request
+// answers from the kept reads of the default report, the comparison and the three trend reports. DH-1571: the page start
+// reads nothing; the first request that needs a report reads it (test/ui-metrics-demand.test.mjs covers the queue).
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
@@ -114,7 +114,7 @@ test('cohort case: each measure is shown per model cohort and no pooled total is
     previous: [row('quality.first_pass_builds', OPUS, 0.75), row('quality.first_pass_builds', SONNET, 0.4)],
   }));
   await withPage(t, reader, async ({ at }) => {
-    const { status, body } = await fetchPage(at('/p/shop/metrics'));
+    const { status, body } = await ready(at('/p/shop/metrics'));
     assert.equal(status, 200);
     assert.match(body, /<h1>Metrics<\/h1>/);
     // DH-1390: the fold holds one cohort at a time, so each cohort is read at its own address.
@@ -141,7 +141,7 @@ test('cohort case: each measure is shown per model cohort and no pooled total is
     assert.match(body, /<h3>Quality<\/h3>[\s\S]*<h3>Cost<\/h3>/);
     assert.match(none, /<h3>Test time<\/h3>/);
   }, FIXED);
-  assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the default read asks the command for its default period, once; the page start made the comparison and trend reads');
+  assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the default read asks the command for its default period, once; the first request also read the comparison and the trend');
 });
 
 test('period case: the current and previous windows sit side by side, named by their UTC bounds, and the address picks the period', async (t) => {
@@ -160,12 +160,11 @@ test('period case: the current and previous windows sit side by side, named by t
     assert.match(cells[1], /<strong>0\.5<\/strong>/, 'the current window value matches the fixture');
     assert.match(cells[2], /<strong>0\.75<\/strong>/, 'the previous window value matches the fixture');
     assert.match(body, /<th>Current<\/th><th>Previous<\/th>/);
-    assert.deepEqual(reader.calls.at(-1), ['--since', '2026-11-24', '--until', '2026-12-01']);
     const bad = await fetchPage(at('/p/shop/metrics?since=yesterday'));
     assert.match(bad.body, /<strong>Not shown:<\/strong> since must be a UTC date/);
-    assert.deepEqual(reader.calls.slice(0, 5), [[], COMPARE, ...TREND], 'the page start reads the default report, the comparison and the trend');
-    assert.deepEqual(reader.calls.at(-2), [...COMPARE, '--since', '2026-11-24', '--until', '2026-12-01'], 'the comparison reads the same period');
-    assert.equal(reader.calls.length, 7, 'the five start reads, the period comparison and the period read; a malformed period never reaches the command');
+    const period = ['--since', '2026-11-24', '--until', '2026-12-01'];
+    assert.deepEqual(reader.calls, [period, [...COMPARE, ...period], ...TREND],
+      'the period is read first, then its comparison and the trend; a malformed period never reaches the command');
   }, FIXED);
 });
 
@@ -178,7 +177,7 @@ test('ladder case: the effort, class and provider views are separate and labelle
     return viewOf(view, [column('claude/claude-opus-5-5 high', 0.5)], { class: args[args.indexOf('--class') + 1] });
   });
   await withPage(t, reader, async ({ at }) => {
-    const main = await fetchPage(at('/p/shop/metrics'));
+    const main = await ready(at('/p/shop/metrics'));
     for (const tail of ['/p/shop/metrics/effort-ladder', '/p/shop/metrics/class-ladder', '/p/shop/metrics/provider']) assert.ok(main.body.includes(`href="${tail}"`), `the Metrics view links ${tail}`);
     assert.ok(!main.body.includes('Cross-cohort comparison'), 'the default view carries no cross-cohort comparison');
     for (const [tail, label, call] of [
@@ -186,7 +185,7 @@ test('ladder case: the effort, class and provider views are separate and labelle
       ['class-ladder', 'Class ladder', ['--view', 'class-ladder', '--step', 'hornbook-task.review']],
       ['provider', 'Provider within a class', ['--view', 'provider', '--step', 'hornbook-task.review', '--class', 'frontier']],
     ]) {
-      const { status, body } = await fetchPage(at(`/p/shop/metrics/${tail}`));
+      const { status, body } = await ready(at(`/p/shop/metrics/${tail}`));
       assert.equal(status, 200);
       assert.match(body, new RegExp(`<h1>Metrics: ${label}</h1>`));
       assert.match(body, /<strong>Cross-cohort comparison\.<\/strong>/, 'the view is labelled as a deliberate cross-cohort comparison');
@@ -202,7 +201,7 @@ test('ladder case: the effort, class and provider views are separate and labelle
       assert.match(body, /1 unknown runs, 0 unknown tasks, 3 mixed tasks and 2 runs outside the selection/);
       assert.match(body, /from runs\.jsonl, each run-record\.json and the pinned ledger/);
     }
-    const chosen = await fetchPage(at('/p/shop/metrics/provider?step=hornbook-task.review&class=frontier'));
+    const chosen = await ready(at('/p/shop/metrics/provider?step=hornbook-task.review&class=frontier'));
     assert.match(chosen.body, /in class frontier/);
   });
 });
@@ -212,7 +211,7 @@ test('the step selector offers the steps and models of the report, and a chosen 
   cohorts.projects[0].cohorts.push({ key: 'x', workflow: 'hornbook-groom', steps: [{ step: 'draft', provider: 'codex', model: 'gpt-6.2-sol', class: 'frontier', effort: 'low' }] });
   const reader = fakeReader((args) => (args.includes('--view') ? viewOf('effort-ladder', [column('effort low', 0.5)]) : cohorts));
   await withPage(t, reader, async ({ at }) => {
-    const { body } = await fetchPage(at('/p/shop/metrics/effort-ladder?step=hornbook-groom.draft'));
+    const { body } = await ready(at('/p/shop/metrics/effort-ladder?step=hornbook-groom.draft'));
     assert.deepEqual(reader.calls.at(-1), ['--view', 'effort-ladder', '--step', 'hornbook-groom.draft', '--model', 'codex/gpt-6.2-sol']);
     for (const step of ['hornbook-groom.draft', 'hornbook-task.review']) assert.ok(body.includes(`>${step}</a>`), `the selector offers ${step}`);
     assert.match(body, /href="\/p\/shop\/metrics\/effort-ladder\?step=hornbook-groom\.draft&amp;model=codex%2Fgpt-6\.2-sol" class="on"/);
@@ -225,7 +224,7 @@ test('missing case: a measure absent or null in one window is named missing with
     previous: [row('quality.first_pass_builds', OPUS, 0.75), row('flow.throughput', OPUS, 3)],
   }));
   await withPage(t, reader, async ({ at }) => {
-    const { body } = await fetchPage(at('/p/shop/metrics'));
+    const { body } = await ready(at('/p/shop/metrics'));
     const opus = section(body, OPUS);
     const cells = (name) => [...rowOf(opus, name).matchAll(/<td>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
     const [, nullNow, thereBefore] = cells('First-pass build rate');
@@ -250,7 +249,7 @@ test('the Metrics address renders for the selected project, escapes the report, 
     return report;
   });
   await withPage(t, reader, async ({ at }) => {
-    const first = await fetchPage(at('/p/shop/metrics'));
+    const first = await ready(at('/p/shop/metrics'));
     assert.equal(first.status, 200);
     assert.match(first.body, /<strong>Not shown:<\/strong> hb metrics could not be read: hb metrics exploded/);
     assert.match(first.body, /href="\/p\/shop\/metrics" class="on"/, 'the shell navigation marks Metrics');
@@ -260,7 +259,7 @@ test('the Metrics address renders for the selected project, escapes the report, 
     assert.ok(!second.body.includes('<b>evil</b>') && !second.body.includes('<i>p</i>'), 'report text is escaped');
     assert.match(second.body, /&lt;b&gt;evil&lt;\/b&gt;/);
     await fetchPage(at('/p/shop/metrics'));
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND, []], 'the failed start read is retried once and the good one is kept; the comparison and trend reads are made once');
+    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND, []], 'the failed first read is retried once and the good one is kept; the comparison and trend reads are made once');
     assert.equal((await fetchPage(at('/p/shop/metrics/nonsense'))).status, 404);
     assert.equal((await fetch(at('/p/shop/metrics'), { method: 'POST' })).status, 405, 'the page offers no action');
   }, FIXED);
@@ -322,18 +321,19 @@ test('the whole-table link keeps the period and shows every row of that one tabl
     assert.equal([...full.body.matchAll(/<tr><th scope="row">/g)].length, 2000, 'the whole table shows all 2,000 rows');
     assert.ok(!full.body.includes(`data-cohort="${SONNET}"`), 'no other cohort table is shown');
     assert.ok(!full.body.includes('showing 5 of'), 'the whole table is not cut');
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND, [...COMPARE, '--since', '2026-11-24', '--until', '2026-12-01'], ['--since', '2026-11-24', '--until', '2026-12-01']],
+    assert.deepEqual(reader.calls, [['--since', '2026-11-24', '--until', '2026-12-01'], [...COMPARE, '--since', '2026-11-24', '--until', '2026-12-01'], ...TREND],
       'the whole table reuses the period read and starts no comparison or trend read');
   }, FIXED);
 });
 
-test('starting the page reads the default report once, and the first request shares that read', async (t) => {
+test('starting the page reads nothing; the first request reads the default report once and later requests share it', async (t) => {
   const reader = fakeReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
   await withPage(t, reader, async ({ at }) => {
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the page read the default address, the comparison and the trend when it started');
+    assert.deepEqual(reader.calls, [], 'the page started no Metrics read');
     const { body } = await ready(at('/p/shop/metrics'));
     assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the first request made no read of its own');
+    await fetchPage(at('/p/shop/metrics'));
+    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the first request read the default address, the comparison and the trend, once');
   }, FIXED);
 });
 
@@ -348,23 +348,23 @@ test('a request while the read is pending answers at once with a self-refreshing
     reader.release();
     const { body } = await ready(at('/p/shop/metrics'));
     assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
-    assert.deepEqual(reader.calls.map((c) => c.args), [[], COMPARE, ...TREND], 'one default read, the comparison read and the trend reads, all from the page start');
+    assert.deepEqual(reader.calls.map((c) => c.args), [[], COMPARE, ...TREND], 'one default read, the comparison read and the trend reads, all from the first request');
   }, FIXED);
 });
 
-test('a reader that fails at start leaves the page serving, and the page aborts its reads when it stops', async (t) => {
+test('a reader that fails on its first read leaves the page serving, and the page aborts its reads when it stops', async (t) => {
   let n = 0;
   const handed = [];
   const read = (project, args, signal) => {
     handed.push(signal);
-    if (n++ === 0) throw new Error('hb metrics refused at start');
+    if (n++ === 0) throw new Error('hb metrics refused at first');
     return reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] });
   };
   await withPage(t, { read }, async ({ at, signals, done }) => {
     assert.equal((await fetchPage(at('/p/shop/backlog'))).status, 200, 'the page started and serves');
-    assert.match((await fetchPage(at('/p/shop/metrics'))).body, /could not be read: hb metrics refused at start/);
+    assert.match((await ready(at('/p/shop/metrics'))).body, /could not be read: hb metrics refused at first/);
     await ready(at('/p/shop/metrics'));
-    assert.equal(handed.length, 6, 'the start read, the comparison read, the three trend reads and the retried default read');
+    assert.equal(handed.length, 6, 'the first read, the comparison read, the three trend reads and the retried default read');
     assert.ok(handed.every((s) => s instanceof AbortSignal && !s.aborted), 'each read gets the page signal, live while it serves');
     signals.emit('SIGTERM');
     await done;
@@ -610,16 +610,16 @@ test('period selector: 14 and 30 days read from the UTC date that many days befo
   await withPage(t, reader, async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics?days=14'));
     const period = ['--since', '2026-11-18', '--until', '2026-12-02'];
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND, [...COMPARE, ...period], period], 'the page start reads the default period; the comparison and report reads of 14 days both get the period');
+    assert.deepEqual(reader.calls, [period, [...COMPARE, ...period], ...TREND], 'the report and comparison reads of 14 days both get the period, and the trend is read once');
     assert.match(body, /<span class="picker-name">Period<\/span><a href="\/p\/shop\/metrics\?days=7">Last 7 days<\/a><a href="\/p\/shop\/metrics\?days=14" class="on"/);
     assert.match(body, /href="\/p\/shop\/metrics\/provider\?days=14"/, 'the tabs keep the period');
     await settled(at('/p/shop/metrics?days=14'));
     await settled(at('/p/shop/metrics?days=7'));
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND, [...COMPARE, ...period], period], '7 days sends no period and reads what the page start kept; a second request makes no second read');
+    assert.deepEqual(reader.calls, [period, [...COMPARE, ...period], ...TREND, [], COMPARE], '7 days sends no period and keeps the trend read; a second request makes no second read');
     const bad = await settled(at('/p/shop/metrics?days=9&since=2026-11-24'));
     assert.match(bad.body, /<strong>Not shown:<\/strong> days must be 7, 14 or 30, not &quot;9&quot;/);
     assert.match(bad.body, /<span class="on custom">Custom<\/span>/, 'since still works and the selector reads custom');
-    assert.deepEqual(reader.calls.at(-1), ['--since', '2026-11-24']);
+    assert.deepEqual(reader.calls.at(-2), ['--since', '2026-11-24']);
   }, { now: () => new Date('2026-12-01T15:00:00Z') });
 });
 
@@ -835,13 +835,13 @@ const trendOf = (html) => {
 const HOURS = (h) => h * HOUR;
 const full = (i) => ({ [OPUS]: { lead: HOURS(i + 1), pass: (i + 1) / 10, rounds: 1 + i / 2, usd: i + 1 }, [SONNET]: { lead: HOURS(10 + i), pass: 0.9, rounds: 4, usd: 20 + i }, suite: 60000 * (i + 1) });
 
-test('trend reads: the page start makes three 7-day reads ending at tomorrow\'s UTC date, each once', async (t) => {
+test('trend reads: the first request makes three 7-day reads ending at tomorrow\'s UTC date, each once', async (t) => {
   const reader = dashReader();
   await withPage(t, reader, async ({ at }) => {
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the page start makes the three trend reads after the comparison read');
     await trended(at('/p/shop/metrics'));
+    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the first request makes the three trend reads after the comparison read');
     await trended(at('/p/shop/metrics'));
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'a request adds no trend read');
+    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'a later request adds no trend read');
     await trended(at('/p/shop/metrics?days=14'));
     assert.equal(reader.calls.filter((c) => TREND.some((a) => JSON.stringify(a) === JSON.stringify(c))).length, 3, 'another period makes no trend read again');
   }, FIXED);
@@ -936,16 +936,17 @@ test('trend reads pending or failed: the tiles and charts stay, a pending read i
     release();
   }, FIXED);
 
-  // The middle read is pending: the other weeks are drawn, with a gap for its two, and it is named once.
-  let middle;
-  const held = new Promise((r) => { middle = r; });
-  await withPage(t, trendReader(weeks, { hold: (k) => (k === 1 ? held : null) }), async ({ at }) => {
+  // The oldest read is pending (DH-1571: the reads run one at a time, so a held one waits for none behind it): the other
+  // weeks are drawn, with a gap for its two, and it is named once.
+  let oldest;
+  const held = new Promise((r) => { oldest = r; });
+  await withPage(t, trendReader(weeks, { hold: (k) => (k === 2 ? held : null) }), async ({ at }) => {
     let top = '';
-    for (let i = 0; i < 200 && !top.includes('<svg class="trend-line"'); i++) top = dash((await settled(at('/p/shop/metrics'))).body);
-    assert.deepEqual(trendOf(tile(top, 'Cost per task')).points, [[0, 1], [1, 2], [4, 5], [5, 6]], 'the settled weeks are drawn');
+    for (let i = 0; i < 200 && !top.includes('data-week="2"'); i++) top = dash((await settled(at('/p/shop/metrics'))).body);
+    assert.deepEqual(trendOf(tile(top, 'Cost per task')).points, [[2, 3], [3, 4], [4, 5], [5, 6]], 'the settled weeks are drawn');
     assert.equal(top.split('The trend is being read').length - 1, 1, 'the pending read is noted once');
-    assert.match(top, /Nov 4 to Nov 17/, 'the note names the weeks being read');
-    middle();
+    assert.match(top, /Oct 21 to Nov 3/, 'the note names the weeks being read');
+    oldest();
   }, FIXED);
 
   let failed = false;
@@ -966,51 +967,17 @@ test('trend reads pending or failed: the tiles and charts stay, a pending read i
 
 // ---- DH-1474: Metrics answers from kept reads, shows a missing "before" quietly and folds the cohort list ---------------
 
-test('kept reads: after the page starts the default report, the comparison and the three trend reads were made, and a request adds no read', async (t) => {
+test('kept reads: the first request reads the default report, the comparison and the three trend reads, and a later request adds no read', async (t) => {
   const reader = dashReader();
   await withPage(t, reader, async ({ at }) => {
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the page start makes the five reads');
+    assert.deepEqual(reader.calls, [], 'the page start makes no read');
+    await trended(at('/p/shop/metrics'));
+    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the first request makes the five reads');
     const { body } = await trended(at('/p/shop/metrics'));
-    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'a request to /p/shop/metrics adds no call');
+    assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'a later request to /p/shop/metrics adds no call');
     assert.match(body, /<h3>Model comparison<\/h3><p class="subtitle">/, 'the comparison is drawn');
     assert.match(body, /<svg class="trend-line"/, 'the trend is drawn');
   }, FIXED);
-});
-
-test('kept reads: a timer refreshes them; while the refresh is held a request gets the old report at once, then the new one, and a failed refresh keeps it', async (t) => {
-  let n = 0, fail = false, asked = false, release;
-  const gate = new Promise((r) => { release = r; });
-  const failures = [];
-  const read = async (project, args) => {
-    if (args.includes('--view')) return providerReport();
-    if (args.length) return reportOf({ current: [], previous: [] });
-    if (fail) { failures.push(args); throw new Error('hb metrics: refresh refused'); }
-    if (n++ === 0) return reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] });
-    asked = true;
-    await gate;
-    return reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.75)], previous: [] });
-  };
-  const first = (body) => rowOf(section(body, OPUS), 'First-pass build rate');
-  await withPage(t, { read }, async ({ at }) => {
-    for (let i = 0; i < 200 && !asked; i++) await new Promise((r) => setTimeout(r, 10));
-    assert.ok(asked, 'the timer started a refresh read');
-    const during = await fetchPage(at('/p/shop/metrics'));
-    assert.ok(!during.body.includes(NOTICE), 'no notice while the refresh is held');
-    assert.match(first(during.body), /<strong>0\.5<\/strong>/, 'the old report is answered');
-    release();
-    let body = '';
-    for (let i = 0; i < 200 && !body.includes('<strong>0.75</strong>'); i++) {
-      body = (await fetchPage(at('/p/shop/metrics'))).body;
-      if (!body.includes('<strong>0.75</strong>')) await new Promise((r) => setTimeout(r, 10));
-    }
-    assert.match(first(body), /<strong>0\.75<\/strong>/, 'the next request after the release shows the new value');
-    fail = true;
-    for (let i = 0; i < 200 && failures.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
-    assert.ok(failures.length >= 2, 'the refresh ran and failed');
-    const kept = (await fetchPage(at('/p/shop/metrics'))).body;
-    assert.match(first(kept), /<strong>0\.75<\/strong>/, 'a failed refresh keeps the value');
-    assert.ok(!kept.includes('refresh refused'), 'and names no failure');
-  }, { metricsRefreshMs: 20 });
 });
 
 test('dashboard questions: a "before" value that is null or has no row reads "no earlier data", muted; a missing current value keeps its badge', async (t) => {

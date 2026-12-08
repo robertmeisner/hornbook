@@ -1,5 +1,6 @@
 // DH-1424: a run's step graph in hb ui as lanes, one per `# hb:lane` role, with one bar per step, one fork or join line per
-// dependency edge, a shaded band per round that ran, one bracket per cycle and a CSS-only Flow and Time switch. It reads
+// dependency edge, a shaded band per round that ran, one bracket per cycle and a CSS-only Flow and Time switch (DH-1584: a
+// run's Flow as strips, its Time as one chart of its own when the steps recorded their timings). It reads
 // the step model buildGraph returns (src/ui-workflows.mjs) and imports nothing from that file, which imports its
 // helpers from here.
 import { bar as fillBar, chip, escapeHtml as esc, newTab } from './ui-components.mjs';
@@ -68,8 +69,9 @@ function schedule(nodes, level, length) {
 }
 
 // Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `def` sizes
-// a definition's bars; `level` may be given, so a strip keeps its levels relative to the whole graph.
-function place(nodes, def = false, level = levels(nodes)) {
+// a definition's bars; `level` may be given, so a strip keeps its levels relative to the whole graph; `fixed` sets the
+// track (px) instead of the one every Flow bar needs, for a run's Time chart.
+function place(nodes, def = false, level = levels(nodes), fixed = null) {
   const real = (n) => n.durationMs ?? 0;
   const first = schedule(nodes, level, real);
   const long = nodes.filter((n) => real(n) > first.wall / 2);
@@ -82,7 +84,7 @@ function place(nodes, def = false, level = levels(nodes)) {
   const wall = plan.wall || 1;
   // The track (px) makes every Flow bar at least its --min; a Time bar is widened to its --min as a percent of it.
   const fw = round2(88 / cols), min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed, def)]));
-  const track = Math.ceil((Math.max(0, ...min.values()) * 100) / fw + 1e-6);
+  const track = fixed ?? Math.ceil((Math.max(0, ...min.values()) * 100) / fw + 1e-6);
   const pos = new Map(nodes.map((n) => {
     const tw = Math.max(MIN, (100 * (plan.end.get(n.id) - plan.start.get(n.id))) / wall, up2((min.get(n.id) * 100) / track));
     return [n.id, { fx: (100 * level.get(n.id)) / cols, fw, tx: Math.min((100 * plan.start.get(n.id)) / wall, 100 - tw), tw, level: level.get(n.id), min: min.get(n.id) }];
@@ -91,13 +93,14 @@ function place(nodes, def = false, level = levels(nodes)) {
 }
 
 const LABEL = 120; // px, a lane's name, as `--label` in FLOW_STYLE
-const STRIP = 1080; // px, a definition strip with its label: within the 1,098 px chart box at a 1440 px window
+const STRIP = 1080; // px, a strip with its label: within the 1,098 px chart box at a 1440 px window
 
-// DH-1487: a definition's steps cut into strips of consecutive levels, each laid out on its own and kept within STRIP px
-// unless one level alone is wider; a strip's levels count from its first, while `level` keeps the whole graph's.
-function strips(nodes, level) {
+// DH-1487, DH-1584: the steps cut into strips of consecutive levels, each laid out on its own (`def` sizes a definition's
+// bars) and kept within STRIP px unless one level alone is wider; a strip's levels count from its first, while `level`
+// keeps the whole graph's.
+function strips(nodes, level, def) {
   const within = (from, to) => nodes.filter((n) => level.get(n.id) >= from && level.get(n.id) <= to);
-  const layout = (list, from) => place(list, true, new Map(list.map((n) => [n.id, level.get(n.id) - from])));
+  const layout = (list, from) => place(list, def, new Map(list.map((n) => [n.id, level.get(n.id) - from])));
   const last = Math.max(0, ...level.values()), cuts = [];
   let from = 0;
   for (let l = 1; l <= last; l++) if (layout(within(from, l), from).track + LABEL > STRIP) { cuts.push([from, l - 1]); from = l; }
@@ -106,7 +109,9 @@ function strips(nodes, level) {
 }
 
 const overlap = (a, b, x, w) => a[x] < b[x] + b[w] - 0.01 && b[x] < a[x] + a[w] - 0.01;
-const posStyle = (p) => `--fx:${pct(p.fx)};--fw:${pct(p.fw)};--tx:${pct(p.tx)};--tw:${pct(p.tw)}`;
+// Per mode: its position and width keys, its row key and its connector class.
+const MODE = { f: { x: 'fx', w: 'fw', edge: 'e-flow' }, t: { x: 'tx', w: 'tw', edge: 'e-time' } };
+const posStyle = (p, modes) => modes.map((m) => `--${MODE[m].x}:${pct(p[MODE[m].x])};--${MODE[m].w}:${pct(p[MODE[m].w])}`).join(';');
 const span = (list) => {
   const box = (x, w) => { const from = Math.min(...list.map((p) => p[x])); return [from, Math.max(...list.map((p) => p[x] + p[w])) - from]; };
   const [fx, fw] = box('fx', 'fw'), [tx, tw] = box('tx', 'tw');
@@ -123,17 +128,20 @@ function roundsOf(nodes) {
   });
 }
 
-// A round that was not needed draws no step; an edge through its steps runs from their nearest drawn ancestors.
-function drawnOf(all) {
+// A round that was not needed draws no step; with `fold` (a run's chart, DH-1584) neither does a bookkeeping step, which
+// is `folded` unless its round's line already counts it. An edge through them runs from their nearest drawn ancestors.
+function drawnOf(all, { fold = false } = {}) {
   const rounds = roundsOf(all);
   const hidden = new Map(rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])));
+  const folded = fold ? all.filter((n) => n.bookkeeping && !hidden.has(n.id)) : [];
+  for (const n of folded) hidden.set(n.id, n);
   const drawnDeps = (deps, seen = new Set()) => [...new Set(deps.flatMap((d) => {
     if (!hidden.has(d)) return [d];
     if (seen.has(d)) return [];
     seen.add(d);
     return drawnDeps(hidden.get(d).deps, seen);
   }))];
-  return { rounds, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
+  return { rounds, folded, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
 }
 const laneOf = (n) => (n.bookkeeping ? 'Gates' : n.lane || 'Steps');
 const transcriptOf = (consoleUrl, runId, id) => (consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(id)}`, consoleUrl) : null);
@@ -155,16 +163,23 @@ const defHover = (n) => [KIND(n), modelOf(n) && `model ${modelOf(n)}`, n.when &&
 export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = null, chips = new Map(), stepHref = null, current = null } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  const { rounds, nodes } = drawnOf(all);
-  const links = { consoleUrl, runId, stepHref, current };
   const def = mode === 'definition';
+  const { rounds, nodes, folded } = drawnOf(all, { fold: !def });
+  const links = { consoleUrl, runId, stepHref, current };
   const level = levels(nodes);
   const whole = place(nodes, def, level);
-  // DH-1487: a definition is drawn as strips of consecutive levels; a run stays one chart.
-  const parts = def ? strips(nodes, level) : [{ nodes, layout: whole }];
+  // DH-1487, DH-1584: Flow is drawn as strips of consecutive levels; a definition's strips hold both modes.
+  const parts = nodes.length ? strips(nodes, level, def) : [];
+  // DH-1584: a run offers Time only when a drawn step ran for a recorded time and every finished one recorded its time.
+  const finished = nodes.filter((n) => ['completed', 'failed', 'stopped'].includes(n.state));
+  const blank = finished.filter((n) => !Number.isFinite(n.durationMs)).length;
+  const timed = def || (!blank && nodes.some((n) => n.durationMs > 0));
   const key = String(runId ?? 'steps').replace(/[^A-Za-z0-9-]/g, '');
-  // One `.flow-scroll` chart of `list`, placed by `layout`; an edge whose other end is in another strip is not drawn.
-  const chart = (list, { pos, cols, squeezed, track }) => {
+  // One chart of `list`, placed by `layout`, in `kind` 'both' (a definition strip), 'flow' (a run strip) or 'time' (a
+  // run's Time chart, whose marks say data-time-* so a step keeps one flow-bar); an edge to another strip is not drawn.
+  const chart = (list, { pos, cols, squeezed, track }, kind) => {
+    const modes = kind === 'both' ? ['f', 't'] : [kind === 'time' ? 't' : 'f'];
+    const data = kind === 'time' ? 'data-time-' : 'data-';
     const lanes = [...new Set(list.map(laneOf))].map((name) => ({ name, steps: list.filter((n) => laneOf(n) === name) }));
     // Each lane stacks a step, per mode, on the first row where it overlaps no other step in that mode.
     const row = new Map();
@@ -172,71 +187,85 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     for (const lane of lanes) {
       const taken = { f: [], t: [] };
       for (const n of lane.steps) {
-        const p = pos.get(n.id), at = {};
-        for (const [m, x, w] of [['f', 'fx', 'fw'], ['t', 'tx', 'tw']]) {
-          let r = taken[m].findIndex((group) => !group.some((q) => overlap(p, q, x, w)));
+        const p = pos.get(n.id), at = { lane: total };
+        for (const m of modes) {
+          let r = taken[m].findIndex((group) => !group.some((q) => overlap(p, q, MODE[m].x, MODE[m].w)));
           if (r < 0) { r = taken[m].length; taken[m].push([]); }
           taken[m][r].push(p);
           at[m] = r;
         }
-        row.set(n.id, { f: at.f, t: at.t, lane: total });
+        row.set(n.id, at);
       }
-      lane.rows = Math.max(taken.f.length, taken.t.length);
+      lane.rows = Math.max(...modes.map((m) => taken[m].length));
       total += lane.rows;
     }
     const bar = (n) => {
       const p = pos.get(n.id);
       const time = duration(n.durationMs ?? NaN);
       const pass = passOf(n) ? `<span class="pass">${passOf(n)}</span>` : '';
-      const cut = n.id === squeezed ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
+      const cut = n.id === squeezed && kind !== 'flow' ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
       const extra = def ? `${modelOf(n) ? `<span class="def-model">${esc(modelOf(n))}</span>` : ''}${n.when ? `<span class="if-mark" title="${esc(`runs only if: ${n.when}`)}">if</span>` : ''}` : '';
-      const attrs = `class="flow-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${level.get(n.id)}" title="${esc(def ? defHover(n) : hoverOf(n))}" style="--rf:${row.get(n.id).f};--rt:${row.get(n.id).t};--min:${p.min}px;${posStyle(p)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
+      const rows = modes.map((m) => `--r${m}:${row.get(n.id)[m]}`).join(';');
+      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${level.get(n.id)}" title="${esc(def ? defHover(n) : hoverOf(n))}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
       const body = `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${extra}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
-      return linkTo(n, attrs, body, links);
+      // The selected step is marked on its Flow bar only.
+      return linkTo(n, attrs, body, kind === 'time' ? { ...links, current: null } : links);
     };
     const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
     // One connector per dependency edge: from the end of the step waited for to the start of the step that waited.
     const y = (id, m) => row.get(id).lane + row.get(id)[m] + 0.5;
-    const path = (a, b, m, x, w) => { const x1 = a[x] + a[w], x2 = b[x]; return `M${round2(x1)} ${y(a.id, m)}H${round2((x1 + x2) / 2)}V${y(b.id, m)}H${round2(x2)}`; };
+    const path = (a, b, m) => { const { x, w } = MODE[m], x1 = a[x] + a[w], x2 = b[x]; return `M${round2(x1)} ${y(a.id, m)}H${round2((x1 + x2) / 2)}V${y(b.id, m)}H${round2(x2)}`; };
     const edges = list.flatMap((n) => n.deps.filter((d) => pos.has(d)).map((d) => {
       const a = { ...pos.get(d), id: d }, b = { ...pos.get(n.id), id: n.id };
-      return `<g class="edge" data-from="${esc(d)}" data-to="${esc(n.id)}"><path class="e-flow" d="${path(a, b, 'f', 'fx', 'fw')}"/><path class="e-time" d="${path(a, b, 't', 'tx', 'tw')}"/></g>`;
+      return `<g class="edge" ${data}from="${esc(d)}" ${data}to="${esc(n.id)}">${modes.map((m) => `<path class="${MODE[m].edge}" d="${path(a, b, m)}"/>`).join('')}</g>`;
     })).join('');
-    // A round's band covers its steps in this chart; a definition strip holding none of them draws no band for it.
+    // A round's band covers its drawn steps in this chart; a chart holding none of them draws no band for it.
     const bands = rounds.filter((r) => r.ran && r.steps.some((n) => pos.has(n.id))).map((r) => {
       const c = chips.get(r.round);
-      return `<div class="band pos w" data-round="${r.round}" style="${posStyle(span(r.steps.filter((n) => pos.has(n.id)).map((n) => pos.get(n.id))))}"><span class="band-label">Round ${r.round}${c ? ` ${chip(c.text, `chip round-chip v-${c.state}`)}` : ''}</span></div>`;
+      return `<div class="band pos w" ${data}round="${r.round}" style="${posStyle(span(r.steps.filter((n) => pos.has(n.id)).map((n) => pos.get(n.id))), modes)}"><span class="band-label">Round ${r.round}${c ? ` ${chip(c.text, `chip round-chip v-${c.state}`)}` : ''}</span></div>`;
     }).join('');
     // One bracket per cycle: its name (from its round check, else `rounds`), its limit and the last round that ran.
     const brackets = (names.length ? names : ['rounds']).map((name) => {
       const numbers = new Set(all.filter((n) => n.round !== null && ((name === 'rounds' && !names.length) || n.id.match(CHECK)?.[1] === name)).map((n) => n.round));
       // A definition ran nothing: its bracket spans the planned rounds in this strip and names only the limit.
       const planned = list.filter((n) => numbers.has(n.round));
-      if (def) return !planned.length ? '' : `<div class="cycle pos w" data-cycle="${esc(name)}" style="${posStyle(span(planned.map((n) => pos.get(n.id))))}">${esc(name)} · limit ${Math.max(...numbers)}</div>`;
+      if (def) return !planned.length ? '' : `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(planned.map((n) => pos.get(n.id))), modes)}">${esc(name)} · limit ${Math.max(...numbers)}</div>`;
       const ran = rounds.filter((r) => numbers.has(r.round) && r.ran);
-      if (!ran.length) return '';
-      const settled = ran.at(-1).round;
-      return `<div class="cycle pos w" data-cycle="${esc(name)}" style="${posStyle(span(ran.flatMap((r) => r.steps.map((n) => pos.get(n.id)))))}">${esc(name)} · limit ${Math.max(...numbers)} · settled in round ${settled}</div>`;
+      const drawn = ran.flatMap((r) => r.steps.filter((n) => pos.has(n.id)).map((n) => pos.get(n.id)));
+      if (!drawn.length) return '';
+      return `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(drawn), modes)}">${esc(name)} · limit ${Math.max(...numbers)} · settled in round ${ran.at(-1).round}</div>`;
     }).join('');
-    return `<div class="flow-scroll"><div class="flow-chart" style="--cols:${cols};--rows:${total};--track:${track}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
+    const box = kind === 'time' ? 'time' : 'flow';
+    return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
   };
-  const names = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
-  const charts = parts.map((p) => chart(p.nodes, p.layout)).join('\n<p class="muted flow-cont">continued below</p>\n');
+  const checks = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
+  // DH-1584: a run's cycle ends in a step named after it (src/build.mjs), so a round's own `fix-check-rN` draws no bracket.
+  const ended = def ? [] : checks.filter((c) => all.some((n) => n.id === c));
+  const names = ended.length ? ended : checks;
+  const charts = parts.map((p) => chart(p.nodes, p.layout, def ? 'both' : 'flow')).join('\n<p class="muted flow-cont">continued below</p>\n');
+  // A run's Time chart is one chart in its own box, its track the strip's, so short steps keep a readable width.
+  const drawing = def ? charts : `<div class="flow-strips">${charts}</div>${timed && nodes.length ? `\n${chart(nodes, place(nodes, false, level, STRIP - LABEL), 'time')}` : ''}`;
   const skipped = rounds.filter((r) => r.skipped).map((r) => `<p class="muted round-skip" data-round="${r.round}">Round ${r.round} skipped, not needed (${r.steps.length} step${r.steps.length === 1 ? '' : 's'} not drawn)</p>`).join('');
-  // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket, the Gates lane counted.
+  // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket; a definition counts its
+  // Gates lane, a run lists every drawn step (its bookkeeping steps are folded already).
   const byLevel = new Map();
-  for (const n of nodes) if (laneOf(n) !== 'Gates') byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
-  const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`,
-    `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`, links);
-  const gates = nodes.filter((n) => laneOf(n) === 'Gates').length;
+  for (const n of nodes) if (!def || laneOf(n) !== 'Gates') byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
+  const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
+  const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
+  const gates = def ? nodes.filter((n) => laneOf(n) === 'Gates').length : 0;
   const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}${gates ? `<li class="fl-gates muted">${gates} gate${gates === 1 ? '' : 's'}</li>` : ''}</ol>`;
+  // DH-1584: the run's bookkeeping steps, folded out of the chart, in one closed list; a selected one opens it.
+  const fold = folded.length ? `<details class="flow-folded"${folded.some((n) => n.id === current) ? ' open' : ''}><summary>${folded.length} bookkeeping step${folded.length === 1 ? '' : 's'}</summary><ul class="fold-list">${folded.map((n) => `<li>${linkTo(n, `class="fold-step st-${n.state}" data-folded="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links)}</li>`).join('')}</ul></details>` : '';
   const id = (m) => `flow-${key}-${m}`;
   const wall = whole.wall;
-  return `<div class="flow${mode === 'definition' ? ' definition' : ''}">
-<input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label><input type="radio" class="flow-mode fm-time" name="flow-${key}" id="${id('time')}"><label class="fm-label" for="${id('time')}">Time</label>
-<p class="muted flow-note">Flow: each column is one dependency level. Time: each step starts when the steps it waited for end${wall ? `; wall time ${duration(wall)}` : ''}.</p>
-${charts}
-${phone}${skipped}</div>`;
+  const time = timed ? `<input type="radio" class="flow-mode fm-time" name="flow-${key}" id="${id('time')}"><label class="fm-label" for="${id('time')}">Time</label>` : '';
+  const note = timed ? ` Time: each step starts when the steps it waited for end${wall ? `; wall time ${duration(wall)}` : ''}.` : '';
+  const off = timed ? '' : `<p class="muted time-off">Time unavailable: ${blank ? `${blank} of ${finished.length} finished steps recorded no duration` : 'no step recorded a duration'}</p>\n`;
+  return `<div class="flow${def ? ' definition' : ''}">
+<input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label>${time}
+<p class="muted flow-note">Flow: each column is one dependency level.${note}</p>
+${off}${drawing}
+${phone}${skipped}${fold}</div>`;
 }
 
 const count = (x) => Number(x).toLocaleString('en-US');
@@ -311,12 +340,14 @@ export const FLOW_STYLE = `
 .flow{--row:30px;--label:120px}
 .flow-mode{position:absolute;opacity:0;width:1px;height:1px}
 .fm-label{display:inline-block;padding:2px 12px;border:1px solid var(--line);font-size:13px;font-weight:600;cursor:pointer;color:var(--muted)}
-.fm-label:first-of-type{border-radius:7px 0 0 7px}.fm-label:last-of-type{border-radius:0 7px 7px 0;margin-left:-1px}
+.fm-label:first-of-type{border-radius:7px 0 0 7px}.fm-label:last-of-type{border-radius:0 7px 7px 0;margin-left:-1px}.fm-label:only-of-type{border-radius:7px;margin-left:0}
 .flow-mode:checked+.fm-label{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
 .flow-mode:focus-visible+.fm-label{outline:2px solid var(--accent);outline-offset:1px}
-.flow-note{margin:6px 0 8px}
+.flow-note{margin:6px 0 8px}.time-off{margin:0 0 8px}
 .flow-scroll{overflow-x:auto;max-width:100%}
-.flow-chart{position:relative;min-width:calc(var(--label) + var(--track))}
+.time-scroll{display:none;overflow-x:auto;max-width:100%}
+.fm-time:checked~.time-scroll{display:block}.fm-time:checked~.flow-strips{display:none}
+.flow-chart,.time-chart{position:relative;min-width:calc(var(--label) + var(--track))}
 .flow-cycles{position:relative;height:var(--row);margin-left:var(--label)}
 .flow-over{position:absolute;top:var(--row);bottom:0;left:var(--label);right:0}
 .flow-lanes{position:relative;margin-top:var(--row)}
@@ -324,18 +355,18 @@ export const FLOW_STYLE = `
 .lane-name{flex:none;width:var(--label);padding:6px 8px 0 0;box-sizing:border-box;font-size:12px;font-weight:650;color:var(--muted);overflow-wrap:anywhere}
 .lane-track{position:relative;flex:1}
 .flow .pos{position:absolute;left:var(--fx)}.flow .w{width:var(--fw)}
-.fm-time:checked~.flow-scroll .pos{left:var(--tx)}.fm-time:checked~.flow-scroll .w{width:var(--tw)}
-.flow-bar{top:calc(var(--rf) * var(--row) + 3px);min-width:var(--min);height:calc(var(--row) - 6px);display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:12px;text-decoration:none;z-index:1}
-.fm-time:checked~.flow-scroll .flow-bar{top:calc(var(--rt) * var(--row) + 3px)}
-.flow-bar .name{font-family:var(--font-mono);font-weight:650}
-.flow-bar .pass{color:var(--accent);font-weight:650}.flow-bar .dur{margin-left:auto;color:var(--muted)}
-.flow-bar .gate{display:inline-flex;color:var(--muted)}
+.fm-time:checked~.flow-scroll .pos,.time-chart .pos{left:var(--tx)}.fm-time:checked~.flow-scroll .w,.time-chart .w{width:var(--tw)}
+:is(.flow-bar,.time-bar){top:calc(var(--rf) * var(--row) + 3px);min-width:var(--min);height:calc(var(--row) - 6px);display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:12px;text-decoration:none;z-index:1}
+.fm-time:checked~.flow-scroll .flow-bar,.time-bar{top:calc(var(--rt) * var(--row) + 3px)}
+:is(.flow-bar,.time-bar) .name{font-family:var(--font-mono);font-weight:650}
+:is(.flow-bar,.time-bar) .pass{color:var(--accent);font-weight:650}:is(.flow-bar,.time-bar) .dur{margin-left:auto;color:var(--muted)}
+:is(.flow-bar,.time-bar) .gate{display:inline-flex;color:var(--muted)}
 .s-icon{flex:none;width:14px;text-align:center;font-weight:700}
 .i-completed{color:var(--ok)}.i-running,.i-waiting{color:var(--accent)}.i-failed,.i-stopped{color:var(--bad)}
-.flow-bar.st-completed{background:var(--ok-step);border-color:var(--ok-step-line)}
-.flow-bar.st-running,.flow-bar.st-waiting{background:var(--accent-soft);border-color:var(--accent)}
-.flow-bar.st-skipped,.flow-bar.st-pending{opacity:.7}
-.flow-bar.hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
+:is(.flow-bar,.time-bar).st-completed{background:var(--ok-step);border-color:var(--ok-step-line)}
+:is(.flow-bar,.time-bar):is(.st-running,.st-waiting){background:var(--accent-soft);border-color:var(--accent)}
+:is(.flow-bar,.time-bar):is(.st-skipped,.st-pending){opacity:.7}
+:is(.flow-bar,.time-bar).hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
 .flow.definition .flow-bar{border-style:dashed}
 .def-model{color:var(--muted)}.if-mark{padding:0 4px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-weight:650;cursor:help}
 .flow-bar.diamond{border:0;background:none;box-shadow:none;padding-left:20px;overflow:visible}
@@ -343,15 +374,19 @@ export const FLOW_STYLE = `
 .flow-bar.diamond.st-completed::before{background:var(--ok-step-line);border-color:var(--ok)}.flow-bar.diamond.hot::before{background:var(--bad);border-color:var(--bad)}
 .flow-bar.diamond .s-icon{display:none}
 .fm-time:checked~.flow-scroll .diamond .name{display:none}
-.axis-break{display:none;color:var(--bad);font-weight:700}.fm-time:checked~.flow-scroll .axis-break{display:inline}
+.axis-break{display:none;color:var(--bad);font-weight:700}.fm-time:checked~.flow-scroll .axis-break,.time-chart .axis-break{display:inline}
 .band{top:0;bottom:0;background:color-mix(in srgb,var(--accent) 7%,transparent);border-left:1px dashed var(--line);border-right:1px dashed var(--line)}
 .band-label{position:absolute;top:4px;left:4px;font-size:12px;font-weight:650;white-space:nowrap}
 .cycle{top:4px;height:calc(var(--row) - 8px);box-sizing:border-box;border:1px solid var(--muted);border-bottom:0;border-radius:5px 5px 0 0;font-size:12px;text-align:center;color:var(--muted);white-space:nowrap}
 .flow-edges{position:absolute;left:var(--label);top:calc(2 * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:2}
 .flow-edges path{fill:none;stroke:var(--muted);stroke-width:1.2;vector-effect:non-scaling-stroke}
-.flow-edges .e-time{display:none}.fm-time:checked~.flow-scroll .e-time{display:inline}.fm-time:checked~.flow-scroll .e-flow{display:none}
+.flow-edges .e-time{display:none}.fm-time:checked~.flow-scroll .e-time,.time-chart .e-time{display:inline}.fm-time:checked~.flow-scroll .e-flow{display:none}
 .round-skip{margin:6px 0 0}
-.flow-bar[aria-current],.fl-step[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
+.flow-bar[aria-current],.fl-step[aria-current],.fold-step[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
+.flow-folded{margin:8px 0 0;font-size:13px}.flow-folded>summary{cursor:pointer;color:var(--muted);font-weight:600}
+.fold-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:6px 0 0;padding:0}
+.fold-step{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);text-decoration:none}
+.fold-step .name{font-family:var(--font-mono)}.fold-step .dur{color:var(--muted)}
 .flow-list{display:none;list-style:none;margin:8px 0 0;padding:0}
 .fl-level{margin:0 0 6px}.fl-bracket{padding:2px 0 2px 8px;border-left:2px solid var(--accent);border-radius:4px 0 0 4px}
 .fl-note{display:block;font-size:12px;color:var(--muted)}
@@ -361,7 +396,7 @@ export const FLOW_STYLE = `
 .fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted)}
 .fl-gates{font-size:13px}
 .flow-cont{margin:4px 0 10px;padding-top:4px;border-top:1px dashed var(--line);font-size:12px}
-@media (max-width:760px){.flow-scroll,.fm-label,.flow-note,.flow-cont{display:none}.flow-list{display:block}}
+@media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note,.flow-cont{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}
 .run-header{margin:0 0 12px}.run-outcome{margin:0 0 6px;font-size:16px;font-weight:650}.run-outcome.bad{color:var(--bad)}
 .run-figures{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0;font-size:14px}.run-figures div{display:flex;gap:6px}.run-figures dt{color:var(--muted)}.run-figures dd{margin:0;font-variant-numeric:tabular-nums}
 .time-block{margin:0 0 14px}.time-block h3{margin:0 0 6px;font-size:15px}.time-lead{margin:0 0 6px;font-size:14px}

@@ -5,6 +5,7 @@ import { takeActivationLock } from './task-launch.mjs';
 import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
+import { readRuns } from './evidence.mjs';
 import { pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
@@ -31,6 +32,19 @@ export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, preexistin
 export const readPending = (p) => readJson(pendingFile(p), null);
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
+
+// A release that no recorded state names may be discarded and rebuilt at the same version (hb apply, hb upgrade). Unreadable
+// or malformed state counts as a name, so a damaged file never loses a release a run or a rollback may still need.
+export function neverActivated(project, id) {
+  try {
+    const active = readActive(project);
+    if (active.release === id || (active.history ?? []).some((h) => h?.release === id || h?.from === id)) return false;
+    if (readLedger(project).release === id) return false;
+    if (readPending(project)?.target === id) return false;
+    const runs = readRuns(statePath(project, 'runs.jsonl'));
+    return runs.malformed === 0 && !runs.lines.some((line) => line?.release === id);
+  } catch { return false; }
+}
 
 export { shellArg };
 

@@ -199,7 +199,8 @@ function skipWhy(d) {
   return d?.reason ? String(d.reason).replaceAll('_', ' ') : 'skipped';
 }
 
-// A settled or pending script step that is no gate is bookkeeping: a diamond in the graph's Gates lane (DH-1424).
+// A settled or pending script step that is no gate is bookkeeping: folded out of a run's chart into one list under it
+// (DH-1584), a diamond in a definition's Gates lane (DH-1424).
 const QUIET = new Set(['completed', 'skipped', 'pending']);
 
 // DH-1423: each step's facts from a run record: its duration (the last timing, readStepTiming), its tokens and cost (the
@@ -471,14 +472,14 @@ function liveNote(ctx, live, own) {
 function split(table, panel, graph) {
   return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
 }
-// A run page: the run's step graph with its panel beside it; no list of other runs (DH-1473).
-const runSplit = (panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div>`;
-// The run's step graph as the lane chart (DH-1424); every step is drawn, bookkeeping steps as diamonds. On a run page
-// (`page`, DH-1425) the run header and time block lead it, a bar opens its step's card and the selected step's card sits beside it.
+// A run page: its panel and the selected step's card in one wrapping row, then the step graph at full width; no list of
+// other runs (DH-1473, DH-1584).
+const runTop = (panel, card, graph) => `<div class="run-top">${panel}${card}</div>${graph}`;
+// The run's step graph as the lane chart (DH-1424); bookkeeping steps fold into one list under it (DH-1584). On a run
+// page (`page`, DH-1425) the run header and time block lead it and a bar opens its step's card.
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
-  const card = page?.step ? renderStepCard(summary.graph, page.step, links) : '';
-  return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}${card}</div>
+  return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
 ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
 }
 
@@ -656,6 +657,7 @@ async function runView(project, ctx, id, q, query) {
   const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `${runHref(project, id)}?step=${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
   const graph = graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
+  const card = page.step ? renderStepCard(summary.graph, page.step, { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page.stepHref }) : '';
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
   const status = first?.verdict ?? found?.status ?? inProgress?.status;
@@ -666,7 +668,7 @@ ${aboutLine(drawn.definition?.about, usual)}
 <p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
 <p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
-${notes(live)}${runSplit(runPanel(project, { title, row: row ?? { run: id, workflow: workflow, verdict: status }, summary }), graph)}
+${notes(live)}${runTop(runPanel(project, { title, row: row ?? { run: id, workflow: workflow, verdict: status }, summary }), card, graph)}
 ${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now })}`;
 }
 
@@ -707,6 +709,7 @@ const WORKFLOW_STYLE = `
 .muted{color:var(--muted);font-size:13px;font-weight:500}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}
 .runs-main{flex:3 1 560px;min-width:0}
+.run-top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}.run-top>.step-card{flex:1 1 300px;max-width:560px}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 table.runs{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
 table.runs th,table.runs td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}

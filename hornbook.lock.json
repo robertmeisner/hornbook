@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "25e832f6e1abae59f5ffdd6fb9c9ffb1b5048e4ceb5573fc1fdedcc7b6c6c510",
+  "fingerprint": "2fc1966de3159e4442755f6d7af950464a21e55b72776afc0f86bf032511ad48",
   "components": {
     "archon": {
       "kind": "tool",
@@ -54,6 +54,32 @@
         }
       },
       "license": "Apache-2.0"
+    },
+    "pi": {
+      "kind": "tool",
+      "source": {
+        "type": "github-release",
+        "repo": "earendil-works/pi",
+        "constraint": "1.8.0"
+      },
+      "version": "1.8.0",
+      "tag": "v1.8.0",
+      "commit": "867444aa64f64a5dd69efe74a620530fa5fd37ea",
+      "assets": {
+        "win32-x64": {
+          "name": "pi-windows-x64.zip",
+          "sha256": "0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879"
+        },
+        "linux-x64": {
+          "name": "pi-linux-x64.tar.gz",
+          "sha256": "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0"
+        },
+        "darwin-arm64": {
+          "name": "pi-darwin-arm64.tar.gz",
+          "sha256": "d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4"
+        }
+      },
+      "license": "MIT"
     },
     "ponytail": {
       "kind": "plugin",
@@ -155,9 +181,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-531c3eb2773d",
+      "version": "local-a257ed19329b",
       "snapshot": "content",
-      "treeSha256": "531c3eb2773dbcf574a2c2af2cc8e6f983d70346e22b5946c0f754be582e79af",
+      "treeSha256": "a257ed19329b1057932a79489ba2921e64f988f2ad15394bb6bbcec50a956bc8",
       "license": "project"
     },
     "delivery": {
@@ -166,9 +192,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-12f4885c7684",
+      "version": "local-c1e98c03b7ed",
       "snapshot": "content",
-      "treeSha256": "12f4885c76844e6e448827fcfb676bb169706dddb6667396dfd6f579de60c649",
+      "treeSha256": "c1e98c03b7edb16acef88e30300951466d17d4b585c90bd09165fcb98413533f",
       "license": "project"
     },
     "workflows": {
@@ -177,9 +203,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-c03f0dc78517",
+      "version": "local-4edd46facdd3",
       "snapshot": "content",
-      "treeSha256": "c03f0dc785179f653d8b751e66faae61447eacfc87fa2eb7ce926de8ea161c1a",
+      "treeSha256": "4edd46facdd3e4cc5f348eab561004eb4f2cbe640a08175f708bfe50c1ea8306",
       "license": "project"
     },
     "authoring": {

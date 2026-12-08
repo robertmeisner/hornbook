@@ -582,11 +582,11 @@ test('a plain click on a task is prevented and names it in the bar with its Open
   assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
 });
 
-test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
+test('Help and the guide describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
   assert.ok(TASKS_VIEW.style.includes(LINKS_STYLE), 'the Tasks page carries the diagram style');
   assert.match(TASKS_VIEW.help, /^<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/);
   for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path', 'toolbar', 'fills the window', '11 px', 'frames']) assert.ok(TASKS_VIEW.help.includes(word), `Help names ${word}`);
-  for (const file of ['docs/guide/ui-tasks.md', 'README.md']) {
+  for (const file of ['docs/guide/ui-tasks.md', 'docs/guide/features.md']) { // DH-1536: the README's feature list moved to features.md
     const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
     assert.equal(lines.length, 1, `${file} says once that a click highlights the whole path`);
     assert.ok(lines[0].includes('Links'), `${file}: on the Tasks Links line`);
@@ -634,6 +634,23 @@ test('DH-1394: the open-work view carries the finished tasks on open paths as hi
   for (const query of [{ allDone: true }, { allDone: true, selected: 'DH-3' }]) {
     const body = render(HISTORY, query).body;
     assert.ok(!body.includes('ended') && !body.includes('finished task'), `${JSON.stringify(query)}: no finished cards and no line`);
+  }
+});
+
+// DH-1566: DH-3's path holds DONE DH-1 and, here, CLOSED DH-2; each compact card names its own terminal status.
+test('DH-1566: a selected path\'s compact Done and Closed cards show their status by the id and in their accessible name', () => {
+  const tasks = HISTORY.map((t) => (t.id === 'DH-2' ? { ...t, stage: 'CLOSED' } : t));
+  const page = render(tasks, { selected: 'DH-3' }).body;
+  for (const [id, title, stage, label] of [['DH-1', 'Shipped', 'DONE', 'Done'], ['DH-2', 'Shipped first', 'CLOSED', 'Closed']]) {
+    const c = card(page, id);
+    assert.ok(c, `${id} is a card`);
+    assert.match(c.tag, new RegExp(`^<a class="node ended" href="/p/shop/tasks\\?task=${id}&amp;links=1" [^>]*data-ended="${stage}" aria-label="${id}, ${label}: ${title}"`), `${id}: link, data-ended and accessible name`);
+    assert.doesNotMatch(c.tag, /data-stage/, `${id} has no data-stage`);
+    assert.equal(c.h, 48, `${id} stays compact`);
+    const inner = new RegExp(`data-id="${id}"[^>]*>([\\s\\S]*?)</a>`).exec(page)[1];
+    assert.equal(/<title>([^<]*)<\/title>/.exec(inner)[1], `${id}, ${label}: ${title}`, `${id}: the title says the status too`);
+    const head = [...inner.matchAll(/<text class="([^"]+)" x="(\d+)" y="(\d+)"[^>]*>([^<]*)<\/text>/g)].filter((m) => m[3] === '20').map((m) => [m[1], m[4]]);
+    assert.deepEqual(head, [['node-id', id], ['node-stage', label]], `${id}: the status sits on the id's line`);
   }
 });
 

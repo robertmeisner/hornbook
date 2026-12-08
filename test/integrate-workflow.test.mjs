@@ -95,6 +95,46 @@ test('the merge node refuses an integrated head, a conflict, a dirty tree, a mov
   assert.equal(git(fx.dir, 'rev-parse', 'HEAD'), fx.target);
 });
 
+// DH-1572: a POSIX `git` stub first on PATH. `onMerge` is the shell body run for a `merge` call other than
+// `merge --abort`; every other call, merge-base included, goes to the real git. 2 MB of output passes the default
+// spawnSync maxBuffer (1 MiB), as the diffstat of an 11000-file merge did.
+const FLOOD = `head -c 2000000 /dev/zero | tr '\\0' x`;
+function gateWithGit(cwd, onMerge, ...a) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(TEST_TMP, 'hb-fake-git-'));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nREAL=${JSON.stringify(real)}\ncase " $* " in *" --abort "*) ;; *" merge "*) ${onMerge} ;; esac\nexec "$REAL" "$@"\n`, { mode: 0o755 });
+  try {
+    return spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+}
+
+test('the merge node delivers a merge whose diffstat would pass the output buffer', { skip: process.platform === 'win32' }, () => {
+  const { dir, target, reviewed } = repo();
+  // A merge without --no-stat really merges, then prints 2 MB as git's diffstat would.
+  const r = gateWithGit(dir, `case " $* " in *" --no-stat "*) ;; *) "$REAL" "$@"; s=$?; ${FLOOD}; exit $s ;; esac`, 'integrate-merge', msg(target, reviewed));
+  assert.equal(r.status, 0, r.stderr.slice(0, 500));
+  assert.equal(git(dir, 'rev-list', '--parents', '-n', '1', 'HEAD'), `${git(dir, 'rev-parse', 'HEAD')} ${target} ${reviewed}`);
+  assert.equal(git(dir, 'status', '--porcelain'), '');
+});
+
+test('a merge git refuses names git\'s reason and leaves the worktree clean', { skip: process.platform === 'win32' }, () => {
+  const fx = repo();
+  const failed = gateWithGit(fx.dir, 'echo "stub: merge refused for the test" >&2; exit 1', 'integrate-merge', msg(fx.target, fx.reviewed));
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, new RegExp(`GATE FAILED: merging ${fx.reviewed} into ${fx.target} failed: .*stub: merge refused for the test`));
+  assert.equal(git(fx.dir, 'rev-parse', 'HEAD'), fx.target);
+  assert.equal(git(fx.dir, 'status', '--porcelain'), '');
+});
+
+test('a merge whose output passes the buffer names the spawn error', { skip: process.platform === 'win32' }, () => {
+  const fx = repo();
+  const flooded = gateWithGit(fx.dir, `${FLOOD}; exit 0`, 'integrate-merge', msg(fx.target, fx.reviewed));
+  assert.equal(flooded.status, 1);
+  assert.match(flooded.stderr.slice(0, 500), new RegExp(`GATE FAILED: merging ${fx.reviewed} into ${fx.target} failed: .*ENOBUFS`));
+  assert.equal(git(fx.dir, 'rev-parse', 'HEAD'), fx.target);
+  assert.equal(git(fx.dir, 'status', '--porcelain'), '');
+});
+
 test('the candidate gate refuses a fast-forward, an extra commit and an altered tree', () => {
   let fx = repo();
   git(fx.dir, 'merge', '-q', '--ff-only', fx.reviewed);

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 206" width="740" height="206" role="img" aria-labelledby="title">
+  <title id="title">How Hornbook works in four steps: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result. Each step is recorded in your Git repository.</title>
+  <style>
+    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1b2a41 }
+    .heading { font-size: 17px; font-weight: 700 }
+    .stage, .node { fill: #1b2a41; stroke: #7a4e22; stroke-width: 2 }
+    .stage-label, .node-label { fill: #f8f1e1; font-weight: 700; text-anchor: middle }
+    .stage-label { font-size: 13px; letter-spacing: 0.5px }
+    .node-label { font-size: 15px }
+    .shared, .full { fill: #efe3c6; stroke: #b08d57; stroke-width: 1.5 }
+    .fast { fill: #f8f1e1; stroke: #7a4e22; stroke-width: 1.5; stroke-dasharray: 5 3 }
+    .tag { font-weight: 700; fill: #7a4e22 }
+    .gate { font-style: italic; fill: #7a4e22; font-weight: 600 }
+    .link { stroke: #7a4e22; stroke-width: 2; fill: none }
+  </style>
+  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7a4e22"/></marker></defs>
+  <rect x="1" y="1" width="738" height="204" rx="14" fill="#f8f1e1" stroke="#b08d57" stroke-width="2"/>
+  <text x="18" y="34" class="heading"><tspan x="18" dy="0">How it works</tspan></text>
+  <rect class="shared" x="18" y="54" width="158" height="102" rx="8"/>
+  <rect class="node" x="18" y="54" width="158" height="34" rx="8"/>
+  <text x="97" y="76" class="node-label"><tspan x="97" dy="0">1. Plan</tspan></text>
+  <text x="30" y="110"><tspan x="30" dy="0">An idea becomes a</tspan><tspan x="30" dy="15">small task with clear</tspan><tspan x="30" dy="15">acceptance criteria.</tspan></text>
+  <path class="link" d="M179 122L197 122" marker-end="url(#head)"/>
+  <rect class="shared" x="200" y="54" width="158" height="102" rx="8"/>
+  <rect class="node" x="200" y="54" width="158" height="34" rx="8"/>
+  <text x="279" y="76" class="node-label"><tspan x="279" dy="0">2. Build</tspan></text>
+  <text x="212" y="110"><tspan x="212" dy="0">An AI agent builds</tspan><tspan x="212" dy="15">the change on its</tspan><tspan x="212" dy="15">own branch.</tspan></text>
+  <path class="link" d="M361 122L379 122" marker-end="url(#head)"/>
+  <rect class="shared" x="382" y="54" width="158" height="102" rx="8"/>
+  <rect class="node" x="382" y="54" width="158" height="34" rx="8"/>
+  <text x="461" y="76" class="node-label"><tspan x="461" dy="0">3. Check</tspan></text>
+  <text x="394" y="110"><tspan x="394" dy="0">An independent</tspan><tspan x="394" dy="15">reviewer and your</tspan><tspan x="394" dy="15">own checks test it.</tspan></text>
+  <path class="link" d="M543 122L561 122" marker-end="url(#head)"/>
+  <rect class="shared" x="564" y="54" width="158" height="102" rx="8"/>
+  <rect class="node" x="564" y="54" width="158" height="34" rx="8"/>
+  <text x="643" y="76" class="node-label"><tspan x="643" dy="0">4. Accept</tspan></text>
+  <text x="576" y="110"><tspan x="576" dy="0">A person accepts the</tspan><tspan x="576" dy="15">result, or sends it</tspan><tspan x="576" dy="15">back.</tspan></text>
+  <text x="18" y="186" class="gate"><tspan x="18" dy="0">Each step is recorded on the hb/backlog branch of your own Git repository.</tspan></text>
+</svg>

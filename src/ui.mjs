@@ -22,6 +22,7 @@ import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, ledgerTip, loadProject, refreshProject, resolveProjects } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
+import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { ownRunsReader } from './ui-own-runs.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript } from './ui-reads.mjs';
@@ -109,12 +110,29 @@ function activeRelease(state) {
   return state.release.id;
 }
 
-// The newer-release banner's facts, or null when the start release is unknown or is still the active one.
+// The exact command that starts this page again (DH-1599).
+const commandOf = (state) => restartCommand({ named: state.named, port: state.pagePort, legacyConsole: state.legacyConsole });
+
+// The newer-release banner's facts, or null when the start release is unknown or is still the active one. `owned`: the
+// banner carries the Restart dashboard button (DH-1599).
 function releaseNotice(state) {
   const active = activeRelease(state);
   if (!state.startRelease || !active || active === state.startRelease) return null;
-  const arg = (dir) => (/^[\w@%+=:,./-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, "'\\''")}'`);
-  return { running: state.startRelease, active, command: ['hb ui', ...state.named.map((dir) => `--project ${arg(dir)}`)].join(' ') };
+  return { running: state.startRelease, active, command: commandOf(state), token: state.restartToken, owned: ownsRestart(state.restartFacts) };
+}
+
+const sendJson = (res, status, value) => send(res, status, JSON.stringify(value), 'POST', 'application/json; charset=utf-8');
+
+// DH-1599: POST /hb-ui/restart. Any other method answers 405, a foreign Host, Origin or a wrong token 403, no owned
+// restart path 409 with the exact command, else 202; the page stops only once that answer has been sent.
+function restartRoute(state, req, res) {
+  if (req.method !== 'POST') return send(res, 405, '<!doctype html><p>Method not allowed.</p>', req.method);
+  const port = state.pagePort;
+  const host = String(req.headers.host ?? '').toLowerCase();
+  if ((host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) || !restartAllowed(req.headers, { port, token: state.restartToken })) return sendJson(res, 403, { state: 'refused' });
+  if (!ownsRestart(state.restartFacts)) return sendJson(res, 409, { state: 'unavailable', command: commandOf(state) });
+  res.once('finish', () => state.restart());
+  return sendJson(res, 202, { state: 'starting' });
 }
 
 // The views whose reads the page starts in the background right after it listens (DH-1285). Setup's warm answer waits
@@ -159,6 +177,7 @@ function handler(state) {
     state.requests += 1;
     try {
       const method = req.method ?? 'GET';
+      if (String(req.url ?? '').split('?')[0] === '/hb-ui/restart') return restartRoute(state, req, res);
       if (method !== 'GET' && method !== 'HEAD') return send(res, 405, '<!doctype html><p>Method not allowed.</p>', method);
       const port = state.pagePort;
       const host = String(req.headers.host ?? '').toLowerCase();
@@ -204,7 +223,9 @@ function handler(state) {
 }
 
 // Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing). `named` holds the
-// --project values in command order; none means the current folder.
+// --project values in command order; none means the current folder. `restart` holds the hb command's restart facts
+// ({ execve, execPath, execArgv, entry }, DH-1599): a valid restart POST stops the page, leaving a console it started
+// running, and calls execve, resolving 1 when it throws and 0 when an injected one returns.
 export async function openUi(named = [], options = {}) {
   const {
     port = 3090, cwd = process.cwd(), health = readUiHealth,
@@ -213,6 +234,7 @@ export async function openUi(named = [], options = {}) {
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, runList,
+    restart = null,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -239,7 +261,7 @@ export async function openUi(named = [], options = {}) {
     // builds its model meanwhile; it is the Tasks view's own read whenever the report pins that tip.
     const fetched = (ledger) => { read(project, listArgs({ ledger })).catch(() => {}); };
     try { loadProject(project, now().toISOString(), fetched); healthy += 1; } catch (e) { project.error = e.message; }
-    for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now, refreshMs: options.metricsRefreshMs });
+    for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now });
   }
   if (!healthy) {
     reads.abort();
@@ -250,8 +272,10 @@ export async function openUi(named = [], options = {}) {
   // DH-1430: the release this page started on and its own boot id; an open page reloads when the boot id changes.
   const startRelease = activeFacts(projects[0].dir).release;
   const release = { at: now().getTime(), id: startRelease };
-  const state = { boot: randomUUID(), startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
+  const state = { boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
   const started = [];
+  // A console the page started is kept apart from the boards: a restart leaves it running (DH-1599).
+  const consoles = [];
   const pageRecords = [];
   let page = null;
   let stopping = false;
@@ -259,6 +283,7 @@ export async function openUi(named = [], options = {}) {
   const stoppedPromise = new Promise((resolve) => { stopped = resolve; });
   const handlers = {};
   for (const signal of ['SIGINT', 'SIGTERM']) signals.on(signal, (handlers[signal] = () => { if (!stopping) { stopping = true; stopped(signal); } }));
+  state.restart = () => { if (!stopping) { stopping = true; stopped('restart'); } };
   const off = () => { for (const [signal, handler] of Object.entries(handlers)) signals.off(signal, handler); };
   let ended = false;
   // DH-1399: one refresh per project at a time, from the tick or a task route; a failed one keeps the old views and the
@@ -276,7 +301,7 @@ export async function openUi(named = [], options = {}) {
     return refreshing.get(project);
   };
   let ticker = null;
-  const finish = async () => {
+  const finish = async ({ keepConsoles = false } = {}) => {
     if (ended) return;
     ended = true;
     clearInterval(ticker);
@@ -293,7 +318,7 @@ export async function openUi(named = [], options = {}) {
       page.closeAllConnections?.();
       await pageClosed;
     }
-    const channels = started.splice(0);
+    const channels = [...started.splice(0), ...(keepConsoles ? [] : consoles.splice(0))];
     const closes = channels.map((child) => closed(child));
     for (const child of channels) await endImpl(child);
     await Promise.all(closes);
@@ -327,7 +352,7 @@ export async function openUi(named = [], options = {}) {
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
     if (reused) state.consoleUrl = at(reused.port);
     state.open.console = openTarget({
-      name: 'Archon console', started, note,
+      name: 'Archon console', started: consoles, note,
       current: () => state.consoleUrl,
       ready: (address) => { state.consoleUrl = address; },
       found: async () => { const live = await probe(); return live && at(live.port); },
@@ -346,8 +371,17 @@ export async function openUi(named = [], options = {}) {
     if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);
     warmed.then(() => { if (!stopping && !ended) say('hb: ui start reads done; each view now answers from memory'); });
-    await stoppedPromise;
-    await finish();
+    if (await stoppedPromise !== 'restart') {
+      await finish();
+      return 0;
+    }
+    await finish({ keepConsoles: true });
+    try {
+      restart.execve(restart.execPath, restartArgs(restart, { named, port: state.pagePort, legacyConsole }), process.env);
+    } catch (e) {
+      note(`hb: ui: restart failed: ${e.message}; run: ${commandOf(state)}`);
+      return 1;
+    }
     return 0;
   } catch (e) {
     await finish();

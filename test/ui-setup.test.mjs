@@ -519,6 +519,121 @@ test('cache bounds case: a changed lock file or release record, an old entry and
   assert.match(text(partOf(after.done, 'release')), /Previous release rel-shop-6/);
 });
 
+// DH-1562: a profiled release whose routes are of every kind, with the sentinel in route and profile fields the view
+// must never read. The doctor said ANTHROPIC_WORK_KEY was set, but the UI process has no such variable.
+const LONG_DIR = '/home/x/.claude-accounts/work-account-with-a-rather-long-folder-name-for-wrapping';
+const ROUTES = [
+  { id: 'work', default: true, email: SENTINEL, routes: [
+    { provider: 'claude', mode: 'config-dir', reference: LONG_DIR, state: 'ready', detail: 'signed in', reset: '2026-12-05T20:00:00.000Z', token: SENTINEL, account: SENTINEL },
+    { provider: 'codex', mode: 'config-dir', reference: '/home/x/.codex-work', state: 'unavailable', detail: 'signed out', reset: null, email: SENTINEL },
+  ] },
+  { id: 'spare', default: false, routes: [
+    { provider: 'claude', mode: 'api-key', reference: 'ANTHROPIC_WORK_KEY', state: 'ready', detail: 'ANTHROPIC_WORK_KEY is set; configuration only', reset: null, token: SENTINEL },
+    { provider: 'pi', mode: 'api-key', reference: 'GEMINI_API_KEY', vendor: 'google', state: 'ready', detail: 'GEMINI_API_KEY is set; configuration only', reset: null },
+  ] },
+  { id: 'lab', default: false, routes: [
+    { provider: 'claude', mode: 'config-dir', reference: '/home/x/.claude-lab', state: 'unknown', detail: 'the claude probe did not answer', reset: null },
+    { provider: 'pi', mode: 'keyless', reference: 'ollama', state: 'ready', detail: 'keyless vendor; the pi command answers', reset: null },
+  ] },
+];
+const routesDoctor = (name, profiles = {}) => ({ ...doctorOf(name), profiles: { status: 'ok', release: 'rel-shop-7', selectable: true, default: 'work', allowed: ['work', 'spare', 'lab'], token: SENTINEL, profiles: ROUTES, ...profiles } });
+const authOf = (accounts) => {
+  const at = accounts.indexOf('<h3>Workflow authentication</h3>');
+  assert.ok(at >= 0, 'the Providers part has the Workflow authentication block');
+  return accounts.slice(at);
+};
+const bodyRows = (html) => (/<tbody>([\s\S]*?)<\/tbody>/.exec(html)?.[1] ?? '').split('</tr>').filter((r) => r.includes('<tr>'));
+// DoD 3: the sentinel is in no response body, captured log line or stored doctor file.
+function assertHidden(bodies, out, dirs) {
+  for (const body of bodies) assert.ok(!body.includes(SENTINEL), 'no response body holds the sentinel');
+  assert.ok(![...out.said, ...out.noted].some((line) => line.includes(SENTINEL)), 'no captured log line holds the sentinel');
+  for (const dir of dirs) if (fs.existsSync(stored(dir))) assert.ok(!fs.readFileSync(stored(dir), 'utf8').includes(SENTINEL), 'the stored doctor file holds no sentinel');
+}
+
+test('authentication case: one row per profile route with its type, reference and readiness, the default for fresh runs named on the default profile only', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at, out }) => {
+    const res = await settled(at('/p/shop/setup'));
+    const accounts = partOf(main(res.body), 'accounts');
+    const auth = authOf(accounts);
+    const rows = bodyRows(auth).map(text);
+    assert.deepEqual(rows, [
+      `work Default for fresh runs CLI sign-in claude ${LONG_DIR} signed in resets 2026-12-05T20:00:00.000Z`,
+      'work Default for fresh runs CLI sign-in codex /home/x/.codex-work signed out',
+      'spare API key claude ANTHROPIC_WORK_KEY not set in the UI process',
+      'spare API key pi google GEMINI_API_KEY set in the UI process Pi runtime not probed',
+      'lab CLI sign-in claude /home/x/.claude-lab unknown the claude probe did not answer',
+      'lab Keyless pi ollama Pi runtime ready',
+    ], 'one row per route: profile, type, reference and readiness; an API key is read from the UI process, not from the stored doctor state');
+    assert.equal(auth.split('Default for fresh runs').length - 1, 2, 'the label sits only on the default profile\'s rows');
+    assert.ok(text(auth).includes("A key's presence in the UI process is configuration only; it does not prove API access."), 'the note says presence does not prove API access');
+    assert.ok(text(auth).includes('Next ready fallback: none. Skipped: spare (unavailable), lab (unverified).'), 'DH-1565: the block names no ready fallback and why each profile after the default was skipped');
+    for (const word of ['subscription', 'fall back', 'falls back']) assert.ok(!text(accounts).toLowerCase().includes(word), `the part never says "${word}"`);
+    assert.ok(auth.includes('<div class="setup-table-wrap auth"><table class="setup-table">'), 'the block is a Setup table');
+    assert.ok(rowOf(auth, LONG_DIR).includes(`<code class="route-ref">${LONG_DIR}</code>`), 'the reference is wrappable code');
+    assertHidden([res.body, (await get(at('/p/shop/help'))).body], out, [shop]);
+  }, { doctor: async (p) => routesDoctor(p.name) });
+});
+
+test('no roster case: no profiles name the conventional route, an unavailable roster its reason, and a manifest-only profile is told apart from the default', async (t) => {
+  const manifest = { providerProfiles: { profiles: { work: { modelSet: 'mixed' }, nightly: { modelSet: 'mixed' } }, allowed: ['work', 'nightly'] } };
+  const dirs = { bare: project('bare', { release: RELEASES.lab }), down: project('down', { release: RELEASES.shop }),
+    extra: project('extra', { release: RELEASES.shop, manifest }), roster: project('roster', { release: RELEASES.shop }) };
+  const doctors = {
+    bare: doctorOf('lab'),
+    down: { ...doctorOf('shop'), profiles: { status: 'unavailable', release: 'rel-shop-7', reason: 'release rel-shop-7 does not match its content hash', token: SENTINEL } },
+    extra: routesDoctor('shop', { allowed: ['work'], profiles: [ROUTES[0]] }),
+    roster: routesDoctor('shop', { selectable: false }),
+  };
+  await withPage(t, Object.values(dirs), async ({ at, out }) => {
+    const bodies = [];
+    const accountsOf = async (name) => { const res = await settled(at(`/p/${name}/setup`)); bodies.push(res.body); return partOf(main(res.body), 'accounts'); };
+    const bare = authOf(await accountsOf('bare'));
+    assert.match(text(bare), /No provider profile roster: runs use the conventional route, the accounts and keys above\./);
+    assert.ok(!bare.includes('<table'), 'no authentication table without a roster');
+    assert.match(text(authOf(await accountsOf('down'))), /Provider profiles unavailable: release rel-shop-7 does not match its content hash/);
+    const extra = text(authOf(await accountsOf('extra')));
+    assert.match(extra, /In the manifest, not in the active release: nightly\b/);
+    assert.ok(!/not in the active release: [^.]*\bwork\b/.test(extra), 'the verified default is not listed as manifest-only');
+    assert.match(extra, /work Default for fresh runs CLI sign-in/);
+    const roster = authOf(await accountsOf('roster'));
+    assert.match(text(roster), /This release's profiles are a roster only: fresh runs use the conventional route, the accounts and keys above\./);
+    assert.ok(!roster.includes('Default for fresh runs'), 'a roster-only release names no default for fresh runs');
+    assert.equal(bodyRows(roster).length, 6, 'its routes are still listed');
+    assert.ok(!roster.includes('Next ready fallback'), 'DH-1565: a roster-only release names no fallback');
+    assertHidden(bodies, out, Object.values(dirs));
+  }, { doctor: async (p) => doctors[p.name] });
+});
+
+test('redaction and cache case: only the plain route fields are stored, and a stored result of the earlier shape is read again while a current one is reused', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const calls = { doctor: 0 };
+  const readers = { doctor: async (p) => { calls.doctor += 1; return routesDoctor(p.name); } };
+  const logs = [];
+  const startLogged = async () => {
+    let page;
+    await withPage(t, [shop], async ({ at, out }) => { page = (await settled(at('/p/shop/setup'))).body; logs.push(out); }, readers);
+    return page;
+  };
+  const first = await startLogged();
+  assert.equal(calls.doctor, 1);
+  const kept = readJson(stored(shop));
+  const profiles = kept.result.profiles;
+  assert.deepEqual(Object.keys(profiles.profiles[0]).sort(), ['default', 'id', 'routes'], 'a profile keeps only its id, default and routes');
+  assert.deepEqual(Object.keys(profiles.profiles[0].routes[0]).sort(), ['detail', 'mode', 'provider', 'reference', 'reset', 'state'], 'a route keeps only its plain fields');
+  assert.deepEqual(Object.keys(profiles.profiles[1].routes[1]).sort(), ['detail', 'mode', 'provider', 'reference', 'state', 'vendor'], 'a Pi route keeps its vendor; an unknown (null) reset is not kept');
+  const second = await startLogged();
+  assert.equal(calls.doctor, 1, 'control: a current stored entry is reused');
+  assert.equal(text(bodyRows(authOf(partOf(main(second), 'accounts')))[0]), `work Default for fresh runs CLI sign-in claude ${LONG_DIR} signed in resets 2026-12-05T20:00:00.000Z`, 'the reused entry shows the routes');
+  const old = { ...kept, result: { ...kept.result, profiles: { ...profiles, profiles: profiles.profiles.map((p) => ({ id: p.id, routes: p.routes.map((r) => ({ mode: r.mode, reference: r.reference })) })) } } };
+  writeJson(stored(shop), old);
+  await startLogged();
+  assert.equal(calls.doctor, 2, 'a stored result whose routes lack state is read again');
+  await startLogged();
+  assert.equal(calls.doctor, 2, 'the entry stored after it is reused');
+  for (const out of logs) assertHidden([first, second], out, [shop]);
+});
+
 test('stop case: stopping the page aborts the doctor, start and brief reads it gave its stop signal and does not wait for them', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   const [doctor, start, brief] = [deferredDoctor(), deferredDoctor(), deferredDoctor()];

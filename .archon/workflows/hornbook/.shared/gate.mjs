@@ -3092,11 +3092,13 @@ function integrateMerge(message) {
   if (notClean()) die('the worktree is not clean');
   if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
   const subject = `Integrate ${task} (${reviewed.slice(0, 12)})${suffix ? ` ${suffix}` : ''}`;
-  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', subject, reviewed],
+  // --no-stat (DH-1572): the diffstat of a very large merge passes spawnSync's output buffer and fails a good merge.
+  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-stat', '--no-edit', '--no-verify', '-m', subject, reviewed],
     { encoding: 'utf8', env: { ...process.env, ...IDENTITY }, windowsHide: true });
   if (res.status !== 0) {
     git('merge', '--abort');
-    die(`merging ${reviewed} into ${target} failed: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
+    const spawnError = res.error ? `${res.error.message}: ` : '';
+    die(`merging ${reviewed} into ${target} failed: ${spawnError}${`${res.stdout ?? ''}${res.stderr ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
   }
   console.log(`merged ${reviewed} into ${target}: ${gitOut('rev-parse', 'HEAD')}`);
 }

@@ -1,0 +1,197 @@
+// DH-1564: this repository's own hornbook.json names three provider profiles (Claude API key, Claude work subscription,
+// Pi on the Anthropic API). The policy is read and compiled as shipped; the run checks use a fixture project whose
+// roster is compiled from that policy, with the committed login folder swapped for a disposable one and only synthetic
+// credentials, so no real account, key or network is touched.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { afterEach } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { preflightReport, prepareRun } from '../src/archon.mjs';
+import { loadManifest } from '../src/manifest.mjs';
+import { compileProfiles } from '../src/models.mjs';
+import { variantFile } from '../src/provider-profiles.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
+
+const REPO = path.resolve(import.meta.dirname, '..');
+const KEY = 'CORI_CLAUDE_API_KEY';
+const SENTINEL = 'sentinel-dh1564-not-a-real-key';
+const IDS = ['claude-api', 'claude-subscription', 'pi'];
+const platform = `${process.platform}-${process.arch}`;
+const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
+
+const shipped = readJson(path.join(REPO, 'hornbook.json'));
+const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+function repoWorkflows() {
+  const dir = path.join(REPO, 'components/workflows');
+  return Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
+}
+// The manifest check runs on load, so a policy it refuses fails here first.
+const compiled = () => {
+  const manifest = loadManifest(REPO);
+  return compileProfiles(manifest, repoWorkflows(), manifest.agents);
+};
+const picks = (profile) => Object.values(profile.models).flatMap((nodes) => Object.values(nodes));
+
+const setters = [];
+function withEnv(values) {
+  const previous = {};
+  for (const [k, v] of Object.entries(values)) { previous[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  setters.push(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+}
+afterEach(() => { while (setters.length) setters.pop()(); });
+
+test('shipped profiles: hornbook.json allows claude-api, claude-subscription and pi in that order, without failover', () => {
+  const policy = shipped.providerProfiles;
+  assert.ok(policy, 'hornbook.json carries a providerProfiles policy');
+  assert.deepEqual(policy.allowed, IDS);
+  assert.equal(policy.failover, false);
+  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the three named');
+  // The committed login folder is this machine's; only its shape is checked here.
+  assert.ok(path.isAbsolute(policy.profiles['claude-subscription'].accounts.claude.claudeConfigDir));
+  assert.equal(shipped.providers.pi.keys.anthropic, 'ANTHROPIC_API_KEY');
+  assert.equal(shipped.modelSet, 'codex-sol', 'the conventional model set is unchanged');
+});
+
+test('shipped profiles: each compiles with the repository workflows on its own route', () => {
+  const roster = compiled();
+  assert.deepEqual(roster.profiles.map((p) => p.id), IDS);
+  const [api, sub, pi] = roster.profiles;
+  assert.deepEqual(api.accounts, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: KEY } } } });
+  assert.equal(api.modelClass, 'frontier');
+  assert.deepEqual(Object.keys(sub.accounts), ['claude']);
+  assert.ok(path.isAbsolute(sub.accounts.claude.claudeConfigDir));
+  assert.equal('apiKeyEnv' in sub.accounts.claude, false);
+  assert.equal(sub.modelClass, 'frontier');
+  assert.equal('claude' in pi.accounts, false, 'the Pi profile takes no Claude account');
+  assert.deepEqual(pi.accounts, { pi: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: KEY } } } });
+  const piPicks = picks(pi);
+  assert.ok(piPicks.length > 0);
+  for (const pick of piPicks) assert.match(`${pick.provider}/${pick.model}`, /^pi\/anthropic\/claude-(sonnet|opus|haiku)-5-5$/);
+  // The work-claude step shape: Opus at high on the two reviews, Haiku on the supporting steps, Sonnet elsewhere.
+  for (const [wf, node] of [['hornbook-task', 'review'], ['hornbook-recheck', 'review']]) {
+    assert.deepEqual([pi.models[wf][node].model, pi.models[wf][node].effort], ['anthropic/claude-opus-5-5', 'high'], `${wf}.${node}`);
+  }
+  for (const [wf, node] of [['hornbook-task', 'fix'], ['hornbook-groom', 'synthesize'], ['hornbook-adjudicate', 'propose']]) {
+    assert.equal(pi.models[wf][node].model, 'anthropic/claude-haiku-5-5', `${wf}.${node}`);
+  }
+  assert.equal(pi.models['hornbook-task'].implement.model, 'anthropic/claude-sonnet-5-5');
+  for (const [wf, nodes] of Object.entries(api.models)) {
+    for (const [node, pick] of Object.entries(nodes)) assert.equal(pick.model.replace(/^claude-/, 'anthropic/claude-'), pi.models[wf][node].model, `${wf}.${node} matches work-claude`);
+  }
+});
+
+// A variant whose parsed node binding is exactly the profile's recorded model, as test/provider-profiles-run.test.mjs.
+const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+
+// A project like project() in test/provider-profiles-run.test.mjs, whose roster is this repository's compiled policy:
+// each profile keeps its compiled accounts and the binding it gives the hornbook-task review step, and the committed
+// login folder is replaced by a disposable folder with a synthetic account identity.
+function project() {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'shipped-'));
+  const p = path.join(root, 'p');
+  const rel = path.join(p, '.harness/releases/test');
+  const subFolder = path.join(root, 'claude-sub');
+  writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic-token-1' } }));
+  writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 1, oauthAccount: { accountUuid: 'uuid-sub-account' } }));
+  const profiles = compiled().profiles.map((c) => {
+    const model = c.models['hornbook-task'].review;
+    const accounts = c.accounts.claude?.claudeConfigDir ? { ...c.accounts, claude: { claudeConfigDir: subFolder } } : c.accounts;
+    const def = {
+      id: c.id, modelClass: c.modelClass, accounts, providers: c.providers, efforts: { demo: { plan: model.effort } },
+      models: { demo: { plan: model } }, gates: { demo: ['final-gate'] }, sessions: { demo: {} }, stepCaps: {},
+    };
+    writeFile(variantFile(rel, c.id, 'demo'), variant(model));
+    def.variants = { demo: hashFile(variantFile(rel, c.id, 'demo')) };
+    return def;
+  });
+  const roster = { runtime: 'profile-selection', failover: false, profiles };
+  writeJson(path.join(rel, 'provider-profiles.json'), roster);
+  const conventional = { provider: 'claude', model: 'opus', effort: 'high' };
+  writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { demo: ['final-gate'] }, sessions: { demo: {} }, tools: { archon: ARCHON }, archon: { provider: 'claude', effort: 'high', models: { demo: { plan: conventional } } }, providerProfiles: roster });
+  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
+  writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'), variant(conventional));
+  return { root, p, subFolder };
+}
+
+// The Archon stand-in of test/provider-profiles-run.test.mjs: a link to this node binary that logs each call.
+function standIn(root) {
+  const home = path.join(root, 'home');
+  const log = path.join(root, 'archon-calls.jsonl');
+  const shim = path.join(root, 'archon-shim.cjs');
+  writeFile(shim, `const fs = require('fs'); const args = process.argv.slice(1); if (process.env.HB_SHIM_LOG) fs.appendFileSync(process.env.HB_SHIM_LOG, JSON.stringify(args) + '\\n'); const sub = process.argv[2]; const out = sub === 'runs' ? '{"runs":[],"total":0}' : sub === 'status' ? '{"runs":[]}' : require('path').basename(process.argv[1] ?? '') === 'project' ? '{"projects":[]}' : '{}'; process.stdout.write(out); process.exit(0);`);
+  withEnv({ HB_HOME: home, ARCHON_HOME: path.join(root, 'archon-home'), HB_SHIM_LOG: log, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
+  const tool = toolPath('archon', ARCHON);
+  fs.mkdirSync(path.dirname(tool), { recursive: true });
+  fs.symlinkSync(process.execPath, tool);
+  const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
+  return { tool, calls };
+}
+
+const auth = () => ({ claude: true });
+const unmet = (report) => report.lines.filter((l) => l.startsWith('unmet:')).join('\n');
+
+test('shipped profiles: an unset key refuses claude-api, pi and the default before Archon, and claude-subscription still resolves', () => {
+  const { p, root, subFolder } = project();
+  const stand = standIn(root);
+  withEnv({ [KEY]: undefined });
+  const env = { ...process.env };
+  const outputs = [];
+  for (const [requested, id, route] of [['claude-api', 'claude-api', 'ANTHROPIC_API_KEY'], ['pi', 'pi', 'the Pi vendor anthropic'], [undefined, 'claude-api', 'ANTHROPIC_API_KEY']]) {
+    const report = preflightReport(p, 'demo', { noWorktree: true, env, auth, profile: requested });
+    assert.equal(report.ok, false, report.lines.join('\n'));
+    assert.equal(unmet(report), `unmet: provider profile "${id}" is unavailable: the variable ${KEY} it reads for ${route} is not set. Nothing was started`);
+    assert.equal(report.lines.some((l) => l.startsWith('profile:')), false, 'no other profile is reported in its place');
+    assert.throws(() => prepareRun(p, 'demo', '', { noWorktree: true, profile: requested }), (e) => {
+      outputs.push(e.message);
+      return e.message.includes(`provider profile "${id}" is unavailable`) && e.message.includes(KEY);
+    });
+    outputs.push(...report.lines);
+  }
+  assert.deepEqual(stand.calls(), [], 'no Archon process was started for a refused profile');
+  assert.equal(fs.existsSync(path.join(p, '.harness/runs.jsonl')), false, 'no run was recorded on another profile');
+  const sub = preflightReport(p, 'demo', { noWorktree: true, env, auth, profile: 'claude-subscription' });
+  assert.equal(sub.ok, true, sub.lines.join('\n'));
+  assert.ok(sub.lines.some((l) => l.startsWith(`profile: claude-subscription (`) && l.endsWith(`accounts claude ${subFolder})`)), sub.lines.join('\n'));
+});
+
+test('shipped profiles: with the key set all three resolve, and its value reaches no bundle, output or receipt', () => {
+  const { p, root } = project();
+  const stand = standIn(root);
+  withEnv({ [KEY]: SENTINEL });
+  const env = { ...process.env };
+  const outputs = [];
+  const scratch = [];
+  for (const requested of [undefined, ...IDS]) {
+    const id = requested ?? 'claude-api';
+    const report = preflightReport(p, 'demo', { noWorktree: true, env, auth, profile: requested });
+    assert.equal(report.ok, true, report.lines.join('\n'));
+    assert.ok(report.lines.some((l) => l.startsWith(`profile: ${id} (`)), report.lines.join('\n'));
+    outputs.push(...report.lines);
+    // shortcut: the launch checks a Pi vendor's child variable before the profile maps its source onto it (a src/
+    // defect DH-1564 reports, not fixes), so the pi launch gets another launcher-wide value the selected key must replace.
+    if (id === 'pi') withEnv({ ANTHROPIC_API_KEY: 'launcher-wide-synthetic' });
+    const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: requested });
+    assert.equal(prep.profile.id, id);
+    if (id !== 'claude-subscription') assert.equal(prep.env.ANTHROPIC_API_KEY, SENTINEL, `${id} authenticates with the selected key`);
+    outputs.push(JSON.stringify(prep.profile), ...prep.warnings);
+    scratch.push(prep.where[prep.where.indexOf('--workflow-source') + 1]);
+  }
+  for (const text of outputs) assert.equal(text.includes(SENTINEL), false, text);
+  // Every file the fixture wrote (release bundle, state, run evidence, Archon and hb homes, launch sources), except
+  // the linked node binary.
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (e.isFile() && f !== stand.tool) files.push(f);
+    }
+  };
+  for (const dir of [root, ...scratch]) walk(dir);
+  assert.ok(files.some((f) => f.endsWith('provider-profiles.json')));
+  for (const f of files) assert.equal(fs.readFileSync(f, 'latin1').includes(SENTINEL), false, f);
+  for (const dir of scratch) fs.rmSync(dir, { recursive: true, force: true });
+});

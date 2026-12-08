@@ -1,0 +1,44 @@
+// DH-1599: the newer-release banner's Restart dashboard button. One POST to `/hb-ui/restart`, guarded by the page's own
+// Host, a loopback Origin on the page's port and the per-boot token rendered into the banner, replaces the page process
+// with the same hb program on the same bound port, projects and options (process.execve: same pid, same terminal).
+// Without an owned restart path the banner and the 409 answer give the exact command. src/ui.mjs stops the page and
+// calls execve; this file holds the command, the guard, the execve arguments and the banner's client script.
+
+// The banner script polls `/hb-ui/release` this many times, this often, for a new boot id before it shows the failure.
+export const RESTART_POLLS = 30;
+export const RESTART_POLL_MS = 2000;
+
+const arg = (value) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
+
+// The command that starts this page again: each --project as given, the bound port unless it is the default, and
+// --legacy-console when given.
+export const restartCommand = ({ named, port, legacyConsole }) => [
+  'hb ui', ...named.map((dir) => `--project ${arg(dir)}`), ...(port !== 3090 ? [`--port ${port}`] : []), ...(legacyConsole ? ['--legacy-console'] : []),
+].join(' ');
+
+// An owned restart path: the hb command passed its restart facts and this Node has process.execve.
+export const ownsRestart = (facts) => typeof facts?.execve === 'function' && typeof facts.execPath === 'string' && typeof facts.entry === 'string' && Array.isArray(facts.execArgv);
+
+// execve's argument list; args[0] is the executable, as the new image reads it as its argv[0].
+export const restartArgs = ({ execPath, execArgv, entry }, { named, port, legacyConsole }) => [
+  execPath, ...execArgv, entry, 'ui', ...named.flatMap((dir) => ['--project', dir]), '--port', String(port), ...(legacyConsole ? ['--legacy-console'] : []),
+];
+
+// Whether a POST may restart: the Host was checked by the caller; the Origin is the page's loopback address and the
+// token header carries this boot's token.
+export function restartAllowed(headers, { port, token }) {
+  const origin = String(headers.origin ?? '').toLowerCase();
+  return (origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`) && headers['x-hb-restart-token'] === token;
+}
+
+const js = (value) => JSON.stringify(String(value)).replace(/</g, '\\u003c');
+
+// The banner's script: on a click it POSTs once with the token, shows Restarting…, then polls `/hb-ui/release` until a
+// boot id other than `boot` answers (Ready, then a reload of the same address) or RESTART_POLLS polls pass (failure).
+export const restartScript = (boot, token, command) => `(function(){var B=${js(boot)},T=${js(token)},C=${js(command)},N=${RESTART_POLLS},MS=${RESTART_POLL_MS};
+var b=document.getElementById('restart-button'),s=document.getElementById('restart-status');
+b.addEventListener('click',function(){var n=0;b.disabled=true;s.textContent='Restarting\\u2026';
+function fail(){s.textContent='Restart failed; run: '+C;b.disabled=false}
+function next(){if(n>=N)fail();else setTimeout(poll,MS)}
+function poll(){n+=1;fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(j&&j.boot&&j.boot!==B){s.textContent='Ready';location.reload()}else next()},next)}
+fetch('/hb-ui/restart',{method:'POST',headers:{'x-hb-restart-token':T}}).then(function(r){if(r.status===202)next();else fail()},fail)});})();`;

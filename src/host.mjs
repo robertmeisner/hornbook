@@ -6,7 +6,7 @@ import { parsedModels, providerProfileFacts } from './models.mjs';
 export { providerProfileFacts };
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
-import { toolPath } from './tools.mjs';
+import { toolBinPath, toolPath } from './tools.mjs';
 import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
 import { RELEASE_LOCK, showState, workflowLayout } from './names.mjs';
 
@@ -104,7 +104,8 @@ export function importHost(source, builder, env = process.env) {
 // release.json is not covered by the content hash, so a field a run operation reads must be proven by something the
 // release does record. Tools are proven by the lock file, whose fingerprint the trusted activation records: rebuilding
 // it from the pinned components must reproduce exactly the fingerprint release.json names. The executable names are a
-// project setting, so they cannot be derived; they are accepted only as plain file names under the pinned version.
+// project setting, so they cannot be derived; they are accepted only as a file name, or one folder and a file name,
+// under the pinned version.
 export function releaseTools(release, dir) {
   const id = release?.id ?? '(unknown)';
   const artifact = dir;
@@ -126,7 +127,7 @@ export function releaseTools(release, dir) {
     if (tool.version !== entry.version) refuse(`${name} records version ${JSON.stringify(tool.version)} but the lock pins ${JSON.stringify(entry.version)}`);
     if (!tool.bin || typeof tool.bin !== 'object' || !Object.keys(tool.bin).length) refuse(`${name} records no executable names`);
     for (const [platform, file] of Object.entries(tool.bin)) {
-      if (typeof file !== 'string' || !file || file === '.' || file === '..' || /[\\/]/.test(file)) refuse(`${name} records an unsafe executable name for ${platform}`);
+      if (!toolBinPath(file)) refuse(`${name} records an unsafe executable name for ${platform}`);
     }
     // Archon is the tool this host actually executes for run operations. The lock pins the downloaded asset bytes,
     // not an arbitrary executable name from release.json; an archive digest cannot prove its extracted executable.

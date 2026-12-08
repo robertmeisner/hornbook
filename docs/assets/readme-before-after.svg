@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 378" width="740" height="378" role="img" aria-labelledby="title">
+  <title id="title">Before and after: with a coding agent alone you describe a change in a chat, read its diff yourself, merge when you choose and keep only the chat. Through Hornbook the change starts as an approved task with acceptance criteria, an independent reviewer and your checks test it, a person accepts it, every decision is kept in your Git, and time, tokens and cost are counted per task within spend limits.</title>
+  <style>
+    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1b2a41 }
+    .heading { font-size: 17px; font-weight: 700 }
+    .stage, .node { fill: #1b2a41; stroke: #7a4e22; stroke-width: 2 }
+    .stage-label, .node-label { fill: #f8f1e1; font-weight: 700; text-anchor: middle }
+    .stage-label { font-size: 13px; letter-spacing: 0.5px }
+    .node-label { font-size: 15px }
+    .shared, .full { fill: #efe3c6; stroke: #b08d57; stroke-width: 1.5 }
+    .fast { fill: #f8f1e1; stroke: #7a4e22; stroke-width: 1.5; stroke-dasharray: 5 3 }
+    .tag { font-weight: 700; fill: #7a4e22 }
+    .gate { font-style: italic; fill: #7a4e22; font-weight: 600 }
+    .link { stroke: #7a4e22; stroke-width: 2; fill: none }
+  </style>
+  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7a4e22"/></marker></defs>
+  <rect x="1" y="1" width="738" height="376" rx="14" fill="#f8f1e1" stroke="#b08d57" stroke-width="2"/>
+  <text x="16" y="34" class="heading"><tspan x="16" dy="0">Before and after: one coding agent, alone and through Hornbook</tspan></text>
+  <text x="146" y="62" class="tag"><tspan x="146" dy="0">A coding agent alone</tspan></text>
+  <text x="444" y="62" class="tag"><tspan x="444" dy="0">The same agent through Hornbook</tspan></text>
+  <rect class="stage" x="16" y="74" width="110" height="50" rx="8"/>
+  <text x="71" y="103.5" class="stage-label"><tspan x="71" dy="0">The work</tspan></text>
+  <rect class="fast" x="134" y="74" width="290" height="50" rx="8"/>
+  <text x="146" y="96"><tspan x="146" dy="0">You describe a change in a chat,</tspan><tspan x="146" dy="15">and the agent starts.</tspan></text>
+  <rect class="full" x="432" y="74" width="290" height="50" rx="8"/>
+  <text x="444" y="96"><tspan x="444" dy="0">A small task with acceptance criteria,</tspan><tspan x="444" dy="15">approved by a person before it is built.</tspan></text>
+  <rect class="stage" x="16" y="132" width="110" height="50" rx="8"/>
+  <text x="71" y="161.5" class="stage-label"><tspan x="71" dy="0">The check</tspan></text>
+  <rect class="fast" x="134" y="132" width="290" height="50" rx="8"/>
+  <text x="146" y="154"><tspan x="146" dy="0">You read the agent's diff yourself.</tspan></text>
+  <rect class="full" x="432" y="132" width="290" height="50" rx="8"/>
+  <text x="444" y="154"><tspan x="444" dy="0">An independent reviewer and your</tspan><tspan x="444" dy="15">project's own checks test the change.</tspan></text>
+  <rect class="stage" x="16" y="190" width="110" height="50" rx="8"/>
+  <text x="71" y="219.5" class="stage-label"><tspan x="71" dy="0">Landing</tspan></text>
+  <rect class="fast" x="134" y="190" width="290" height="50" rx="8"/>
+  <text x="146" y="212"><tspan x="146" dy="0">The change lands when you merge it.</tspan></text>
+  <rect class="full" x="432" y="190" width="290" height="50" rx="8"/>
+  <text x="444" y="212"><tspan x="444" dy="0">It lands after the checks pass, and a</tspan><tspan x="444" dy="15">person accepts the result.</tspan></text>
+  <rect class="stage" x="16" y="248" width="110" height="50" rx="8"/>
+  <text x="71" y="277.5" class="stage-label"><tspan x="71" dy="0">The record</tspan></text>
+  <rect class="fast" x="134" y="248" width="290" height="50" rx="8"/>
+  <text x="146" y="270"><tspan x="146" dy="0">What happened stays in the chat.</tspan></text>
+  <rect class="full" x="432" y="248" width="290" height="50" rx="8"/>
+  <text x="444" y="270"><tspan x="444" dy="0">Every decision is kept on the</tspan><tspan x="444" dy="15">hb/backlog branch of your Git.</tspan></text>
+  <rect class="stage" x="16" y="306" width="110" height="50" rx="8"/>
+  <text x="71" y="335.5" class="stage-label"><tspan x="71" dy="0">Spend</tspan></text>
+  <rect class="fast" x="134" y="306" width="290" height="50" rx="8"/>
+  <text x="146" y="328"><tspan x="146" dy="0">You see the cost on the provider's bill.</tspan></text>
+  <rect class="full" x="432" y="306" width="290" height="50" rx="8"/>
+  <text x="444" y="328"><tspan x="444" dy="0">Time, tokens and cost per task, with</tspan><tspan x="444" dy="15">spend limits per run, step and day.</tspan></text>
+</svg>

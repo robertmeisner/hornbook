@@ -209,7 +209,10 @@ function fakeArchon(p, root, run, prop, subject) {
   git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json', ...Object.keys(ledgerFiles(relDir)));
   git(p, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release fixture');
   const baseline = git(p, 'rev-parse', 'HEAD');
-  fs.writeFileSync(path.join(prop.art, 'provenance.json'), JSON.stringify({ run, release: 'test', lockFingerprint, builder, baseline }));
+  // An existing provenance is kept, so a case can record the run's provider profile before the fixture is built.
+  const provenanceFile = path.join(prop.art, 'provenance.json');
+  const provenance = fs.existsSync(provenanceFile) ? JSON.parse(fs.readFileSync(provenanceFile, 'utf8')) : { run };
+  fs.writeFileSync(provenanceFile, JSON.stringify({ ...provenance, release: 'test', lockFingerprint, builder, baseline }));
   importHost(ROOT, builder, { HB_HOME: home });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
@@ -292,5 +295,20 @@ describe('hb run with hornbook-adjudicate', () => {
     assert.match(none.stdout.toString(), /no open material task findings; nothing to adjudicate/);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(err(hb('hornbook-adjudicate', '--task', 'DH-1', '--as', 'claude:coord')), /paused/);
+  });
+
+  test('a run launched with a provider profile is confirmed when its profile line names the recorded profile (DH-1574)', () => {
+    const { project: p, root } = fixtures.tasks(1);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
+    const run = '22222222-3333-4444-5555-666666666666';
+    const prop = propose(p, 'task', run);
+    const profile = { id: 'claude-subscription', variant: 'c'.repeat(64) };
+    fs.writeFileSync(path.join(prop.art, 'provenance.json'), JSON.stringify({ run, profile }));
+    const { hb, detail } = fakeArchon(p, root, run, prop, 'task');
+    detail({ user_message: `DH-1 task\nProvider profile: ${profile.id} ${profile.variant}` });
+    const ok = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
+    assert.equal(ok.status, 0, err(ok));
+    assert.match(JSON.parse(ok.stdout).recorded.receipt, /-adjudication-/);
+    assert.equal(history(p).filter((r) => r.type === 'adjudication' && r.actor.id === 'claude:coord').length, 1);
   });
 });

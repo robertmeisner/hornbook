@@ -557,18 +557,40 @@ export function prefetchedArchon(project, limit = 1000) {
   return defaultArchon(project, limit, () => listing.take());
 }
 
+// DH-1597: the pump monitor as the brief shows it, from the read hb monitor status makes (DH-1596). Its runs come from
+// the brief's own Archon client, so the brief reads Archon's run list once. { unavailable } when the read fails.
+export async function briefMonitor(project, { archon, io } = {}) {
+  const readInFlight = () => {
+    try { return { runs: runList(archon).map((r) => ({ id: String(r.id), state: r.status })), unavailable: {} }; } catch (e) { return { runs: [], unavailable: { runs: firstLine(e.message) } }; }
+  };
+  try {
+    // Loaded here: pump-monitor.mjs imports this module, and a static import back makes a cycle that breaks bin/hb.mjs.
+    const { monitorStatus, probePump, readStatusFile } = await import('./pump-monitor.mjs');
+    return await monitorStatus(project, { io: io ?? { readStatus: readStatusFile, probe: (p) => probePump(p), readInFlight } });
+  } catch (e) { return { unavailable: firstLine(e.message) }; }
+}
+
+function monitorLine(m) {
+  if (m.unavailable) return `monitor: unavailable (${m.unavailable})`;
+  if (m.monitor.state === 'not running') return 'monitor: not running; start it with hb monitor start --as <you>';
+  if (m.monitor.state !== 'running') return `monitor: unavailable (the monitor does not answer: ${m.monitor.reason})`;
+  const out = m.lastOutput ? `${m.lastOutput.kind} ${m.lastOutput.ref} at ${m.lastOutput.at}` : 'none';
+  return `monitor: running (process ${m.monitor.pid}), pump ${m.pump.state} (${m.pump.reason}), last cycle ${m.lastCycleAt ?? 'none'}, last output ${out}`;
+}
+
 // --- the brief ---
 
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
 // passes it; a caller that leaves it out gets the parts as before. `ui` is the already-resolved src/ui-state.mjs answer
-// (the one health read is async and happens before this read-only, synchronous read of the rest).
+// (the one health read is async and happens before this read-only, synchronous read of the rest); `monitor`, briefMonitor's
+// answer, is read the same way and added only when given.
 // The provider profile status of a profiled active release, as `{ profiles }`, or nothing: legacy briefs keep their keys (DH-1174).
 function profilesOf(project, env) {
   try { const profiles = profileStatus(project, { env }); return profiles ? { profiles } : {}; }
   catch (e) { return { profiles: { status: 'unavailable', reason: firstLine(e.message) } }; }
 }
 
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, env = process.env } = {}) {
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, monitor, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
@@ -645,6 +667,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     ...(optimisation && { optimisation }),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
+    ...(monitor && { monitor }),
   };
 }
 
@@ -806,6 +829,7 @@ export function briefText(result, now = new Date().toISOString()) {
   const lines = [];
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
+  if (result.monitor) lines.push(monitorLine(result.monitor));
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active, now));

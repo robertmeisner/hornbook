@@ -97,6 +97,10 @@ Ask for a person's decision in chat, including READY approval, acceptance or rej
 
 If hb still requires the person's own command, the agent must leave it pending without asking the person to run it. Record the gap with `hb task lesson <text> --task <id>` or in a new task so a words form can be added, tell the person in chat what is waiting, and wait. `human:robert` set this follow-up rule in the coordinator session on 2026-11-28. Tracked by DH-1116.
 
+## Owner rule: offer Hornbook UI when work starts
+
+When the coordinator starts a coordinating session with a human operator, and when it starts each new batch of work the operator delegates, it asks the operator once in chat whether they want to see Hornbook UI (`hb ui`). The offer is optional and non-blocking: already-authorized work goes on while the answer is pending, and the coordinator opens the UI or gives its link only on a yes. It does not ask again for each task in the batch, and a bounded workflow node never asks. The owner set this rule in the Hornbook Codex project chat on 2026-12-05: "coosrdinator isntructions should always ask human operator if he /she wants to see hornbook ui when starting the work". The shipped hb-coordinator skill states the same duty. Tracked by DH-1545.
+
 ## Current owner reservation on publication
 
 The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Preserve existing private and local work and apply any narrower current scope or pause.
@@ -107,7 +111,7 @@ The earlier automatic doctor-line and acceptance-batch update rule is superseded
 
 ## Documentation
 
-A change people can see updates `docs/guide.md` and the README in the same change. The shipped documentation duty is project-neutral. Tracked by DH-624.
+A change people can see updates `docs/guide.md` (and `docs/guide/features.md` where it lists the feature) in the same change; the README changes only when its value summary, its pictures or its Quickstart change. The shipped documentation duty is project-neutral. Tracked by DH-624 and DH-1536.
 
 ## Test files and shipped workflows
 
@@ -142,6 +146,10 @@ The views of `hb ui` are for people, and people should enjoy working with them. 
 7. It reads as well on a phone as on a wide window.
 
 Acceptance of a task that changes a view includes the coordinator's look at the view in a browser at 1440 and 390 pixels wide, in dark and in light mode. A look that finds the view tiring to use is a reason to send the task back. `human:robert` set this rule in the coordinator session on 2026-12-03. Tracked by DH-1468.
+
+## Monitoring builds
+
+The coordinator keeps watching every build it started or inherited until its result is read and handled, as the hb-coordinator skill's "Keep watching every build until it settles" duty says: `hb watch --all --as <you>` (or the pump) runs in the background, each PENDING, CHANGED and NEEDS COORDINATOR line is acted on, and the watch starts again after any RESULT line other than `RESULT: settled`. Robert Meisner set this rule in the Hornbook Codex coordinator chat on 2026-12-05: "you should always monitor" and "coordiantor must monitor it must be part of the harness". Tracked by DH-1585.
 
 ## Standing facts about this machine and setup (DH-929)
 

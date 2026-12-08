@@ -1042,6 +1042,32 @@ describe('hb run hornbook-recheck', () => {
     assert.equal(rechecks(p).length, 1);
   });
 
+  test('a run launched with a provider profile is confirmed when its profile line names the recorded profile (DH-1574)', () => {
+    const { project: p, root } = fixtures.tasks(1);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'the scope is broad' }]);
+    adjudicate(p, 'task', source, 'S1');
+    const run = '22222222-3333-4444-5555-666666666666';
+    const prop = propose(p, 'task', run);
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const profile = { id: 'claude-subscription', variant: 'c'.repeat(64) };
+    const provenanceFile = path.join(prop.art, 'provenance.json');
+    fs.writeFileSync(provenanceFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(provenanceFile, 'utf8')), profile }));
+    const { hb, detail } = fakeArchon(p, root, run, prop, 'task');
+    const before = tip(p);
+    detail({ user_message: `DH-1 task ${prop.target}\nProvider profile: ${profile.id} ${'d'.repeat(64)}` });
+    const other = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
+    assert.equal(other.status, 1, 'a profile line naming another variant is refused');
+    assert.match(err(other), /nothing recorded/);
+    assert.equal(tip(p), before);
+    detail({ user_message: `DH-1 task ${prop.target}\nProvider profile: ${profile.id} ${profile.variant}` });
+    const done = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
+    assert.equal(done.status, 0, err(done));
+    assert.equal(rechecks(p).length, 1);
+    const receipt = receiptOf(p, rechecks(p)[0].receipt);
+    assert.equal(receipt.actor.id, `archon:${run}:review`);
+    assert.equal(receipt.confirmedBy, 'claude:coord');
+  });
+
   test('no selected finding and no uncovered target launches nothing and prints the reason', () => {
     const { project: p, root } = fixtures.tasks(1);
     const art = path.join(root, 'artifacts/runs/no-work');

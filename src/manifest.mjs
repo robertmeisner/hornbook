@@ -8,6 +8,7 @@ import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } 
 import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
 import { bareFileName, exists, readJson, writeJson } from './util.mjs';
 import { builderRoot } from './identity.mjs';
+import { toolBinPath } from './tools.mjs';
 
 const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
 const GIT = 'git:';
@@ -397,6 +398,10 @@ export function validate(m, MANIFEST = 'the manifest') {
       // The name is joined into the release URL and the tool folder, so it must be one file name and not a path.
       for (const [platform, name] of Object.entries(c.assets)) {
         if (!bareFileName(name)) fail(`${id}: assets.${platform} "${name}" must be a bare file name: not empty, no folder or drive, and not "." or ".."`);
+      }
+      if (c.bin !== undefined && (!c.bin || typeof c.bin !== 'object' || Array.isArray(c.bin))) fail(`${id}: bin must be an object of platform to executable path`);
+      for (const [platform, bin] of Object.entries(c.bin ?? {})) {
+        if (!toolBinPath(bin)) fail(`${id}: bin.${platform} ${JSON.stringify(bin)} must be a file name or one folder and a file name: not empty, absolute or a drive, no "." or ".." part, and no deeper folder`);
       }
     }
     // null is the natural way to extend a component that has an overlay with none; a patch object still deletes a key with null.

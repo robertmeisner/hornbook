@@ -879,6 +879,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         if (claude.named) row.active += `, claude folder ${claude.named}`;
         row.active += `, codex: ${codexHook()}`;
       }
+      // The pinned CLI sits in the tool store, apart from the Pi SDK Archon bundles for its Pi provider.
+      else if (id === 'pi') row.active = `pinned Pi CLI ${release.tools.pi.version} in the hb tool store; Archon's bundled Pi adapter is separate`;
       if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${claude.error ? `unknown (${claude.error})` : authState.claude}${claude.named ? ` (${claude.named})` : ''}`;
     } else if (c.kind === 'plugin' && c.enabled) {
       const plugin = release.plugins.find((p) => p.id === id);

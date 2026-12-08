@@ -8,7 +8,7 @@ import { fetchLedger, staleRefs, tip } from '../components/backlog/lib/ledger.mj
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { dropLessons } from './ui-improvements.mjs';
-import { dropReads, readSync, verifyScript } from './ui-reads.mjs';
+import { adoptAside, aside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
 import { readJson, userHome } from './util.mjs';
 
 // DH-1024: a project's manifest may add entries to the page menu, each validated here before any server starts, so
@@ -107,17 +107,17 @@ export function ledgerTip(project) {
 export async function refreshProject(project, { tipOf, read, now, warm, idle }) {
   const at = tipOf(project);
   if (!at || at === project.ledger) return null;
-  const report = await read(project, ['report', ...(now ? ['--now', now] : [])]);
+  // DH-1567: the refresh reads through the project's second worker, so the page's own reads never wait behind it.
+  const report = await read(aside(project), ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   if (report.ledger === project.ledger) return null;
   project.reads ??= new Map();
-  const next = { ...project, ledger: report.ledger, ...splitWaiting(report.needsYou ?? []), done: report.done ?? [], decisionData: null };
-  // The copy reads through the project's own reader process, so a reader it starts is the page's and ends with it.
-  Object.defineProperty(next, 'worker', { get: () => project.worker, set: (worker) => { project.worker = worker; } });
+  const next = aside(project, { ledger: report.ledger, ...splitWaiting(report.needsYou ?? []), done: report.done ?? [], decisionData: null });
   await warm(next);
   await idle();
   const old = project.ledger;
   Object.assign(project, { ledger: next.ledger, needsYou: next.needsYou, agentQueue: next.agentQueue, done: next.done, decisionData: null });
+  adoptAside(project);
   dropReads(project, old);
   dropLessons(project, old);
   return project.ledger;

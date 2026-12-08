@@ -5,6 +5,7 @@ import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { dash, escapeHtml as escape, newTab } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
+import { restartScript } from './ui-restart.mjs';
 
 // DH-1017: the page's glyphs are drawn inline in code and the logo is embedded as a data address (DH-1314), so it
 // fetches no asset and names no URL of its own. Each view's own icon is in its descriptor.
@@ -34,25 +35,30 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -->`;
 
-// DH-1381: the two palettes. Every view colour that differs between them is a token here, so the theme switch's
+// DH-1381: the palettes. Every view colour that differs between them is a token here, so the theme switch's
 // `data-theme` (or, with none, the system setting) controls every view. The ok, bad and state tokens are the status
 // colours the Workflows, Setup and Improvements views use.
-// DH-1328: the green design system (docs/designs/ui-design-system.md, which test/ui-design-tokens.test.mjs keeps equal
-// to these tokens). Green leads, coral marks only trouble; COMMON holds the scheme-independent tokens and the old names.
+// DH-1328: the design system (docs/designs/ui-design-system.md, which test/ui-design-tokens.test.mjs keeps equal to these
+// tokens); COMMON holds the scheme-independent tokens and the old names.
+// DH-1569: LIGHT and DARK are the neutral palette of Hornbook 0.12.327 (grey ground, blue links; muted is one step darker
+// to reach AA on --panel-2); GREEN and GREEN_DARK are the DH-1328 green palette with its sidebar band, under Green only.
 const COMMON = '--font-title:"Inter Tight",Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-text:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;--text-xs:12px;--text-sm:13px;--text-md:14px;--text-lg:17px;--text-xl:22px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--radius-sm:6px;--radius:10px;--radius-lg:14px;--radius-pill:999px;--shadow:var(--elev-1);--lift:var(--elev-2);--ok:var(--done);--ok-bg:var(--done-bg);--bad:var(--trouble-text);--bad-bg:var(--trouble-bg);--state-ok:var(--done);--state-ok-bg:var(--done-bg)';
-const LIGHT = '--bg:#ffffff;--panel:#ffffff;--panel-2:#f2f6f4;--line:#dfe6e3;--text:#0d1f1b;--muted:#52645f;--accent:#00463c;--accent-soft:#e3efeb;--brand:#e6f5c8;--band:#00463c;--band-soft:#0d5c4f;--band-line:#1f6a5d;--band-text:#ffffff;--band-muted:#b4d3ca;--done:#2f5d12;--done-bg:#e6f5c8;--trouble:#d9452f;--trouble-text:#c03a25;--trouble-bg:#fdebe7;--warn:#8a5a00;--warn-bg:#fff3d6;--elev-1:0 1px 2px rgba(13,31,27,.06);--elev-2:0 4px 12px rgba(13,31,27,.1);--elev-3:0 12px 32px rgba(13,31,27,.16);--dot:#5f716c;--ok-step:#f3faea;--ok-step-line:#cfe8ad;--bad-step:#fdf1ee';
-const DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403a;--text:#e9f1ee;--muted:#9fb3ad;--accent:#2bb39a;--accent-soft:#12352e;--brand:#c9ec9a;--band:#0e3029;--band-soft:#174438;--band-line:#215548;--band-text:#e9f1ee;--band-muted:#9fc0b6;--done:#c9ec9a;--done-bg:#1e3a2c;--trouble:#ff8a76;--trouble-text:#ff8a76;--trouble-bg:#3a1a15;--warn:#f0c36a;--warn-bg:#33270f;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 6px 18px rgba(0,0,0,.45);--elev-3:0 16px 40px rgba(0,0,0,.55);--dot:#8fa39d;--ok-step:#14271f;--ok-step-line:#2c5a3a;--bad-step:#2a1512';
+const LIGHT = '--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6a707f;--accent:#2563eb;--accent-soft:#eff6ff;--brand:#1b2a41;--done:#15803d;--done-bg:#dcfce7;--trouble:#b91c1c;--trouble-text:#b91c1c;--trouble-bg:#fee2e2;--warn:#b45309;--warn-bg:#fef3c7;--elev-1:0 1px 2px rgba(16,24,40,.05);--elev-2:0 4px 12px rgba(16,24,40,.08);--elev-3:0 12px 32px rgba(16,24,40,.14);--dot:#64748b;--ok-step:#f0fdf4;--ok-step-line:#bbf7d0;--bad-step:#fef2f2';
+const DARK = '--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--brand:#b08d57;--done:#86efac;--done-bg:#12301e;--trouble:#fca5a5;--trouble-text:#fca5a5;--trouble-bg:#3a1616;--warn:#fbbf6a;--warn-bg:#33270f;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 6px 18px rgba(0,0,0,.45);--elev-3:0 16px 40px rgba(0,0,0,.55);--dot:#8b97a7;--ok-step:#11251a;--ok-step-line:#1f5133;--bad-step:#2a1414';
+const GREEN = '--bg:#ffffff;--panel:#ffffff;--panel-2:#f2f6f4;--line:#dfe6e3;--text:#0d1f1b;--muted:#52645f;--accent:#00463c;--accent-soft:#e3efeb;--brand:#e6f5c8;--band:#00463c;--band-soft:#0d5c4f;--band-line:#1f6a5d;--band-text:#ffffff;--band-muted:#b4d3ca;--done:#2f5d12;--done-bg:#e6f5c8;--trouble:#d9452f;--trouble-text:#c03a25;--trouble-bg:#fdebe7;--warn:#8a5a00;--warn-bg:#fff3d6;--elev-1:0 1px 2px rgba(13,31,27,.06);--elev-2:0 4px 12px rgba(13,31,27,.1);--elev-3:0 12px 32px rgba(13,31,27,.16);--dot:#5f716c;--ok-step:#f3faea;--ok-step-line:#cfe8ad;--bad-step:#fdf1ee';
+const GREEN_DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403a;--text:#e9f1ee;--muted:#9fb3ad;--accent:#2bb39a;--accent-soft:#12352e;--brand:#c9ec9a;--band:#0e3029;--band-soft:#174438;--band-line:#215548;--band-text:#e9f1ee;--band-muted:#9fc0b6;--done:#c9ec9a;--done-bg:#1e3a2c;--trouble:#ff8a76;--trouble-text:#ff8a76;--trouble-bg:#3a1a15;--warn:#f0c36a;--warn-bg:#33270f;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 6px 18px rgba(0,0,0,.45);--elev-3:0 16px 40px rgba(0,0,0,.55);--dot:#8fa39d;--ok-step:#14271f;--ok-step-line:#2c5a3a;--bad-step:#2a1512';
 
 // DH-1381: the theme switch. It runs in the head before the style, so the first paint already has the stored theme;
-// storage that is missing or throws leaves System. Clicks are delegated, as the buttons are parsed after it runs.
+// DH-1569: a missing, unknown (the old System included) or blocked value sets none, so the neutral palette follows the
+// system setting. Clicks are delegated, as the buttons are parsed after it runs.
 const THEME_SCRIPT = `<script id="theme-switch">(function(){var K='hb-theme',d=document,r=d.documentElement,v=null;
 try{v=localStorage.getItem(K)}catch(e){}
-if(v!=='light'&&v!=='dark')v='system';
-function apply(){if(v==='system')r.removeAttribute('data-theme');else r.setAttribute('data-theme',v);var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===v))}
+if(v!=='light'&&v!=='dark'&&v!=='green')v=null;
+function apply(){if(v)r.setAttribute('data-theme',v);else r.removeAttribute('data-theme');var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===v))}
 apply();d.addEventListener('DOMContentLoaded',apply);
 d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');apply();try{localStorage.setItem(K,v)}catch(e){}});})();</script>`;
-const THEMES = [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']];
-const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="${v === 'system'}">${label}</button>`).join('')}</div>`;
+const THEMES = [['light', 'Light'], ['dark', 'Dark'], ['green', 'Green']];
+const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="false">${label}</button>`).join('')}</div>`;
 
 // The page style: the base rules, then each view's own `style`.
 const BASE_STYLE = `
@@ -60,6 +66,8 @@ const BASE_STYLE = `
 :root[data-theme=light]{color-scheme:light;${LIGHT}}
 :root[data-theme=dark]{color-scheme:dark;${DARK}}
 @media (prefers-color-scheme: dark){:root:not([data-theme]){${DARK}}}
+:root[data-theme=green]{${GREEN}}
+@media (prefers-color-scheme: dark){:root[data-theme=green]{${GREEN_DARK}}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:var(--text-md)/1.5 var(--font-text);-webkit-font-smoothing:antialiased}
@@ -71,7 +79,8 @@ button:hover,select:hover{border-color:var(--accent)}
 button.control{padding:5px 14px;border-color:var(--accent);background:var(--accent);color:var(--panel);font-weight:600;cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
-.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--line:var(--band-line);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
+.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
+:root[data-theme=green] .sidebar{background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--line:var(--band-line)}
 .brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand)}
 .brand-mark{flex:none;width:24px;height:24px}
 .side-body{display:contents}
@@ -112,7 +121,8 @@ details.more{margin:0 0 14px}
 details.more>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content}
 details.more[open]>summary{margin-bottom:6px}
 .release-banner{margin:0;padding:10px clamp(20px,3vw,32px);background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--line);font-weight:600}
-.release-banner code{font:13px var(--font-mono)}
+.release-banner code{font:13px var(--font-mono);overflow-wrap:anywhere}
+.release-banner .control{margin-left:4px}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
 th{overflow-wrap:normal}
@@ -227,8 +237,9 @@ function nav(views, view, key, all) {
 export const reloadScript = (boot) => `(function(){var B=${JSON.stringify(String(boot)).replace(/</g, '\\u003c')},done=false;
 setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(!done&&j&&j.boot&&j.boot!==B){done=true;location.reload()}},function(){})},10000);})();`;
 
-// DH-1430: the newer-release banner, when the active release is no longer the one the page started on.
-const releaseBanner = ({ running, active, command }) => `<p class="release-banner" id="release-banner" role="status">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code></p>`;
+// DH-1430: the newer-release banner, when the active release is no longer the one the page started on. DH-1599: it
+// carries the restart token, and the Restart dashboard button, its status line and script only with an owned restart path.
+const releaseBanner = ({ running, active, command, token = '', owned = false }, boot) => `<p class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''}</p>${owned ? `<script id="release-restart">${restartScript(boot, token, command)}</script>` : ''}`;
 
 // DH-1469: `running` is a count, or `{ error }` when Archon's run list cannot be read.
 const unread = (why) => `Active runs are not counted: Archon's run list cannot be read (${why}). The next page load asks again`;
@@ -279,7 +290,7 @@ ${THEME_SWITCH}
 </aside>
 <div class="content">
 <header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
-${notice ? releaseBanner(notice) : ''}<main class="main">${content}</main>
+${notice ? releaseBanner(notice, boot) : ''}<main class="main">${content}</main>
 </div>
 </div>
 ${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;

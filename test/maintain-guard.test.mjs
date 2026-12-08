@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { after, before, test } from 'node:test';
+import { before, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { startTimeOf } from './started-pid.mjs';
 import { guard, PATH_PROOFS, slug } from '../components/workflows/.shared/maintain-guard.mjs';
@@ -19,10 +19,10 @@ function age(p, hours) {
   if (st.isDirectory()) for (const n of fs.readdirSync(p)) age(path.join(p, n), hours);
   if (!st.isSymbolicLink()) fs.utimesSync(p, t, t);
 }
-const started = [];
-function startIn(cwd) {
+// Starts an idle Node process in cwd and ends it when test t ends: a test-level hook runs before the suite's leak check.
+function startIn(t, cwd) {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { cwd, stdio: 'ignore', windowsHide: true });
-  started.push(child);
+  t.after(() => end(child));
   return new Promise((resolve, reject) => { child.once('spawn', () => resolve(child)); child.once('error', reject); });
 }
 const end = (child) => new Promise((resolve) => {
@@ -71,11 +71,8 @@ before(async () => {
   age(root, 48);
   age(p.recent, 1);
   age(p.gitTemp, 2);
-  const busy = PROC ? await startIn(path.dirname(p.busy)) : null;
-  const sleeper = await startIn(root);
-  fx = { root, project, wt, archon, p, busy, sleeper, dir: (f) => path.dirname(f) };
+  fx = { root, project, wt, archon, p, dir: (f) => path.dirname(f) };
 });
-after(async () => { for (const child of started) await end(child); });
 
 // Runs the guard over drafts with a fresh artifacts folder; returns its result and the folder.
 function run(proposals, evidence = {}) {
@@ -88,7 +85,8 @@ const pathDraft = (target, kind = 'checkTemp') => ({ kind, target, apply: `rm -r
 const dropOf = (result, target) => result.dropped.find((d) => d.target === target);
 const keptOf = (result, target) => result.kept.find((k) => k.target === target);
 
-test('activity and protection: a recent file, a .hb-keep and a live working folder each stop a proposal', () => {
+test('activity and protection: a recent file, a .hb-keep and a live working folder each stop a proposal', async (t) => {
+  if (PROC) await startIn(t, fx.dir(fx.p.busy));
   const rows = [
     { name: 'a file modified one hour ago', target: fx.dir(fx.p.recent), reason: 'quiet' },
     { name: 'a .hb-keep inside', target: fx.dir(fx.p.keep), reason: 'unprotected' },
@@ -131,8 +129,9 @@ test('attribution and keep: a folder outside every root is dropped, one that pas
   assert.equal(keptOf(result, fx.p.gitTemp)?.tier, 'lossless', JSON.stringify(result.dropped));
 });
 
-test('processes: kept as judgment while the pid runs with its start time, gone once it ended', { skip: !PROC }, async () => {
-  const pid = fx.sleeper.pid;
+test('processes: kept as judgment while the pid runs with its start time, gone once it ended', { skip: !PROC }, async (t) => {
+  const sleeper = await startIn(t, fx.root);
+  const pid = sleeper.pid;
   const evidence = { processes: [{ pid, startTime: startTimeOf(pid) }, { pid: 1, startTime: '-1' }] };
   const draft = [{ kind: 'process', target: pid, apply: `kill ${pid}`, reason: 'left to init' },
     { kind: 'process', target: 1, apply: 'kill 1' }];
@@ -142,7 +141,7 @@ test('processes: kept as judgment while the pid runs with its start time, gone o
   assert.equal(k.batch, false);
   assert.equal(k.proofs.running.ok, true);
   assert.equal(dropOf(live, 1)?.reason, 'gone', 'a start time that differs is a reused pid');
-  await end(fx.sleeper);
+  await end(sleeper);
   assert.equal(dropOf(run(draft, evidence), pid)?.reason, 'gone');
 });
 

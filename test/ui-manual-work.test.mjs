@@ -65,7 +65,7 @@ test('Overview, Tasks, a task, Decisions, a decision, Documents and Help link th
   assert.ok(decision, 'the fixture decision is listed');
   // [address, the title's closing tag, the title link, the panels' [heading, link]]
   const views = [
-    ['/p/shop/overview', '<h1>Overview</h1>', 'overview#overview', [['Needs you', 'overview#needs-you'], ['Running now', 'overview#running-now'], ['Landed today <span class="badge">0</span>', 'overview#landed-today'], ['Trend, last six weeks', 'overview#trend-last-six-weeks']]],
+    ['/p/shop/overview', '<h1>Overview</h1>', 'overview#overview', [['Needs you', 'overview#needs-you'], ['Running now', 'overview#running-now'], ['Done, last 24 hours <span class="badge">0</span>', 'overview#done-last-24-hours'], ['Quality and cost', 'overview#quality-and-cost']]],
     ['/p/shop/tasks', '<h1>Tasks</h1>', 'tasks#stage-columns', []],
     ['/p/shop/task/DH-1', '<h2 class="pane-title"[^>]*>DH-1 Task 1</h2>', 'tasks#a-tasks-page', [['Description', 'tasks#description'], ['Open questions', 'tasks#open-questions'], ['Acceptance criteria', 'tasks#acceptance-criteria'], ['Open findings', 'tasks#open-findings'], ['Review advice', 'tasks#review-advice'], ['History', 'tasks#history']]],
     ['/p/shop/decisions', '<h1>Decisions</h1>', 'decisions#decisions', [['Project decisions', 'decisions#project-decisions']]],

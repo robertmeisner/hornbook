@@ -84,7 +84,7 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
   assert.match(await read(two.url, '/p/lab/tasks'), /<h1>Tasks<\/h1>/, 'Tasks keeps its route');
 });
 
-test('Needs you holds one compact card per waiting item: project tag, task link and one action line, no question text', async (t) => {
+test('Needs you holds one compact card per waiting item: project tag, task link, title and one action line, no question text', async (t) => {
   const ACTIONS = ['Accept result', 'Approve READY', 'Answer groom question'];
   const one = await start(t, [{ dir: fixture(), name: 'shop' }]);
   const body = await read(one.url, '/p/shop/overview');
@@ -101,7 +101,8 @@ test('Needs you holds one compact card per waiting item: project tag, task link 
   }
   assert.deepEqual(action, { 'DH-1': 'Answer groom question', 'DH-2': 'Accept result', 'DH-3': 'Approve READY' });
   assert.ok(!body.includes('Question-Text-Marker'), 'the question text is not shown');
-  assert.ok(!section(body, 'ov-needs').includes('Task 2'), 'the result text is not shown');
+  // DH-1603: a card names its task's title, and nothing else of the task.
+  assert.ok(found.find((c) => c.includes('/task/DH-2"')).includes('<span class="ov-title">Task 2</span>'), 'the title is shown');
   const two = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }]);
   const all = cards(await read(two.url, '/overview'));
   assert.equal(all.length, 6);
@@ -141,7 +142,7 @@ test('Running now lists the active runs of this checkout with task, workflow, st
   assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now">How this works</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
   assert.ok(!quiet.includes('No console is running'), 'no console notice');
   assert.equal(cards(quiet).length, 3, 'Needs you still serves');
-  section(quiet, 'ov-landed');
+  section(quiet, 'ov-done');
 });
 
 // DH-1469: Running now and the header counter read Archon's run list (as hb report does), so they need no console.
@@ -168,7 +169,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   for (const n of [1, 2]) assert.ok(running.includes(`href="/p/shop/workflows/run/${ID(n)}"`), `the workflow links run ${n}'s page`);
   assert.ok(!running.includes('No console is running') && !body.includes('elsewhere-flow') && !body.includes('DH-9'), 'no console notice; another checkout is left out');
   assert.match(await read(s.url, `/p/shop/workflows/run/${ID(2)}`), /hornbook-groom/, 'the run page answers for a run only the list holds');
-  // A paused run is still in progress: it is counted and marked paused.
+  // A paused run is still in progress: the counter counts it, Running now lists it marked paused.
   const paused = listed('approve', { id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, message: 'Backlog task DH-2 (version x): Task 2' });
   const p2 = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs: [...runs, paused] }) });
   const withPaused = await read(p2.url, '/p/shop/overview');
@@ -178,24 +179,24 @@ test('with no console, the counter and Running now list the runs in progress fro
   assert.match(first[1], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
 });
 
-test('Landed today lists the tasks accepted in the report window as id and title, with a count badge', async (t) => {
+test('Done, last 24 hours lists the tasks accepted in the report window as id and title, with a count badge', async (t) => {
   const dir = fixture();
   const first = acceptedAt(dir, 'DH-4'), second = acceptedAt(dir, 'DH-5');
   assert.ok(first < second, 'DH-4 was accepted before DH-5');
   // The window opens exactly at DH-5's acceptance, so DH-4 falls outside it.
   const s = await start(t, [{ dir, name: 'shop' }], { now: second + DAY });
-  const landed = section(await read(s.url, '/p/shop/overview'), 'ov-landed');
-  assert.match(landed, /<h2>Landed today <span class="badge">1<\/span><\/h2>/, 'the badge counts the landed tasks');
+  const landed = section(await read(s.url, '/p/shop/overview'), 'ov-done');
+  assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><\/h2>/, 'the badge counts the accepted tasks');
   assert.deepEqual(rows(landed).map((r) => r.map(text)), [['DH-5', 'Task 5']], 'one two-column row of id and title');
   assert.ok(landed.includes('href="/p/shop/task/DH-5"'));
   const later = await start(t, [{ dir: fixture(), name: 'shop' }], { now: second + 3 * DAY });
-  const none = section(await read(later.url, '/p/shop/overview'), 'ov-landed');
-  assert.match(none, /Nothing landed today/);
+  const none = section(await read(later.url, '/p/shop/overview'), 'ov-done');
+  assert.match(none, /Nothing done in the last 24 hours/);
   assert.deepEqual(rows(none), []);
 });
 
 // DH-1388: on a phone each Overview table scrolls sideways in its own box, so a long title never cuts an id.
-test('Running now and Landed today each put their table in its own sideways-scrolling box', async (t) => {
+test('Running now and Done, last 24 hours each put their table in its own sideways-scrolling box', async (t) => {
   const ID = `${'1'.padStart(8, '0')}-0000-4000-8000-${'1'.padStart(12, '0')}`;
   const dir = fixture();
   const now = acceptedAt(dir, 'DH-5') + DAY;
@@ -203,7 +204,7 @@ test('Running now and Landed today each put their table in its own sideways-scro
   writeJournal(dir, box('journal'), [{ run: ID, task: 'DH-4' }]);
   const s = await start(t, [{ dir, name: 'shop' }], { now, runs, definitions: [definition('hornbook-task', [['implement']])] });
   const body = await read(s.url, '/p/shop/overview');
-  for (const cls of ['ov-running', 'ov-landed']) {
+  for (const cls of ['ov-running', 'ov-done']) {
     const panel = section(body, cls);
     assert.equal(rows(panel).length, 1, `${cls} has one row`);
     const tables = panel.match(/<table class="ov-table">/g) ?? [];
@@ -213,14 +214,14 @@ test('Running now and Landed today each put their table in its own sideways-scro
   assert.match(OVERVIEW_VIEW.style, /^\.ov-scroll\{(?:[^}]*;)?overflow-x:auto[;}]/m, 'the box scrolls sideways');
 });
 
-test('Landed today shows its first 8 rows and folds the other 4 behind a closed "Show 4 more", with a badge of 12', async () => {
+test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a closed "Show 4 more", with a badge of 12', async () => {
   // In-process over a fake report and task read; with no console the Running now panel only notes it.
   const done = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}` }));
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir: path.join(TEST_TMP, 'ui-overview-none') };
   const read = async () => ({ tasks: done.map((d) => ({ ...d, title: `Title ${d.id}` })) });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
-  const landed = section(body, 'ov-landed');
-  assert.match(landed, /<h2>Landed today <span class="badge">12<\/span><\/h2>/, 'the badge counts all 12');
+  const landed = section(body, 'ov-done');
+  assert.match(landed, /<h2>Done, last 24 hours <span class="badge">12<\/span><\/h2>/, 'the badge counts all 12');
   assert.deepEqual(rows(outsideDetails(landed)).map((r) => text(r[0])), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-8'], 'the first 8 rows show');
   const folded = /<details class="fold"><summary>Show 4 more<\/summary>([\s\S]*?)<\/details>/.exec(landed);
   assert.ok(folded, 'a closed Show 4 more toggle');
@@ -232,7 +233,7 @@ test('Landed today shows its first 8 rows and folds the other 4 behind a closed 
   assert.match(OVERVIEW_VIEW.style, /^\.ov-nowrap\{(?:[^}]*;)?white-space:nowrap[;}]/m, 'the cell does not wrap');
 });
 
-// ---- DH-1438: the trend panel, from an injected metrics reader -------------------------------------------------------
+// ---- DH-1438: the trend, in the Quality and cost section opened by ?quality=1 (DH-1603), from an injected metrics reader---------------------------------------------------
 
 // With the page clock T0 on 2026-12-01, the three weekly reads are those of the Metrics view (TREND in test/ui-metrics.test.mjs).
 const WEEKLY = [['--since', '2026-11-25', '--until', '2026-12-02'], ['--since', '2026-11-11', '--until', '2026-11-18'], ['--since', '2026-10-28', '--until', '2026-11-04']];
@@ -270,7 +271,7 @@ async function settle(url, rel, done = (b) => !waiting(b)) {
   }
   throw new Error(`${rel} never settled`);
 }
-const blocks = (body) => Object.fromEntries(section(body, 'ov-trends').split('<div class="ov-trend"><h3>').slice(1).map((b) => [b.slice(0, b.indexOf('</h3>')), b]));
+const blocks = (body) => Object.fromEntries(section(body, 'ov-quality').split('<div class="ov-trend"><h4>').slice(1).map((b) => [b.slice(0, b.indexOf('</h4>')), b]));
 const figure = (block, label) => {
   const at = block.indexOf(`<span class="ov-trend-label">${label}</span>`);
   assert.ok(at >= 0, `the ${label} figure`);
@@ -282,9 +283,9 @@ test('Trend, last six weeks: one project shows its cohort and the Median lead ti
   const weeks = [1, 2, null, 4, 5, 6].map((h, i) => (h === null ? {} : { lead: h * HOUR, pass: 0.9 - i / 10 }));
   const reader = stubReader({ shop: weeks });
   const s = await start(t, [{ dir: fixture(), name: 'shop' }], { metrics: reader.read });
-  const body = await settle(s.url, '/p/shop/overview');
-  assert.ok(body.indexOf('ov-landed') < body.indexOf('ov-trends'), 'the panel follows Landed today');
-  assert.match(section(body, 'ov-trends'), /<h2>Trend, last six weeks<\/h2>/);
+  const body = await settle(s.url, '/p/shop/overview?quality=1');
+  assert.ok(body.indexOf('<section class="ov-panel ov-done"') < body.indexOf('<section class="ov-panel ov-quality"'), 'Quality and cost follows Done, last 24 hours');
+  assert.match(section(body, 'ov-quality'), /<h2>Quality and cost<\/h2>[\s\S]*<h3>Trend, last six weeks<\/h3>/);
   const shop = blocks(body).shop;
   assert.ok(shop, 'a block names the project');
   assert.ok(shop.includes(`<p class="ov-trend-cohort">${TITLE}</p>`), 'the block names the cohort the Metrics dashboard opens on');
@@ -302,7 +303,7 @@ test('Trend, last six weeks over All projects: each project its own block, and t
   const four = (key) => [[], ...WEEKLY].map((args) => reader.calls.filter((c) => c.key === key && same(c.args, args)));
   // DH-1571: the page start reads nothing; the Overview's requests read the default and weekly reports.
   for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [0, 0, 0, 0], `${key}: the page start made no read`);
-  const body = await settle(s.url, '/overview');
+  const body = await settle(s.url, '/overview?quality=1');
   const found = blocks(body);
   assert.deepEqual(Object.keys(found).sort(), ['lab', 'shop'], 'two blocks');
   assert.match(figure(found.shop, 'Median lead time').finding, /^Six weeks: same/);
@@ -310,7 +311,7 @@ test('Trend, last six weeks over All projects: each project its own block, and t
   assert.match(figure(found.lab, 'Median lead time').finding, /^Six weeks: lower/);
   assert.deepEqual(figure(found.lab, 'Median lead time').points.map(([, v]) => v), [3, 3, 3, 3, 3, 2].map((h) => h * HOUR), "lab's own values");
   for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: the Overview made each read once`);
-  await settle(s.url, '/overview');
+  await settle(s.url, '/overview?quality=1');
   await read(s.url, '/p/shop/metrics');
   await read(s.url, '/p/lab/metrics');
   for (const key of ['shop', 'lab']) assert.deepEqual(four(key).map((c) => c.length), [1, 1, 1, 1], `${key}: a second Overview and the Metrics view add no read`);
@@ -324,19 +325,19 @@ test('Trend, last six weeks: a pending weekly read shows a placeholder, a failed
   const dirs = [fixture(), fixture()];
   const s = await start(t, [{ dir: dirs[0], name: 'shop' }, { dir: dirs[1], name: 'lab' }], { metrics: reader.read });
   // DH-1571: the page runs one read at a time, so lab is read first; a held shop read would hold any lab read behind it.
-  await settle(s.url, '/p/lab/overview');
-  const body = await settle(s.url, '/overview', (b) => b.includes('ledger-unreadable-marker') && !waiting(blocks(b).lab));
+  await settle(s.url, '/p/lab/overview?quality=1');
+  const body = await settle(s.url, '/overview?quality=1', (b) => b.includes('ledger-unreadable-marker') && !waiting(blocks(b).lab));
   const { shop, lab } = blocks(body);
   assert.ok(waiting(shop) && !shop.includes('<figure'), 'the pending weeks hold a placeholder in place of the lines');
   assert.match(shop, /<span class="gap">missing<\/span> The trend for the weeks Nov 4 to Nov 17: hb metrics could not be read: ledger-unreadable-marker/, 'a note names the failed read');
   assert.ok(shop.includes('<meta http-equiv="refresh" content="5">') && !body.includes('is being read'), 'the refresh tag, and no sentence');
   assert.equal(figure(lab, 'Median lead time').points.length, 6, "the second project's block is drawn");
   release();
-  const drawn = blocks(await settle(s.url, '/overview', (b) => blocks(b).shop.includes('ledger-unreadable-marker') && blocks(b).shop.includes('trend-line'))).shop;
+  const drawn = blocks(await settle(s.url, '/overview?quality=1', (b) => blocks(b).shop.includes('ledger-unreadable-marker') && blocks(b).shop.includes('trend-line'))).shop;
   assert.deepEqual(figure(drawn, 'Median lead time').points, [[0, HOUR], [1, 2 * HOUR], [4, 5 * HOUR], [5, 6 * HOUR]], 'no point for the two failed weeks, never a zero');
   const plain = await start(t, [{ dir: dirs[0], name: 'shop' }, { dir: dirs[1], name: 'lab' }]);
   const without = await read(plain.url, '/overview');
-  for (const cls of ['ov-needs', 'ov-running', 'ov-landed']) assert.equal(section(body, cls), section(without, cls), `${cls} renders as in a page with no trend`);
+  for (const cls of ['ov-needs', 'ov-running', 'ov-done']) assert.equal(section(body, cls), section(without, cls), `${cls} renders as in a page with no trend`);
 });
 
 test('Trend, last six weeks: a default report with no cohort that ran gives one line, one still pending a placeholder; no figure and no weekly read of its own', async (t) => {
@@ -344,7 +345,7 @@ test('Trend, last six weeks: a default report with no cohort that ran gives one 
   const reader = stubReader({}, { hold, cohort: () => false });
   const s = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { metrics: reader.read });
   assert.equal(reader.calls.length, 0, 'the page start makes no read');
-  const body = await settle(s.url, '/overview', (b) => blocks(b).shop.includes('No model cohort ran'));
+  const body = await settle(s.url, '/overview?quality=1', (b) => blocks(b).shop.includes('No model cohort ran'));
   const { shop, lab } = blocks(body);
   for (const [key, block] of [['shop', shop], ['lab', lab]]) assert.ok(!block.includes('<figure') && !block.includes('ov-trend-cohort'), `${key}: no figure`);
   assert.equal((shop.match(/<p class="trend-note">/g) ?? []).length, 1, 'shop: one explanatory line');
@@ -352,21 +353,21 @@ test('Trend, last six weeks: a default report with no cohort that ran gives one 
   assert.ok(!shop.includes('http-equiv="refresh"') && !waiting(shop), 'no cohort is final, not pending');
   assert.ok(lab.includes('<meta http-equiv="refresh" content="5">') && waiting(lab), 'the pending default shows a placeholder and carries the refresh tag');
   assert.ok(!lab.includes('trend-note') && !body.includes('is being read'), 'and no sentence');
-  await read(s.url, '/overview');
+  await read(s.url, '/overview?quality=1');
   assert.deepEqual(reader.calls.map((c) => [c.key, c.args]), [['shop', []], ['lab', []]], 'each default report is read once, and no weekly read is made without a cohort');
 });
 
-// ---- DH-1470: the figures row, one-line empty cards and the read placeholder, in-process over fake reads ------------
+// ---- DH-1470, DH-1603: the summary table, Quality and cost, one-line empty panels and the read placeholder, in-process -
 
 // A project over a fake report (`needsYou`, `done`), a kept task list titling the landed tasks and Archon's run list
-// answering `runs`; `render(all)` draws its Overview (`all`: All projects over `others` too).
+// answering `runs`; `render(all, others, query)` draws its Overview (`all`: All projects over `others` too).
 const RUNS = new WeakMap();
 function inProcess(key, { needsYou = [], done = [], runs = [], metrics = noMetrics } = {}) {
   const project = { key, name: key, ledger: 'abc', needsYou, done, dir: path.join(TEST_TMP, 'ui-overview-none') };
   RUNS.set(project, runs);
   const read = async () => ({ tasks: done.map((d) => ({ ...d, title: `Title ${d.id}` })) });
   const ctx = { now: T0, ownRuns: async (p) => ({ runs: RUNS.get(p) ?? [] }) };
-  const render = (all = false, others = []) => OVERVIEW_VIEW.route({ project, parts: all ? ['overview'] : ['p', key, 'overview'], ctx, projects: [project, ...others], read, metrics });
+  const render = (all = false, others = [], query = '') => OVERVIEW_VIEW.route({ project, parts: all ? ['overview'] : ['p', key, 'overview'], query: new URLSearchParams(query), ctx, projects: [project, ...others], read, metrics });
   return { project, render };
 }
 // Renders until `done(body)` holds; the fake reads settle within a turn of the event loop.
@@ -386,38 +387,30 @@ const headlineReader = (pass, usd, hold = () => null) => async (project, args) =
   await hold(k);
   return k >= 0 ? report({ lead: HOUR, pass }, { lead: HOUR, pass }) : headlineReport(pass, usd);
 };
-const figuresOf = (html) => [...html.matchAll(/<a class="ov-figure" href="([^"]*)">([\s\S]*?)<\/a>/g)]
-  .map((m) => [m[1], /<span class="ov-figure-value">([\s\S]*?)<\/span>/.exec(m[2])?.[1], /<span class="ov-figure-label">([\s\S]*?)<\/span>/.exec(m[2])?.[1]]);
-const figureRows = (body) => [...body.matchAll(/<div class="ov-figures">([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+// The value cells of a table's rows as [href, value]; the first cell (the project) as its text.
+const valueRows = (html) => rows(html).map((r) => [text(r[0]), ...r.slice(1).map((c) => [/href="([^"]*)"/.exec(c)?.[1], /^<a [^>]*>([\s\S]*?)<\/a>$/.exec(c)?.[1]])]);
+const summaryOf = (body) => { const m = /<table class="ov-table ov-summary">([\s\S]*?)<\/table>/.exec(body); assert.ok(m, 'the summary table'); return valueRows(m[1]); };
+const qualityOf = (body) => { const m = /<table class="ov-table ov-quality-table">([\s\S]*?)<\/table>/.exec(body); assert.ok(m, 'the rate and cost table'); return valueRows(m[1]); };
 
-test('a figures row before every panel: waiting, running, landed today, first-pass rate and cost per task, each linking its view', async () => {
+test('a summary row per project (waiting, running, paused, done) linking its views, and with ?quality=1 its rate and cost linking Metrics', async () => {
   const run = { ...runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'implement' };
   const shop = inProcess('shop', {
     needsYou: [{ id: 'DH-1', outcome: 'Acceptance' }, { id: 'DH-2', outcome: 'PO approval' }],
     done: [{ id: 'DH-3' }, { id: 'DH-4' }, { id: 'DH-5' }], runs: [run], metrics: headlineReader(0.75, 4.2),
   });
-  const body = await settleView(() => shop.render());
-  const rows = figureRows(body);
-  assert.equal(rows.length, 1, 'one row for the one project');
-  assert.ok(body.indexOf('<div class="ov-figures">') < body.indexOf('<section class="ov-panel'), 'the row comes before the first panel');
-  assert.deepEqual(figuresOf(rows[0]), [
-    ['/p/shop/tasks', '2', 'waiting on you'],
-    ['/p/shop/workflows', '1', 'running'],
-    ['#landed', '3', 'landed today'],
-    ['/p/shop/metrics', '75 %', 'first-pass, 7 days'],
-    ['/p/shop/metrics', '$4.20', 'per task, 7 days'],
-  ]);
-  assert.match(body, /<section class="ov-panel ov-landed" id="landed">/, 'the landed figure links the list on this page');
-  assert.ok(!rows[0].includes('ov-tag'), 'one project needs no name tag');
-  // All projects: one row per project, led by its name tag, with its own rate and cost.
+  const body = await shop.render();
+  assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
+  assert.match(body, /<section class="ov-panel ov-done" id="done">/, 'the done figure links the list on this page');
+  const open = await settleView(() => shop.render(false, [], 'quality=1'));
+  assert.deepEqual(qualityOf(open), [['shop', ['/p/shop/metrics', '75 %'], ['/p/shop/metrics', '$4.20']]]);
+  // All projects: one row per project, with its own rate and cost.
   const lab = inProcess('lab', { metrics: headlineReader(0.5, 1) });
-  await settleView(() => lab.render());
-  const all = await settleView(() => shop.render(true, [lab.project]));
-  const both = figureRows(all);
-  assert.equal(both.length, 2, 'one row per project');
-  assert.ok(both[0].startsWith('<span class="ov-tag">shop</span>') && both[1].startsWith('<span class="ov-tag">lab</span>'), 'each row is led by its project tag');
-  assert.deepEqual(figuresOf(both[1]).map((f) => f[1]), ['0', '0', '0', '50 %', '$1.00'], "lab's own figures");
-  assert.equal(figuresOf(both[1])[0][0], '/p/lab/tasks', "lab's figures link its own views");
+  await settleView(() => lab.render(false, [], 'quality=1'));
+  const all = await settleView(() => shop.render(true, [lab.project], 'quality=1'));
+  assert.deepEqual(summaryOf(all).map((r) => r[0]), ['shop', 'lab'], 'one row per project');
+  assert.deepEqual(summaryOf(all)[1].slice(1).map((c) => c[1]), ['0', '0', '0', '0'], "lab's own counts");
+  assert.equal(summaryOf(all)[1][1][0], '/p/lab/tasks', "lab's values link its own views");
+  assert.deepEqual(qualityOf(all)[1], ['lab', ['/p/lab/metrics', '50 %'], ['/p/lab/metrics', '$1.00']], "lab's own rate and cost");
 });
 
 test('with nothing waiting and nothing running, Needs you and Running now are each one line', async () => {
@@ -430,39 +423,39 @@ test('with nothing waiting and nothing running, Needs you and Running now are ea
   assert.match(OVERVIEW_VIEW.style, /^\.ov-line\{(?:[^}]*;)?display:flex[;}]/m, 'the heading and its line sit side by side');
 });
 
-test('while the 7-day report or the weekly reads are pending, the trend and the rate and cost figures show a placeholder, then the chart', async () => {
+test('with ?quality=1, while the 7-day report or the weekly reads are pending, the trend and the rate and cost show a placeholder, then the chart', async () => {
   let releaseDefault, releaseWeeks;
   const defaultHeld = new Promise((r) => { releaseDefault = r; });
   const weeksHeld = new Promise((r) => { releaseWeeks = r; });
   const shop = inProcess('shop', { metrics: headlineReader(0.75, 4.2, (k) => (k < 0 ? defaultHeld : weeksHeld)) });
-  const rate = (body) => figuresOf(figureRows(body)[0]).slice(3);
-  const wait = '<span class="ov-figure-value ov-wait" aria-busy="true"></span>';
+  const rate = (body) => qualityOf(body)[0].slice(1);
+  const wait = '<span class="ov-value ov-wait" aria-busy="true"></span>';
+  const render = () => shop.render(false, [], 'quality=1');
   for (const [name, settled] of [['the 7-day report', () => releaseDefault()], ['the weekly reads', () => releaseWeeks()]]) {
-    const body = await shop.render();
-    const trend = section(body, 'ov-trends');
+    const body = await render();
+    const trend = section(body, 'ov-quality').slice(section(body, 'ov-quality').indexOf('Trend, last six weeks'));
     assert.ok(waiting(trend), `${name}: the trend holds a placeholder`);
     assert.ok(!trend.includes('trend-line') && !body.includes('is being read'), `${name}: no chart and no sentence`);
     assert.ok(body.includes('<meta http-equiv="refresh" content="5">'), `${name}: the page refreshes itself`);
-    if (name === 'the 7-day report') assert.equal((figureRows(body)[0].match(new RegExp(wait, 'g')) ?? []).length, 2, 'the rate and cost figures hold a placeholder');
+    if (name === 'the 7-day report') assert.deepEqual(rate(body).map((f) => f[1]), [wait, wait], 'the rate and cost hold a placeholder');
     else assert.deepEqual(rate(body).map((f) => f[1]), ['75 %', '$4.20'], 'the figures show once the 7-day report is read');
     settled();
-    await settleView(() => shop.render(), (b) => (name === 'the 7-day report' ? !figureRows(b)[0].includes('ov-wait') : !waiting(b)));
+    await settleView(render, (b) => (name === 'the 7-day report' ? !rate(b).some((f) => f[1].includes('ov-wait')) : !waiting(b)));
   }
-  const body = await shop.render();
+  const body = await render();
   assert.ok(!waiting(body), 'no placeholder once read');
-  assert.match(section(body, 'ov-trends'), /<svg class="trend-line"/, 'the trend block holds the chart');
+  assert.match(section(body, 'ov-quality'), /<svg class="trend-line"/, 'the trend block holds the chart');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-trend-wait\{(?:[^}]*;)?height:\d+px[;}]/m, 'the placeholder has the chart block\'s height');
 });
 
 // DH-1523: an unreadable run list is an unknown count, never `0 running`; a readable empty list is still 0.
-test('when Archon\'s run list cannot be read, the running figure shows the unknown placeholder, not 0', async () => {
-  const shop = inProcess('shop', { metrics: headlineReader(0.75, 4.2) });
-  const runningFigure = (body) => figuresOf(figureRows(body)[0])[1];
-  assert.deepEqual(runningFigure(await settleView(() => shop.render())), ['/p/shop/workflows', '0', 'running'], 'a readable empty list is 0 running');
+test('when Archon\'s run list cannot be read, Running and Paused show the unknown placeholder, not 0', async () => {
+  const shop = inProcess('shop');
+  const runCells = (body) => summaryOf(body)[0].slice(2, 4);
+  assert.deepEqual(runCells(await shop.render()), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
   const ctx = { now: T0, ownRuns: async () => ({ error: 'archon: connection refused' }) };
-  const body = await settleView(() => OVERVIEW_VIEW.route({ project: shop.project, parts: ['p', 'shop', 'overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: headlineReader(0.75, 4.2) }));
-  const row = figureRows(body)[0];
-  assert.ok(row.includes('<a class="ov-figure" href="/p/shop/workflows"><span class="ov-figure-value"><span class="gap">missing</span></span><span class="ov-figure-label">running</span></a>'), 'the unknown placeholder the rate and cost use');
-  assert.ok(!/<span class="ov-figure-value">0<\/span><span class="ov-figure-label">running</.test(row), 'no 0 running');
+  const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['p', 'shop', 'overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const missing = '<span class="gap">missing</span>';
+  assert.deepEqual(runCells(body), [['/p/shop/workflows', missing], ['/p/shop/workflows', missing]], 'the unknown placeholder the rate and cost use, never 0');
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');
 });

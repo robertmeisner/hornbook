@@ -1,8 +1,9 @@
 // The hb ui Overview (DH-1284), the page's landing view for one project (`/p/<key>/overview`) or All projects
-// (`/overview`): what needs a person, what runs now and what landed today. Needs you and Landed today come from the
-// `hb task report` read the page makes at start; Running now from Archon's run list (DH-1469, no console needed) with a
-// console's live step detail, as the Workflows view reads them. It shows no question text and offers no action: decisions are made in chat. DH-1438: each
-// readable project's six-week trend of Median lead time and First-pass build rate, from the Metrics view's kept reads.
+// (`/overview`): what needs a person, a summary row per project, what runs now and what was done in the last 24 hours.
+// Needs you and Done come from the `hb task report` read the page makes at start, titled from the kept task list; Running
+// now from Archon's run list (DH-1469, no console needed) with a console's live step detail, as the Workflows view reads
+// them. It shows no question text and offers no action: decisions are made in chat. DH-1603: Quality and cost (the 7-day
+// rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, howLink, problems, table, taskLink } from './ui-components.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
@@ -15,43 +16,47 @@ const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question'
 // DH-1388: each table scrolls sideways in its own box, as the Workflows table does (DH-1372), never the page.
 const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
 
-const needsCard = (p, item) => `<li class="ov-card">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
+const needsCard = (p, item, titles) => `<li class="ov-card">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-title">${esc(titles.get(item.id) ?? '')}</span><span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
 
 // One project's runs in progress as rows (a paused one marked), or the reason a source could not say. DH-1469: the rows
 // come from Archon's run list, so no console started (DH-1373) is no note; a console adds its live step detail.
+// DH-1603: a paused run is counted apart from the running, pending and queued ones.
 async function running(p, ctx) {
   const journal = readJournal(p.dir);
   const { live, own, active, drawnById } = await readActive(p, ctx, journal);
   const notes = [...(own.error ? [`${p.name}: Archon's run list is unavailable (${own.error})`] : []),
     ...(live.legacy ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`]
       : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`))];
+  const listed = activeRows(p, ctx, active, drawnById, journal);
   const paused = (r) => (r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : '');
-  const rows = activeRows(p, ctx, active, drawnById, journal).map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td><a class="run-link" href="${runHref(p, r.run)}">${esc(r.workflow ?? 'unnamed workflow')}</a>${paused(r)}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
-  return { rows, notes, unknown: Boolean(own.error) };
+  const rows = listed.map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td><a class="run-link" href="${runHref(p, r.run)}">${esc(r.workflow ?? 'unnamed workflow')}</a>${paused(r)}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
+  const pausedCount = listed.filter((r) => r.verdict === 'paused').length;
+  return { rows, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
 }
 
-// The report's accepted tasks, titled from the page's kept task list (the Backlog's start read); the list is read
-// only when one landed.
-async function landed(p, read) {
-  if (!p.done?.length) return [];
+// The report's waiting and accepted tasks' titles, from the page's kept task list (the Backlog's start read); the list
+// is read only when a task needs a title.
+async function titlesOf(p, read) {
+  if (!p.done?.length && !p.needsYou?.length) return new Map();
   const list = await fromMemory(p, read, [listArgs(p)]);
-  const titles = new Map((list(listArgs(p)).tasks ?? []).map((t) => [t.id, t.title]));
-  return p.done.map((d) => `<tr><td>${taskLink(p.key, d.id)}</td><td class="ov-nowrap">${esc(titles.get(d.id) ?? '')}</td></tr>`);
+  return new Map((list(listArgs(p)).tasks ?? []).map((t) => [t.id, t.title]));
 }
+
+const doneRows = (p, titles) => (p.done ?? []).map((d) => `<tr><td>${taskLink(p.key, d.id)}</td><td class="ov-nowrap">${esc(titles.get(d.id) ?? '')}</td></tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
-const WAIT = '<span class="ov-figure-value ov-wait" aria-busy="true"></span>';
+const WAIT = '<span class="ov-value ov-wait" aria-busy="true"></span>';
 const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true"></div>';
 
 // DH-1523: a figure whose value cannot be read, as the 7-day report's missing rate and cost draw it.
 const MISSING = '<span class="gap">missing</span>';
 
-// DH-1470: one project's key figures, each linking the view behind it; on All projects the project's tag leads the row.
-function figuresRow(p, runCount, metrics, now, signal, all) {
+// DH-1603: one project's summary row, each value linking the view behind it; an unreadable run list is missing, never 0.
+function summaryRow(p, run) {
   const view = (name) => `/p/${encodeURIComponent(p.key)}/${name}`;
-  const h = overviewHeadline(p, metrics, now, signal);
-  const fig = (href, value, label) => `<a class="ov-figure" href="${href}">${value === null ? WAIT : `<span class="ov-figure-value">${value}</span>`}<span class="ov-figure-label">${label}</span></a>`;
-  return `<div class="ov-figures">${all ? chip(p.name, 'ov-tag') : ''}${fig(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size, 'waiting on you')}${fig(view('workflows'), runCount, 'running')}${fig('#landed', p.done?.length ?? 0, 'landed today')}${fig(view('metrics'), h.pending ? null : h.rate, 'first-pass, 7 days')}${fig(view('metrics'), h.pending ? null : h.cost, 'per task, 7 days')}</div>`;
+  const cell = (href, value) => `<td class="ov-num"><a href="${href}">${value}</a></td>`;
+  const runs = (n) => (run.unknown ? MISSING : n);
+  return `<tr><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), runs(run.running))}${cell(view('workflows'), runs(run.paused))}${cell('#done', p.done?.length ?? 0)}</tr>`;
 }
 
 // DH-1470: an empty panel is its heading and one line beside it.
@@ -60,43 +65,58 @@ const oneLine = (title, how, text) => `<div class="ov-line"><h2>${title}</h2>${h
 // One project's trend block; a pending or failed read leaves a note and a gap, and never holds the page.
 function trendBlock(p, metrics, ctx, signal) {
   const t = overviewTrend(p, metrics, ctx.now, signal);
-  const head = `<h3>${esc(p.name)}</h3>`;
+  const head = `<h4>${esc(p.name)}</h4>`;
   if (t.line) return `<div class="ov-trend">${head}${t.line}${t.pending ? TREND_WAIT : ''}</div>`;
   const figures = t.figures.map((f) => `<div class="ov-trend-figure"><span class="ov-trend-label">${esc(f.label)}</span>${f.html}</div>`).join('');
   return `<div class="ov-trend">${head}<p class="ov-trend-cohort">${esc(t.title)}</p>${t.pending ? TREND_WAIT : figures ? `<div class="ov-trend-figures">${figures}</div>` : ''}${t.note}</div>`;
 }
 
-async function overviewView(projects, ctx, all, read, metrics, signal) {
+// DH-1603: Quality and cost, closed unless the request asks `?quality=1`; closed, it reads nothing (DH-1571). Open, each
+// project's 7-day first-pass rate and cost per task (read before the trend, which drops a failed read once it has named
+// it), then its six-week trend.
+function quality(readable, open, how, metrics, ctx, signal, self) {
+  const title = `<h2>Quality and cost</h2>${how('quality-and-cost')}`;
+  if (!open) return `<section class="ov-panel ov-quality" id="quality"><div class="ov-line">${title}<a class="ov-open" href="${self}?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div></section>`;
+  const rows = readable.map((p) => {
+    const h = overviewHeadline(p, metrics, ctx.now, signal);
+    const value = (v) => `<td class="ov-num"><a href="/p/${encodeURIComponent(p.key)}/metrics">${h.pending ? WAIT : v}</a></td>`;
+    return `<tr><td>${esc(p.name)}</td>${value(h.rate)}${value(h.cost)}</tr>`;
+  }).join('');
+  const rates = scroll(table('ov-table ov-quality-table', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows));
+  return `<section class="ov-panel ov-quality" id="quality">${title}${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
+}
+
+async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const readable = projects.filter((p) => !p.error);
   const unread = projects.filter((p) => p.error).map((p) => `${p.name} cannot be read (${p.error})`);
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
   const runRows = runs.flatMap((r) => r.rows);
-  const done = (await Promise.all(readable.map((p) => landed(p, read)))).flat();
-  const needs = readable.flatMap((p) => (p.needsYou ?? []).map((item) => needsCard(p, item)));
+  const titles = await Promise.all(readable.map((p) => titlesOf(p, read)));
+  const done = readable.flatMap((p, i) => doneRows(p, titles[i]));
+  const needs = readable.flatMap((p, i) => (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])));
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
-  // The figures read the 7-day report before the trend, which drops a failed read once it has named it.
-  const figures = readable.map((p, i) => figuresRow(p, runs[i].unknown ? MISSING : runs[i].rows.length, metrics, ctx.now, signal, all)).join('');
+  const summary = scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')));
   const notes = runs.flatMap((r) => r.notes);
   return `<h1>Overview</h1>${how('overview')}
-<p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>
-${problems(unread)}${figures}<section class="ov-panel ov-needs">${needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.')}</section>
+<p class="lead">Decisions, a summary${all ? ' per project' : ''}, active runs and work done in the last 24 hours.</p>
+${problems(unread)}<section class="ov-panel ov-needs">${needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.')}</section>
+<section class="ov-panel ov-projects">${summary}</section>
 <section class="ov-panel ov-running">${runRows.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join(''))) : ''}`
     : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>
-<section class="ov-panel ov-landed" id="landed"><h2>Landed today ${badge(done.length)}</h2>${how('landed-today')}${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing landed today.</p>'}</section>
-<section class="ov-panel ov-trends"><h2>Trend, last six weeks</h2>${how('trend-last-six-weeks')}${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
+<section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}</h2>${how('done-last-24-hours')}${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing done in the last 24 hours.</p>'}</section>
+${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}`;
 }
 
 const OVERVIEW_STYLE = `
 .ov-panel{margin:0 0 18px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .ov-panel h2{font-size:18px;margin:0 0 12px}
-.ov-figures{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 14px}
-.ov-figure{display:flex;flex-direction:column;min-width:96px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:inherit;text-decoration:none}
-.ov-figure:hover{border-color:var(--accent)}
-.ov-figure-value{font-size:22px;font-weight:700;line-height:1.2;min-height:26px}
-.ov-figure-label{font-size:12px;color:var(--muted)}
+.ov-panel h3{font-size:15px;margin:14px 0 8px}
 .ov-wait{background:var(--line);border-radius:6px;opacity:.6}
-.ov-figure-value.ov-wait{display:block;width:3.5em;height:26px;margin:0 0 2px}
+.ov-value.ov-wait{display:inline-block;width:3em;height:1.1em;vertical-align:middle}
+table.ov-table td.ov-num,table.ov-summary th:not(:first-child),table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+table.ov-table td.ov-num a,table.ov-table .ov-project{color:inherit;font-weight:650;text-decoration:none}
+table.ov-table td.ov-num a:hover,table.ov-table .ov-project:hover{color:var(--accent)}
 .ov-trend-wait{height:96px;margin:0 0 8px}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
 .ov-line h2{margin:0}
@@ -106,13 +126,15 @@ const OVERVIEW_STYLE = `
 .ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .ov-tag{padding:1px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
 .ov-card .task-link{font-size:15px;font-weight:700;text-decoration:none}
+.ov-title{overflow-wrap:anywhere}
+.ov-action{font-size:13px;color:var(--muted)}
 .ov-scroll{overflow-x:auto;max-width:100%}
 table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
 table.ov-table th,table.ov-table td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
 table.ov-table th{font-size:13px;font-weight:600;color:var(--muted)}
 table.ov-table .task-link{font-weight:650;text-decoration:none}
 .ov-trend{margin:0 0 14px}
-.ov-trend h3{margin:0 0 2px;font-size:15px}
+.ov-trend h4{margin:0 0 2px;font-size:14px}
 .ov-trend-cohort{margin:0 0 8px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .ov-trend-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:0 0 8px}
 .ov-trend-figure{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -129,11 +151,11 @@ table.ov-table .task-link{font-weight:650;text-decoration:none}
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', manual: 'overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> opens on a row of figures per project (tasks waiting on you, runs in progress, tasks landed today, and the first-pass build rate and cost per task of the last 7 days), each linking its view. Below it are waiting decisions, the runs in progress (from Archon\'s run list, with or without a console), each one line when empty, and tasks landed today, one line each, the first 8 shown and the rest folded. <strong>Trend, last six weeks</strong> draws each project\'s weekly Median lead time and First-pass build rate for the cohort its Metrics dashboard opens on; a figure or trend still being read shows a grey placeholder of its size.',
+  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value linking its view. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked), each panel one line when empty, and <strong>Done, last 24 hours</strong>, the tasks accepted in that window, the first 8 shown and the rest folded. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks; a value still being read shows a grey placeholder of its size.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
-  route: ({ project, parts, ctx, projects, read, metrics, signal }) => {
-    if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal);
+  route: ({ project, parts, query, ctx, projects, read, metrics, signal }) => {
+    if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal, query);
     if (parts[2] !== 'overview' || parts.length !== 3) return null;
-    return project.error ? errorView(project, project.error) : overviewView([project], ctx, false, read, metrics, signal);
+    return project.error ? errorView(project, project.error) : overviewView([project], ctx, false, read, metrics, signal, query);
   },
 };

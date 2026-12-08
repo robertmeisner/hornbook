@@ -6,7 +6,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { ADMITTED_ENV, CUSTODY_ENV, loadAverage, processIdentity, withSlotGuard } from './heavy-checks.mjs';
+import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, loadAverage, processIdentity, withSlotGuard, WORKERS_ENV } from './heavy-checks.mjs';
 
 const [lockFile, heldJson, handoff, command] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -81,8 +81,14 @@ function hostKeepsSlot() {
 const env = { ...process.env };
 delete env[CUSTODY_ENV];
 delete env[ADMITTED_ENV];
+delete env[WORKERS_ENV];
 if (!note && held?.custody) env[CUSTODY_ENV] = held.custody;
-if (hostKeepsSlot()) env[ADMITTED_ENV] = '1';
+if (hostKeepsSlot()) {
+  env[ADMITTED_ENV] = '1';
+  // Its share of the cores under the effective limit (DH-1644), so its test command sizes its workers by it.
+  const workers = heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env).limit });
+  if (workers !== null) env[WORKERS_ENV] = String(workers);
+}
 const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
 let finishing = false;
 

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import writes from './test-writes.cjs';
@@ -225,13 +225,13 @@ async function superviseCheck(command) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }), ...(after !== null && { writeBytes: after - before }) }, stop); } catch { stop(); }
     } else stop();
   };
-  const begin = (custody, admitted) => {
+  const begin = (custody, admitted, workers) => {
     if (started || finishing) return;
     started = true;
     if (process.env.HB_TEST_WRITES) before = writes.writeBytes();
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
-      env: { ...process.env, ...(custody && { [CUSTODY_ENV]: custody }), ...(admitted && { [ADMITTED_ENV]: '1' }) },
+      env: { ...process.env, ...(custody && { [CUSTODY_ENV]: custody }), ...(admitted && { [ADMITTED_ENV]: '1' }), ...(admitted && Number.isInteger(workers) && { [WORKERS_ENV]: String(workers) }) },
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
@@ -239,7 +239,7 @@ async function superviseCheck(command) {
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
-  process.on('message', (message) => { if (message?.start === true) begin(message.custody, message.admitted === true); });
+  process.on('message', (message) => { if (message?.start === true) begin(message.custody, message.admitted === true, message.workers); });
   if (!process.connected) return finish(1);
   try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
 }
@@ -250,12 +250,18 @@ async function superviseCheck(command) {
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
   // A check is admitted only under a held slot: the supervisor (Linux) or this gate (elsewhere) then names it, so a test
-  // command inside it takes no second slot; with no slot neither marker may leak in from the gate's own environment.
+  // command inside it takes no second slot, and its worker budget (DH-1644) sizes its test workers; with no slot none of
+  // the three may leak in from the gate's own environment. The budget follows the limit the slot was taken under.
   const held = options.slot?.slot != null;
+  const workers = held ? heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env).limit }) : null;
   env = { ...env };
   delete env[CUSTODY_ENV];
   delete env[ADMITTED_ENV];
-  if (held && process.platform !== 'linux') env[ADMITTED_ENV] = '1';
+  delete env[WORKERS_ENV];
+  if (held && process.platform !== 'linux') {
+    env[ADMITTED_ENV] = '1';
+    if (workers !== null) env[WORKERS_ENV] = String(workers);
+  }
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
@@ -334,7 +340,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       catch (e) { supervisorError = e; console.error(`heavy checks: ${e.message}`); void requireEnd(); return; }
       if (stopped) return;
       try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
-      try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held }); } catch { /* the supervisor is gone; its exit settles the result */ }
+      try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held, workers }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
   });

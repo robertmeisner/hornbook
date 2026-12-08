@@ -11,6 +11,10 @@ export const DEFAULT_HEAVY_CHECKS = 2;
 export const CUSTODY_ENV = 'HB_HEAVY_CUSTODY';
 // Names a check or suite that already runs under a held slot, so its own test command never takes a second slot.
 export const ADMITTED_ENV = 'HB_HEAVY_ADMITTED';
+// The worker budget of a check under a held slot (DH-1644): its share of the cores, so its test command sizes its workers by
+// it and the admitted checks together do not oversubscribe the host. Never set for a check without a slot.
+export const WORKERS_ENV = 'HB_HEAVY_WORKERS';
+export const heavyWorkers = ({ cores, limit }) => (limit > 0 ? Math.max(1, Math.floor(cores / limit)) : null);
 // A waiter that cannot get a slot reports again at each interval and keeps waiting while live holders occupy the slots.
 export const WAIT_LIMIT_MS = 30 * 60 * 1000;
 export const POLL_MS = 200;

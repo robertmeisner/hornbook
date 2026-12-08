@@ -278,3 +278,31 @@ test('split rejects retired defaults and unrelated draft owners without a partia
     assert.match(task(p.project, ['show', 'DH-2', '--json'], { fail: true }), /no task DH-2/);
   }
 });
+
+// DH-1609 (issue #177): a handed-over implementer is a handed-over role like the others.
+function implementerHandover(implementerDefault) {
+  const p = setup(1);
+  refine(p.project, 'DH-1', PO, { implementer: 'codex:old' });
+  const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: 'claude:new', roles: ['implementer'],
+    tasks: ['DH-1'], words: 'Appoint the agent for this parent only.', source: 'fixture owner instruction' });
+  task(p.project, ['handover', 'DH-1', '--authorization', auth], { as: 'claude:new' });
+  task(p.project, ['role-default', `implementer=${implementerDefault}`], { as: PO });
+  assert.equal(task(p.project, ['show', 'DH-1', '--json']).roles.implementer.holder, 'claude:new');
+  return { p, evidence: writeRun(p.project, 'DH-1') };
+}
+
+test('split gives a handed-over implementer the new-task default', () => {
+  const { p, evidence } = implementerHandover('claude:new');
+  task(p.project, ['split', 'DH-1', '--run', evidence.run], { as: COORD });
+  for (const id of ['DH-2', 'DH-3']) {
+    const child = task(p.project, ['show', id, '--json']);
+    assert.equal(child.meta.implementer, 'claude:new', id);
+    assert.equal(child.roles.implementer.holder, 'claude:new', id);
+  }
+});
+
+test('split refuses a handed-over implementer whose new-task default is the parent\'s file value, writing nothing', () => {
+  const { p, evidence } = implementerHandover('codex:old');
+  refuses(p, ['split', 'DH-1', '--run', evidence.run], /no independently authorized new-task default for implementer; nothing written/);
+  assert.match(task(p.project, ['show', 'DH-2', '--json'], { fail: true }), /no task DH-2/);
+});

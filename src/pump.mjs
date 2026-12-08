@@ -1100,7 +1100,11 @@ export function projectIo(project, actor) {
       // Pin the read to the claim write so a same-actor replacement cannot supply the receipt.
       try { return taskScript(project, ['status', id, '--no-fetch', '--ref', claimed.ledger, '--json']).claim?.receipt; } catch { return null; }
     },
-    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length }; },
+    // po and coordinator are the effective holders show gives in roles (a handover applied); the file fields only for an older script.
+    roles: (id) => {
+      const t = taskScript(project, ['show', id, '--no-fetch', '--json']);
+      return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length };
+    },
     // The split drafts hb task ready refuses (DH-1274), from the task's draft receipts as the ledger stores them.
     splitDrafts(id, version) {
       const { ledger, history } = taskScript(project, ['history', '--task', id, '--no-fetch', '--json']);

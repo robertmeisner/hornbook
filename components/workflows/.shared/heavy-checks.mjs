@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { assertStoreSeparate, storePath } from './names.mjs';
+import { assertStoreSeparate, manifestPath, storePath } from './names.mjs';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
 export const CUSTODY_ENV = 'HB_HEAVY_CUSTODY';
@@ -31,15 +31,24 @@ export function loadAverage() {
   }
 }
 
-// The effective limit and where it came from. HB_HEAVY_CHECKS (0 disables) overrides machine.json, whose heavyChecks
-// must be a positive integer; an unusable value is reported and the next rule applies.
-export function heavyCheckSettings(env = process.env) {
+// The effective limit and where it came from. HB_HEAVY_CHECKS (0 disables) overrides the project's hornbook.json
+// (DH-1670), which overrides machine.json; both files' heavyChecks must be a positive integer. An unusable value is
+// reported and the next rule applies. Other projects scan only up to their own limit, so slots above it are this one's.
+export function heavyCheckSettings(env = process.env, project) {
   const notes = [];
   const raw = env.HB_HEAVY_CHECKS;
   if (raw !== undefined && String(raw).trim() !== '') {
     const text = String(raw).trim();
     if (/^\d+$/.test(text)) return { limit: Number(text), source: 'HB_HEAVY_CHECKS', notes };
-    notes.push(`HB_HEAVY_CHECKS "${text}" is not a non-negative integer; using the machine setting`);
+    notes.push(`HB_HEAVY_CHECKS "${text}" is not a non-negative integer; using the ${project ? 'project' : 'machine'} setting`);
+  }
+  if (project) {
+    const file = manifestPath(project);
+    let value;
+    try { value = JSON.parse(fs.readFileSync(file, 'utf8')).heavyChecks; }
+    catch (e) { if (e.code !== 'ENOENT') notes.push(`${file} is unreadable (${e.message}); using the machine setting`); }
+    if (Number.isInteger(value) && value > 0) return { limit: value, source: file, notes };
+    if (value !== undefined) notes.push(`${file}: heavyChecks must be a positive integer; using the machine setting`);
   }
   let file, machine;
   try {
@@ -349,7 +358,7 @@ function stopWaitOf(env) {
 function settingsOf(options) {
   const env = options.env ?? process.env;
   const log = options.log ?? defaultLog;
-  const settings = heavyCheckSettings(env);
+  const settings = heavyCheckSettings(env, options.project);
   for (const note of settings.notes) log(note);
   return { env, log, settings, project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }

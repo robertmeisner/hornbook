@@ -26,8 +26,9 @@ const ONLY = 'no PO approval for the current version';
 // release() is called (DH-1362); `preps` holds what each prep answers in turn before the ordinary answer (an Error is
 // thrown as its refusal). DH-1437: `stages` overrides a task's stage (VERIFY by default) and `conflicts` is the pump's
 // read of the closed lanes, for the recheck after a conflict repair. DH-1519: `fastLanes` maps a task to the fastLane
-// its status shows; a test changes it between cycles, as a recorded diff attestation does.
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {}, releaseOn, releases = [] } = {}) {
+// its status shows; a test changes it between cycles, as a recorded diff attestation does. DH-1665: `laneSize` is the
+// manifest's pump.lane as written (unset without it) and `priorities` maps a task at VERIFY to its priority.
+function project({ laneSize, priorities = {},  verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {}, releaseOn, releases = [] } = {}) {
   const calls = [], lines = [], rechecks = [], pending = [];
   const latest = new Map(), confirmed = new Set();
   let round = 0;
@@ -50,7 +51,8 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     status,
     splitDrafts: (id) => (approval?.id === id ? approval.drafts ?? null : null),
     ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
-    verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null })),
+    verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null, ...(priorities[id] && { priority: priorities[id] }) })),
+    laneSize: () => laneSize,
     ...(conflicts && { conflicts }),
     // DH-1529: with `releaseOn` set the fake has the release io; each release answers the next of `releases` (an Error is
     // its refusal, a Promise is awaited), and once they are used up one release that activates hornbook-0.0.2.
@@ -625,4 +627,36 @@ test('syncIntegration fast-forwards a clone whose origin is ahead, and throws on
   const before = ok(git(a, 'rev-parse', 'HEAD'));
   assert.throws(() => pumpModule.syncIntegration(a, 'main'), /ff-only|fast-forward/i);
   assert.equal(ok(git(a, 'rev-parse', 'HEAD')), before, 'a diverged clone is left as it was');
+});
+
+// DH-1665: a lane holds up to the manifest's pump.lane tasks (a whole number from 1 to 20), else 5; a bad value is named once.
+test('the lane takes up to pump.lane tasks at VERIFY, five without it, and five with one line for a value out of range', async () => {
+  const ten = Array.from({ length: 10 }, (_, i) => `DH-${i + 1}`);
+  const prepped = (p) => p.lanes().find((c) => c.startsWith('lane prep ')).split(' ').slice(2);
+  const eight = project({ verify: ten, laneSize: 8 });
+  await eight.cycle(true);
+  assert.deepEqual(prepped(eight), ten.slice(0, 8));
+  assert.deepEqual(eight.needs(), []);
+  const unset = project({ verify: ten });
+  await unset.cycle(true);
+  assert.deepEqual(prepped(unset), ten.slice(0, 5));
+  assert.deepEqual(unset.needs(), []);
+  for (const bad of [0, 'x']) {
+    const p = project({ verify: ten, laneSize: bad });
+    await p.cycle(true);
+    await p.cycle(true);
+    assert.deepEqual(prepped(p), ten.slice(0, 5), `pump.lane ${JSON.stringify(bad)}`);
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    assert.ok(p.needs()[0].includes(`pump.lane ${JSON.stringify(bad)}`), p.needs()[0]);
+  }
+  // The real fact reads pump.lane from the project's hornbook.json.
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'lane-size-'));
+  fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify({ pump: { lane: 8 } }));
+  assert.equal(pumpModule.projectIo(dir, PO).laneSize(), 8);
+});
+
+test('the lane is filled highest priority first, in the ledger\'s order within one priority', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2', 'DH-3'], laneSize: 2, priorities: { 'DH-1': 'medium', 'DH-2': 'high', 'DH-3': 'high' } });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-2 DH-3', 'lane check', 'lane land']);
 });

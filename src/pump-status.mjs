@@ -104,6 +104,11 @@ export function observePump(project, actor, options = {}) {
   // read: the workflows whose holds this cycle read, each with the routes that read proves free of any hold it did not
   // list; a failed read, or one whose routes cannot be named, proves nothing and is left out.
   let seen, first = true, handoff = false, open = false, held = [], read = [];
+  // A continuous pump (DH-1605) has no limit, so any end but a hand-over is an error; failed marks a wrapped drift,
+  // sleep or io.max that threw or rejected, so a finite pump that crashed does not read as one that ran its limit.
+  const continuous = options.continuous === true;
+  let failed = false;
+  const fail = () => { failed = true; };
   const write = (changes = {}) => {
     if (!status) return;
     Object.assign(status, changes);
@@ -132,15 +137,15 @@ export function observePump(project, actor, options = {}) {
     const at = now();
     status = {
       schema: 1, pid: process.pid, actor: actor ?? null, release: null, startedAt: at, intervalMs: options.intervalMs ?? null,
-      limit: options.once ? 1 : options.cycles ?? null, cycle: 0, phase: 'starting', phaseAt: at, lastCycleAt: null,
+      limit: continuous ? null : options.once ? 1 : options.cycles ?? null, cycle: 0, phase: 'starting', phaseAt: at, lastCycleAt: null,
       lastOutput: previous && typeof previous === 'object' && previous.kind && previous.ref ? previous : null,
-      held: [], holdsRead: null, landingSince: null, endedReason: null, ...(profiled && { profile: options.profile }),
+      held: [], holdsRead: null, landingSince: null, endedReason: null, ...(profiled && { profile: options.profile }), ...(continuous && { continuous: true }),
     };
     write();
     return (...rest) => {
       const end = now();
       write({
-        phase: handoff ? 'handoff' : 'ended', phaseAt: end, endedReason: handoff ? 'handoff' : status.cycle ? 'limit' : 'error',
+        phase: handoff ? 'handoff' : 'ended', phaseAt: end, endedReason: handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit',
         landingSince: null, ...(open && { lastCycleAt: end, held, holdsRead: { at: end, workflows: read } }),
       });
       status = null;
@@ -150,7 +155,7 @@ export function observePump(project, actor, options = {}) {
   // The first read starts cycle 1; each later read starts the next cycle, unless it finds hb changed: then the pump
   // hands over and the release write says so.
   const observedDrift = (...args) => {
-    const value = drift(...args);
+    const value = tap(drift, undefined, args, () => {}, fail);
     if (first) { first = false; seen = value; startCycle({ release: value?.release ?? null }); }
     else if (hbDrift(seen, value)) handoff = true;
     else startCycle();
@@ -161,10 +166,11 @@ export function observePump(project, actor, options = {}) {
     const at = now();
     write({ lastCycleAt: at, intervalMs: ms, held, holdsRead: { at, workflows: read }, phase: 'sleeping', phaseAt: at });
     open = false;
-    return sleep(ms);
+    return tap(sleep, undefined, [ms], () => {}, fail);
   };
 
   const wrapped = Object.create(io);
+  if (io.max) wrapped.max = (...args) => tap(io.max, io, args, () => {}, fail);
   if (io.start) wrapped.start = (...args) => tap(io.start, io, args, (r) => { if (r?.run) output('run-started', r.run); });
   if (io.handoff) wrapped.handoff = (...args) => tap(io.handoff, io, args, (r) => { if (r?.state === 'started' && r.successor) output('run-started', r.successor); });
   if (io.holds) {

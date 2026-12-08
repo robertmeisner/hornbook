@@ -17,6 +17,7 @@ import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
 import { listRuns } from '../src/pump.mjs';
 import { observePump } from '../src/pump-status.mjs';
+import { continuousPump } from '../src/pump-continuous.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefMonitor, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
@@ -184,11 +185,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land]  keep build and groom places full;
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first);
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
-    check and land, waiting for the suite; it never accepts a task
+    check and land, waiting for the suite; it never accepts a task;
+    --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
+    release or hb change; docs/guide/pump-continuous.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
@@ -508,7 +511,7 @@ const HELP = {
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land]',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
@@ -601,7 +604,7 @@ try {
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
-    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
+    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, continuous: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
@@ -1413,10 +1416,13 @@ const commands = {
       return Number(opts[flag]);
     };
     const limits = { builds: count('builds', 0), grooms: count('grooms', 0), cycles: count('cycles', 1), once: opts.once };
+    for (const flag of ['cycles', 'once']) if (opts.continuous && opts[flag] !== undefined) throw new Error(`--continuous cannot go with --${flag}: a continuous pump has no cycle limit`);
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    await observePump(project, opts.as ?? process.env.HB_ACTOR, { ...limits, profile: opts.profile, land: opts.land === true });
+    const actor = opts.as ?? process.env.HB_ACTOR;
+    if (opts.continuous) await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true });
+    else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true });
   },
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;

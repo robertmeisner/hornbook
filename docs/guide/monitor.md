@@ -20,7 +20,7 @@ A malformed consumer name, or a project whose Git common directory cannot be fou
 
 ## Pump monitor
 
-`hb pump` stops at its cycle limit, on an error or when its terminal closes, and no chat may be open to notice. `hb monitor` is one detached process per project that watches the pump without acting on it: it names the pump's state, writes each change to the event feed above, and goes on after the terminal or chat that started it closes, until `hb monitor stop` or the machine stops. It is not started again after a restart of the machine or WSL; start it again then.
+`hb pump` stops at its cycle limit, on an error or when its terminal closes, and no chat may be open to notice; `hb pump --continuous` has no cycle limit but still stops on an error or a closed terminal ([A pump with no cycle limit](pump-continuous.md)). `hb monitor` is one detached process per project that watches the pump without acting on it: it names the pump's state, writes each change to the event feed above, and goes on after the terminal or chat that started it closes, until `hb monitor stop` or the machine stops. It is not started again after a restart of the machine or WSL; start it again then.
 
 ```bash
 hb monitor start --as claude:coordinator
@@ -37,7 +37,7 @@ The pump's state is the first of these that applies:
 | State | When |
 | --- | --- |
 | `unavailable` | The lock probe fails, the status file is present but unreadable or of an unknown schema, a pump holds the lock but has no status file, or the holder is not the pump the status file names (a new pump that has not written its status yet). |
-| `stopped` | No pump holds the lock. The reason is `ended: limit`, `ended: error`, `handoff not taken up`, `gone without ending in phase <phase>` (killed, terminal closed, WSL stopped) or `no pump has run`; a `handoff` under 5 minutes old is `working` instead, while the next pump starts. |
+| `stopped` | No pump holds the lock. The reason is `ended: limit`, `ended: error`, `handoff not taken up`, `gone without ending in phase <phase>` (killed, terminal closed, WSL stopped) or `no pump has run`; a `handoff` under 5 minutes old is `working` instead, while the next pump starts. A continuous pump, or one whose hb state read, wait or `parallel.max` read failed, never reads `ended: limit`: it ends with `ended: error`. |
 | `stalled` | A holder whose cycle is older than the larger of 3 intervals and 10 minutes, unless its landing is younger than the release's check limit plus 10 minutes. |
 | `working` | A holder with a run in flight (Archon says `running` or `pending`; a paused or finished run is not) or a landing. |
 | `quota-held` | A holder with a held route, named with its reset. |

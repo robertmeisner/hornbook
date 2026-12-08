@@ -15,7 +15,8 @@ const DOCS = path.join(ROOT, 'docs');
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); // CRLF checkouts
 before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the test root is removed at the end by temp-root.mjs
 // DH-1536: features.md, the README's former feature list, follows overview.md.
-const TOPIC_FILES = ['overview', 'features', 'getting-started', 'checks', 'tasks', 'landing', 'findings', 'runs',
+// DH-1561: the local remote page, after getting-started.md where hb init --local-remote is set up.
+const TOPIC_FILES = ['overview', 'features', 'getting-started', 'local-remote', 'checks', 'tasks', 'landing', 'findings', 'runs',
   // DH-1433: one page per hb ui view, linked in this order after runs.md; DH-1462 adds the manual's page.
   ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'manual'].map((v) => `ui-${v}`),
   // DH-1595: the project event feed, next to the other watch-and-run pages; DH-1605: the continuous pump after it.
@@ -80,7 +81,7 @@ test('every relative link in the README and the docs reaches an existing file an
   assert.deepEqual(problems, []);
 });
 
-test('the guide is its index and the 29 topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
+test('the guide is its index and the 30 topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
   assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).sort(), [...TOPIC_FILES, MANUAL].sort());
   assert.doesNotThrow(() => guideText());
   const index = read(path.join(DOCS, 'guide.md'));
@@ -115,7 +116,7 @@ test('the agent guide says the guide is an index with its topic files under guid
   assert.match(entry, /full user guide, an index with topic files under `guide\/`/);
 });
 
-test('an offline build ships guide.md and the 29 topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
+test('an offline build ships guide.md and the 30 topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
   const project = path.join(TEST_TMP, 'project');
   writeJson(path.join(project, 'harness.json'), { name: 'fixture', version: '1.0.0', agents: ['claude'], components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(ROOT, 'components/policy') } } } });
   const release = await buildRelease(project);

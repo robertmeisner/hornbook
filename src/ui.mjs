@@ -199,8 +199,9 @@ function handler(state) {
         const keep = ['links=1', q.get('show') === 'all' && 'done=all', q.get('focus') && `task=${encodeURIComponent(q.get('focus'))}`].filter(Boolean);
         return redirect(`/p/${encodeURIComponent(project.key)}/tasks?${keep.join('&')}`);
       }
-      // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console.
-      const running = runningCount(state.projects, state.ownRuns);
+      // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console;
+      // it counts the page's project, or every named one on All projects (DH-1604).
+      const running = runningCount(all ? state.projects : [project], state.ownRuns);
       const found = await answer(state, project, parts, url.searchParams);
       if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);

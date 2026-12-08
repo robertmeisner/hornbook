@@ -429,6 +429,21 @@ export function laneCheck(project) {
         }
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
+        // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
+        // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
+        // made leaves the name match below to decide. It runs in the check's settle, under the slot the suite held (DH-1666).
+        const bisectOf = (file, admitted) => {
+          const fails = (commit) => {
+            // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
+            if (!run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env }).ok) throw new Error('checkout');
+            if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
+            return !soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } }).passed;
+          };
+          try {
+            if (fails(steps[0].base)) bisect = { file, base: steps[0].base };
+            else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
+          } catch { /* the name match decides */ }
+        };
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
           const key = randomBytes(8).toString('hex'), results = path.join(hostFolder, `results-${key}.json`), notes = [];
@@ -438,14 +453,17 @@ export function laneCheck(project) {
           let log = '';
           const r = keptHostCheck(project, lane.id, {
             name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
-            settle: (rec) => {
+            settle: (rec, admitted) => {
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');
               } catch {
                 notes.push(`  cannot read retained check log ${rec.output}`);
                 return rec;
               }
-              return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, env: cmdEnv });
+              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, env: { ...cmdEnv, ...admitted } });
+              // A failed check ends the checks, so at most one settle bisects.
+              if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted);
+              return out;
             },
           });
           lines.push(checkLine(name, r, tier), ...notes);
@@ -467,23 +485,6 @@ export function laneCheck(project) {
           if (ran) lines.push(`${name}: the changed tier ran the whole suite; not run again`);
           records.push(ran ?? check(name, command, 'full'));
           if (failure !== null) break;
-        }
-        // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
-        // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
-        // made leaves the name match below to decide.
-        const file = records.find((r) => r.failedAlone)?.failedAlone;
-        if (file && singleTest && !k && steps.length > 1) {
-          fs.mkdirSync(hostFolder, { recursive: true });
-          const fails = (commit) => {
-            // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
-            if (!run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env }).ok) throw new Error('checkout');
-            if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
-            return !soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env }).passed;
-          };
-          try {
-            if (fails(steps[0].base)) bisect = { file, base: steps[0].base };
-            else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
-          } catch { /* the name match decides */ }
         }
       } finally {
         const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };

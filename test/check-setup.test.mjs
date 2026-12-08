@@ -236,7 +236,7 @@ test('DH-870 controlled checks, reuse and baseline records keep their literal by
   const raw = file => fs.readFileSync(file, 'utf8');
   assert.equal(check('verify').status, 0);
   assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([expected], null, 2));
-  assert.equal(raw(path.join(out, 'check-setup.json')), JSON.stringify({ command: setup, exitCode: 0, timedOut: false, durationMs: 0, log: path.join(out, 'check-setup.log') }, null, 2));
+  assert.equal(raw(path.join(out, 'check-setup.json')), JSON.stringify({ command: setup, exitCode: 0, timedOut: false, durationMs: 0, log: path.join(out, 'check-setup.log'), lfs: { files: 0, bytes: 0 } }, null, 2));
   assert.equal(raw(log), 'check\n'); assert.equal(raw(path.join(out, 'check-setup.log')), 'setup\n');
   assert.equal(check('verify', '--reuse').status, 0);
   assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([{ ...expected, reused: true }], null, 2));

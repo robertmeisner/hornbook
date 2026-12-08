@@ -12,7 +12,7 @@ const SCRIPT = path.resolve(import.meta.dirname, '../components/workflows/.share
 const NOW = Date.parse('2031-01-01T00:00:00Z');
 const HOUR = 3600000;
 const KINDS = ['worktrees', 'checkTemp', 'agentTemp', 'gitTemp', 'releases', 'runRecords', 'topWriters'];
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
 const write = (file, text, mtime) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, typeof text === 'string' ? text : JSON.stringify(text));
@@ -55,7 +55,7 @@ const refs = (dir) => git(dir, 'for-each-ref', '--format=%(refname) %(objectname
 test('gather on a fresh project writes every kind and changes no file or ref', () => {
   const f = fixture();
   const before = { project: tree(f.project), origin: tree(path.join(f.root, 'origin.git')), refs: refs(f.project), originRefs: refs(path.join(f.root, 'origin.git')) };
-  const r = spawnSync(process.execPath, [SCRIPT, 'gather', f.artifacts, '--project', f.project], { cwd: f.project, encoding: 'utf8', env: { ...process.env, TMPDIR: f.tmp } });
+  const r = spawnSync(process.execPath, [SCRIPT, 'gather', f.artifacts, '--project', f.project], { cwd: f.project, encoding: 'utf8', env: { ...process.env, TMPDIR: f.tmp }, windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   const ev = JSON.parse(fs.readFileSync(path.join(f.artifacts, 'evidence.json'), 'utf8'));
   for (const k of KINDS) assert.ok(Array.isArray(ev[k]), `${k}: ${JSON.stringify(ev[k])}`);

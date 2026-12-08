@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
-import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
+import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
@@ -4094,11 +4094,13 @@ const commands = {
 
 // list, show and status, run as the command itself, print a stored result when nothing it depends on changed: the script,
 // the ledger commit, the project and route, the options, every listed ref and the release files the fast-lane proposal reads.
-// An explicit --now, --ref or --out, and a status a write prints, are read afresh; loadLocal readers are never cached.
+// An explicit --now, a --ref that is not a full commit id (DH-1578) or --out, and a status a write prints, are read afresh;
+// loadLocal readers are never cached. A --ref commit is its own ledger commit; the listed refs key its ancestry check.
 // shortcut: the git object store is not in the key, so an object fetched without any ref moving is seen only after a ref moves.
 function cachedRead(name, read, opts) {
-  if (call.cmd !== name || opts.now !== undefined || opts.ref !== undefined || opts.out !== undefined) return read(opts);
-  const ledger = ledgerCommit(opts);
+  const pinned = opts.ref !== undefined && isId(opts.ref);
+  if (call.cmd !== name || opts.now !== undefined || (opts.ref !== undefined && !pinned) || opts.out !== undefined) return read(opts);
+  const ledger = pinned ? opts.ref : ledgerCommit(opts);
   if (!ledger) return read(opts);
   const listed = [...refs(call.project, call.route)].map(([ref, sha]) => `${sha} ${ref}`).sort().join('\n');
   const options = Object.entries(opts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -4111,7 +4113,7 @@ function cachedRead(name, read, opts) {
   }
   if (hit !== null) { out('stdout', hit); return; }
   const [from, errors] = [call.stdout.length, call.stderr.length];
-  const validUntil = read({ ...opts, [LEDGER_COMMIT]: ledger });
+  const validUntil = read(pinned ? opts : { ...opts, [LEDGER_COMMIT]: ledger });
   if (call.stderr.length === errors) store.putResult(key, call.stdout.slice(from).join(''), validUntil ?? null);
 }
 for (const name of ['list', 'show', 'status']) commands[name] = cachedRead.bind(null, name, commands[name]);

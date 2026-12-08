@@ -3380,8 +3380,15 @@ async function resumedStop(outDir, file, stop) {
   console.log(`resumed after a coordinator stop: the stop was judged again from the current state\n${`${again.stdout ?? ''}${again.stderr ?? ''}`.trim()}`);
   const result = diagnostic(outDir);
   if (result.ok || result.blocked) return result;
-  const still = { ...result, blocked: true, coordinatorItems: items,
-    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`, 'hb run --resume does not run the implement step again: when work is left for it, continue with hb run --adopt <run-id> or a new run'].join('; ') };
+  // A failed commits gate means the implement step has work left, which no resume runs and --adopt refuses once the
+  // items are answered: only a fresh run gets it moving. Any other failure can pass once its cause is resolved.
+  let id = '<ID>';
+  try { id = readJson(path.join(outDir, 'provenance.json')).criteriaSnapshot.id || id; } catch { /* the placeholder names it */ }
+  const fresh = `start a fresh run, which runs the implement step and pins every recorded answer: hb run hornbook-task --task ${id} --as <claimant>`;
+  const implementLeft = /(^|; )run: commits gate:/.test(result.message ?? '');
+  const still = { ...result, blocked: true, coordinatorItems: items, ...(implementLeft && { implementLeft: true }),
+    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`,
+      implementLeft ? `hb run --resume does not run the implement step again; ${fresh}` : `resolve the cause and resume again, or ${fresh}`].join('; ') };
   writeJson(path.join(outDir, 'implement-diagnostic.json'), still);
   return still;
 }

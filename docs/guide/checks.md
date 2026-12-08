@@ -71,6 +71,8 @@ A check that needs some LFS files fills them in `checkSetup`. `git lfs checkout`
 
 This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count and whether the active release gives runs pointers or content, and for content names `"lfs": { "runs": "pointers" }` as the setting to try when worktree creation is slow or times out.
 
+A `pointers` release also appends one `- Git LFS pointers:` line to the policy, so every workflow step reads it: the implement, implement-continue and fix prompts through the node core, and review and every other AI step through the policy system prompt. It tells agents that each LFS file in a run worktree is a pointer text starting `version https://git-lfs.github.com/spec/v1`, that `checkSetup` fills only the files it names and only when checks run, and that before viewing, judging, hashing or comparing an LFS file they fill just the files they need with `git lfs checkout <path>`, report a missing object rather than judge the pointer, and never treat a pointer as the file. A release without the setting, or with `content`, has no such line, and a `GIT_LFS_SKIP_SMUDGE` set in the shell adds none, since the build cannot see it.
+
 ## Checks judged outside the harness
 
 Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. Such a project declares that no internal check runs with the exact string:

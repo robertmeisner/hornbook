@@ -553,6 +553,12 @@ function designReferencesLine(folders, frames) {
   return [`- Design references: the project's read-only design reference folders are ${folders.map((f) => `\`${f}\``).join(', ')}. Work that has a look or a layout matches them. Read an image there with Read${video}.`];
 }
 
+// DH-1559: a pointers release tells every step that LFS files are pointer texts until filled, so none judges a pointer as the file.
+function lfsPointerLine(lfs) {
+  if (lfs?.runs !== 'pointers') return [];
+  return ['- Git LFS pointers: in run worktrees each Git LFS file is a pointer text starting `version https://git-lfs.github.com/spec/v1`. The project checkSetup command, if any, fills only the files it names and only when checks run. Before viewing, judging, hashing or comparing an LFS file, fill just the files you need with `git lfs checkout <path>`, report a missing object rather than judging the pointer, and never treat a pointer as the file.'];
+}
+
 // Archon reads $name in a prompt as a variable and {{ }} as a token, and the policy reaches prompts as text, so neither may be in it.
 function checkPolicyText(text, source) {
   for (const line of text.split('\n')) {
@@ -957,7 +963,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   }
   const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
   const componentPolicy = policy;
-  const appended = [...(manifest.policy?.append ?? []), ...designReferencesLine(manifest.designReferences, exists(path.join(tmp, FRAMES_BUILT)))];
+  const appended = [...(manifest.policy?.append ?? []), ...designReferencesLine(manifest.designReferences, exists(path.join(tmp, FRAMES_BUILT))), ...lfsPointerLine(manifest.lfs)];
   for (const line of appended) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');
   // A recovery rebuild reproduces a release as it was built, so it never refuses a policy an older builder accepted.

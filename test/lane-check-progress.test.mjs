@@ -59,7 +59,7 @@ function startCheck() {
 const r = laneCheck(process.env.LANE_PROJECT);
 console.log(r.lines.join('\\n'));
 process.exit(r.ok ? 0 : 1);`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, LANE_PROJECT: p.project, LANE_BARRIER: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, LANE_PROJECT: p.project, LANE_BARRIER: dir }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let output = '';
   child.stdout.on('data', (d) => { output += d; });
   child.stderr.on('data', (d) => { output += d; });
@@ -136,7 +136,7 @@ function laneProject(lane) {
 }
 // A live pid for the case, ended and awaited when the case ends.
 async function withSleeper(fn) {
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore', windowsHide: true });
   const exited = new Promise((resolve) => child.once('exit', resolve));
   try {
     return await fn(child.pid);

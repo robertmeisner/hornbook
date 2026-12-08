@@ -845,3 +845,11 @@ test('an hb older than the hb that built a release cannot make it active: refuse
   assert.throws(() => activate(project, 'x-2.0.0'), /^Error: release x-2\.0\.0 was built by hb 99\.0\.0 \(cccccccccccc\), which is newer than this hb .*; nothing was written\. Update hb itself first \(.*; hb --version checks it\), then run this again$/);
   assert.equal(fs.existsSync(path.join(project, '.harness/active.json')), false);
 });
+
+test('monitor status is a read', () => {
+  // DH-1610: hb monitor status (plain or --json) reads; start and stop write and keep the refusal.
+  assert.equal(readsOnly('monitor', ['status'], {}), true);
+  assert.equal(readsOnly('monitor', ['status'], { json: true }), true);
+  assert.equal(readsOnly('monitor', ['start'], {}), false);
+  assert.equal(readsOnly('monitor', ['stop'], {}), false);
+});

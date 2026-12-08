@@ -101,7 +101,8 @@ const parts = [
     + 'and the workflows read task and receipt records from the hb/backlog Git ledger.', body);
 }
 
-// DH-1536: how a task goes from an idea to an accepted change, in four plain steps side by side.
+// DH-1536: how a task goes from an idea to an accepted change, in four plain steps side by side. It is kept short (no
+// heading or footer of its own) so the README's first screen shows it with the promise and the value points.
 const steps = [
   { title: '1. Plan', about: ['An idea becomes a', 'small task with clear', 'acceptance criteria.'] },
   { title: '2. Build', about: ['An AI agent builds', 'the change on its', 'own branch.'] },
@@ -109,18 +110,16 @@ const steps = [
   { title: '4. Accept', about: ['A person accepts the', 'result, or sends it', 'back.'] },
 ];
 {
-  const X = 18, BOX_W = 158, GAP = 24, TOP = 54, HEAD = 34, BODY = 68;
-  const body = [text(X, 34, ['How it works'], ' class="heading"')];
+  const X = 18, BOX_W = 158, GAP = 24, TOP = 14, HEAD = 32, BODY = 60;
+  const body = [];
   steps.forEach((step, i) => {
     const x = X + i * (BOX_W + GAP);
     body.push(box(x, TOP, BOX_W, HEAD + BODY, 'shared'), box(x, TOP, BOX_W, HEAD, 'node'));
-    body.push(text(x + BOX_W / 2, TOP + HEAD / 2 + 5, [step.title], ' class="node-label"'), text(x + 12, TOP + HEAD + 22, step.about));
+    body.push(text(x + BOX_W / 2, TOP + HEAD / 2 + 5, [step.title], ' class="node-label"'), text(x + 12, TOP + HEAD + 18, step.about));
     if (i < steps.length - 1) body.push(arrow(x + BOX_W + 3, TOP + HEAD + BODY / 2, x + BOX_W + GAP - 3, TOP + HEAD + BODY / 2));
   });
-  body.push(text(X, TOP + HEAD + BODY + 30, ['Each step is recorded on the hb/backlog branch of your own Git repository.'], ' class="gate"'));
-  svg('how-it-works', TOP + HEAD + BODY + 50, 'How Hornbook works in four steps: an idea becomes a small task with acceptance criteria, an AI agent '
-    + 'builds it, an independent reviewer and your own checks test it, and a person accepts the result. Each step is recorded '
-    + 'in your Git repository.', body);
+  svg('how-it-works', TOP + HEAD + BODY + TOP, 'How Hornbook works in four steps: an idea becomes a small task with acceptance criteria, an AI agent '
+    + 'builds it, an independent reviewer and your own checks test it, and a person accepts the result.', body);
 }
 
 // DH-1536: the same coding agent used alone and through Hornbook, one row per part of the work.

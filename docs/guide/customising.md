@@ -283,6 +283,33 @@ A project that already uses the harness often adds its own skills, plugins, chec
 **A path on this machine.** The committed `extends` names the folder's path on this machine, first as a path and then as a `git:` reference to it, so other clones of the project cannot build until you publish the domain repository and change the reference to its URL. Publishing it is your own step.
 
 **Feeding changes back.** A later improvement goes into the domain repository, not into each project. While a project extends the folder by its path, make the change there and test it with that project's `hb build`; then commit it in the domain repository and tag a new version, such as `v0.1.1`. Every project that extends it by its `git:` reference takes the change with `hb update` and `hb upgrade`, as in [Building a domain harness](#building-a-domain-harness), step 7.
+To move more of a project's own pieces into the domain later, such as a skill that turned out to suit every project in it, use `hb extract --into`, described in [Moving more components into an existing domain harness](#moving-more-components-into-an-existing-domain-harness).
+
+### Moving more components into an existing domain harness
+
+A project that extends a domain harness keeps adding skills, checks and policy lines of its own, and some of them later suit every project in the domain. `hb extract --into <folder> [--component <id>]... [--key <name>]... [--policy]` prints the route that moves only the pieces you name into the domain folder the project already extends, as numbered shell steps run from the project root. Like `hb extract <folder>` it reads only: hb writes, copies and commits nothing, and it creates no new layer.
+
+**What moves.** Each `--component <id>` moves one of the project's own local components and the files its folder gives the release (a component narrowed by `include` gives only the files it selects). Each `--key <name>` moves one whole key: `checks`, `checkSetup`, `limits`, `testBudget` or `archon`. `--policy` moves the project's `policy.append` lines, which go last in the domain's `policy.append`. The domain's `hornbook.json` gains the selected entries and its next patch version; the project's loses them, an emptied `policy` object is dropped and other policy keys stay. Everything not named stays in the project, and unselected components are not checked.
+
+**Refusals.** It exits 1 with one line per cause, and prints no steps, when nothing is selected; when the folder is not the one the project's `extends` names as `git:<folder>@<range>`, has uncommitted changes, or is not at the commit `hornbook.lock.json` pins for that reference; when a selected component is not one of the project's own local components or its id is already in the domain; when a selected key is not one of the five above, is not set in the project, is `checks: "none"`, or is already declared by the domain; when `--policy` finds no lines; when a file to copy already exists in the folder; and, as for `hb extract <folder>`, when `hornbook.json`, `hornbook.lock.json` or a selected component's file is uncommitted, the project still uses the old file names, or a selected component's folder is outside the project.
+
+**The route.**
+
+1. Pause admissions and settle every run and launch, so no run ends between the two proof builds.
+2. Set `extends` to the folder's absolute path while the folder still holds the pinned commit.
+3. `hb build --bump patch` builds the by-path baseline release.
+4. Copy the selected files into the folder, write the domain's `hornbook.json` with the selected entries and the next patch version, and drop them from the project's `hornbook.json`.
+5. `hb build` must print step 3's release with `"unchanged": true`.
+6. `hb validate` and `hb install` of that build, then `hb doctor`.
+7. `git rm` of the moved files, then commit `hornbook.json`, `hornbook.lock.json`, the removed files and the files `hb install` names.
+8. Commit the domain's changed files and tag the commit `v<new version>`. It stays local: hb prints no push.
+9. Set `extends` back to the same `git:` reference and run `hb build --bump patch`: it takes the newest matching tag, the new one, and every other pin stays. Go on only if `hb diff` of the step 5 and step 9 builds shows no component, policy, check or archon change; then `hb validate`, `hb install`, `hb doctor` and the commit as in step 7.
+
+**The two proofs.** Step 5 proves the move by path: both builds load the domain from its folder, so they record the same bases, and an unchanged digest means nothing was lost or added. Step 9 proves the move to the tag with `hb diff` before anything is installed. The by-path build drops the domain's pin from `hornbook.lock.json`, so step 9 resolves the new tag, while the domain's own base keeps its pin.
+
+**Undo.** Each step prints its undo. Before step 7, `git checkout HEAD -- hornbook.json hornbook.lock.json` restores the project, and `git -C <folder> checkout HEAD -- hornbook.json` with the removal of the copied files restores the folder; step 3's build stays under `.hornbook/build/`, so bump past its id at the next build. Step 8 is undone with `git -C <folder> tag -d v<new version>` and `git -C <folder> reset --keep HEAD~1`, and step 9 with the same `git checkout` as before step 7.
+
+Only a domain named by a local folder (`git:<folder>@<range>`) is handled, and its range must admit the next patch version: an exact version, a published URL with a clone of it, or a folder that already holds tags newer than the pinned one are not.
 
 ### Licences in a release
 

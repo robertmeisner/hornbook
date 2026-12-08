@@ -265,11 +265,13 @@ function savedListing(all, entry, limit, marks) {
 }
 // Saves an unselected home's live answer with the marks read before that read, so a run that starts during the read moves
 // a mark past the saved one. A lost race between two writers only costs a later live read. An entry with the same marks
-// read with a larger limit, whose runs are all finished, is kept: it still answers this limit.
+// read with a larger limit, whose runs are all finished, is kept: it still answers this limit. DH-1579: the file is
+// written only where git ignores it (an older release's ignore file may not), so the save never dirties the checkout.
 function saveListing(project, entry, limit, marks, listing) {
   if (entry.selected || !Array.isArray(listing?.runs)) return;
   try {
     const file = statePath(project, SAVED_LISTINGS);
+    if (!git(project, 'check-ignore', '-q', '--', file).ok) return;
     let all = {};
     try { all = readJson(file, {}); } catch { /* unreadable: replaced */ }
     if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};

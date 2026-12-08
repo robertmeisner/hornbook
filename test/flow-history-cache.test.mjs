@@ -31,11 +31,11 @@ function read(f, { onGate, ...opts } = {}) {
 }
 
 // One task taken from draft to verify on a real code commit, so the replay asks git about baseline and head.
-function deliveredTask(name, head = (f) => f.makeCodeCommit(f.baseCommit, 'c1')) {
+function deliveredTask(name) {
   const f = makeLedgerFixture(name);
   f.ledger.init('2026-11-01T00:00:00Z');
   const t = f.ledger.taskSpec('APP-1', { created_date: '2026-11-02 00:00' });
-  const c1 = head(f);
+  const c1 = f.makeCodeCommit(f.baseCommit, 'c1');
   f.ledger.commit('2026-11-02T01:00:00Z', [
     [t.file, t.raw],
     f.ledger.receipt('APP-1', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T00:00:00Z', { taskVersion: t.version }),
@@ -124,17 +124,13 @@ test('AC #4 a read stopped by an error keeps the answers it saved every saveEver
 
 test('AC #5 no answer about a commit absent from the repository is kept', () => {
   const absent = 'f'.repeat(40);
-  const f = deliveredTask('absent', () => absent);
-  // A second task on a real commit, so the read keeps answers and writes the file.
-  const c2 = f.makeCodeCommit(f.baseCommit, 'c2');
-  const t = f.ledger.taskSpec('APP-2', { created_date: '2026-11-02 00:00' });
-  f.ledger.commit('2026-11-02T04:00:00Z', [
-    [t.file, t.raw],
-    f.ledger.receipt('APP-2', 'claim', 'codex:w1', 'implementer', '2026-11-02T04:00:00Z', { taskVersion: t.version, branch: 'hb/task/APP-2', baseline: f.baseCommit }),
-    f.ledger.receipt('APP-2', 'run', 'codex:w1', 'implementer', '2026-11-02T04:00:00Z', { run: 'r2', head: c2, verdict: 'passed' }),
-    f.ledger.receipt('APP-2', 'review', 'claude:rev', 'coordinator', '2026-11-02T04:00:00Z', { base: f.baseCommit, head: c2, findings: [] }),
+  const f = deliveredTask('absent');
+  f.ledger.commit('2026-11-02T03:00:00Z', [
+    f.ledger.receipt('APP-1', 'run', 'codex:w1', 'implementer', '2026-11-02T03:00:00Z', { run: 'r2', head: absent, verdict: 'passed' }),
+    f.ledger.receipt('APP-1', 'review', 'claude:rev', 'coordinator', '2026-11-02T03:00:00Z', { base: f.baseCommit, head: absent, findings: [] }),
   ]);
-  read(f);
+  const { gates } = read(f);
+  assert.ok(gates.some((g) => g.join(' ').includes(absent)), 'the replay asks git about the absent commit');
   const keys = Object.keys(readAnswers(f).answers);
   assert.ok(keys.length > 0);
   assert.deepEqual(keys.filter((k) => k.includes(absent)), []);

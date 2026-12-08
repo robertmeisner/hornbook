@@ -463,10 +463,12 @@ test('DoD #1 private route ignores origin decoy, stays write-free offline, and r
     ]);
   }
 
+  // The one write allowed is the git answers file (DH-1671) and the folders its save creates.
+  const answers = [path.join('.git', 'hb'), path.join('.git', 'hb', 'cache'), path.join('.git', 'hb', 'cache', 'history-answers.json')];
   const snapshot = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => {
     const file = path.join(e.parentPath, e.name);
     return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
-  }).sort();
+  }).filter(([rel]) => !answers.includes(rel)).sort();
 
   const before = snapshot(priv.project);
   const refsBefore = gitRun(priv.project, ['for-each-ref']);
@@ -475,6 +477,7 @@ test('DoD #1 private route ignores origin decoy, stays write-free offline, and r
   const privText = metricsText(priv.project, '--since', '2026-11-02T00:00:00Z', '--until', '2026-11-03T00:00:00Z');
 
   assert.deepEqual(snapshot(priv.project), before, 'project state must be byte-identical before and after read');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(priv.project, answers[2]), 'utf8')).format, 1);
   assert.equal(gitRun(priv.project, ['for-each-ref']), refsBefore, 'Git refs must be identical before and after read');
 
   const [pp] = privJson.projects;

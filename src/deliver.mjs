@@ -991,6 +991,9 @@ export async function deliver(project, id, actor, {
       const version = show.version;
       const command = `hb task accept ${id} --expect-version ${version} --expect-verify ${verify.receipt} --expect-integrated ${verify.integrated} --channel "<your decision>" --as ${actor}`;
       const release = (() => { try { return readActive(project).release ?? null; } catch { return null; } })();
+      // DH-1541: the test files can take minutes, so they run without the project-wide lock (launches and activations go
+      // on); the task's own lock stays held until the call ends.
+      building();
       const checks = acceptanceChecks(show.sections?.acceptance, release, verify.integrated);
       return {
         task: { id, title: show.meta.title ?? null, version, stage: state.status.stage, owner },

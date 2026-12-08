@@ -37,6 +37,7 @@ import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
+import { diskCheck } from './disk-capacity.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
@@ -2534,7 +2535,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       if (!decision.available) return { ok: false, lines };
       selectRecheckTarget(project, task, subject, head);
       lines.push('recheck target: checked against local refs; launch fetches current refs');
-      return { ok: true, lines };
+      const disk = diskCheck(decision.dir, path.join(storeDir(), 'step-boundary'), env);
+      lines.push(disk.ok ? disk.line : `unmet: ${disk.line}`);
+      return { ok: disk.ok, lines };
     } catch (error) { return { ok: false, lines: [...lines, `unmet: ${error.message}`] }; }
   }
   const kind = currentWorkflow(workflow);
@@ -2599,6 +2602,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
+  // The launch's disk check, read in the Archon home a launch on this release uses (DH-1552).
+  const disk = kind === INTEGRATE || !noWorktree ? diskCheck(releasePath(project, release.id), path.join(archonEnv(release).ARCHON_HOME, 'workspaces'), env) : null;
+  if (disk) lines.push(disk.ok ? disk.line : `unmet: ${disk.line}`);
   let launchOk = true;
   try {
     refuseObsoleteWorkflow(project, workflow);
@@ -2628,7 +2634,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     // The unusable-folder refusal is printed above; the launch check throws the same text with the brief pointer after it.
     if (!(refusal && err.message.startsWith(refusal))) lines.push(`unmet: ${err.message}`);
   }
-  return { ok: launchOk && !refusal && [...needs.values()].every((n) => n.present), lines };
+  return { ok: launchOk && !refusal && (disk?.ok ?? true) && [...needs.values()].every((n) => n.present), lines };
 }
 
 // The task's size class, when the ledger records one; a preflight without --task has none.
@@ -2809,6 +2815,10 @@ function prepareProtectedRun(project, workflow, options) {
   const dayBefore = todaySpend(project);
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  // A protected recheck stages its checkout in the store's step-boundary folder, not in the Archon home (DH-1552).
+  const disk = diskCheck(dir, path.join(storeDir(), 'step-boundary'));
+  if (!disk.ok) throw new Error(`${disk.line}; nothing launched`);
+  console.error(disk.line);
   const boundary = stageBoundary(project, options.launchId, { ...approved, workflowFile: workflowFile(dir, workflow) }, selection, baseline);
   const message = `${selection.id} code ${selection.head} --hb-protected-recheck`;
   const billing = runChargeMode(release, process.env, workflow);
@@ -2971,6 +2981,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  // DH-1552: a launch that makes a worktree (an integration always does) checks the free space where Archon makes it,
+  // before any message file, delivery line or workflow run; a refusal deletes nothing.
+  const disk = launch || !noWorktree ? diskCheck(releasePath(project, release.id), path.join(plain.ARCHON_HOME, 'workspaces')) : null;
+  if (disk && !disk.ok) throw new Error(`${disk.line}; nothing launched`);
   const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek, limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point. A private route pins the base's private tip.
@@ -3017,7 +3031,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
-    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before

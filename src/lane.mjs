@@ -173,15 +173,19 @@ function addStep(project, lane, { task, base, reviewedHead, how, files }, lines,
 // A conflict the lane cannot merge goes back to the task's builder, not to a coordinator's hand: this file holds both
 // sides of each conflicted file since the merge base, the lane commits (so the tasks) behind the other side, and the
 // hornbook-conflict run that merges the integration branch into the task branch (DH-1360), then the recheck.
-function handOff(project, lane, { task, base, reviewedHead: rh, files }) {
+// `empty`: no task joined the lane, so nothing lands and the conflict is with the integration branch itself (DH-1619).
+function handOff(project, lane, { task, base, reviewedHead: rh, files, empty = false }) {
   const g = (...a) => git(project, ...a).stdout.trimEnd();
   const mb = g('merge-base', base, rh);
   const branch = `hb/task/${task}`, r = remoteOf(lane);
   const file = path.join(folder(project, lane), `conflict-${task}.md`);
+  const who = empty
+    ? `Who acts: nothing lands, since no task joined this lane: the conflict is with ${on(lane)} itself, at ${base}. Drop the empty lane with hb lane drop; this file stays in the lane's record at ${file}. Then the claimant of ${task}, under its own --as, starts this run against the unchanged ${lane.integration}; hb pump --land drops the lane and starts it itself.`
+    : `Who acts: the claimant of ${task}, under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed); hb pump --land starts this run itself once the lane has landed.`;
   fs.writeFileSync(file, `${[
     `# ${task}: integration conflict in ${files.join(', ')}`, '',
     `The lane for ${lane.integration} could not merge the reviewed head ${rh} of ${task} onto the lane at ${base} (merge base ${mb}): these files conflict and are not prose the lane merges word by word. The lane left ${task} out and went on with the other tasks; nothing of ${task} was pushed or recorded.`, '',
-    `Who acts: the claimant of ${task}, under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed); hb pump --land starts this run itself once the lane has landed. The run merges ${r}/${lane.integration} into ${branch} in a worktree of its own, an agent resolves only the conflicted files, and hb run publishes the merge:`, '',
+    `${who} The run merges ${r}/${lane.integration} into ${branch} in a worktree of its own, an agent resolves only the conflicted files, and hb run publishes the merge:`, '',
     `hb run hornbook-conflict --task ${task} --as <actor>`, '',
     `A run that fails commits nothing; its conflict-handoff.json says why, and the conflict goes back to the coordinator.`, '',
     `Then a reviewer who is not the implementer rechecks the new head, covering the resolution (git show --remerge-diff <merge>): hb run hornbook-recheck --task ${task} --subject code --as <reviewer>. ${task} then joins the next lane. A resolution that would change what a task listed below does stops there and goes back to the coordinator.`,
@@ -210,6 +214,7 @@ export function clearAbortedMerge(lane, task) {
   return rest.map((e) => e.slice(3));
 }
 
+const leftOut = (task, left) => `${task}: left out: ${left.join(', ')} conflict${left.length === 1 ? 's' : ''} with the lane`;
 // Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder. `earlier` holds
 // the steps of the lane this one replaces: a step with the same base and reviewed head is fast-forwarded to, not merged
 // again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
@@ -260,8 +265,9 @@ function addTask(project, lane, task, lines, earlier = []) {
       // `at` is the pump's retry key: one hornbook-conflict run per recorded conflict (DH-1361).
       lane.conflicts = [...(lane.conflicts ?? []).filter((c) => c.task !== task), { task, files, record, at: now() }];
       save(project, lane);
-      lines.push(`${task}: left out: ${left.join(', ')} conflict${left.length === 1 ? 's' : ''} with the lane. After this lane lands, hb run hornbook-conflict --task ${task} resolves it (hb pump --land starts it), as ${record} says`);
-      return;
+      lines.push(`${leftOut(task, left)}. After this lane lands, hb run hornbook-conflict --task ${task} resolves it (hb pump --land starts it), as ${record} says`);
+      // prepare gives this line and the hand-off the empty-lane wording when no task joins the lane.
+      return { task, base, reviewedHead: rh, files, left, record, line: lines.length - 1 };
     }
     out(wt, 'add', '--', ...files);
     out(wt, 'commit', '-q', '-F', message);
@@ -305,7 +311,12 @@ function prepare(project, tasks, earlier = [], start = null) {
   if (lane.steps.length && onOrigin(project, lane, lines).k) throw new Error(`${lines.join('\n')}${lines.length ? '\n' : ''}${on(lane)} holds lane commits; record their receipts with hb lane land --as <coordinator>, or give them up with hb lane drop --give-up <task> --as <coordinator>; nothing is added`);
   sound(lane);
   const before = lane.steps.length;
-  for (const task of tasks) addTask(project, lane, task, lines, earlier);
+  const left = tasks.map((task) => addTask(project, lane, task, lines, earlier)).filter((c) => c?.record);
+  // DH-1619: with no task on the lane nothing lands, so the conflicts this prep recorded take the empty-lane route.
+  if (!lane.steps.length) for (const c of left) {
+    handOff(project, lane, { ...c, empty: true });
+    lines[c.line] = `${leftOut(c.task, c.left)}. Nothing lands: no task joined the lane, so the conflict is with ${on(lane)} itself. Run hb lane drop (it keeps ${c.record} in the lane's record), then hb run hornbook-conflict --task ${c.task} --as <actor> against the unchanged ${lane.integration} (hb pump --land does both), as ${c.record} says`;
+  }
   const missing = tasks.filter((t) => !lane.steps.some((s) => s.task === t));
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   lines.push(`lane head ${short(head(lane))}: ${lane.steps.map((s) => s.task).join(' ') || 'no task'}${lane.steps.length ? '; next: hb lane check' : ''}`);
@@ -727,7 +738,7 @@ export function laneStatus(project) {
   const next = lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
-        : !lane.steps.length ? 'hb lane prep <task>...' : checks === 'passed' ? 'hb lane land --as <coordinator>'
+        : !lane.steps.length ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...') : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
   return {
     lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,

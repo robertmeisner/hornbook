@@ -208,7 +208,7 @@ test('a release that stopped before the push runs neither release.after nor a re
     const { p, bare } = checkout(name, { after: [command] });
     if (name === 'refused') fs.writeFileSync(path.join(bare, 'hooks/pre-receive'), '#!/bin/sh\necho no pushes today >&2\nexit 1\n', { mode: 0o755 });
     const refreshed = [];
-    const { steps } = await go(p, { ...opts, io: { claims: () => ['DH-1', 'DH-2'], runs: () => [], refresh: (...call) => { refreshed.push(call); } } });
+    const { steps } = await go(p, { ...opts, io: { claims: () => ['DH-1', 'DH-2'], paused: () => [], runs: () => [], refresh: (...call) => { refreshed.push(call); } } });
     assert.deepEqual(states(steps), [...PUSHED.slice(0, 4), ['push', name === 'refused' ? 'failed' : 'skipped'], ['after', 'skipped']], name);
     assert.deepEqual(logged(log), [], `${name}: no command ran`);
     assert.deepEqual(refreshed, [], `${name}: no refresh ran`);

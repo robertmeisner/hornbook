@@ -440,6 +440,7 @@ In the run's artifacts folder:
 - `carried.json` and, for each finding whose groom run's folder is on this machine, `previous/<run>/<round>/proposal.md` and its `split/`, only in a run of a task that had findings no adjudication decided;
 - `round/` (the current round's `round.json`, `grill-structure.json` and `grill-risk.json`);
 - `split/<k>.md` while the drafter writes split drafts; `check-proposal` moves them into the round;
+- `step-evidence/<step>-r<n>/` for files the `draft`, `grill-structure` and `grill-risk` steps of round n create to cite as evidence, such as a command's request, result and exit code, so the evidence outlives the OS temporary folder's cleanup. When a grill's findings or observations, or the synthesize merge, still cite a path in the OS temporary folder outside the artifacts folder and the checkout, `save-grill` and `save-synthesis` print one `warning:` line on stderr for each citation; the round's saved files and stdout stay the same;
 - `rounds/<n>/` for each round: `proposal.md`, `round.json`, `grill-structure.json`, `grill-risk.json`, `synthesis.json`, and `split/` with the round's split drafts;
 - `receipts-batch.json` (what was recorded on the ledger) and `run-record.json` (written by `hb run`).
 

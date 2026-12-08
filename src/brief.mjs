@@ -19,6 +19,7 @@ import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { taskReads } from './task-reads.mjs';
+import { parkSuffix, readParks } from './run-park.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -630,10 +631,12 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const finished = finishedTasks(read);
   // --retire cannot change Archon's status, so a retired paused run is left out here.
   const retired = listErr ? null : checkedRuns(project);
+  // A park (DH-1588) is named on its paused run's row; an unparseable park line names no park.
+  const { parks } = listErr ? { parks: new Map() } : readParks(project);
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status) && !(r.status === 'paused' && retired.get(r.id)?.verdict === 'retired'))
-        .map((r) => activeRow(r, now, client, finished)),
+        .map((r) => ({ ...activeRow(r, now, client, finished), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
   // Local state only, so it reads the same with or without the fetch.
@@ -751,7 +754,7 @@ function activeRows(active, now) {
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: its task is DONE or CLOSED; next: ${r.next}`
     : r.decision
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
-    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`));
+    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`) + (r.park ? ` ${parkSuffix(r.park)}` : ''));
 }
 
 function toRecordRows(toRecord, now) {

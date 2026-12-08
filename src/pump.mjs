@@ -149,7 +149,8 @@ export function launchOutcomes(project) {
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
-// refused map counts, per run, the checks that recorded nothing, and memo.landing is the landing in flight, if any.
+// refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
+// memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once.
 export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
@@ -185,7 +186,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   if (quota) { try { io.saveQuota?.(quota.readings ?? []); } catch (e) { tell('quota:write', `the quota readings could not be recorded in quota.json (${e.message})`); } }
   // hb's run records, read again right before each claim and start: a launch begun by hand after this cycle read Archon's
   // list is not in it. A held task is no failed start; a later cycle tries it again. A launch Archon has not named yet
-  // does not say its task, so it holds every groom and adjudication.
+  // does not say its task, so it holds every groom and adjudication until Archon names it or its process ends (a log
+  // that records Archon's exit is no longer listed); its hold is said once, and so is the end of a hold that was said.
   const held = (id, kind) => {
     const { tasks = [], unnamed = [] } = io.launches(now - LAUNCH_HOLD_MS) ?? {};
     if (tasks.includes(id)) {
@@ -193,7 +195,16 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       return true;
     }
     if (kind === 'build') return false;
-    for (const l of unnamed) tell(`unnamed:${l.name}`, `a launch Archon has not named yet is in progress (${l.name}, process ${l.pid}); this pump starts no groom or adjudication until it is named`);
+    const announced = (memo.unnamed ??= new Set());
+    for (const name of announced) {
+      if (unnamed.some((l) => l.name === name)) continue;
+      announced.delete(name);
+      tell(`unnamed-ended:${name}`, `the launch ${name} no longer holds grooms and adjudications: Archon named it or its process ended`);
+    }
+    for (const l of unnamed) {
+      announced.add(l.name);
+      tell(`unnamed:${l.name}`, `a launch Archon has not named yet is in progress (${l.name}, process ${l.pid}); this pump starts no groom or adjudication until Archon names it or process ${l.pid} ends; if that process is not an hb launch, the log is left from an old launch, so move it out of the state folder`);
+    }
     return unnamed.length > 0;
   };
   // The pump acts on a task only as its coordinator or PO, the rule hb deliver applies to its actor; any other task

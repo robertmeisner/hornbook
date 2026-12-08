@@ -150,6 +150,10 @@ test('a child counts its parent\'s goal fit; a child whose parent has none still
   const other = fixtures.tasks(2).project;
   link(other, 'DH-1', 'DH-2');
   task(other, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  // A link that names no task counts as no record and breaks neither status nor list.
+  assert.equal(link(other, 'DH-2', 'DH-99').status, 0);
+  assert.equal(task(other, ['status', 'DH-2', '--json']).goalFitRecorded, false);
+  assert.equal(task(other, ['list', '--json']).tasks.find((t) => t.id === 'DH-2').goalFit, false);
   assert.equal(ready(other).stderr, `warning: DH-1 has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${HOW}\n`);
   // AC#3: the parent's record counts for the child.
   task(project, ['goal-fit', 'DH-2', 'yes', 'G2: the parent fits', '--now', NOW, '--json'], { as: 'claude:coord' });

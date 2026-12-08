@@ -41,7 +41,8 @@ function project(name, passed) {
   fs.writeFileSync(path.join(dir, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
   fs.writeFileSync(path.join(dir, '.harness/runs.jsonl'), passed.map((run) => JSON.stringify({ run, verdict: 'passed', at: '2026-12-08T10:00:00Z' })).join('\n') + '\n');
   const wt = path.join(path.dirname(dir), `run-${name}`);
-  git(dir, 'worktree', 'add', '-q', '-b', `hb/hornbook-groom-${name}`, wt, 'main');
+  // A run branch is named hb/<workflow>-<number>.
+  git(dir, 'worktree', 'add', '-q', '-b', `hb/hornbook-groom-${name.slice(1)}`, wt, 'main');
   return { dir, wt: git(dir, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9) };
 }
 const row = (n, wt, origin, status = 'completed') => ({ id: id(n), workflow_name: 'hornbook-groom', status, working_path: wt, metadata: { workflow_source: { origin } } });

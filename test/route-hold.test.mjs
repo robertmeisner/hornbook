@@ -6,8 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { prepareRun, runWorkflow, verifyRun } from '../src/archon.mjs';
+import { CLAUDE_CHARGE_VARS } from '../src/limits.mjs';
 import { statePath } from '../src/names.mjs';
-import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordHolds, routeHolds } from '../src/route-hold.mjs';
+import { projectIo } from '../src/pump.mjs';
+import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordedQuotaDomain, recordHolds, routeHolds } from '../src/route-hold.mjs';
 import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -25,15 +27,83 @@ function stateProject() {
 }
 
 // One blocked run as `hb run --check` records it: its journal row and the run record it links.
-function blockedRun(project, { id = 'run-1', at, errors, bindings }) {
+function blockedRun(project, { id = 'run-1', at, errors, bindings, quotaDomain }) {
   const artifacts = path.join(project, 'artifacts', 'runs', id);
   fs.mkdirSync(artifacts, { recursive: true });
-  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: id, verdict: 'blocked', completedAt: at, nodeErrors: errors, bindings }));
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({
+    run: id, verdict: 'blocked', completedAt: at, nodeErrors: errors, bindings, quotaDomain,
+  }));
   const journal = statePath(project, 'runs.jsonl');
-  fs.appendFileSync(journal, `${JSON.stringify({ run: id, workflow: 'hornbook-task', verdict: 'blocked', at, artifacts })}\n`);
+  fs.appendFileSync(journal, `${JSON.stringify({ run: id, workflow: 'hornbook-task', verdict: 'blocked', at, artifacts, quotaDomain })}\n`);
 }
 
 const claudeBinding = { provider: 'claude', requestedModel: 'claude-sonnet-5-5' };
+const claudeNode = { nodeId: 'review', execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } };
+const claudeSteps = [{ provider: 'claude', model: 'claude-sonnet-5-5' }];
+
+function launchBilling(project, run, billing, quotaDomain) {
+  fs.appendFileSync(statePath(project, 'runs.jsonl'), `${JSON.stringify({ launch: `launch-${run}`, run, workflow: 'demo', billing, quotaDomain })}\n`);
+}
+
+function quotaRows(id = 'paused-run') {
+  return [{ id, status: 'paused', started_at: '2000-01-01T00:00:00Z',
+    metadata: { wait: { kind: 'quota', nodeId: 'review', resumeAt: '2099-01-02T00:00:00.000Z' } } }];
+}
+
+test('only two proved different billing domains can ignore a hold on the same Claude model', () => {
+  const project = stateProject();
+  const runs = quotaRows();
+  const readDetail = () => ({ id: 'paused-run', nodes: [claudeNode] });
+  const held = (domain, read = readDetail, steps = claudeSteps) => holdsForWorkflow(project, 'demo', { now: NOW, steps, runs, readDetail: read, domain });
+  // A later accounting row which did not come from launch cannot turn unknown provenance into a known domain.
+  fs.writeFileSync(statePath(project, 'runs.jsonl'), JSON.stringify({ run: 'paused-run', billing: 'charged', verdict: 'paused' }) + '\n');
+  assert.equal(held('subscription').length, 1);
+  launchBilling(project, 'paused-run', 'charged');
+  assert.equal(held('subscription', () => ({ id: 'paused-run', nodes: [claudeNode, {
+    nodeId: 'unbound', state: 'pending', execution: { node: { kind: 'agent' } },
+  }] })).length, 1, 'a pending AI step without a verified provider does not prove a separate billing domain');
+  fs.writeFileSync(statePath(project, 'runs.jsonl'), '');
+  launchBilling(project, 'paused-run', 'charged', 'charged');
+  assert.equal(held('charged')[0]?.domain, 'charged');
+  assert.equal(held('subscription').length, 0);
+  assert.equal(held(null).length, 1);
+  assert.equal(held('subscription', () => ({ id: 'paused-run', nodes: [claudeNode, { nodeId: 'other', execution: { binding: { provider: 'pi' } } }] })).length, 1);
+  assert.equal(held('subscription', readDetail, [...claudeSteps, { provider: 'pi', model: 'other' }]).length, 1);
+});
+
+test('journal and stored holds do not mask a hold that applies to the launch', () => {
+  const project = stateProject();
+  const held = (domain) => holdsForWorkflow(project, 'demo', { now: NOW, steps: claudeSteps, domain });
+  launchBilling(project, 'api-run', 'charged', 'charged');
+  const nodes = [{ ...claudeNode, state: 'failed', error: 'Credit balance is too low' }];
+  recordHolds(project, { run: 'api-run', at: iso(NOW - 2000), nodes, billing: 'charged' });
+  assert.equal(held('charged')[0]?.source, 'stored');
+  assert.equal(held('subscription').length, 0);
+  launchBilling(project, 'subscription-run', 'estimate', 'subscription');
+  blockedRun(project, { id: 'subscription-run', at: iso(NOW - 1000),
+    errors: { review: 'usage limit reached' }, bindings: { review: claudeBinding }, quotaDomain: 'subscription' });
+  assert.equal(held('subscription')[0]?.source, 'journal');
+  assert.equal(held('subscription')[0]?.domain, 'subscription');
+  recordHolds(project, { run: 'subscription-run', at: iso(NOW), nodes, billing: 'estimate' });
+  const widened = held('charged')[0];
+  assert.equal(widened?.source, 'stored');
+  assert.equal(widened.domain ?? null, null);
+  assert.equal(held('subscription')[0]?.source, 'stored');
+  assert.equal(clearHold(project, ROUTE), true);
+  assert.equal(held('charged').length, 0);
+  assert.equal(held('subscription')[0]?.source, 'journal');
+});
+
+test('a legacy journal failure with only the executed Claude binding stays unknown', () => {
+  const project = stateProject();
+  launchBilling(project, 'mixed-run', 'charged');
+  // Only the failing Claude step ran before the planned non-Claude step could produce a binding.
+  blockedRun(project, { id: 'mixed-run', at: iso(NOW - 1000),
+    errors: { review: 'HTTP 429' }, bindings: { review: claudeBinding } });
+  const [hold] = holdsForWorkflow(project, 'demo', { now: NOW, steps: claudeSteps, domain: 'subscription' });
+  assert.equal(hold?.source, 'journal');
+  assert.equal(hold.domain ?? null, null);
+});
 
 test('a usage limit with a named reset holds its route until that time', () => {
   const project = stateProject();
@@ -112,14 +182,14 @@ test('each credits wording is stored in the project state folder and a later rea
     const project = stateProject();
     const changed = recordHolds(project, {
       run: `credits-${i}`, at: iso(NOW),
-      nodes: [{ state: 'failed', error: `provider failed: ${wording}`, execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }],
+      nodes: [{ state: 'failed', error: `provider failed: ${wording} (fixture-secret)`, execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }],
     });
     assert.equal(changed, true, wording);
     const stored = JSON.parse(fs.readFileSync(statePath(project, 'route-holds.json'), 'utf8'))[ROUTE];
     assert.equal(stored.route, ROUTE);
     assert.equal(stored.run, `credits-${i}`);
     assert.equal(stored.until, null);
-    assert.ok(stored.error.startsWith('provider failed:'));
+    assert.equal(stored.error, wording, 'retain the recognized diagnosis without copying the provider error');
     const later = routeHolds(project, { now: NOW + 30 * 86400000 });
     assert.deepEqual(later.map((h) => h.route), [ROUTE], wording);
     assert.equal(later[0].credits, true);
@@ -220,6 +290,74 @@ function archonProject(name, provider, model) {
 const runArgv = () => (fs.existsSync(path.join(STATE, 'argv.jsonl'))
   ? fs.readFileSync(path.join(STATE, 'argv.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const options = { noWorktree: true, actor: 'claude:tester' };
+
+test('build preparation and the pump distinguish an explicit Claude subscription from an API hold', async () => {
+  const project = archonProject('demo', 'claude', 'claude-sonnet-5-5');
+  const folder = fs.mkdtempSync(path.join(archonRoot, 'subscription-'));
+  const key = 'fixture-money-key-do-not-output';
+  fs.writeFileSync(path.join(STATE, 'runs.json'), JSON.stringify({ runs: quotaRows(), total: 1 }));
+  fs.writeFileSync(path.join(STATE, 'details.json'), JSON.stringify({ 'paused-run': {
+    id: 'paused-run', nodes: [{ ...claudeNode, state: 'running' }],
+  } }));
+  launchBilling(project, 'paused-run', 'charged', 'charged');
+  const authVars = [...CLAUDE_CHARGE_VARS, 'HB_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR'];
+  const saved = new Map(authVars.map((k) => [k, process.env[k]]));
+  for (const k of authVars) delete process.env[k];
+  process.env.ANTHROPIC_API_KEY = key;
+  try {
+    await standInArchon(async () => {
+      await assert.rejects(async () => prepareRun(project, 'demo', '', options), (e) => {
+        assert.match(e.message, /claude\/claude-sonnet-5-5/);
+        assert.match(e.message, /paused-run/);
+        assert.match(e.message, /2099-01-02T00:00:00.000Z/);
+        assert.match(e.message, /charged/);
+        assert.ok(!e.message.includes(key));
+        return true;
+      });
+      assert.equal(projectIo(project, options.actor).holds('demo')[0]?.domain, 'charged');
+      // The ambient API key is still set. The actual work-folder route must strip it for both entry points.
+      process.env.HB_CLAUDE_CONFIG_DIR = folder;
+      assert.deepEqual((await prepareRun(project, 'demo', '', options)).where, ['--no-worktree']);
+      assert.deepEqual(projectIo(project, options.actor).holds('demo'), []);
+      process.env.HB_CLAUDE_CONFIG_DIR = path.join(folder, 'missing');
+      assert.equal(projectIo(project, options.actor).holds('demo')[0]?.domain, 'charged',
+        'if route preparation cannot establish the launch domain, the pump stays conservative');
+      delete process.env.HB_CLAUDE_CONFIG_DIR;
+      delete process.env.ANTHROPIC_API_KEY;
+      const releaseFile = path.join(statePath(project), 'releases', 'rel-B', 'release.json');
+      const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
+      release.archon.provider = 'codex';
+      fs.writeFileSync(releaseFile, JSON.stringify(release));
+      const prepared = await prepareRun(project, 'demo', '', options);
+      assert.deepEqual(prepared.where, ['--no-worktree']);
+      assert.equal(prepared.billing, 'charged', 'existing accounting is unchanged');
+      assert.equal(prepared.quotaDomain, 'subscription', 'the host carries proof from the effective Claude route');
+      assert.deepEqual(projectIo(project, options.actor).holds('demo'), [],
+        'the rendered Claude workflow, not the Codex default for the release, determines the domain');
+      const id = 'subscription-run';
+      launchBilling(project, id, prepared.billing, prepared.quotaDomain);
+      const detail = { id, nodes: [{ ...claudeNode, state: 'failed', error: 'HTTP 429' }] };
+      const quotaDomain = recordedQuotaDomain(project, id, detail);
+      assert.equal(quotaDomain, 'subscription', 'the original launch domain wins over generic accounting');
+      blockedRun(project, { id, at: iso(NOW), errors: { review: 'HTTP 429' },
+        bindings: { review: claudeBinding }, quotaDomain });
+      assert.equal(holdsForWorkflow(project, 'demo', { now: NOW, steps: claudeSteps, domain: 'subscription' })[0]?.run, id,
+        'the subscription cannot skip its own provider hold');
+      recordHolds(project, { run: 'paused-run', at: iso(NOW), billing: 'charged',
+        nodes: [{ ...claudeNode, state: 'failed', error: 'Credit balance is too low' }] });
+      for (const file of ['runs.jsonl', 'route-holds.json']) {
+        const content = fs.readFileSync(statePath(project, file), 'utf8');
+        assert.ok(!content.includes(key) && !content.includes(folder));
+      }
+      assert.ok(!runArgv().some((args) => ['run', 'cancel', 'resume'].includes(args[0])));
+    });
+  } finally {
+    for (const [k, value] of saved) {
+      if (value === undefined) delete process.env[k];
+      else process.env[k] = value;
+    }
+  }
+});
 
 test('a paused quota wait with a future resumeAt holds a launch on its waiting node route and names resumeAt', async () => {
   const project = archonProject('demo', 'claude', 'claude-sonnet-5-5');

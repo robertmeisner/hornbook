@@ -61,9 +61,11 @@ test('Workflows, a run, Metrics, Improvements, the Links layout and Setup link t
   const f = await detailFixture({ metrics });
   t.after(() => f.close());
   const at = (route) => page(f.url, route);
-  // The Metrics reads start with the page; its dashboard shows once they have settled.
+  // DH-1571: the first request reads the Metrics reports; its dashboard shows once they have settled. The class
+  // attribute is matched, as the page style names `.dash-tiles` too.
+  const tiles = 'class="dash-tiles"';
   let dash = '';
-  for (let i = 0; i < 500 && !dash.includes('dash-tiles'); i++) { dash = await at('/p/shop/metrics'); if (!dash.includes('dash-tiles')) await new Promise((r) => setImmediate(r)); }
+  for (let i = 0; i < 500 && !dash.includes(tiles); i++) { dash = await at('/p/shop/metrics'); if (!dash.includes(tiles)) await new Promise((r) => setImmediate(r)); }
   // [address, the title's closing tag, the title link, the panels' [closing tag, link], links that sit without a heading]
   const views = [
     ['/p/shop/workflows', '<h1>Workflows</h1>', 'workflows#the-run-list', [['<h2>Available workflows</h2>', 'workflows#available-workflows']], []],

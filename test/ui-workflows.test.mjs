@@ -189,7 +189,10 @@ const hover = (bar) => bar.match(/^<(?:a|div) [^>]*? title="([^"]*)"/)?.[1] ?? n
 const face = (bar) => visible(bar.slice(bar.indexOf('>') + 1));
 const drawnIds = (html) => [...html.matchAll(/class="flow-bar [^"]*" data-node="([^"]+)"/g)].map((m) => m[1]);
 const levelOf = (html, node) => Number(barOf(html, node).match(/data-level="(\d+)"/)?.[1]);
-const bandRounds = (html) => [...html.matchAll(/<div class="band pos w" data-round="(\d+)"/g)].map((m) => Number(m[1]));
+// A round split across Flow strips has a band in each (DH-1584), so the rounds are counted once.
+const bandRounds = (html) => [...new Set([...html.matchAll(/<div class="band pos w" data-round="(\d+)"/g)].map((m) => Number(m[1])))];
+// DH-1584: a run's bookkeeping steps are folded out of the chart into one disclosure: [id, state] per entry.
+const foldedIds = (html) => [...(html.match(/<details class="flow-folded"[^>]*>([\s\S]*?)<\/details>/)?.[1] ?? '').matchAll(/data-folded="([^"]+)"[^>]*><span class="s-icon i-(\w+)"/g)].map((m) => [m[1], m[2]]);
 
 const groomRows = [['provenance'], ['load', ['provenance']]].concat([1, 2, 3].flatMap((r) => [
   [`draft-r${r}`, [r === 1 ? 'load' : `synthesis-r${r - 1}`], { kind: 'agent', provider: 'claude', model: 'opus' }],
@@ -212,7 +215,7 @@ const groomSteps = (last) => {
   return steps;
 };
 
-test('groom: the lane chart draws every step, grills side by side, skipped and gate steps marked, the failing and waiting steps highlighted', async (t) => {
+test('groom: the lane chart draws every step but bookkeeping, grills side by side, skipped and gate steps marked, the failing and waiting steps highlighted', async (t) => {
   const s = await start(t);
   const ids = groomDef.nodes.map((n) => n.id);
   const failing = runObject({ id: ID(5), workflow: 'hornbook-groom', status: 'failed', origin: s.checkout, codebase: s.cb, endedAt: 40 * MIN, nodeIds: ids });
@@ -228,20 +231,21 @@ test('groom: the lane chart draws every step, grills side by side, skipped and g
   // DH-1424: every step is a bar in its lane; a round that ran is a band; nothing is hidden behind a toggle.
   assert.ok(!body.includes('<details class="round') && !body.includes('Show all steps') && !body.includes('steps=all'), 'no round groups and no toggle');
   assert.deepEqual(bandRounds(chart), [1, 2, 3], 'each round that ran has its band');
-  assert.deepEqual(drawnIds(chart).sort(), ids.slice().sort(), 'every step is drawn');
-  assert.match(barOf(chart, 'load'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'a bookkeeping step is a diamond in the Gates lane');
+  // DH-1584: the bookkeeping step `load` is folded into the disclosure with its state; every other step is drawn.
+  assert.deepEqual(drawnIds(chart).sort(), ids.filter((id) => id !== 'load').sort(), 'every step but the bookkeeping one is drawn');
+  assert.deepEqual(foldedIds(chart), [['load', 'completed']], 'the bookkeeping step is listed under the chart with its state');
   assert.equal(levelOf(chart, 'grill-structure-r1'), levelOf(chart, 'grill-risk-r1'), 'the two grills of a round, one dependency level, share one Flow column');
-  for (const [before, after] of [['provenance', 'load'], ['load', 'draft-r1'], ['draft-r1', 'grill-risk-r1'], ['grill-risk-r1', 'synthesis-r1'], ['synthesis-r1', 'draft-r2']]) {
+  for (const [before, after] of [['provenance', 'draft-r1'], ['draft-r1', 'grill-risk-r1'], ['grill-risk-r1', 'synthesis-r1'], ['synthesis-r1', 'draft-r2']]) {
     assert.ok(levelOf(chart, before) < levelOf(chart, after), `${before}'s column precedes ${after}'s, which depends on it`);
   }
-  for (const [node, icon] of [['load', 'completed'], ['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(barOf(chart, node), new RegExp(`class="s-icon i-${icon}"`), `${node} has its status icon`);
+  for (const [node, icon] of [['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(barOf(chart, node), new RegExp(`class="s-icon i-${icon}"`), `${node} has its status icon`);
   assert.match(barOf(chart, 'synthesis-r1'), /data-state="skipped"/);
   // A bar is one line: duration, cost and the skip cause are on hover (its title), not in its text.
   for (const node of ['synthesis-r1', 'grill-structure-r2']) assert.match(hover(barOf(chart, node)), /^duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
   assert.ok(!face(barOf(chart, 'synthesis-r1')).includes('grill-risk-r1.output'), 'the raw skip condition is not in the bar');
   assert.match(hover(barOf(chart, 'synthesis-r1')), /its condition was false: \$grill-risk-r1\.output != &#39;clean&#39;/, 'the skip cause is on hover');
   assert.match(barOf(chart, 'provenance'), /<span class="gate" title="gate"><svg class="shield"/, 'a step the record lists as a gate has the shield icon');
-  assert.ok(!/class="shield"/.test(barOf(chart, 'load')), 'a plain step has no shield');
+  assert.ok(!/class="shield"/.test(barOf(chart, 'draft-r1')), 'a plain step has no shield');
   assert.match(body, /\.flow-scroll\{overflow-x:auto/, 'the served stylesheet scrolls a wide chart sideways');
   assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-failed hot"/, 'the failing step is highlighted');
   assert.match(hover(barOf(chart, 'synthesis-r3')), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
@@ -252,7 +256,7 @@ test('groom: the lane chart draws every step, grills side by side, skipped and g
   assert.ok(grill.startsWith('<a ') && grill.includes(`href="/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2"`), 'a step opens its card');
   const card = (await page(s.url, `/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2`)).split('<aside class="step-card"')[1]?.split('</aside>')[0] ?? '';
   assert.ok(card.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'the card links its transcript in Archon, in a new tab');
-  assert.match(hover(barOf(chart, 'load')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
+  assert.match(hover(barOf(chart, 'provenance')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
   const wait = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
   assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-waiting hot"/);
   assert.match(wait, /waiting for an answer/);
@@ -287,7 +291,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0s · cost $0.4321 · AI step, sonnet-resolved');
   assert.equal(hover(barOf(chart, 'fix-r2')), 'duration 0s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(barOf(chart, 'fix-r2')).includes('output =='), 'the raw skip condition is not in the bar');
-  assert.match(barOf(chart, 'provenance'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'a completed script step that is no gate is a diamond in Gates');
+  assert.ok(!chart.includes('data-node="provenance"') && foldedIds(chart).some(([id]) => id === 'provenance'), 'a completed script step that is no gate is folded under the chart (DH-1584)');
   const oddRun = runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: oddDef.nodes.map((n) => n.id) });
   s.add(oddRun, eventsFor(Object.fromEntries(oddDef.nodes.map((n) => [n.id, { state: 'completed', ms: 1000, kind: 'agent' }]))), oddDef);
   writeJournal(s.dir, s.b, [{ run: ID(8), workflow: 'fixture-flow', verdict: 'passed', at: iso(30 * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 0.5, usd: 0.5 }]);
@@ -346,7 +350,7 @@ test('run summary: a failed, a waiting, an unknown workflow and a journal-only r
   assert.equal(await text(ID(9)), 'Build of DH-1: passed', 'a run Archon does not list shows its noun, task and verdict only');
 });
 
-test('bookkeeping: every step is drawn; completed and skipped script steps that are no gate are diamonds in the Gates lane; a gate, an agent and a failed script step are bars', async (t) => {
+test('bookkeeping: completed and skipped script steps that are no gate fold into one list under the chart; a gate, an agent and a failed script step are bars', async (t) => {
   const s = await start(t);
   const exec = { kind: 'exec' };
   const def = definition('hornbook-task', [['prep', [], exec], ['tidy', ['prep'], exec], ['check', ['tidy'], exec], ['work', ['check'], { kind: 'agent', provider: 'claude' }], ['publish', ['work'], exec]]);
@@ -357,21 +361,27 @@ test('bookkeeping: every step is drawn; completed and skipped script steps that 
   writeJournal(s.dir, s.b, [{ run: ID(70), verdict: 'failed', at: iso(5 * MIN), startedAt: iso(0), completedAt: iso(5 * MIN), cost: 1, usd: 1, gates: { check: 'completed' } }]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(70)}`);
   const chart = body.slice(body.indexOf('<section class="graph-section">'));
-  const diamonds = (html) => [...html.matchAll(/class="flow-bar [^"]*\bdiamond\b[^"]*" data-node="([^"]+)" data-state="[^"]*" data-lane="Gates"/g)].map((m) => m[1]);
-  // DH-1424: nothing is hidden; a bookkeeping step is a small diamond in the Gates lane, the rest are bars.
-  assert.deepEqual(drawnIds(chart).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'every step is drawn');
-  assert.deepEqual(diamonds(chart), ['prep', 'tidy'], 'the completed and skipped script steps that are no gate are diamonds in Gates');
+  // DH-1584: a bookkeeping step draws no bar and no Gates lane; one closed list under the chart names it, its state and its card.
+  assert.deepEqual(drawnIds(chart).sort(), ['check', 'publish', 'work'], 'a gate, an agent and a failed script step are drawn');
   for (const id of ['check', 'work', 'publish']) assert.ok(!/\bdiamond\b/.test(barOf(chart, id).split('>')[0]), `${id} is a bar`);
+  assert.ok(!chart.includes('<div class="lane" data-lane="Gates"'), 'no Gates lane');
+  assert.deepEqual(foldedIds(chart), [['prep', 'completed'], ['tidy', 'skipped']], 'the completed and skipped script steps that are no gate are listed with their state');
+  assert.match(chart, /<details class="flow-folded"><summary>2 bookkeeping steps<\/summary>/, 'in one closed disclosure');
+  for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-folded="${id}"[^>]*href="/p/shop/workflows/run/${ID(70)}\\?step=${id}"`), `${id}'s entry opens its card`);
   assert.ok(!chart.includes('Show all steps') && !chart.includes('bookkeeping steps hidden') && !chart.includes('steps=all'), 'no toggle and no hidden-steps line');
   assert.ok(!/<script\b/.test(chart.replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the chart needs no script');
   const old = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
   assert.deepEqual(drawnIds(old).sort(), drawnIds(chart).sort(), 'the old ?steps=all address draws the same chart');
   assert.ok(!old.includes('Hide bookkeeping steps'));
+  const chosen = await page(s.url, `/p/shop/workflows/run/${ID(70)}?step=prep`);
+  assert.match(chosen, /<details class="flow-folded" open>/, 'a selected bookkeeping step opens the list');
+  assert.match(chosen, /data-folded="prep"[^>]*aria-current="step"/, 'and marks its entry');
   // The list page draws the newest active run's chart the same way, its bars linking that run's transcripts.
   s.add(runObject({ id: ID(71), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: def.nodes.map((n) => n.id) }), eventsFor({ prep: { state: 'completed' }, tidy: { state: 'running' } }), def);
   const list = await page(s.url, '/p/shop/workflows');
   const graph = list.slice(list.indexOf('<section class="graph-section">'));
-  assert.deepEqual(drawnIds(graph).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'the list page draws every step');
+  assert.deepEqual(drawnIds(graph).sort(), ['tidy', 'work'], 'the list page draws the running script step and the agent');
+  assert.deepEqual(foldedIds(graph), [['prep', 'completed'], ['check', 'pending'], ['publish', 'pending']], 'and folds the quiet script steps');
   assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w st-running"/, 'and the running one as a bar');
   assert.ok(barOf(graph, 'tidy').includes(`console/r/${ID(71)}?node=tidy`), 'linked to its transcript');
   assert.ok(!graph.includes('Show all steps'));
@@ -399,15 +409,15 @@ test('run page cards', async (t) => {
   assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
-test('run page order: the step graph and panel lead and no runs table follows (DH-1473); the list page keeps the table first', async (t) => {
+test('run page order: the run panel and the step card lead, the chart follows at full width and no runs table follows (DH-1473, DH-1584); the list page keeps the table first', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
   s.add(run, eventsFor({ provenance: { state: 'completed', ms: 1000 }, implement: { state: 'running', ms: 0, ...claude } }), buildDef);
   writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }, ...[62, 63, 64].map((n, i) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }))]);
   const where = (body, ...marks) => marks.map((m) => { const at = body.indexOf(m); assert.ok(at >= 0, `the page has ${m}`); return at; });
-  const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}`);
-  const [graph, panel] = where(body, '<section class="graph-section">', '<aside class="run-panel"');
-  assert.ok(graph < panel, 'the step graph comes first, its panel beside it');
+  const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}?step=implement`);
+  const [panel, card, chart] = where(body, '<aside class="run-panel"', '<aside class="step-card"', '<div class="flow"');
+  assert.ok(panel < chart && card < chart, 'the run panel and the step card come before the chart');
   assert.ok(!body.includes('<table class="runs"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
   const list = await page(s.url, '/p/shop/workflows');
   const [listTable, listGraph, listPanel] = where(list, '<table class="runs"', '<section class="graph-section">', '<aside class="run-panel"');
@@ -442,7 +452,7 @@ const roundHead = (body, n) => { const at = body.indexOf(`<div class="band pos w
 const roundChip = (body, n) => roundHead(body, n).match(/class="chip round-chip[^"]*">([^<]*)</)?.[1] ?? null;
 const settledBuild = (s, n) => s.add(runObject({ id: ID(n), status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: NODE_IDS }), eventsFor({
   provenance: { state: 'completed' }, implement: { state: 'completed' }, verify: { state: 'completed' },
-  ...Object.fromEntries([1, 2, 3].flatMap((r) => [[`review-r${r}`, { state: 'completed' }], [`fix-r${r}`, { state: 'completed' }]])), 'final-gate': { state: 'completed' },
+  ...Object.fromEntries([1, 2, 3].flatMap((r) => [[`review-r${r}`, { state: 'completed', kind: 'agent' }], [`fix-r${r}`, { state: 'completed', kind: 'agent' }]])), 'final-gate': { state: 'completed' },
 }), buildDef);
 const finding = (severity) => ({ id: `F-${severity}`, severity, title: 'Secret-Finding-Text', file: 'src/a.mjs' });
 const verdictRow = (n, extra) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso(20 * MIN), startedAt: iso(0), completedAt: iso(20 * MIN), cost: 1, usd: 1, ...extra });
@@ -713,10 +723,11 @@ test('recorded build, no console', async (t) => {
     installDefinition(s.dir, 'hornbook-task', BUILD_ROWS);
     journalOf(s.dir, recordedRun(s, ID(90), { steps: BUILD_STEPS, gates: BUILD_GATES }));
     const body = await page(s.url, `/p/shop/workflows/run/${ID(90)}`);
-    // DH-1457: round 3 (review-r3, fix-r3) was not needed, so its steps are folded into one line.
-    const shown = NODE_IDS.filter((n) => !n.endsWith('-r3'));
+    // DH-1457: round 3 (review-r3, fix-r3) was not needed, so its steps are folded into one line; DH-1584: the bookkeeping
+    // step provenance is listed under the chart.
+    const shown = NODE_IDS.filter((n) => !n.endsWith('-r3') && n !== 'provenance');
     assert.deepEqual(drawnIds(body).sort(), shown.slice().sort(), `every defined step of a round that ran is drawn (console ${consoleUp ? 'up' : 'down'})`);
-    assert.match(barOf(body, 'provenance'), /^<(?:a|div) class="flow-bar pos w st-completed diamond" [^>]*data-lane="Gates"/, 'the bookkeeping step is a diamond in Gates');
+    assert.deepEqual(foldedIds(body), [['provenance', 'completed']], 'the bookkeeping step is listed under the chart');
     for (const n of shown) {
       const x = BUILD_STEPS[n];
       const bar = barOf(body, n);
@@ -770,8 +781,9 @@ test('console adds live state', async (t) => {
   installDefinition(down.dir, 'hornbook-groom', groomFile);
   writeJournal(down.dir, down.b, [{ run: ID(92), workflow: 'hornbook-groom', task: 'DH-1' }]);
   const idle = await page(down.url, `/p/shop/workflows/run/${ID(92)}`);
-  assert.deepEqual(drawnIds(idle).sort(), groomIds.slice().sort(), 'every defined step is drawn');
-  for (const n of groomIds) assert.match(barOf(idle, n), /data-state="pending"/, `${n} is pending`);
+  assert.deepEqual(drawnIds(idle).sort(), groomIds.filter((n) => !['provenance', 'load'].includes(n)).sort(), 'every defined step but the bookkeeping ones is drawn');
+  assert.deepEqual(foldedIds(idle), [['provenance', 'pending'], ['load', 'pending']], 'which are listed under the chart');
+  for (const n of drawnIds(idle)) assert.match(barOf(idle, n), /data-state="pending"/, `${n} is pending`);
   assert.ok(!idle.includes('no step graph is drawn'));
 });
 

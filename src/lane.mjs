@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { atLoad, checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { sweepLaneCheckTemps } from './clean.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
@@ -412,6 +413,7 @@ export function laneCheck(project) {
         const reusedSensitive = loadSensitiveOf(lane.result.records);
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
       }
+      sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
       let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null;

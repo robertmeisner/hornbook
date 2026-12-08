@@ -45,17 +45,19 @@ export function suiteArgs({ cores, active, limit, timeoutMs = TEST_TIMEOUT_MS, f
 // test/check-tier-quick.test.mjs checks that each entry exists.
 // Original entries measured under 5 seconds solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine).
 // Task-required additions are noted inline and their actual duration is recorded with that task's checks.
+// DH-1530 took out every entry no task requires here that ran over 10 s alone (median of three, load 20-40, 2026-12-04);
+// they still run in the whole suite, and in the afterFix tier when changed.
 const QUICK_NAMES = [
-  'adjudicate-deferred', 'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
-  'archon-gitconfig-stale', 'archon-gitconfig', 'archon-projects', 'backlog-additive', 'backlog-authority-claimed',
-  'backlog-branch-defaults', 'backlog-candidate-recheck', 'backlog-decisions', 'backlog-delegation-guard', 'backlog-documents',
-  'backlog-exhausted-batch', 'backlog-fetch-window', 'backlog-goal-fit', 'backlog-guard-checkout', 'backlog-guard',
+  'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
+  'archon-gitconfig-stale', 'archon-gitconfig', 'backlog-additive', 'backlog-authority-claimed',
+  'backlog-candidate-recheck',
+  'backlog-fetch-window', 'backlog-guard-checkout', 'backlog-guard',
   'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
-  'backlog-optimisation-race', 'backlog-optimisation-release', 'backlog-optimisation', 'backlog-path-ownership',
-  'backlog-priority', 'backlog-readjudicate', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
+  'backlog-optimisation-race',
+  'backlog-priority', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog',
   // DH-846 requires the CI workflow text test in quick; it reads two files with fs and ran in about 0.1 s solo on 2026-11-17.
   'ci-workflow',
-  'cli-help', 'continuation', 'costs',
+  'continuation', 'costs',
   // DH-1223's pricing test is pure functions and ran in 0.1 s solo on 2026-11-30.
   'deepseek-pricing', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
   // DH-829's DoD requires its new regression and the changed apply expectations in quick.
@@ -64,7 +66,7 @@ const QUICK_NAMES = [
   'dh-849-cli-usage',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
-  'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto', 'fast-lane-proposal', 'groom-budget',
+  'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto', 'groom-budget',
   // DH-1053's pack test runs the shipped script in a fixture folder and reads the groom source; it ran in 0.1 s solo on 2026-11-22.
   'groom-context-pack', 'groom-split-state',
   // DH-1032's effort test builds two small release fixtures and starts one supervisor; it ran in 5.7 s through the runner on 2026-11-22.
@@ -75,10 +77,10 @@ const QUICK_NAMES = [
   'jev-build', 'jev-evidence',
   // DH-1164's usage fixtures call the metrics reader in-process and start two hb processes; the file ran in 0.4 s solo on 2026-11-29.
   'metrics-costs', 'metrics-reliability', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
-  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump',
+  'process-leaks-start-time', 'process-leaks', 'pump',
   // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
   'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
-  'run-builder', 'run-release', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
+  'run-builder', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
   'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
@@ -87,13 +89,11 @@ const QUICK_NAMES = [
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
   'stand-in-binary', 'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
-  'suite-agent-guard', 'suite-files',
+  'suite-agent-guard',
   // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
   'suite-warning',
   'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
-  // DH-1012's ui-page test uses fake children, injected health and readiness answers and local remotes; it ran in 1.1 s solo on 2026-11-19.
-  // DH-1227's ui-documents test starts the page on real Git fixtures (about 1 s each); it ran in 10.6 s solo on 2026-12-01.
-  'ui-documents', 'ui-page', 'validate',
+  'validate',
   'wordmerge', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
@@ -146,13 +146,20 @@ const TEXT_READERS = [
   // Relative link destinations outside the pages enumerated above.
   [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
   [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
+  // DH-1536: the README's pictures, which readme-graphics regenerates and readme-shape requires.
+  [/^docs\/assets\/readme-(?:how-it-works|before-after|hb-ui)\.svg$/, 'guide-links readme-quickstart readme-shape'],
+  [/^docs\/assets\/readme-(?:architecture|workflow)\.svg$/, 'readme-quickstart'],
+  ['scripts/readme-graphics.mjs', 'readme-quickstart'],
   [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],
   [/^fixtures\/(?:go-checks|python-checks)(?:\/|$)/, 'guide-links'],
   // hornbook-text checks the legacy state/store spelling in these docs and in shipped text families.
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
   [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-schema-validation'],
-  ['README.md', 'dh-1293-doc-lines model-sets platform-support readme-quickstart step-cap trial-fixture ui-connections uninstall-records'],
+  ['README.md', 'model-sets platform-support readme-quickstart readme-shape step-cap trial-fixture uninstall-records'],
+  // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
+  [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
+  ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
   ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
     'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-rounds ' +
     'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],

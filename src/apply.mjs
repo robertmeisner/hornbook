@@ -9,10 +9,9 @@ import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/l
 import { guardWorkflowWrite, originRoute, remoteRoles, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
-import { readRuns } from './evidence.mjs';
 import { ensureIntegrationAllow, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
-import { forcedLines, install, readActive, readLedger, readPending, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
+import { forcedLines, install, neverActivated, readActive, readLedger, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -29,19 +28,6 @@ export function adoptBacklog(dir) {
 function prefix(name) {
   const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   return (parts.length > 1 ? parts.slice(0, 4).map((p) => p[0]).join('') : (parts[0] ?? 'TASK').slice(0, 4)).toUpperCase();
-}
-
-// A release that no recorded state names may be discarded and rebuilt at the same version. Unreadable or malformed
-// state counts as a name, so a damaged file never loses a release a run or a rollback may still need.
-function neverActivated(project, id) {
-  try {
-    const active = readActive(project);
-    if (active.release === id || (active.history ?? []).some((h) => h?.release === id || h?.from === id)) return false;
-    if (readLedger(project).release === id) return false;
-    if (readPending(project)?.target === id) return false;
-    const runs = readRuns(statePath(project, 'runs.jsonl'));
-    return runs.malformed === 0 && !runs.lines.some((line) => line?.release === id);
-  } catch { return false; }
 }
 
 // The state files a later apply or a fresh worktree reads, besides the release's own files in the ledger.

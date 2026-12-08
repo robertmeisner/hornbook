@@ -50,9 +50,9 @@ function startWorker(project, fork, signal) {
   const options = { cwd, env, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] };
   const child = fork ? fork(WORKER, [script], options) : forkProcess(WORKER, [script], { ...options, windowsHide: true });
   const exited = new Promise((resolve) => { child.once('exit', resolve); child.once('error', resolve); });
-  const worker = { child, exited, pending: new Map(), next: 0 };
+  const worker = { child, exited, pending: new Map(), next: 0, dead: false, retired: false };
   const settle = (error) => {
-    if (project.worker === worker) project.worker = null;
+    worker.dead = true;
     for (const [, { reject }] of worker.pending) reject(error);
     worker.pending.clear();
   };
@@ -60,6 +60,7 @@ function startWorker(project, fork, signal) {
     const read = worker.pending.get(id);
     if (!read) return;
     worker.pending.delete(id);
+    if (worker.retired && !worker.pending.size) child.kill();
     if (error !== undefined) return read.reject(new Error(error));
     try { read.resolve(JSON.parse(stdout)); } catch (e) { read.reject(e); }
   });
@@ -74,7 +75,8 @@ function startWorker(project, fork, signal) {
 // running. `fork` replaces child_process.fork; a test passes a counting one.
 export function runScript(project, args, { signal, fork } = {}) {
   if (signal?.aborted) return Promise.reject(signal.reason);
-  const worker = (project.worker ??= startWorker(project, fork, signal));
+  let { worker } = project;
+  if (!worker || worker.dead) worker = project.worker = startWorker(project, fork, signal);
   return new Promise((resolve, reject) => {
     const id = worker.next++;
     worker.pending.set(id, { resolve, reject });
@@ -82,9 +84,26 @@ export function runScript(project, args, { signal, fork } = {}) {
   });
 }
 
-// Ends each project's worker and waits for it to exit, so a stopped page leaves no reader running.
+// DH-1567: a ledger refresh reads through a second worker, so the page's reads of its pinned revision never queue behind
+// the newer revision's report and model build. aside(project, over): a copy of the project, with `over` applied, whose
+// reads go to that worker; adoptAside(project): the page has moved to the newer revision, so that worker becomes the
+// page's and the old one ends once it has answered every read it holds.
+export function aside(project, over = {}) {
+  return Object.defineProperty({ ...project, ...over }, 'worker', { get: () => project.aside, set: (worker) => { project.aside = worker; } });
+}
+
+export function adoptAside(project) {
+  const old = project.worker;
+  project.worker = project.aside ?? null;
+  project.aside = null;
+  if (!old || old === project.worker) return;
+  old.retired = true;
+  if (!old.pending.size) old.child.kill();
+}
+
+// Ends each project's workers and waits for them to exit, so a stopped page leaves no reader running.
 export function endReaders(projects) {
-  return Promise.all(projects.map(({ worker }) => worker && (worker.child.kill(), worker.exited)));
+  return Promise.all(projects.flatMap(({ worker, aside: side }) => [worker, side]).map((worker) => worker && (worker.child.kill(), worker.exited)));
 }
 
 // The same command, waited for: the start-time `report` read, which picks the page's pinned revision, uses it.
@@ -120,11 +139,23 @@ export function dropReads(project, ledger) {
 
 // Waits for every read in `list` and returns the synchronous reader a view takes: it answers those argument lists from
 // memory, a failed read throws its own error, and any other argument list throws an error naming the missed read.
-export async function fromMemory(project, read, list) {
-  const done = new Map(await Promise.all(list.map((args) => read(project, args).then((value) => [key(args), { value }], (error) => [key(args), { error }]))));
+// DH-1567: the reads in `optional` start with the others but are waited for at most `waitMs` once those have answered,
+// so a slow worker start delays them no more than it delays the rest; one still running then answers undefined and goes
+// on in the page's reader, so a later request answers from it.
+export async function fromMemory(project, read, list, { optional = [], waitMs = 0 } = {}) {
+  const settle = (args) => read(project, args).then((value) => ({ value }), (error) => ({ error }));
+  const needed = list.map(settle);
+  const later = optional.map(settle);
+  const answers = await Promise.all(needed);
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, waitMs, { pending: true }); });
+  answers.push(...await Promise.all(later.map((answer) => Promise.race([answer, late]))));
+  clearTimeout(timer);
+  const done = new Map([...list, ...optional].map((args, i) => [key(args), answers[i]]));
   return (args) => {
     const got = done.get(key(args));
     if (!got) throw new Error(`hb ui: ${args.join(' ')} was not read before its view`);
+    if (got.pending) return undefined;
     if (got.error) throw got.error;
     return got.value;
   };

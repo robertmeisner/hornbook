@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, todaySpend } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -179,13 +179,6 @@ export function runList(client) {
   return rows;
 }
 
-function taskOf(run) {
-  const message = String(run.user_message ?? '').trim();
-  const named = message.match(/Backlog task (\S+)/);
-  if (named) return named[1];
-  return message ? message.split(/\s+/)[0] : null;
-}
-
 export function elapsed(start, now) {
   const [a, b] = [Date.parse(start), Date.parse(now)];
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
@@ -206,10 +199,14 @@ function decisionOf(r, client) {
   return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>`, since: wait.waitingSince ?? null };
 }
 
-export const activeRow = (r, now, client) => ({
+// A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision: it is stale and is retired.
+const staleRunOf = (r, finished) => (r.status === 'paused' && finished?.has(taskOf(r))
+  ? { stale: true, next: `hb run --retire ${r.id} --as <you> --reason "<why>"` } : null);
+
+export const activeRow = (r, now, client, finished = null) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
-  ...decisionOf(r, client),
+  ...(staleRunOf(r, finished) ?? decisionOf(r, client)),
 });
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
@@ -560,18 +557,40 @@ export function prefetchedArchon(project, limit = 1000) {
   return defaultArchon(project, limit, () => listing.take());
 }
 
+// DH-1597: the pump monitor as the brief shows it, from the read hb monitor status makes (DH-1596). Its runs come from
+// the brief's own Archon client, so the brief reads Archon's run list once. { unavailable } when the read fails.
+export async function briefMonitor(project, { archon, io } = {}) {
+  const readInFlight = () => {
+    try { return { runs: runList(archon).map((r) => ({ id: String(r.id), state: r.status })), unavailable: {} }; } catch (e) { return { runs: [], unavailable: { runs: firstLine(e.message) } }; }
+  };
+  try {
+    // Loaded here: pump-monitor.mjs imports this module, and a static import back makes a cycle that breaks bin/hb.mjs.
+    const { monitorStatus, probePump, readStatusFile } = await import('./pump-monitor.mjs');
+    return await monitorStatus(project, { io: io ?? { readStatus: readStatusFile, probe: (p) => probePump(p), readInFlight } });
+  } catch (e) { return { unavailable: firstLine(e.message) }; }
+}
+
+function monitorLine(m) {
+  if (m.unavailable) return `monitor: unavailable (${m.unavailable})`;
+  if (m.monitor.state === 'not running') return 'monitor: not running; start it with hb monitor start --as <you>';
+  if (m.monitor.state !== 'running') return `monitor: unavailable (the monitor does not answer: ${m.monitor.reason})`;
+  const out = m.lastOutput ? `${m.lastOutput.kind} ${m.lastOutput.ref} at ${m.lastOutput.at}` : 'none';
+  return `monitor: running (process ${m.monitor.pid}), pump ${m.pump.state} (${m.pump.reason}), last cycle ${m.lastCycleAt ?? 'none'}, last output ${out}`;
+}
+
 // --- the brief ---
 
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
 // passes it; a caller that leaves it out gets the parts as before. `ui` is the already-resolved src/ui-state.mjs answer
-// (the one health read is async and happens before this read-only, synchronous read of the rest).
+// (the one health read is async and happens before this read-only, synchronous read of the rest); `monitor`, briefMonitor's
+// answer, is read the same way and added only when given.
 // The provider profile status of a profiled active release, as `{ profiles }`, or nothing: legacy briefs keep their keys (DH-1174).
 function profilesOf(project, env) {
   try { const profiles = profileStatus(project, { env }); return profiles ? { profiles } : {}; }
   catch (e) { return { profiles: { status: 'unavailable', reason: firstLine(e.message) } }; }
 }
 
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, env = process.env } = {}) {
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, monitor, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
@@ -608,10 +627,14 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const release = part(() => releaseOf(project, route));
   const active = release.unavailable ? null : release.id;
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
+  const finished = finishedTasks(read);
+  // --retire cannot change Archon's status, so a retired paused run is left out here.
+  const retired = listErr ? null : checkedRuns(project);
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
-      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now, client)),
-    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished: finishedTasks(read) })),
+      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status) && !(r.status === 'paused' && retired.get(r.id)?.verdict === 'retired'))
+        .map((r) => activeRow(r, now, client, finished)),
+    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
   // Local state only, so it reads the same with or without the fetch.
   const lane = part(() => laneWaiting(project));
@@ -644,6 +667,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     ...(optimisation && { optimisation }),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
+    ...(monitor && { monitor }),
   };
 }
 
@@ -723,7 +747,9 @@ const waiting = (since, now) => ` waiting ${elapsed(since, now) ?? 'unknown'}`;
 function activeRows(active, now) {
   const unavailable = unavailableRows(active);
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
-  return active.map((r) => (r.decision
+  return active.map((r) => (r.stale
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: its task is DONE or CLOSED; next: ${r.next}`
+    : r.decision
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
     : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`));
 }
@@ -803,6 +829,7 @@ export function briefText(result, now = new Date().toISOString()) {
   const lines = [];
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
+  if (result.monitor) lines.push(monitorLine(result.monitor));
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active, now));

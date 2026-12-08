@@ -15,12 +15,16 @@ import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
-import { listRuns, pump } from '../src/pump.mjs';
+import { listRuns } from '../src/pump.mjs';
+import { observePump } from '../src/pump-status.mjs';
+import { continuousPump } from '../src/pump-continuous.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
-import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
+import { brief, briefMonitor, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
 import { watch, watchAll } from '../src/waiting.mjs';
+import { readEvents, waitEvents } from '../src/project-events.mjs';
+import { monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
@@ -183,11 +187,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land]  keep build and groom places full;
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first);
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
-    check and land, waiting for the suite; it never accepts a task
+    check and land, waiting for the suite; it never accepts a task;
+    --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
+    release or hb change; docs/guide/pump-continuous.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
@@ -287,8 +293,23 @@ const USAGE = `hb <command> [--project dir] [--help]
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.
-    With --all it waits on every run in flight instead: one CHANGED: line per run state change, lane lines as
-    NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes
+    With --all it waits on every run in flight instead: a PENDING: line per ended run not yet recorded and per
+    decision wait when it starts, one CHANGED: line per run state change (full run IDs), lane lines as
+    NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes, always
+    ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable; only settled means done
+  events read --consumer host:name [--json]
+    the project's events this consumer has not seen, oldest first, at most 50 (MORE: <n> unread when more wait);
+    a new consumer gets the last 20; moves only this consumer's bookmark
+  events wait --consumer host:name [--max <minutes>] [--every <seconds>]
+    prints unread events at once; else (a new consumer starts at the feed's end) checks the feed every --every
+    seconds (10) until events arrive or --max minutes (30) pass, ending with RESULT: <n> new|none and exit 0
+  monitor start --as host:name [--every <seconds>] [--wait <seconds>]
+    starts the project's one pump monitor, detached, unless one answers; it reads the pump's status file and lock every
+    --every seconds (60), names the pump's state and writes each change to the event feed; it only reads
+  monitor status [--json]
+    whether a monitor runs, and the pump's state (idle, working, quota-held, stalled, stopped, unavailable) with its reason
+  monitor stop --as host:name
+    asks the project's monitor to end
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
@@ -492,12 +513,14 @@ const HELP = {
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land]',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   watch: 'hb watch --as host:name [--all] [--max <minutes>] [--every <seconds>]',
+  events: 'hb events read --consumer host:name [--json] | hb events wait --consumer host:name [--max <minutes>] [--every <seconds>]',
+  monitor: 'hb monitor start --as host:name [--every <seconds>] [--wait <seconds>] | hb monitor status [--json] | hb monitor stop --as host:name',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
@@ -550,6 +573,8 @@ const EXAMPLE = {
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
   watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits); hb watch --all --as claude:coordinator --max 120 waits on every run in flight',
+  events: 'hb events wait --consumer claude:chat-2 (run it in the background; it exits on new output), then hb events read --consumer claude:chat-2 for more',
+  monitor: 'hb monitor start --as claude:coordinator, then hb monitor status',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
@@ -581,13 +606,13 @@ try {
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
-    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' },
+    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, continuous: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    max: { type: 'string' }, every: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -641,6 +666,13 @@ function readMessageFile() {
   }
 }
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+// A positive number option, or its fallback when absent (hb watch, hb events wait).
+const positive = (flag, fallback) => {
+  if (opts[flag] === undefined) return fallback;
+  const n = Number(opts[flag]);
+  if (!/^\d*\.?\d+$/.test(opts[flag]) || !(n > 0)) throw new Error(`--${flag} needs a positive number, not "${opts[flag]}"`);
+  return n;
+};
 function showOperatorStop(r) {
   const references = [{ kind: 'run', value: `${r.run}:run-record.json` }];
   show({ ...r, actionable: { blockers: r.problems.map((message) => ({ message, references })), next_action: r.nextAction, references } });
@@ -1386,10 +1418,13 @@ const commands = {
       return Number(opts[flag]);
     };
     const limits = { builds: count('builds', 0), grooms: count('grooms', 0), cycles: count('cycles', 1), once: opts.once };
+    for (const flag of ['cycles', 'once']) if (opts.continuous && opts[flag] !== undefined) throw new Error(`--continuous cannot go with --${flag}: a continuous pump has no cycle limit`);
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    await pump(project, opts.as ?? process.env.HB_ACTOR, { ...limits, profile: opts.profile, land: opts.land === true });
+    const actor = opts.as ?? process.env.HB_ACTOR;
+    if (opts.continuous) await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true });
+    else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true });
   },
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
@@ -1658,7 +1693,11 @@ const commands = {
     if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of ${stateRel(project, 'releases')} (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
-  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
+  async ui() {
+    // DH-1599: the restart facts let the page's Restart dashboard button replace this process with the same hb program.
+    const restart = { execve: process.execve, execPath: process.execPath, execArgv: process.execArgv, entry: process.argv[1] };
+    process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart });
+  },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
     const now = isoTime('--now', opts.now) ?? new Date().toISOString();
@@ -1666,7 +1705,9 @@ const commands = {
     // DH-1386: Archon's run list is read from now on, beside the ui read and the task script inside brief().
     const archon = harness ? prefetchedArchon(project) : undefined;
     const ui = harness ? await uiState(project) : undefined;
-    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui, archon });
+    // DH-1597: the pump monitor's line, read like ui; it reuses the brief's Archon client for the runs.
+    const monitor = harness ? await briefMonitor(project, { archon }) : undefined;
+    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui, monitor, archon });
     if (opts.json) show(result);
     else console.log(briefText(result, now));
   },
@@ -1674,13 +1715,40 @@ const commands = {
   async watch() {
     if (args.length) throw new Error(`usage: ${HELP.watch}`);
     const actor = makeActor({ as: opts.as }).id;
-    const positive = (flag, fallback) => {
-      if (opts[flag] === undefined) return fallback;
-      const n = Number(opts[flag]);
-      if (!/^\d*\.?\d+$/.test(opts[flag]) || !(n > 0)) throw new Error(`--${flag} needs a positive number, not "${opts[flag]}"`);
-      return n;
-    };
     process.exitCode = await (opts.all ? watchAll : watch)(project, { actor, maxMinutes: positive('max', 30), everySeconds: positive('every', 60) });
+  },
+  // DH-1595: the project event feed, read from this consumer's own bookmark; writes only that bookmark.
+  async events() {
+    const [sub, ...rest] = args;
+    if (!['read', 'wait'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.events}`);
+    // The bookmark moves only once stdout has taken the page, so a closed chat or a failed write leaves it unread.
+    const out = (text) => new Promise((resolve, reject) => process.stdout.write(text, (e) => (e ? reject(e) : resolve())));
+    if (sub === 'read') {
+      if (opts.max !== undefined || opts.every !== undefined) throw new Error('--max and --every apply only to hb events wait');
+      await readEvents(project, opts.consumer, { emit: (r) => out(opts.json
+        ? `${JSON.stringify({ events: r.events, more: r.more, bookmark: r.bookmark }, null, 2)}\n`
+        : r.lines.map((line) => `${line}\n`).join('')) });
+      return;
+    }
+    if (opts.json) throw new Error('--json applies only to hb events read');
+    await waitEvents(project, opts.consumer, { maxMinutes: positive('max', 30), everySeconds: positive('every', 10), say: (line) => out(`${line}\n`) });
+  },
+  // DH-1596: the project's one pump monitor; it only reads, and writes only under monitor/.
+  async monitor() {
+    const [sub, ...rest] = args;
+    if (!['start', 'status', 'stop'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.monitor}`);
+    if (sub !== 'status' && opts.json) throw new Error('--json applies only to hb monitor status');
+    if (sub !== 'start' && (opts.every !== undefined || opts.wait !== undefined)) throw new Error('--every and --wait apply only to hb monitor start');
+    if (sub === 'status') {
+      const r = await monitorStatus(project);
+      return opts.json ? show(r) : console.log(monitorStatusText(r));
+    }
+    const actor = makeActor({ as: opts.as }).id;
+    const r = sub === 'start'
+      ? await startMonitor(project, { actor, every: positive('every', 60) * 1000, waitMs: positive('wait', 15) * 1000 })
+      : await stopMonitor(project);
+    (r.code ? console.error : console.log)(r.line);
+    process.exitCode = r.code;
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

@@ -113,7 +113,9 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   // Doctor lists by hand only what it cannot check; a sign-in, a trust or the instruction files are next steps or
   // warnings while unmet. The Claude trust is unknown only when Claude Code's plugin list cannot be read.
   const external = { spend: () => ({}), projects: () => [] };
-  const manualWith = (plugins) => doctor(project, { external, probe: { ...doctorProbe(project), onPath: () => true, plugins } }).manual;
+  // One probe for both reads: its CLI, sign-in and origin answers are read once, and only the plugin list differs.
+  const probe = { ...doctorProbe(project), onPath: () => true };
+  const manualWith = (plugins) => doctor(project, { external, probe: { ...probe, plugins } }).manual;
   assert.deepEqual(manualWith(() => null), ["cannot be checked from here: a person confirms once that Claude Code's workspace trust prompt was accepted in this folder"]);
   assert.deepEqual(manualWith(() => [{ id: 'hb-core@skills-dir', enabled: true }]), []);
   assert.equal(fs.readFileSync(statePath(project, 'active.json'), 'utf8'), history);

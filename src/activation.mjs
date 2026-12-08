@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ACTIVE, RUN_ID, engineListings, gone, journalLines, protectedControl } from './archon.mjs';
+import { ACTIVE, RUN_ID, engineListings, gone, holdingListings, journalLines, protectedControl } from './archon.mjs';
 import { INTEGRATE } from './integrate.mjs';
 import { git } from './util.mjs';
 import { currentWorkflow, statePath, stateRel } from './names.mjs';
@@ -91,7 +91,7 @@ export function runsHolding(project, { list } = {}) {
   return { ids, unreadable };
 }
 
-function scanRuns(project, { list, fresh = true, listings = engineListings } = {}) {
+function scanRuns(project, { list, fresh = true, listings } = {}) {
   const ids = [];
   const held = launchesInProgress(project).map(({ name, pid }) => `a run is being launched by process ${pid} and Archon has not named it yet (log: ${stateRel(project, name)}). Look at that log: run this command again once it names the run or the process has ended; if the launch is stuck, end process ${pid}; if that process is not an hb launch, the log is left from an old launch, so move it out of ${stateRel(project)}`);
   let entries;
@@ -102,8 +102,10 @@ function scanRuns(project, { list, fresh = true, listings = engineListings } = {
   } else {
     try {
       // Both known homes: a paused run in the legacy home still holds an activation after cutover (DH-1152). The gate reads
-      // live, never from a saved listing (DH-1500).
-      entries = listings(project, { limit: 100000, timeout: 30000, fresh });
+      // live, never from a saved listing (DH-1500), and only each home's pending, running and paused runs (DH-1539): a
+      // large idle home's whole list took longer than the limit under load. doctor's informational count (fresh: false)
+      // and an injected `listings` keep the whole-list read.
+      entries = fresh && !listings ? holdingListings(project, { timeout: 30000 }) : (listings ?? engineListings)(project, { limit: 100000, timeout: 30000, fresh });
     } catch (e) {
       // hb starts runs only through the active release's installed Archon; any other failure is not a pass.
       if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null, count: null, ids };

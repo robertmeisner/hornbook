@@ -411,8 +411,8 @@ function sweep(env) {
 // Commands that only read, and the run forms that wait for, check or cancel a run: they run unoriented, after the
 // notice. Every other command writes and refuses, among them a check that confirms a proposal (--digest), settles or
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
-// orients the session, is always allowed.
-const READS = new Set(['brief', 'watch', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'metrics', 'profile', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
+// orients the session, is always allowed. hb events counts as a read: it writes only its consumer's own bookmark.
+const READS = new Set(['brief', 'watch', 'events', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'metrics', 'profile', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
 const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify', 'reads']);
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {

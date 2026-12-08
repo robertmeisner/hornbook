@@ -21,11 +21,12 @@ import { fillResumedSteps, transcriptFolderOf } from './transcript-usage.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
-import { PROTECTED_PROFILE_REFUSAL, continuationProfile, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
+import { PROTECTED_PROFILE_REFUSAL, continuationProfile, piChildVars, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
@@ -38,7 +39,7 @@ import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repo
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
-import { holdRefusal, holdsForWorkflow, recordHolds } from './route-hold.mjs';
+import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { custodyHold, custodyOf, resumableFailure, settlementHold } from './quota-failover.mjs';
 
@@ -309,15 +310,43 @@ function withSaved(project, entries, limit, fresh, readSaved = readSavedListings
 // never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run, and an
 // idle unselected home is answered from its saved listing unless `fresh`. `list` (tests) answers for one home.
 // `selectedListing`, when given, is the selected home's list a caller has just read with the same arguments.
-// `readSaved` (tests) parses the saved listings file.
-export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing, readSaved } = {}) {
+// `readSaved` (tests) parses the saved listings file. `save: false` writes no saved listing (an observe-only reader).
+export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing, readSaved, save = true } = {}) {
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
     if (saved) return { ...entry, listing: saved };
     const listing = (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
-    saveListing(project, entry, limit, marks, listing);
+    if (save) saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
   }));
+}
+
+// DH-1539: every known home's runs that can hold an activation, read live by status, in engineListings' shape. Archon
+// counts pending, running and paused besides the finished statuses (it has no queued); the running answer's `counts`
+// says which other status needs a call, so a large idle home answers in one short call. `total` is the sum of the three
+// counts, so a short answer stays short. An answer without counts is from an Archon that does not filter: the home is
+// read whole. A failed call leaves the listing null. Nothing is saved: a holding-only list is not the home's listing.
+// An unselected home that answers with no such run adds nothing, so it is left out before usedListings, whose check of
+// installed releases hashes their files (seconds under load).
+const HOLDING_STATUSES = ['running', 'pending', 'paused'];
+const holdsNone = (e) => !e.selected && e.listing?.runs?.length === 0 && e.listing.total === 0;
+export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } = {}) {
+  return usedListings(project, listingEntries(project).map((entry) => {
+    const read = (args) => archonTry(entry.bin, project, args, timeout, listEnv(entry));
+    const byStatus = (status) => read(['workflow', 'runs', '--status', status, '--limit', String(limit), '--json']);
+    const first = byStatus('running');
+    const counts = first?.counts;
+    if (!Array.isArray(first?.runs)) return { ...entry, listing: null };
+    if (!HOLDING_STATUSES.every((s) => Number.isInteger(counts?.[s]))) return { ...entry, listing: read(listArgs(limit)) };
+    let runs = first.runs;
+    for (const status of HOLDING_STATUSES.slice(1)) {
+      if (counts[status] === 0) continue;
+      const more = byStatus(status);
+      if (!Array.isArray(more?.runs)) return { ...entry, listing: null };
+      runs = runs.concat(more.runs);
+    }
+    return { ...entry, listing: { runs, total: HOLDING_STATUSES.reduce((n, s) => n + counts[s], 0), scopeFallback: first.scopeFallback } };
+  }).filter((e) => !holdsNone(e)));
 }
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
@@ -339,8 +368,8 @@ function mergeListings(listings) {
 }
 
 // Both known homes' complete run list as one (mergeListings).
-export function allRunsListing(project, { limit = 1000 } = {}) {
-  return mergeListings(engineListings(project, { limit }));
+export function allRunsListing(project, { limit = 1000, save } = {}) {
+  return mergeListings(engineListings(project, { limit, save }));
 }
 
 // allRunsListing, read by children that start now, so the read goes on beside other work (DH-1386). Each home's list
@@ -701,6 +730,28 @@ export function checksBlockedProblem(artifacts) {
   return `checks cannot start at ${line(stop.step ?? 'the checks step', 40)} (check ${line(stop.check, 100)}): ${line(stop.cause, 300)}`;
 }
 
+// DH-1580: a task run whose review cycle hit its limit after a committed last fix with passing post-fix checks stopped
+// for want of an approving review, not for its checks: one line names the unreviewed head and its recheck; else null.
+export function reviewLimitProblem(workflow, nodes, artifacts, task) {
+  if (currentWorkflow(workflow) !== 'hornbook-task') return null;
+  const state = (id) => nodes.find((n) => n.nodeId === id)?.state;
+  if (state('review-cycle') !== 'failed' || state('final-gate') !== 'failed') return null;
+  const round = Math.max(0, ...readDir(path.join(artifacts, 'reviews')).map((f) => /^\d{2,}\.json$/.test(f) ? Number(f.slice(0, -5)) : 0));
+  if (!round || state(`fix-check-r${round}`) !== 'completed') return null;
+  if (nodes.some((n) => n.state === 'failed' && /^(?:review|review-head|save-review|fix|fix-check)-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.match(/\d+$/)[0]) > round)) return null;
+  const page = String(round).padStart(2, '0');
+  const reviewFile = path.join(artifacts, 'reviews', `${page}.json`), fixFile = path.join(artifacts, 'fixes', `${page}.json`);
+  let review, fix, entries;
+  try {
+    review = readJson(reviewFile); fix = readJson(fixFile);
+    entries = readJson(path.join(artifacts, 'post-fix', String(round), 'checks.json'));
+  } catch { return null; }
+  if (review?.verdict !== 'changes' || typeof fix?.head !== 'string' || !/^[0-9a-f]{7,64}$/.test(fix.head)) return null;
+  if (!Array.isArray(entries) || !entries.length || entries.some((r) => r?.exitCode !== 0 || typeof r.name !== 'string' || typeof r.log !== 'string')) return null;
+  const id = typeof task === 'string' && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) ? task : '<task id>';
+  return `review rounds exhausted after round ${round}: no approving review covers head ${fix.head}; last findings ${reviewFile}, last fix ${fixFile}; recheck that exact head: hb run hornbook-recheck --task ${id} --subject code --head ${fix.head} --as <reviewer>`;
+}
+
 // Check output is captured by the gate, while its original environment is available. Never reopen raw logs here.
 export function failedCheckDetails(workflow, nodes, artifacts) {
   workflow = currentWorkflow(workflow);
@@ -718,6 +769,7 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
     !nodes.some((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.slice(11)) > Number(source.file.split('/')[1]) && n.state === 'completed');
   if (!root && !post) {
     const gate = workflow === 'hornbook-selftest' ? ['required-check'] : ['verify', 'final-gate'];
+    if (reviewLimitProblem(workflow, nodes, artifacts, null)) return [];
     if (gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? '')))) return ['failed check evidence unavailable'];
     if (workflow === 'hornbook-task' && failed('review-cycle') && failed('final-gate')) {
       const fixes = nodes.filter((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId)).sort((a, b) => Number(b.nodeId.slice(11)) - Number(a.nodeId.slice(11)));
@@ -772,45 +824,6 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
-// Archon 0.14 records the launch workflow-source digest separately from its archived files. Its manifest names the Archon
-// version that captured them, which must be the version the run's release pinned (`pin`; no pin trusts no archive).
-function trustedGroomSource(detail, runId, releaseYaml, pin, layout) {
-  const meta = detail.metadata?.workflow_source;
-  if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
-      detail.metadata?.dispatch?.pack !== layout.pack || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
-      typeof meta.root !== 'string' || path.basename(meta.root) !== runId) return false;
-  const root = meta.root;
-  if (!fs.lstatSync(root).isDirectory() || fs.realpathSync(root) !== path.resolve(root)) return false;
-  const manifestFile = path.join(root, 'manifest.json');
-  if (!fs.lstatSync(manifestFile).isFile()) return false;
-  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== detail.workflow_name) return false;
-  for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
-  if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
-  const files = [];
-  const visit = (relative) => {
-    for (const e of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
-      const rel = relative ? relative + '/' + e.name : e.name;
-      if (rel === 'manifest.json') continue;
-      if (e.isDirectory()) visit(rel);
-      else if (e.isFile() && fs.lstatSync(path.join(root, rel)).isFile()) files.push(rel);
-      else throw new Error('non-regular workflow source');
-    }
-  };
-  visit('');
-  files.sort();
-  let size = 0;
-  const hash = createHash('sha256');
-  for (const file of files) {
-    const bytes = fs.readFileSync(path.join(root, file)); size += bytes.length;
-    hash.update(file + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
-  }
-  if (files.length !== meta.file_count || size !== meta.byte_count || hash.digest('hex') !== meta.digest) return false;
-  const name = detail.workflow_name;
-  const workflow = `project/${layout.installed}/${name}/${name}.yaml`;
-  return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
-}
-
 // Only a completed groom's own trusted final gate can attest a missing checkout. The proof is tied to the
 // pinned release, run, baseline ledger, provenance bytes and Git tree; old or incomplete runs remain blocked.
 function groomSurfaceProof(project, runId, detail, artifacts, provenance, started) {
@@ -828,7 +841,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     const layout = workflowLayout(dir);
     const trusted = layout === WORKFLOW_LAYOUT ? [GROOM_SURFACE_PROOF_COMMAND] : GROOM_SURFACE_PROOF_LEGACY_COMMANDS;
     if (!gate || !trusted.includes(commands.at(-1)?.trim())) return false;
-    if (!trustedGroomSource(detail, runId, yaml, started.release?.tools?.archon?.version, layout)) return false;
+    if (!trustedWorkflowSource(detail, runId, yaml, started.release?.tools?.archon?.version, layout)) return false;
     const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
     if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
     const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
@@ -967,6 +980,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     }
     if (!contract) problems.push('review unconfirmed: pinned review output schema is missing or unknown');
     else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
+    const limitLine = reviewLimitProblem(workflow, detail.nodes ?? [], artifacts, String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1]);
+    if (limitLine) problems.push(limitLine);
   }
   // An implement stop on a coordinator item ends the run before review; name it, so the skipped gates do not read as
   // failed review attempts. Archon's own node output and the gates stay in the record as evidence. A run paused at the
@@ -1135,6 +1150,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   const priorOperatorStop = recordStops ? operatorStops(project).get(runId) : null;
   // The quota stops observed so far stay in the record this check replaces; the journal holds them (DH-1172).
   const quotaStops = quotaStopsFor(project, runId);
+  const quotaDomain = recordedQuotaDomain(project, runId, detail);
   const record = {
     run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
@@ -1167,6 +1183,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     tokens, costUsd: tokens.run.costUsd, ...(tokens.run.cliEstimateUsd !== undefined && { cliEstimateUsd: tokens.run.cliEstimateUsd }),
     ...(deepseek && { deepseek: true }),
     ...(quotaStops.length && { quotaStops }),
+    ...(quotaDomain && { quotaDomain }),
     startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
@@ -1193,10 +1210,10 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // a later re-check of an old run must not re-add a hold the coordinator has cleared.
   const firstRecord = !readJson(path.join(artifacts, 'run-record.json'), null)?.verdict;
   recovery?.verify();
-  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
+  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [], quotaDomain });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  const verdictRow = { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped };
+  const verdictRow = { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), ...(quotaDomain && { quotaDomain }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped };
   // A caller that writes the receipts after this read hands the line back and writes it once they are in, so a recording
   // killed partway leaves no verdict line that makes the run look recorded.
   if (deferVerdict) { deferVerdict.row = verdictRow; deferVerdict.unfinishedBefore = unfinishedBefore; } else appendRunsLine(project, verdictRow);
@@ -2876,7 +2893,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     try { staleBin = archonBinFor(release); } catch { /* preflight or the launch names the missing tool */ }
     const unbound = kind === INTEGRATE && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length;
     let launchReady = true;
-    try { launchEnv(release, plain, unbound); } catch { launchReady = false; }
+    try { launchEnv(release, selection ? { ...plain, ...piChildVars(selection, plain) } : plain, unbound); } catch { launchReady = false; }
     if (staleBin && launchReady) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
       const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);
       console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: ${releaseCommand(staleBin, s.id, plain)}`, text));
@@ -2909,7 +2926,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // charge mode and steps are judged for the variant it will actually run, not the conventional render (DH-1170).
   const archonForRun = selection ? { ...release.archon, models: selection.profile.models, modelSource: null } : release.archon;
   // A config-folder profile is resolved as this launch's own folder, so runEnv validates and strips it exactly as one.
-  const folderPlain = selection?.configDir ? { ...plain, [HB_VAR]: selection.configDir } : plain;
+  // A Pi vendor's child is set from its selected source first, so the key check judges the key the run will get.
+  const selectedPlain = selection ? { ...plain, ...piChildVars(selection, plain) } : plain;
+  const folderPlain = selection?.configDir ? { ...selectedPlain, [HB_VAR]: selection.configDir } : selectedPlain;
   const launchResult = launchEnv(release, folderPlain, launch && !Object.keys(archonForRun?.models?.[INTEGRATE] ?? {}).length, archonForRun);
   const claude = selection ? { ...launchResult.claude, line: null } : launchResult.claude;
   const baseEnv = launchResult.env;
@@ -2920,6 +2939,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const quotaDomain = launchHoldDomain(aiSteps, env);
   const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
@@ -2939,7 +2959,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
   // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before.
   const held = holdsForWorkflow(project, workflow, {
-    steps: aiSteps, runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
+    steps: aiSteps, domain: quotaDomain,
+    runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
   });
   if (held.length) throw new Error(holdRefusal(held[0], actor));
   const baselineRuns = guardedTaskLaunch?.rows ?? (namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs);
@@ -2995,7 +3016,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
-    route, view, limits, dayBefore, billing, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
+    route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
     warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
@@ -3079,7 +3100,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
+    const folder = { quotaDomain: prep.quotaDomain ?? null, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
@@ -3459,10 +3480,20 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   };
 }
 
+// The task a run works on: the id after "Backlog task" in its message, else the message's first word, else null.
+export function taskOf(run) {
+  const message = String(run.user_message ?? '').trim();
+  const named = message.match(/Backlog task (\S+)/);
+  if (named) return named[1];
+  return message ? message.split(/\s+/)[0] : null;
+}
+
 // Retire a settled run whose recorded artifacts are gone, so the brief stops asking for a check that cannot work. The
 // journal line says only what is true: no verdict, no run record, no invented outcome. A readable provenance.json means
-// the run can still be checked, so the call refuses toward hb run --check instead.
-export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
+// the run can still be checked, so the call refuses toward hb run --check instead, unless that check cannot verify the
+// run's release (runRelease, as checkRun reads it); the line's reason then quotes why. A paused run whose task is DONE or
+// CLOSED is retired too, without the Archon read: its supervisor may be gone, and nothing is left to decide (DH-1532).
+export function retireSettledRun(project, { runId, actor, reason, runs, stageOf = (task) => taskScript(project, ['show', task, '--json']).derived?.stage } = {}) {
   const id = String(runId ?? '');
   const by = String(actor ?? '').trim();
   const why = String(reason ?? '').trim();
@@ -3470,7 +3501,8 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
   if (!why) throw new Error('--retire needs --reason "<why>": the reason the result cannot be inspected; nothing recorded');
   const run = (Array.isArray(runs) ? runs : []).find((r) => r.id === id);
   if (!run) throw new Error(`run ${id || '(none)'} is not one of this project's runs; nothing recorded`);
-  if (!TERMINAL_RUN.includes(run.status)) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run can be retired; nothing recorded`);
+  const paused = run.status === 'paused';
+  if (!TERMINAL_RUN.includes(run.status) && !paused) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, or a paused run of a DONE or CLOSED task, can be retired; nothing recorded`);
   for (const row of journalLines(project)) {
     if (row.run !== id) continue;
     const settled = settledRunLine(row);
@@ -3479,16 +3511,30 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
       ? `run ${id} is already retired; nothing recorded`
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
   }
+  if (paused) {
+    const task = taskOf(run);
+    let stage = null;
+    if (task) {
+      try { stage = stageOf(task); } catch (e) { throw new Error(`run ${id} is paused and its task ${task} cannot be read (${String(e.message).split('\n')[0]}); nothing recorded`); }
+    }
+    if (stage !== 'DONE' && stage !== 'CLOSED') throw new Error(`run ${id} is paused, not settled: its task ${task ?? '(none)'} is ${stage ?? 'unknown'}, and only a paused run of a DONE or CLOSED task can be retired; nothing recorded`);
+    const line = { run: id, workflow: run.workflow_name ?? run.workflow ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+    appendRunsLine(project, line);
+    return line;
+  }
   let detail;
   try { detail = withRunHome(project, id, () => archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS)); }
   catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing recorded`); }
   if (!detail?.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
   const artifacts = runArtifacts(detail, id);
   const provenance = (() => { try { return readJson(path.join(artifacts, 'provenance.json'), null); } catch { return null; } })();
+  let problems = [];
   if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
-    throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
+    const checked = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+    if (checked.release) throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
+    problems = checked.problems;
   }
-  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: problems.length ? `${why} (hb run --check cannot verify its release: ${problems.join('; ')})` : why, by, retiredAt: new Date().toISOString() };
   appendRunsLine(project, line);
   return line;
 }
@@ -3760,6 +3806,14 @@ function holderOf(project, sha) {
   const r = git(project, 'cat-file', '-p', sha);
   try { return r.ok ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
+// The git lock files that stop a change of the ref, found by path in the common git directory rather than in git's message.
+const STALE_LOCK_MS = 60000;
+function refLockFiles(project, ref) {
+  const common = git(project, 'rev-parse', '--git-common-dir');
+  if (!common.ok) return [];
+  const dir = path.resolve(project, common.stdout.trim());
+  return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
+}
 // The longer wait a caller may grant a holder it names as patient: hb run --wait grants it to the run's own supervisor.
 const PATIENT_MS = 30 * 60000;
 export async function withRecordLock(project, runId, fn, { waitMs = 60000, patient = null, patientMs = PATIENT_MS, pollMs = 250, say = (m) => console.error(m) } = {}) {
@@ -3775,8 +3829,15 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
     if (git(project, 'update-ref', ref, mine, NO_REF).ok) break;
     const held = git(project, 'rev-parse', '-q', '--verify', ref).stdout.trim();
     const holder = held ? holderOf(project, held) : null;
-    if (holder?.host === os.hostname() && gone(holder.pid) && git(project, 'update-ref', '-d', ref, held).ok) continue;
-    const who = holder ? `process ${holder.pid} on ${holder.host}` : 'another process';
+    let inWay = [];
+    if (holder?.host === os.hostname() && gone(holder.pid)) {
+      if (git(project, 'update-ref', '-d', ref, held).ok) continue;
+      // A process killed while it changed the ref can leave git's lock file behind; a live git holds one for milliseconds.
+      inWay = refLockFiles(project, ref);
+      const removed = inWay.filter((f) => { try { if (Date.now() - fs.statSync(f).mtimeMs <= STALE_LOCK_MS) return false; fs.rmSync(f); return true; } catch { return false; } });
+      if (removed.length) { say(`hb: removed the stale git lock file ${removed.join(' and ')} left by ended process ${holder.pid} on run ${runId}'s record lock`); continue; }
+    }
+    const who = `${holder ? `process ${holder.pid} on ${holder.host}` : 'another process'}${inWay.length ? `, git lock file ${inWay.join(' and ')} in the way` : ''}`;
     // Only a live holder on this machine that the caller names is waited for past waitMs.
     const longer = holder?.host === os.hostname() && !gone(holder.pid) && Boolean(patient?.(holder));
     if (Date.now() - start >= (longer ? patientMs : waitMs)) throw new Error(`run ${runId} is being recorded by ${who}; waited ${longer ? '30 minutes for the run\'s own supervisor' : '60 seconds'}; nothing recorded`);
@@ -4658,16 +4719,15 @@ function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');
   if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('--digest must be the 64-character lowercase sha256 shown by inspection; nothing recorded');
-  // The task and subject come from Archon's record of the run, not from a file inside it.
-  const m = String(detail.user_message ?? '').trim().match(/^(\S+) (task|code)$/);
-  if (!m) throw new Error(`run ${record.run} has no "<task> <subject>" message; nothing recorded`);
+  // The task and subject come from Archon's record of the run, not from a file inside it; a profile line must bind to the record.
+  const m = boundRunMessage(detail.user_message, record, 'adjudicate');
   const file = path.join(record.artifacts, 'proposal.json');
   if (!exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
   const route = runRoute(project);
   if (route.key) onRoute(project, route, ['fetch', '-q'], [`+refs/heads/*:${route.ref('*')}`]);
   else git(project, 'fetch', '-q', 'origin');
-  const out = taskScript(project, ['adjudicate', m[1], '--run', record.run, '--subject', m[2], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
-  return { task: m[1], subject: m[2], receipt: out.receipt, unchanged: out.unchanged };
+  const out = taskScript(project, ['adjudicate', m.task, '--run', record.run, '--subject', m.subject, '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
+  return { task: m.task, subject: m.subject, receipt: out.receipt, unchanged: out.unchanged };
 }
 
 // A recheck records the reviewer node as its actor and the coordinator who confirmed the digest as confirmedBy.
@@ -4676,16 +4736,15 @@ function confirmRecheck(project, record, detail, actor, digest, script) {
   if (!actor) throw new Error('name the coordinator with --as');
   if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('--digest must be the 64-character lowercase sha256 shown by inspection; nothing recorded');
-  const m = String(detail.user_message ?? '').trim().match(/^(\S+) (task|code) (\S+)$/);
-  if (!m) throw new Error(`run ${record.run} has no "<task> <subject> <target>" message; nothing recorded`);
+  const m = boundRunMessage(detail.user_message, record, 'recheck');
   const file = record.artifacts && path.join(record.artifacts, 'proposal.json');
   if (!file || !exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
   // The protected receipt transaction fetches the ledger and recognizes retries before checking freshness.
   if (!script) ledgerTip(project, runRoute(project));
   const node = 'review';
   const reviewer = nodeActor(record, node);
-  const out = taskScript(project, ['confirm-recheck', m[1], '--run', record.run, '--subject', m[2], '--target', m[3], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json'], { script });
-  return { task: m[1], subject: m[2], target: m[3], receipt: out.receipt, unchanged: out.unchanged };
+  const out = taskScript(project, ['confirm-recheck', m.task, '--run', record.run, '--subject', m.subject, '--target', m.target, '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json'], { script });
+  return { ...m, receipt: out.receipt, unchanged: out.unchanged };
 }
 
 // Unrolled rounds name their nodes <node>-r<n>; each node instance is its own session.

@@ -147,14 +147,28 @@ test('diff evidence applies the source and support caps separately', () => {
   assert.equal(atCap.reason, undefined);
   assert.match(atCap.digest, /^[a-f0-9]{64}$/);
   assert.deepEqual({ source: atCap.source, support: atCap.support }, { source: { files: 3, lines: 300 }, support: { files: 6, lines: 600 } });
-  for (const [files, cap] of [
-    [[...sources, ['src/d.mjs', 1], ...supports], /source cap/],
-    [[...sources.slice(1), ['src/a.mjs', 101], ...supports], /source cap/],
-    [[...sources, ...supports, ['docs/x.md', 1]], /support cap/],
-    [[...sources, ...supports.slice(1), ['test/t0.mjs', 101]], /support cap/],
-  ]) assert.match(diff(files).reason, cap);
+  for (const files of [
+    [...sources, ['src/d.mjs', 1], ...supports],
+    [...sources.slice(1), ['src/a.mjs', 101], ...supports],
+    [['src/d.mjs', 1], ...sources, ...supports, ['docs/x.md', 1]],
+  ]) {
+    const over = diff(files);
+    assert.match(over.reason, /source cap/);
+    assert.deepEqual([over.digest, over.supportOver], [undefined, undefined]);
+  }
+  // A support overage within the source cap is attestable evidence (DH-1534): counts and digest, no refusal.
+  for (const files of [
+    [...sources, ...supports, ['docs/x.md', 1]],
+    [...sources, ...supports.slice(1), ['test/t0.mjs', 101]],
+  ]) {
+    const over = diff(files);
+    assert.equal(over.reason, undefined);
+    assert.match(over.supportOver, /support cap of 6 files and 600 lines/);
+    assert.match(over.digest, /^[a-f0-9]{64}$/);
+    assert.deepEqual(over.source, { files: 3, lines: 300 });
+  }
   const strict = fastLaneSettings({ fastLane: { enabled: true, maxSupportFiles: 1 } });
-  assert.match(diff([['src/a.mjs', 1], ['test/a.mjs', 1], ['test/b.mjs', 1]], strict).reason, /support cap/);
+  assert.match(diff([['src/a.mjs', 1], ['test/a.mjs', 1], ['test/b.mjs', 1]], strict).supportOver, /support cap of 1 files/);
 });
 
 test('diff evidence refuses a harness-managed path and names it', () => {
@@ -176,14 +190,16 @@ test('diff evidence refuses unreadable, binary and over-limit changes', () => {
   assert.match(fastLaneDiff('repo', base, head, limits, () => { throw Error('bad'); }).reason, /read/);
 });
 
-function selectedAtVerify() {
+// A reviewed fast-lane task at VERIFY whose branch changes `files`, one commit each.
+function selectedAtVerify(files = ['docs/change.md']) {
   const p = fixtures.tasks(1);
   const { project } = p;
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
   task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
-  const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
+  let head;
+  for (const file of files) head = commitOnTaskBranch(project, 'DH-1', file);
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
   const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
   task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
@@ -265,6 +281,51 @@ test('diff attestation requires an authorized actor and the inspected exact dige
   assert.match(task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'claude:coord' }), /hb deliver DH-1/);
   assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, true);
   assert.ok(task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane-diff'));
+});
+
+// DH-1534: a reviewed diff within the source cap but over the support cap joins the lane on an attestation with a reason.
+const SUPPORT_OVER = Array.from({ length: 7 }, (_, i) => `docs/c${i}.md`);
+const lane = (project) => task(project, ['show', 'DH-1', '--json']).derived.fastLane;
+
+test('a reviewed diff over the support cap is attestable and becomes eligible once attested with a reason', () => {
+  const { project } = selectedAtVerify(SUPPORT_OVER);
+  const before = lane(project);
+  assert.deepEqual([before.eligible, before.attestable], [false, true]);
+  assert.match(before.reason, /support cap of 6 files/);
+  const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  assert.deepEqual([probe.support.files, probe.source.files], [7, 0]);
+  assert.match(probe.supportOver, /support cap/);
+  const text = task(project, ['fast-lane-diff', 'DH-1']);
+  assert.match(text, /7 support files/);
+  assert.match(text, /support cap.*--reason/);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest, '--reason', 'seven reviewed docs pages'], { as: 'claude:coord' });
+  const after = lane(project);
+  assert.deepEqual([after.eligible, after.reason, after.attestable], [true, null, undefined]);
+});
+
+test('a support overage needs a reason to attest and a source-cap overage cannot be attested', () => {
+  const over = selectedAtVerify(SUPPORT_OVER).project;
+  const { digest } = task(over, ['fast-lane-diff', 'DH-1', '--json']);
+  for (const extra of [[], ['--reason', ' ']]) {
+    assert.match(task(over, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest, ...extra], { as: 'claude:coord', fail: true }), /support cap.*--reason/);
+  }
+  assert.equal(lane(over).eligible, false);
+  const source = selectedAtVerify(['src/a.txt', 'src/b.txt', 'src/c.txt', 'src/d.txt']).project;
+  const left = lane(source);
+  assert.deepEqual([left.eligible, left.attestable], [false, undefined]);
+  assert.match(left.reason, /source cap/);
+  assert.match(task(source, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', 'f'.repeat(64), '--reason', 'small'], { as: 'claude:coord', fail: true }), /source cap/);
+  assert.equal(lane(source).eligible, false);
+});
+
+test('the receipt of an overage attestation holds its reason', () => {
+  const { project } = selectedAtVerify(SUPPORT_OVER);
+  const { digest } = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest, '--reason', 'seven reviewed docs pages'], { as: 'claude:coord' });
+  const history = task(project, ['history', 'DH-1', '--json']);
+  const row = history.history.find((r) => r.type === 'fast-lane-diff');
+  const receipt = JSON.parse(git(project, 'show', `${history.ledger}:${row.receipt}`));
+  assert.deepEqual([receipt.reason, receipt.digest], ['seven reviewed docs pages', digest]);
 });
 
 // DH-1103: a clean merge of the integration branch, as hb task refresh makes, keeps the lane and the reviewed diff.

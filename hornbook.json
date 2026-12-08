@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.375",
+  "version": "0.12.395",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -41,6 +41,9 @@
   },
   "components": {
     "authoring": {
+      "enabled": true
+    },
+    "pi": {
       "enabled": true
     }
   },
@@ -101,8 +104,56 @@
   "providers": {
     "pi": {
       "keys": {
-        "google": "GEMINI_API_KEY"
+        "google": "GEMINI_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY"
       }
     }
+  },
+  "providerProfiles": {
+    "profiles": {
+      "claude-api": {
+        "modelSet": "work-claude",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "apiKeyEnv": {
+              "anthropic": "CORI_CLAUDE_API_KEY"
+            }
+          }
+        }
+      },
+      "claude-subscription": {
+        "modelSet": "claude-only",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "claudeConfigDir": "/home/user/.claude-work"
+          }
+        }
+      },
+      "pi": {
+        "mapping": {
+          "default": "pi/anthropic/claude-sonnet-5-5",
+          "hornbook-task.review": "pi/anthropic/claude-opus-5-5 high",
+          "hornbook-recheck.review": "pi/anthropic/claude-opus-5-5 high",
+          "hornbook-task.fix": "pi/anthropic/claude-haiku-5-5",
+          "hornbook-groom.synthesize": "pi/anthropic/claude-haiku-5-5",
+          "hornbook-adjudicate.propose": "pi/anthropic/claude-haiku-5-5"
+        },
+        "accounts": {
+          "pi": {
+            "apiKeyEnv": {
+              "anthropic": "CORI_CLAUDE_API_KEY"
+            }
+          }
+        }
+      }
+    },
+    "allowed": [
+      "claude-api",
+      "claude-subscription",
+      "pi"
+    ],
+    "failover": false
   }
 }

@@ -13,6 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
 import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
+import { LIMITS } from '../src/ui-workflows.mjs';
 
 const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
 
@@ -80,7 +81,8 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   const calm = install(calmFixture(), { name: 'calm' });
   const out = output();
   const signals = new EventEmitter();
-  const run = startUi(t, [shop, calm], optionsFor(box, out, { signals }));
+  // DH-1567: the pane waits for its history read without a bound here, so a busy machine cannot show a loading line.
+  const run = startUi(t, [shop, calm], optionsFor(box, out, { signals, extra: { limits: { ...LIMITS, paneWaitMs: 60000 } } }));
   const url = await pageUrl(out);
   const at = (route) => readAt(new URL(route, url).toString());
 

@@ -1,0 +1,91 @@
+// DH-1603: the Overview leads with titled Needs you cards and one aligned project summary table, and reads Quality and
+// cost only on `?quality=1`. The view is called in-process over fake report, task-list, run-list and metrics reads; the
+// page clock is fixed. No server, network, browser or real Archon.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { T0, runObject } from './ui-workflow-helpers.mjs';
+import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+
+const run = (id, status) => ({ ...runObject({ id, workflow: 'hornbook-task', status, codebase: { id: 'cb1' }, message: `Backlog task DH-1 (version x): Task 1` }), current_step_name: 'implement' });
+
+// A project over a fake report; its kept task list titles every task `Title <id>`.
+const project = (key, { needsYou = [], done = [] } = {}) => ({ key, name: key, ledger: 'abc', needsYou, done, dir: path.join(TEST_TMP, 'ui-overview-dashboard-none') });
+const titled = (projects) => async (p) => ({ tasks: [...p.needsYou, ...p.done].map((t) => ({ id: t.id, title: `Title ${t.id} of ${p.key}` })) });
+
+// Renders `/overview` over `projects` (or one project's page with `one`); `runs` maps a project key to its run list.
+function render(projects, { runs = {}, metrics = async () => { throw new Error('no metrics read expected'); }, query = '', one = false } = {}) {
+  const ctx = { now: T0, ownRuns: async (p) => ({ runs: runs[p.key] ?? [] }) };
+  const p = projects[0];
+  return OVERVIEW_VIEW.route({ project: p, parts: one ? ['p', p.key, 'overview'] : ['overview'], query: new URLSearchParams(query), ctx, projects, read: titled(projects), metrics });
+}
+
+const text = (html) => html.replace(/<[^>]+>/g, '').trim();
+const summary = (body) => {
+  const tables = body.match(/<table class="[^"]*\bov-summary\b[^"]*">[\s\S]*?<\/table>/g) ?? [];
+  assert.equal(tables.length, 1, 'one summary table');
+  const head = [...tables[0].matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
+  const rows = [...tables[0].matchAll(/<tr>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
+  return { head, rows };
+};
+
+const shop = () => project('shop', { needsYou: [{ id: 'DH-1', outcome: 'Acceptance' }, { id: 'DH-2', outcome: 'PO approval' }], done: [{ id: 'DH-3' }] });
+const laboratory = () => project('laboratory-of-long-names', { needsYou: [{ id: 'DH-7', outcome: 'Decision' }] });
+
+test('/overview orders Needs you, the project summary, Running now, then Done, last 24 hours', async () => {
+  const body = await render([shop(), laboratory()]);
+  const at = ['<section class="ov-panel ov-needs"', 'ov-summary', '<section class="ov-panel ov-running"', '<h2>Done, last 24 hours'].map((s) => body.indexOf(s));
+  assert.ok(at.every((i) => i >= 0), `every section is drawn: ${at}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'in this order');
+  assert.ok(body.indexOf('<section class="ov-panel ov-needs"') < body.indexOf('<table'), 'Needs you comes before any table');
+});
+
+test('each Needs you card holds its task title beside the id link and the action line', async () => {
+  const body = await render([shop(), laboratory()]);
+  const cards = [...body.matchAll(/<li class="ov-card">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  assert.equal(cards.length, 3);
+  for (const [key, id, action] of [['shop', 'DH-1', 'Accept result'], ['shop', 'DH-2', 'Approve READY'], ['laboratory-of-long-names', 'DH-7', 'Answer groom question']]) {
+    const card = cards.find((c) => c.includes(`href="/p/${key}/task/${id}"`));
+    assert.ok(card, `${key} ${id} has a card`);
+    assert.ok(card.includes(`Title ${id} of ${key}`), `${key} ${id}: the title is shown`);
+    assert.ok(card.includes(action), `${key} ${id}: the action line`);
+    const [link, title, act] = [card.indexOf(`/task/${id}"`), card.indexOf(`Title ${id}`), card.indexOf(action)];
+    assert.ok(link < title && title < act, `${key} ${id}: id link, title, action line`);
+  }
+});
+
+test('one aligned summary table: a row per project with Waiting on you, Running, Paused and Done, last 24 h, each linking its view; no figures rows', async () => {
+  const body = await render([shop(), laboratory()]);
+  const { head, rows } = summary(body);
+  assert.deepEqual(head, ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h']);
+  assert.deepEqual(rows.map((r) => r.map(text)), [['shop', '2', '0', '0', '1'], ['laboratory-of-long-names', '1', '0', '0', '0']]);
+  const [waiting, running, paused, done] = rows[1].slice(1).map((c) => /href="([^"]*)"/.exec(c)?.[1]);
+  assert.deepEqual([waiting, running, paused, done], ['/p/laboratory-of-long-names/tasks', '/p/laboratory-of-long-names/workflows', '/p/laboratory-of-long-names/workflows', '#done']);
+  assert.ok(!body.includes('ov-figures'), 'no figures row');
+  assert.match(body, /<section class="ov-panel ov-done" id="done">/, '#done names the list');
+  assert.equal(summary(await render([shop()], { one: true })).rows.length, 1, 'a project page has one row');
+});
+
+test('a paused run is counted apart: Running 1 and Paused 1, and Running now still lists it marked Paused', async () => {
+  const body = await render([shop()], { one: true, runs: { shop: [run('run-1', 'running'), run('run-2', 'paused')] } });
+  const [row] = summary(body).rows;
+  assert.deepEqual(row.map(text).slice(1, 4), ['2', '1', '1'], 'Running 1 and Paused 1');
+  assert.match(body, /<span class="chip v-paused">Paused<\/span>/, 'the paused row keeps its chip');
+});
+
+test('Quality and cost is read only on demand: a default request calls no metrics read and draws no placeholder, ?quality=1 reads', async () => {
+  const calls = [];
+  const metrics = async (p, args) => { calls.push([p.key, args]); return new Promise(() => {}); };
+  const body = await render([shop(), laboratory()], { metrics });
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(calls.length, 0, 'no metrics read');
+  assert.ok(!body.includes('ov-wait'), 'no placeholder');
+  assert.match(body, /<h2>Quality and cost<\/h2>/, 'the closed section is there');
+  assert.match(body, /href="\/overview\?quality=1[^"]*"/, 'and links ?quality=1 on its own address, a local link');
+  assert.match(await render([shop()], { metrics, one: true }), /href="\/p\/shop\/overview\?quality=1[^"]*"/, 'a project page links its own address');
+  const open = await render([shop(), laboratory()], { metrics, query: 'quality=1' });
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(calls.length > 0, 'the open section reads metrics');
+  assert.ok(open.includes('ov-wait'), 'and keeps the place of the pending read');
+});

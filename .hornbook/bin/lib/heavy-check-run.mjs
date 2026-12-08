@@ -135,6 +135,10 @@ function finish(code) {
     process.exit(code ?? 1);
   }, 1000);
 }
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => finish(128 + (os.constants.signals[signal] ?? 0)));
+// The stop is named once in the check's log (the host records this stderr): finish() signals this process's own group too.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
+  if (!finishing) process.stderr.write(`heavy checks: received ${signal}; stopping the check: ${command}\n`);
+  finish(128 + (os.constants.signals[signal] ?? 0));
+});
 child.on('error', () => finish(1));
 child.on('exit', (code, signal) => finish(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1)));

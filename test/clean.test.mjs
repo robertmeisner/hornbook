@@ -723,8 +723,11 @@ describe('hb clean --yes removes exactly what it listed', () => {
     for (const bad of ["'-f'", "'-D'", "'gc'", "'prune'", 'isolation', 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
     assert.deepEqual(src.split('\n').filter((l) => l.includes("'--force'")).map((l) => l.trim()), ["const r = git(project, 'worktree', 'remove', '--force', item.path);"]);
     // DH-1499: its only deletions are a removed temp worktree's owner record and its emptied folder, never recursive,
-    // and an archive's temporary index (DH-1540).
-    assert.deepEqual(src.match(/fs\.rm\w*\([^\n]*?\)(?=[;)])/g), ['fs.rmSync(index, { force: true })', "fs.rmSync(path.join(folder, 'owner.json'), { force: true })", 'fs.rmdirSync(folder)']);
+    // and an archive's temporary index (DH-1540); DH-1533: the one recursive removal is sweepLaneCheckTemps's, of a gone
+    // lane check's hb-lane-check-* folder.
+    assert.deepEqual(src.match(/fs\.rm\w*\([^\n]*?\)(?=[;)])/g), ['fs.rmSync(dir, { recursive: true, force: true })', 'fs.rmSync(index, { force: true })', "fs.rmSync(path.join(folder, 'owner.json'), { force: true })", 'fs.rmdirSync(folder)']);
+    const sweep = src.slice(src.indexOf('export function sweepLaneCheckTemps('), src.indexOf('\n}\n', src.indexOf('export function sweepLaneCheckTemps(')));
+    assert.match(sweep, /fs\.rmSync\(dir, \{ recursive: true, force: true \}\)/);
     assert.equal(src.match(/--force-with-lease/g).length, 1);
     const writes = src.split('\n').filter((l) => /fs\.(?:writeFileSync|unlinkSync)/.test(l));
     assert.equal(writes.length, 3, writes.join('\n'));

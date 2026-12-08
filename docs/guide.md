@@ -171,6 +171,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)
   - [Restoring a missing rollback payload](guide/updating.md#restoring-a-missing-rollback-payload)
   - [Behaviour probes](guide/updating.md#behaviour-probes)
+- [`guide/rehearse-upgrade.md`](guide/rehearse-upgrade.md): rehearse an upgrade in a scratch clone with its own Archon home and user store.
 - [`guide/uninstall.md`](guide/uninstall.md): taking it out again and removing it.
   - [Taking it out again](guide/uninstall.md#taking-it-out-again)
     - [Legacy uninstall transcript](guide/uninstall.md#legacy-uninstall-transcript)

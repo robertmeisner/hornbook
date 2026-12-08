@@ -175,6 +175,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Taking it out again](guide/uninstall.md#taking-it-out-again)
     - [Legacy uninstall transcript](guide/uninstall.md#legacy-uninstall-transcript)
   - [Removing it](guide/uninstall.md#removing-it)
+- [`guide/run-records.md`](guide/run-records.md): how much disk the project's run records use, as `hb doctor` shows it.
+  - [The run records line](guide/run-records.md#the-run-records-line)
+  - [The archon.db lines](guide/run-records.md#the-archondb-lines)
+  - [In hb doctor --json](guide/run-records.md#in-hb-doctor---json)
 - [`guide/customising.md`](guide/customising.md): your own workflows and skills, guards, Archon projects and domain harnesses.
   - [Making it yours](guide/customising.md#making-it-yours)
     - [Your own version of a workflow skill](guide/customising.md#your-own-version-of-a-workflow-skill)

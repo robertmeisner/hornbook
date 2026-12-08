@@ -18,6 +18,7 @@ import { deliver, deliverBatch } from '../src/deliver.mjs';
 import { listRuns } from '../src/pump.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { continuousPump } from '../src/pump-continuous.mjs';
+import { parseSession } from '../src/pump-handoff.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefMonitor, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
@@ -605,6 +606,8 @@ try {
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, continuous: { type: 'boolean' },
+    // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
+    'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
@@ -623,6 +626,8 @@ try {
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
+  if (handoffOption && (positionals[0] !== 'pump' || !opts.continuous)) throw new Error(`unknown option '--${handoffOption}'`);
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1421,7 +1426,13 @@ const commands = {
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     const actor = opts.as ?? process.env.HB_ACTOR;
-    if (opts.continuous) await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true });
+    if (opts.continuous) {
+      // The chain's first pump carries its own agent session; a successor carries the one it was given (DH-1606).
+      const own = opts['carry-session'] === undefined && agentSession();
+      const carried = opts['carry-session'] !== undefined ? parseSession(opts['carry-session']) : own?.pid || own?.pseudo ? own : null;
+      await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true,
+        carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
+    }
     else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true });
   },
   async run(readOnlyResult) {

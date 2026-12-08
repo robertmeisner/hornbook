@@ -45,9 +45,10 @@ const fakeIo = () => ({
   lane: async (sub) => { if (sub === 'status') return { lane: null, steps: [] }; throw new Error(`unexpected lane ${sub}`); },
 });
 
-// A pump whose hb code changes on its third drift read, with a fake lock, spawn and clock. `each` runs on every
+// A pump whose hb code changes on its third drift read (and whose active release then becomes `moved`), with a fake
+// lock, spawn and clock. `each` runs on every
 // hand-over check's wait, after the injected clock has moved 15 seconds.
-function fixture(dir, { active, pending = () => null, own = () => true, env = {}, carried, each = () => {}, expect = {} } = {}) {
+function fixture(dir, { active, moved, pending = () => null, own = () => true, env = {}, carried, each = () => {}, expect = {} } = {}) {
   const f = { lines: [], started: [], sleeps: 0, released: 0, lockCalls: 0, statusAtRelease: null, active, t: 0 };
   let drifts = 0;
   const start = (cmd, argv, opts) => {
@@ -63,7 +64,10 @@ function fixture(dir, { active, pending = () => null, own = () => true, env = {}
   };
   f.run = () => continuousPump(dir, ACTOR, {
     io: fakeIo(), builds: 1, grooms: 0, env: {}, lock, start, say: (l) => f.lines.push(l), sleep: async () => {},
-    drift: () => ({ release: 'hornbook-0.12.395', fingerprint: drifts++ < 2 ? OLD.fingerprint : NEW.fingerprint }),
+    drift: () => {
+      if (drifts++ === 2 && moved) f.active = moved;
+      return { release: 'hornbook-0.12.395', fingerprint: drifts <= 2 ? OLD.fingerprint : NEW.fingerprint };
+    },
     carried, ...expect,
     handoff: {
       clock: () => f.t,
@@ -124,7 +128,8 @@ test('the carried agent session must be oriented on the new release, and the pum
   let startedWhileRefused = null;
   const f = fixture(dir, {
     env, carried: { pid: 4242, start: '777' },
-    active: { release: 'hornbook-0.12.396', builder: NEW, activatedBy: NEW, history: [{ release: 'hornbook-0.12.396', at: ACTIVATED }] },
+    active: { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW },
+    moved: { release: 'hornbook-0.12.396', builder: NEW, activatedBy: NEW, history: [{ release: 'hornbook-0.12.396', at: ACTIVATED }] },
     each: (x) => {
       if (x.sleeps === 2) {
         startedWhileRefused = x.started.length;

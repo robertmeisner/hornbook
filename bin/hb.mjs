@@ -55,6 +55,7 @@ import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
+import { extractIntoRoute } from '../src/extract-into.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
@@ -100,6 +101,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   init [--local-remote] [--as <host:name>]  write the project's manifest, hornbook.json
   extract <folder>                      print the route that moves this project's own part of hornbook.json into a
     new domain harness folder that the project then extends; read only
+  extract --into <folder> [--component <id>]... [--key <name>]... [--policy]
+    print the route that moves only the selected local components, whole keys and policy.append lines into the
+    domain folder the project already extends by git:<folder>@<range>; read only
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
@@ -485,7 +489,7 @@ const HELP = {
   profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
   metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
-  extract: 'hb extract <folder>',
+  extract: 'hb extract <folder> | hb extract --into <folder> [--component <id>]... [--key <name>]... [--policy]',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as <host:name>]',
@@ -539,7 +543,7 @@ const EXAMPLE = {
   profile: 'hb profile APP-3; hb profile --since 2026-11-01 --json',
   metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
-  extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
+  extract: 'hb extract ../acme-harness (prints the steps; run them from the project root); hb extract --into ../acme-harness --component review-skill --key checks --policy',
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
@@ -610,6 +614,7 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
+    into: { type: 'string' }, component: { type: 'string', multiple: true }, key: { type: 'string', multiple: true }, policy: { type: 'boolean' },
     max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
@@ -623,6 +628,8 @@ try {
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
+  if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1122,8 +1129,11 @@ const commands = {
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
   },
   extract() {
-    if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.extract}`), { exitCode: 2 });
-    const r = extractRoute(project, args[0], process.cwd());
+    const into = opts.into !== undefined;
+    if (into ? args.length : args.length !== 1 || opts.component || opts.key || opts.policy) throw Object.assign(new Error(`usage: ${HELP.extract}`), { exitCode: 2 });
+    const r = into
+      ? extractIntoRoute(project, opts.into, { components: opts.component, keys: opts.key, policy: opts.policy }, process.cwd())
+      : extractRoute(project, args[0], process.cwd());
     if (r.causes) { for (const cause of r.causes) toStderr(`hb: ${cause}`); process.exitCode = 1; return; }
     console.log(r.text);
   },

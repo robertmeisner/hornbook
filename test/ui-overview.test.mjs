@@ -64,6 +64,8 @@ const section = (body, cls) => { const m = new RegExp(`<section class="ov-panel 
 const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
 const rows = (html) => [...html.matchAll(/<tr>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
 const text = (html) => html.replace(/<[^>]+>/g, '');
+const head = (html) => [...html.matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
+const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Elapsed'];
 
 test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, several on /overview', async (t) => {
   const one = await start(t, [{ dir: fixture(), name: 'shop' }]);
@@ -113,7 +115,7 @@ test('Needs you holds one compact card per waiting item: project tag, task link,
   }
 });
 
-test('Running now lists the active runs of this checkout with task, workflow, step and elapsed time; with no console and an empty run list it is one line', async (t) => {
+test('Running now lists the active runs of this checkout with task, title, workflow, step and elapsed time; with no console and an empty run list it is one line', async (t) => {
   const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const dir = fixture();
   const checkout = fs.realpathSync(dir);
@@ -128,9 +130,11 @@ test('Running now lists the active runs of this checkout with task, workflow, st
   const s = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, runs, definitions });
   const body = await read(s.url, '/p/shop/overview');
   const running = section(body, 'ov-running');
+  // DH-1679: a Title column after Task holds each running task's title.
+  assert.deepEqual(head(running), COLUMNS, 'the header row');
   assert.deepEqual(rows(running).map((r) => r.map(text)), [
-    ['DH-3', 'hornbook-groom', 'grill-risk', '10m 00s'],
-    ['DH-4', 'hornbook-task', 'implement', '12m 00s'],
+    ['DH-3', 'Task 3', 'hornbook-groom', 'grill-risk', '10m 00s'],
+    ['DH-4', 'Task 4', 'hornbook-task', 'implement', '12m 00s'],
   ], 'the two runs of this checkout, newest start first, with the fixed clock');
   assert.ok(running.includes('href="/p/shop/task/DH-4"'), 'the task links its page');
   assert.ok(!body.includes('elsewhere-flow') && !body.includes('DH-9'), 'the run of another checkout is not listed');
@@ -163,8 +167,8 @@ test('with no console, the counter and Running now list the runs in progress fro
   assert.ok(body.includes('<span class="counter running">2 running</span>'), 'the counter counts the two runs in progress of this checkout');
   const running = section(body, 'ov-running');
   assert.deepEqual(rows(running).map((r) => r.map(text)), [
-    ['DH-3', 'hornbook-groom', 'grill-risk', '10m 00s'],
-    ['DH-4', 'hornbook-task', 'implement', '12m 00s'],
+    ['DH-3', 'Task 3', 'hornbook-groom', 'grill-risk', '10m 00s'],
+    ['DH-4', 'Task 4', 'hornbook-task', 'implement', '12m 00s'],
   ], 'the two runs, newest start first, with the fixed clock');
   for (const n of [1, 2]) assert.ok(running.includes(`href="/p/shop/workflows/run/${ID(n)}"`), `the workflow links run ${n}'s page`);
   assert.ok(!running.includes('No console is running') && !body.includes('elsewhere-flow') && !body.includes('DH-9'), 'no console notice; another checkout is left out');
@@ -175,20 +179,30 @@ test('with no console, the counter and Running now list the runs in progress fro
   const withPaused = await read(p2.url, '/p/shop/overview');
   assert.ok(withPaused.includes('<span class="counter running">3 running</span>'), 'the paused run is counted');
   const first = rows(section(withPaused, 'ov-running'))[0];
-  assert.deepEqual(first.map(text), ['DH-2', 'hornbook-task Paused', 'approve', '8m 00s']);
-  assert.match(first[1], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
+  assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '8m 00s']);
+  assert.match(first[2], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
 });
 
-test('Done, last 24 hours lists the tasks accepted in the report window as id and title, with a count badge', async (t) => {
+test('Done, last 24 hours lists the tasks accepted in the report window in the Running now columns, with a count badge', async (t) => {
   const dir = fixture();
   const first = acceptedAt(dir, 'DH-4'), second = acceptedAt(dir, 'DH-5');
   assert.ok(first < second, 'DH-4 was accepted before DH-5');
+  // DH-1679: DH-5 has one recorded build run, started 42 minutes before its acceptance; a groom run that started earlier
+  // is no build and does not count.
+  const iso = (ms) => new Date(ms).toISOString();
+  const BUILD = `${'5'.padStart(8, '0')}-0000-4000-8000-${'5'.padStart(12, '0')}`, GROOM = `${'6'.padStart(8, '0')}-0000-4000-8000-${'6'.padStart(12, '0')}`;
+  writeJournal(dir, box('journal'), [
+    { run: GROOM, task: 'DH-5', workflow: 'hornbook-groom', verdict: 'passed', startedAt: iso(second - 90 * MIN), completedAt: iso(second - 80 * MIN), at: iso(second - 80 * MIN) },
+    { run: BUILD, task: 'DH-5', verdict: 'passed', startedAt: iso(second - 42 * MIN), completedAt: iso(second - 10 * MIN), at: iso(second - 10 * MIN) },
+  ]);
   // The window opens exactly at DH-5's acceptance, so DH-4 falls outside it.
-  const s = await start(t, [{ dir, name: 'shop' }], { now: second + DAY });
+  const s = await start(t, [{ dir, name: 'shop' }], { now: second + DAY, up: false });
   const landed = section(await read(s.url, '/p/shop/overview'), 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><\/h2>/, 'the badge counts the accepted tasks');
-  assert.deepEqual(rows(landed).map((r) => r.map(text)), [['DH-5', 'Task 5']], 'one two-column row of id and title');
+  assert.deepEqual(head(landed), COLUMNS, 'the header row is that of Running now');
+  assert.deepEqual(rows(landed).map((r) => r.map(text)), [['DH-5', 'Task 5', 'hornbook-task', 'accepted', '42m 00s']], 'the build run, how it ended and the time from its start to the acceptance');
   assert.ok(landed.includes('href="/p/shop/task/DH-5"'));
+  assert.ok(rows(landed)[0][2].includes(`href="/p/shop/workflows/run/${BUILD}"`), 'the Workflow cell links the build run');
   const later = await start(t, [{ dir: fixture(), name: 'shop' }], { now: second + 3 * DAY });
   const none = section(await read(later.url, '/p/shop/overview'), 'ov-done');
   assert.match(none, /Nothing done in the last 24 hours/);
@@ -216,9 +230,9 @@ test('Running now and Done, last 24 hours each put their table in its own sidewa
 
 test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a closed "Show 4 more", with a badge of 12', async () => {
   // In-process over a fake report and task read; with no console the Running now panel only notes it.
-  const done = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}` }));
+  const done = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}`, outcome: 'accepted', at: new Date(T0 - i * MIN).toISOString() }));
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir: path.join(TEST_TMP, 'ui-overview-none') };
-  const read = async () => ({ tasks: done.map((d) => ({ ...d, title: `Title ${d.id}` })) });
+  const read = async () => ({ tasks: done.map((d) => ({ id: d.id, title: `Title ${d.id}` })) });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
   const landed = section(body, 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">12<\/span><\/h2>/, 'the badge counts all 12');
@@ -227,10 +241,13 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   assert.ok(folded, 'a closed Show 4 more toggle');
   assert.deepEqual(rows(folded[1]).map((r) => text(r[0])), ['DH-9', 'DH-10', 'DH-11', 'DH-12'], 'it holds the other 4');
   assert.ok(!landed.includes('ov-split'), 'no two-column split');
-  // DH-1470: each row's title sits in a cell that never wraps, so a row is one line.
+  // DH-1679 (replacing DH-1470's one-line title): a long title wraps in its cell and is never cut off.
   for (const r of rows(landed)) assert.match(r[1], /^Title DH-\d+$/);
-  assert.equal((landed.match(/<td class="ov-nowrap">Title DH-\d+<\/td>/g) ?? []).length, 12, 'every title cell is one-line');
-  assert.match(OVERVIEW_VIEW.style, /^\.ov-nowrap\{(?:[^}]*;)?white-space:nowrap[;}]/m, 'the cell does not wrap');
+  assert.equal((landed.match(/<td class="ov-title">Title DH-\d+<\/td>/g) ?? []).length, 12, 'every title sits in a wrapping cell');
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-title\{(?:[^}]*;)?overflow-wrap:anywhere[;}]/m, 'the cell wraps');
+  assert.doesNotMatch(OVERVIEW_VIEW.style, /white-space:nowrap|text-overflow/, 'no cell is cut to one line');
+  // DH-1679: with no recorded run of the task, Workflow and Elapsed are a dash.
+  for (const r of rows(landed)) assert.deepEqual([r[2], r[3], r[4]].map(text), ['—', 'accepted', '—']);
 });
 
 // ---- DH-1438: the trend, in the Quality and cost section opened by ?quality=1 (DH-1603), from an injected metrics reader---------------------------------------------------

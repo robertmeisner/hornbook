@@ -1844,6 +1844,8 @@ if (asked) {
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
+    // A dry-run flag never reaches deliver, lane or pump, which would launch, merge and record (DH-1608).
+    if (opts.preflight && cmd !== 'run') throw new Error('--preflight applies only to hb run <workflow>');
     const dispatchRun = handler === commands.run;
     let positionalHint;
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.

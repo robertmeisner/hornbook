@@ -27,6 +27,7 @@ export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
+import { recordLines, runRecords } from './run-records.mjs';
 import { loadManifest } from './manifest.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
@@ -681,7 +682,8 @@ export function loadWarning({ load15, cores, running }) {
   return `load: the 15-minute load average is ${Math.round(load15 * 10) / 10} on ${cores} cores while ${n} run${n === 1 ? ' is' : 's are'} running or paused; a check that fails or times out now may have failed from load rather than from a defect`;
 }
 
-export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date() } = {}) {
+// `records` (DH-1650) adds the disk the run records use; hb doctor sets it, hb apply leaves it off and pays no walk.
+export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date(), records = false } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins } = external;
   const { load = () => ({ load15: os.loadavg()[2], cores: os.cpus().length }), running = () => runsInProgress(project, { fresh: false, listings: external.listings }) } = external;
   probe ??= doctorProbe(project, env, { home, versionOf });
@@ -757,6 +759,10 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const cli = probe.cli?.();
   if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
+  if (records) {
+    try { report.records = (external.records ?? (() => runRecords(project, { env, now })))(); }
+    catch (e) { report.records = { unavailable: e.message.split('\n')[0].trim() }; }
+  }
   // Local provider files only, read-only: the remaining subscription quota and its reset, and the 80%/95% warnings.
   try {
     const { rows } = readQuota({ env, now: now().getTime() });
@@ -934,6 +940,7 @@ export function printDoctor(r) {
     else for (const row of r.quota.rows ?? []) console.log(`quota ${quotaLine(row)}`);
   }
   for (const line of profileLines(r.profiles)) console.log(line);
+  if (r.records) for (const line of recordLines(r.records)) console.log(line);
   for (const [service, last] of Object.entries(r.probes ?? {})) {
     console.log(last ? `probe ${service} ${last.time} ${last.version ?? 'unknown'} ${last.result}` : `probe ${service} never`);
   }

@@ -14,6 +14,7 @@ import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
+import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
@@ -296,14 +297,6 @@ function originBase(project) {
   const upstream = git(project, 'rev-parse', '--abbrev-ref', '@{upstream}').stdout.trim();
   const base = [head, 'origin/main', upstream].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : '');
   return { refs, base };
-}
-
-// The private integration branch as last fetched from the route, from the route ledger's settings; null when unreadable.
-function routeIntegration(project, route) {
-  const settings = git(project, 'show', `${route.ref('hb/backlog')}:hb.json`);
-  let branch;
-  try { branch = settings.ok ? JSON.parse(settings.stdout).integration : null; } catch { /* unreadable ledger */ }
-  return typeof branch === 'string' && git(project, 'check-ref-format', `refs/heads/${branch}`).ok ? branch : null;
 }
 
 // Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
@@ -797,6 +790,14 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   catch (e) { report.warnings.push(`the Git settings could not be read for Archon worktree entries: ${e.message.split('\n')[0].trim()}`); }
   try { report.harnessGitConfig = harnessEntries(env); }
   catch (e) { report.harnessGitConfig = { unavailable: e.message.split('\n')[0].trim() }; }
+  // Linked app worktrees behind the default branch (DH-1558): read only, one warning each.
+  try {
+    report.appWorktrees = appWorktrees(project, { route, env });
+    report.warnings.push(...report.appWorktrees.entries.map((e) => `app worktree: ${e.line}`));
+  } catch (e) {
+    report.appWorktrees = { unavailable: e.message.split('\n')[0].trim() };
+    report.warnings.push(`app worktree check unavailable: ${report.appWorktrees.unavailable}`);
+  }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);

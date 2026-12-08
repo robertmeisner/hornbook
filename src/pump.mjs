@@ -52,8 +52,10 @@ const REGRILL_WAIT_MS = 10 * 60 * 1000;
 // A task whose launch line is this recent is still being launched: the cycle's Archon list may not show its run yet.
 const LAUNCH_HOLD_MS = 5 * 60000;
 const GROOMS = 2;
-// shortcut: a lane under --land takes at most this many tasks, since the pump cannot know the suite time per task; make it an option when a project needs another size.
+// A lane under --land takes at most pump.lane tasks from hornbook.json (a whole number from 1 to MAX_LANE), else LANE,
+// since the pump cannot know the suite time per task (DH-1665).
 const LANE = 5;
+const MAX_LANE = 20;
 const CYCLES = 360;
 const WAITING = Symbol('waiting for hb');
 const CLAIM_CHANGED = Symbol('claim changed');
@@ -141,7 +143,7 @@ export function launchOutcomes(project) {
 //   saveQuota(readings) -> records the readings in the project state folder
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
-//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
+//   order, each with its priority; laneSize?() -> pump.lane as hornbook.json writes it, undefined when unset; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub) -> a promise
 //   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
@@ -816,8 +818,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       if (error) throw error;
       return { check, rechecked };
     };
-    let lane, verifying;
-    try { lane = await io.lane('status'); verifying = io.verifying(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
+    let lane, verifying, size;
+    try { lane = await io.lane('status'); verifying = io.verifying(); size = io.laneSize?.(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
     if (lane?.lane) {
       need(`land:lane:${lane.lane}`, `lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and this pump never touches it; hb lane status prints its next step`);
       return;
@@ -826,10 +828,15 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     // reviewed head or its fast-lane state changes, so a recorded diff attestation lets it join the next lane (DH-1519).
     const holds = (memo.landHeld ??= new Map());
     const fastState = (s) => JSON.stringify([s?.fastLane?.eligible ?? null, s?.fastLane?.reason ?? null]);
+    if (size !== undefined && !(Number.isInteger(size) && size >= 1 && size <= MAX_LANE)) {
+      need(`land:size:${JSON.stringify(size)}`, `pump.lane ${JSON.stringify(size)} in hornbook.json is not a whole number from 1 to ${MAX_LANE} and is ignored; a lane takes up to ${LANE} tasks`);
+      size = LANE;
+    }
     const set = [];
-    for (const { id, condition } of verifying) {
+    // Highest priority first; sort is stable, so the ledger's order holds within one priority.
+    for (const { id, condition } of [...verifying].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))) {
       // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
-      if (set.length >= LANE || busy(id) || condition === 'PAUSED') continue;
+      if (set.length >= (size ?? LANE) || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
         if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) continue;
@@ -1127,6 +1134,7 @@ export function projectIo(project, actor) {
       return lastGroomSplit(drafts, id, version, statePath(project, 'runs.jsonl'));
     },
     verifying: () => taskScript(project, ['list', '--status', 'VERIFY', '--no-fetch', '--json']).tasks,
+    laneSize: () => readProjectManifest(project)?.pump?.lane,
     conflicts: () => closedLaneConflicts(project),
     // hb lane itself, so each command takes the host, gates and lock a coordinator's would; run as a process of its own so
     // the pump's cycles go on beside it, and a refusal rejects with its reason.

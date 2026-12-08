@@ -7,7 +7,6 @@
 import { execFile } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { builderRoot, compiled } from './identity.mjs';
 import { githubTarget } from './outdated.mjs';
 import { compareVersions, latestStable } from './resolve.mjs';
@@ -18,7 +17,17 @@ export const IDLE_MS = 15 * 60 * 1000;
 export const LOOKUP_MS = 10000;
 export const cachePath = (env = process.env) => path.join(storeDir(env), 'ui-update-check.json');
 
-const execFileP = promisify(execFile);
+// execFile as a promise: { stdout, stderr } on exit 0, else an error with its exit `code`, `killed` (the timeout ended it),
+// stdout and stderr.
+const execFileP = (file, args, options) => new Promise((resolve, reject) => {
+  const child = execFile(file, args, { ...options, windowsHide: true });
+  let stdout = '', stderr = '';
+  child.stdout?.on('data', (d) => { stdout += d; });
+  child.stderr?.on('data', (d) => { stderr += d; });
+  child.on('error', (e) => reject(Object.assign(e, { stdout, stderr })));
+  child.on('close', (code, signal) => (code === 0 ? resolve({ stdout, stderr })
+    : reject(Object.assign(new Error(`${file} ${args[0]} exited ${code ?? signal}`), { code, signal, killed: child.killed, stdout, stderr }))));
+});
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1)?.trim() ?? '';
 const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infinity);
 // The local origin URL as configured, read without `remote get-url`, which would apply an insteadOf rewrite.

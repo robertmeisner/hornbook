@@ -2007,7 +2007,7 @@ const commands = {
       const children = drafts.map((raw, i) => {
         const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids, parentRaw: t.raw }) };
         child.reviewedVersion = child.version;
-        for (const role of ['po', 'owner', 'coordinator']) {
+        for (const role of ['po', 'owner', 'coordinator', 'implementer']) {
           const original = parentInForce.meta[role] ?? '';
           const current = rolesNow[role].holder;
           if (current === original) continue;

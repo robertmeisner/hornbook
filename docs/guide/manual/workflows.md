@@ -76,7 +76,7 @@ Use it to find out why a step was slow or failed: open the step, look at its fai
 
 ### What it shows
 
-Every workflow installed in the project, shipped with hb or the project's own: its name, its description, its source, its number of steps and its usual time and cost. A name opens the workflow's own page with its step graph and a numbered list of its steps.
+Every workflow installed in the project, shipped with hb or the project's own: its name, its description, its source, its number of steps and its usual time and cost. A name opens the workflow's own page, which shows how it works as one column of step cards.
 
 ### The rule
 
@@ -84,7 +84,7 @@ The rows come from the definitions under `.archon/workflows/`: the active Hornbo
 
 ### How to use it
 
-Open a workflow to see its plan before you start it: which steps run, in which lanes, with which model and effort. Workflows are started with `hb run` and changed in their files; the page only reads.
+Open a workflow to see its plan before you start it: which steps run in which order, who does each (an AI model with its effort, or an automatic check), which run only in some cases and which repeat. Workflows are started with `hb run` and changed in their files; the page only reads.
 
 ## Reading any workflow's graph and describing your steps
 
@@ -92,7 +92,7 @@ The step graph reads every workflow the same way, shipped or written by a projec
 
 ### Reading the graph
 
-Read a graph left to right and lane by lane. A lane is one role; the steps in it are that role's work. In Flow, each column holds the steps that can run once the columns before it are done, so steps in one column ran side by side; in Time, a bar's position and length are its real start and duration, so gaps and long bars show where the run waited. Lines join a step to the steps that waited for it, from its `depends_on` list. A band is one round of a repeated cycle and its chip says how that round's review ended; a bracket names the cycle, its limit and the round it settled in. A shield marks a gate, a step that stops the run when it fails. A dashed bar is a plan, not a run: a workflow's own page draws every step dashed, with each AI step's model and effort and an `if` mark for a step that runs only under a condition.
+Read a graph left to right and lane by lane. A lane is one role; the steps in it are that role's work. In Flow, each column holds the steps that can run once the columns before it are done, so steps in one column ran side by side; in Time, a bar's position and length are its real start and duration, so gaps and long bars show where the run waited. Lines join a step to the steps that waited for it, from its `depends_on` list. A band is one round of a repeated cycle and its chip says how that round's review ended; a bracket names the cycle, its limit and the round it settled in. A shield marks a gate, a step that stops the run when it fails. A workflow's own page shows its plan instead, read from top to bottom: one card per step in the order the steps run, an arrow to the next, and steps that can run at once side by side. Each card gives the step's name, its lane, who does it (an AI step with its model and effort, or an automatic check, drawn dashed) and its `# hb:about` text, and says `only in some cases` for a step that runs only under a condition, which shows on hover. A step that repeats in rounds is one card, and the repeating steps are framed under their cycle with its limit, such as `review-cycle · repeats up to 3 times`; a cycle inside another is a frame inside its frame. A plan has no Time view, since nothing ran.
 
 ### Describing your steps
 
@@ -100,4 +100,4 @@ A workflow author describes the workflow and each step with comment lines that A
 
 ### Checking your description
 
-Open the workflow from Available workflows after `hb build`: every step should have a sentence, every role its own lane, and the lines should match the order you meant. A step in the wrong lane or a missing line is fixed in the workflow file, never on the page.
+Open the workflow from Available workflows after `hb build`: every step should have a sentence, every card its lane, and the cards should run in the order you meant. A step in the wrong lane or a missing line is fixed in the workflow file, never on the page.

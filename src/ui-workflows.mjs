@@ -17,7 +17,7 @@ import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources } from './
 import { roundResults } from './ui-round-results.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
-import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderRunHeader, renderStepCard, renderTimeBlock, stepAbout } from './ui-flow.mjs';
+import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderTimeBlock } from './ui-flow.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100, measured: 9 };
@@ -586,8 +586,8 @@ ${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'A
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
 }
 
-// DH-1426: one installed definition drawn as the lane chart in definition mode, then what each step does. It reads no
-// console; its usual time and cost come from the journal.
+// DH-1426, DH-1688: one installed definition drawn as its plan, one column of step cards that say what each step does. It
+// reads no console; its usual time and cost come from the journal.
 function definitionView(project, ctx, name) {
   const found = readDefinitions(project.dir).find((d) => d.name === name);
   if (!found) return null;
@@ -598,13 +598,10 @@ function definitionView(project, ctx, name) {
   const byId = new Map(found.definition.nodes.map((n) => [n.id, n]));
   const graph = buildGraph({ definition: found.definition, events: [], run: null, record: null, now: ctx.now });
   const nodes = graph.nodes.map((n) => ({ ...n, model: byId.get(n.id)?.model ?? null, effort: byId.get(n.id)?.effort ?? null }));
-  const facts = (n) => [stepAbout(n), n.effort && !SCRIPT.has(n.kind) ? `effort ${n.effort}` : null, n.when ? `runs only if: ${n.when}` : null].filter(Boolean).join(' · ');
-  const steps = nodes.map((n) => `<li data-step="${esc(n.id)}"><code>${esc(n.id)}</code> ${n.about ? esc(n.about) : noDescription}${facts(n) ? `<div class="sub">${esc(facts(n))}</div>` : ''}</li>`).join('');
   return `${head}
 ${aboutLine(found.definition.about, figures)}
-<p class="muted">Read from <code>${esc(found.file)}</code>. Steps are dashed: this is the plan, not a run.</p>
-<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'reading-any-workflows-graph-and-describing-your-steps')}${renderFlow({ nodes }, 'definition', { runId: `def-${name}` })}</section>
-<section class="runs-section def-steps"><h2>Steps</h2><ol class="def-list">${steps}</ol></section>`;
+<p class="muted">Read from <code>${esc(found.file)}</code>. This is the plan, not a run.</p>
+<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'reading-any-workflows-graph-and-describing-your-steps')}${renderPlan({ nodes })}</section>`;
 }
 
 // The result chip of each drawn round, read once from the artifacts folder the run's journal row names (none: no chips).
@@ -755,7 +752,7 @@ table.workflows td{overflow-wrap:normal}
 table.workflows th{font-size:13px;font-weight:650;color:var(--muted);white-space:nowrap}table.workflows td:first-child,table.workflows td.num{white-space:nowrap}
 table.workflows td:nth-child(2){min-width:260px}table.workflows tr:last-child td{border-bottom:0}.wf-link{font-weight:600}
 .wf-about{margin:0 0 10px;font-size:15px}.wf-usual{color:var(--muted)}
-.def-list{margin:0;padding-left:22px;display:grid;gap:6px;font-size:14px}.def-list code{font-weight:650}
+
 `;
 
 // DH-1229's Workflows view (DH-1256): it reads the console and the journal through the page context. A run the listing

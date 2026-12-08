@@ -1161,7 +1161,7 @@ test('definition page', async (t) => {
   assert.match(body, /<h1>hornbook-groom <span class="badge">Shipped<\/span><\/h1>/);
   // DH-1688: one column of step cards, a round step once, the round steps framed under their cycle.
   assert.deepEqual(planIds(body), ['load', 'implement', 'review-a', 'review-b', 'fix', 'refine-check'], 'one card per step, in the order they run');
-  assert.ok(!body.includes('class="flow-chart"') && !body.includes('fm-time'), 'no lane chart and no Time view');
+  assert.ok(!body.includes('class="flow-chart"') && !body.includes('class="flow-mode'), 'no lane chart and no Time view');
   const who = (id) => cardOf(body, id).match(/<span class="pf-who">([^<]*)<\/span>/)?.[1] ?? null;
   assert.equal(who('implement'), 'AI step: opus, effort xhigh · repeats, up to 15 passes', 'a step\'s own model and effort');
   assert.equal(who('review-a'), 'AI step: sonnet, effort high', 'a step with none takes the workflow\'s');
@@ -1190,8 +1190,8 @@ test('descriptions on three pages', async (t) => {
   const def = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
   assert.match(aboutLine(def) ?? '', new RegExp(`^${GROOM_ABOUT.replaceAll('.', '\\.')}`), 'on the definition page');
   const stepAbout = (body, id) => cardOf(body, id).match(/<p class="pf-about">([\s\S]*?)<\/p>/)?.[1] ?? '';
-  assert.match(stepAbout(def, 'review-b-r1'), /The second reviewer\./, 'a step with a description gives it');
-  assert.match(stepAbout(def, 'review-a-r1'), /<span class="muted">no description<\/span>/, 'a step with none says so');
+  assert.match(stepAbout(def, 'review-b'), /The second reviewer\./, 'a step with a description gives it');
+  assert.match(stepAbout(def, 'review-a'), /<span class="muted">no description<\/span>/, 'a step with none says so');
   const tidy = await page(s.url, '/p/shop/workflows/def/tidy');
   assert.match(aboutLine(tidy) ?? '', /^<span class="muted">no description<\/span>/, 'a workflow with none says so');
   assert.match(stepAbout(tidy, 'sweep'), /<span class="muted">no description<\/span>/);

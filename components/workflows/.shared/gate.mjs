@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
+import { workspaceLfs } from './lfs-bytes.mjs';
 import writes from './test-writes.cjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -1418,7 +1419,7 @@ async function checks(outDir, step = null, flag) {
     const log = path.join(outDir, 'check-setup.log');
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
     fs.writeFileSync(log, text);
-    fs.writeFileSync(path.join(outDir, 'check-setup.json'), JSON.stringify({ command: checkSetup, exitCode: res.status, timedOut: res.timedOut, durationMs: Math.round(performance.now() - t), log }, null, 2));
+    fs.writeFileSync(path.join(outDir, 'check-setup.json'), JSON.stringify({ command: checkSetup, exitCode: res.status, timedOut: res.timedOut, durationMs: Math.round(performance.now() - t), log, lfs: res.status === 0 ? workspaceLfs(process.cwd()) : null }, null, 2));
     if (res.status !== 0) {
       console.log(`FAIL setup (${checkSetup.join(' ')})\n${text.slice(-2000)}`);
       stopHandlers();

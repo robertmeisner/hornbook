@@ -907,6 +907,18 @@ test('a task waiting for a declared dependency is not groomed and is told once w
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51', 'start hornbook-groom DH-50']);
 });
 
+test('a task held from grooming is not groomed and is told once while the next is groomed; once its hold is cleared it is groomed (DH-1627)', async () => {
+  const refining = [{ id: 'DH-50', condition: null, groomHold: { reason: 'waits for the diary project', by: 'claude:coord', at: '2026-12-08T00:00:00.000Z' } }, 'DH-51'];
+  const p = fake({ refining });
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  await p.cycle(0, 3);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+  assert.deepEqual(p.lines.filter((l) => l.includes('DH-50')), ['DH-50 is held from grooming (waits for the diary project); this pump grooms it once hb task groom-hold DH-50 --clear --reason <why> is recorded']);
+  refining[0] = 'DH-50';
+  await p.cycle(0, 3);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51', 'start hornbook-groom DH-50']);
+});
+
 test('the pump skips a groom when the fast lane was confirmed after the brief read', async () => {
   const p = fake({
     refining: ['DH-50', 'DH-51'],

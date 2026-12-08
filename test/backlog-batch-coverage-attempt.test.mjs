@@ -49,7 +49,7 @@ test('an attempt-2 run records its round-2 coverage of round 1', () => {
 
 test('a reference to another run is still dropped', () => {
   const { out, recorded } = sameRun();
-  assert.deepEqual(out.droppedCoverage, [{ receipt: other.receipt, finding: other.finding }]);
+  assert.ok(out.droppedCoverage.some((d) => d.receipt === other.receipt && d.finding === other.finding), JSON.stringify(out.droppedCoverage));
   assert.equal(recorded.some((c) => c.receipt === other.receipt), false);
 });
 

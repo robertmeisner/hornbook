@@ -139,6 +139,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Pump monitor](guide/monitor.md#pump-monitor)
   - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
+  - [Hand-over](guide/pump-continuous.md#hand-over)
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)

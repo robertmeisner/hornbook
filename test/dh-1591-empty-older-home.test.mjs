@@ -43,7 +43,7 @@ const EMPTY = { runs: [], total: 0 };
 const toolFor = (version) => ({ version, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: 'unused', sha256: 'x' } } });
 
 // A project whose active release pins NEW and whose history names an installed release pinning OLD, so OLD's home is
-// kept with no rows. OLD's home is the legacy base; `old` and `oldAll` are its two answers (undefined: exit 1), `fresh`
+// kept with no rows. OLD's home is the legacy base; `old` and `oldAll` are its two answers (null: exit 1), `fresh`
 // the selected home's answer.
 function fixture({ fresh, old = FALLBACK, oldAll = EMPTY }) {
   const previous = { HB_HOME: process.env.HB_HOME, ARCHON_HOME: process.env.ARCHON_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, EL_ROOT: process.env.EL_ROOT };
@@ -75,7 +75,7 @@ function fixture({ fresh, old = FALLBACK, oldAll = EMPTY }) {
   writeJson(path.join(project, '.harness/active.json'), { release: `project-${NEW}`, history: [{ release: `project-${OLD}` }] });
   writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(project, '.harness/.gitignore'), HARNESS_GITIGNORE);
-  const answer = (name, value) => { if (value !== undefined) writeFile(path.join(root, name), JSON.stringify(value)); };
+  const answer = (name, value) => { if (value !== null) writeFile(path.join(root, name), JSON.stringify(value)); };
   answer(`runs-${NEW}.json`, fresh ?? { runs: [row('b-1', 'completed', project), row('b-2', 'completed', project)], total: 2 });
   answer(`runs-${OLD}.json`, old);
   answer(`runs-${OLD}-all.json`, oldAll);
@@ -117,7 +117,7 @@ for (const [name, oldAll] of [
   ['one row', { runs: [row('a-1', 'completed', '/elsewhere')], total: 1 }],
   ['a total above its rows', { runs: [], total: 1 }],
   ['its own fallback', FALLBACK],
-  ['a failing call', undefined],
+  ['a failing call', null],
 ]) {
   test(`an older home whose --all answer is ${name} keeps the refusal`, () => {
     const f = fixture({ oldAll });

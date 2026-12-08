@@ -259,6 +259,8 @@ function savedListing(all, entry, limit, marks) {
   if (entry.selected) return null;
   const saved = all?.[entry.home];
   const runs = saved?.listing?.runs;
+  // DH-1591: a saved fallback (an earlier release's, or one whose --all proof failed) is read live and proven again.
+  if (saved?.listing?.scopeFallback === true) return null;
   if (!Number.isInteger(saved?.limit) || !Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
   if (saved.limit < limit && !isWhole(saved.listing)) return null;
   return runs.every((r) => FINISHED.has(r?.status)) ? { ...saved.listing, runs: runs.slice(0, limit) } : null;
@@ -317,7 +319,7 @@ export function engineListings(project, { limit = 1000, timeout = LIST_MS, relea
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
     if (saved) return { ...entry, listing: saved };
-    const listing = (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
+    const listing = provenEmpty(project, entry, (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)), limit, timeout);
     if (save) saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
   }));
@@ -349,6 +351,15 @@ export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } =
     }
     return { ...entry, listing: { runs, total: HOLDING_STATUSES.reduce((n, s) => n + counts[s], 0), scopeFallback: first.scopeFallback } };
   }).filter((e) => !holdsNone(e)));
+}
+
+// DH-1591: an unselected home whose list falls back to another scope has no record of this project. It counts as empty
+// only when Archon's explicit all-projects query answers whole, with no rows and no fallback of its own; any other
+// answer, a failure included, leaves the fallback listing, which keeps the merged list refusing.
+function provenEmpty(project, entry, listing, limit, timeout) {
+  if (entry.selected || listing?.scopeFallback !== true) return listing;
+  const all = archonTry(entry.bin, project, ['workflow', 'runs', '--all', '--limit', String(limit), '--json'], timeout, listEnv(entry));
+  return Array.isArray(all?.runs) && all.runs.length === 0 && all.total === 0 && all.scopeFallback !== true ? { runs: [], total: 0 } : listing;
 }
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
@@ -405,7 +416,7 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = 
         const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
         result = { value: mergeListings(usedListings(project, entries.map(({ entry, marks, saved }, i) => {
           if (saved) return { ...entry, listing: saved };
-          const listing = answer(children[i].out);
+          const listing = provenEmpty(project, entry, answer(children[i].out), limit, timeout);
           saveListing(project, entry, limit, marks, listing);
           return { ...entry, listing };
         }))) };

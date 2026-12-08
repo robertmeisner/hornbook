@@ -64,7 +64,8 @@
   },
   "implementMaxTries": 15,
   "pump": {
-    "release": true
+    "release": true,
+    "lane": 8
   },
   "release": {
     "checks": {

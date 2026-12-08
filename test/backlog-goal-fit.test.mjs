@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { brief, briefText } from '../src/brief.mjs';
-import { fixtures, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, link, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const NOW = '2026-11-11T09:00:00.000Z';
 const CHANNEL = ['--channel', 'chat: "Publish READY"'];
@@ -137,6 +137,27 @@ test('with goalFit required only the goal-fit command counts: words saved by han
   fit(project);
   assert.equal(task(project, ['list', '--json']).tasks[0].goalFit, true);
   assert.equal(ready(project).status, 0);
+  assert.equal(status(project).stage, 'READY');
+});
+
+// DH-1624: a child with no goal-fit record of its own counts its parent's, so a split does not need the record again per child.
+test('a child counts its parent\'s goal fit; a child whose parent has none still gets the warning', () => {
+  const { project } = fixtures.tasks(2);
+  link(project, 'DH-1', 'DH-2');
+  task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  // AC#4: without the parent's record the child warns as before.
+  assert.equal(status(project).goalFitRecorded, false);
+  const other = fixtures.tasks(2).project;
+  link(other, 'DH-1', 'DH-2');
+  task(other, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  assert.equal(ready(other).stderr, `warning: DH-1 has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${HOW}\n`);
+  // AC#3: the parent's record counts for the child.
+  task(project, ['goal-fit', 'DH-2', 'yes', 'G2: the parent fits', '--now', NOW, '--json'], { as: 'claude:coord' });
+  assert.equal(status(project).goalFitRecorded, true);
+  assert.equal(task(project, ['list', '--json']).tasks.find((t) => t.id === 'DH-1').goalFit, true);
+  const quiet = ready(project);
+  assert.equal(quiet.status, 0, quiet.stderr);
+  assert.equal(quiet.stderr, '');
   assert.equal(status(project).stage, 'READY');
 });
 

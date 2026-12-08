@@ -36,7 +36,7 @@ function prepareParent(project, id) {
 
 // Writes one settled groom run's artifacts and its .harness/runs.jsonl line. `mutate` changes the artifacts after the
 // run record and evidence are written, to prove the command rechecks them.
-function writeRun(project, id, { drafts = 2, version, status = 'completed', verdict = 'passed', problems = [], taskId = id, workflow = 'hornbook-groom', mutate, owner } = {}) {
+function writeRun(project, id, { drafts = 2, version, status = 'completed', verdict = 'passed', problems = [], taskId = id, workflow = 'hornbook-groom', mutate, owner, findings = {} } = {}) {
   const run = runId();
   const artifacts = tmp();
   const round = path.join(artifacts, 'rounds', '1');
@@ -54,7 +54,7 @@ function writeRun(project, id, { drafts = 2, version, status = 'completed', verd
   const names = texts.map((text, i) => `${i + 1}.md`);
   texts.forEach((text, i) => fs.writeFileSync(path.join(split, names[i]), text));
   writeJsonFile(round, 'round.json', { n: 1, version: roundVersion });
-  for (const reviewer of ['grill-structure', 'grill-risk']) writeJsonFile(round, `${reviewer}.json`, { node: reviewer, round: 1, version: roundVersion, findings: [] });
+  for (const reviewer of ['grill-structure', 'grill-risk']) writeJsonFile(round, `${reviewer}.json`, { node: reviewer, round: 1, version: roundVersion, findings: findings[reviewer] ?? [] });
   writeJsonFile(artifacts, 'task.json', { id: taskId, version: roundVersion });
   writeJsonFile(artifacts, 'run-record.json', {
     run, workflow, status, verdict, problems, artifacts,
@@ -159,6 +159,27 @@ test('split creates one child per draft in one commit, rewrites every placeholde
 
   // A parent with children refuses a second split.
   refuses(p, ['split', 'DH-1', '--run', runId], /already has children/);
+});
+
+// DH-1624: a grill finding whose text cites the draft split/<j>.md goes only to child j; one citing no draft goes to every child.
+test('split gives each child only the findings that cite its own draft or no draft', () => {
+  const p = setup(1);
+  const should = (id, text) => ({ id, severity: 'should', text });
+  const findings = {
+    'grill-structure': [should('S1', 'rounds/1/split/2.md criterion #2: the check is vague'), should('S2', 'split/1.md plan step 1 names no file')],
+    'grill-risk': [should('S3', 'proposal.md Description: the outcome is long'), should('S4', 'the round names no owner for the docs')],
+  };
+  const { run: id } = writeRun(p.project, 'DH-1', { version: task(p.project, ['status', 'DH-1', '--json']).version, findings });
+  task(p.project, ['split', 'DH-1', '--run', id], { as: PO });
+  const held = (child) => task(p.project, ['history', '--task', child, '--json']).history.filter((r) => r.type === 'grill')
+    .flatMap((r) => receiptOf(p.project, r.receipt).findings.map((f) => f.id)).sort();
+  // AC#1: the first child (DH-2) holds no finding citing split/2.md, the second (DH-3) none citing split/1.md.
+  assert.deepEqual(held('DH-2'), ['S2', 'S3', 'S4']);
+  assert.deepEqual(held('DH-3'), ['S1', 'S3', 'S4']);
+  // AC#2: the first child's advice names no sibling's finding and still names the proposal.md one.
+  const advice = task(p.project, ['status', 'DH-2', '--json']).advice;
+  assert.equal(advice.some((f) => f.text.includes('split/2.md')), false, JSON.stringify(advice));
+  assert.ok(advice.some((f) => f.id === 'S3' && f.text.startsWith('proposal.md')), JSON.stringify(advice));
 });
 
 // DH-711: split takes no person's words, so an agent's split keeps the parent's owner; a person's may name another.

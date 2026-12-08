@@ -3361,9 +3361,11 @@ const commands = {
         if (!fetched.has(integration)) {
           const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
           if (!f.ok) throw new Error(fetchFailure(integration, f.err));
+          // The stage check below reads the ref listing, so it is listed again to see the tip the admission checks see.
+          staleRefs(call.project);
           fetched.add(integration);
         }
-        const tip = `refs/remotes/origin/${integration}`;
+        const tip = refs(call.project).get(`refs/remotes/origin/${integration}`) ?? `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
         for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined, d.settled)) no(gap);
         if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in this repository`); continue; }

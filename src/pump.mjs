@@ -146,6 +146,7 @@ export function launchOutcomes(project) {
 //   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
+//   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
@@ -909,7 +910,17 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     // no next lane starts on the old release and the drift check hands over to the new hb once it is active.
     try {
       if (!io.release || !io.releaseOn?.()) return;
-      const steps = await io.release(landed.integration);
+      // DH-1541: a launch holds the reservation for minutes at most, so a release refused only for it is tried again every
+      // 30 seconds, at most 20 more times (10 minutes); any other refusal, or the last one, holds landing below.
+      const pause = io.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+      let steps;
+      for (let retry = 1; ; retry++) {
+        try { steps = await io.release(landed.integration); break; } catch (e) {
+          if (retry > 20 || !/holds the project launch reservation/.test(String(e?.message))) throw e;
+          say(`hb release after the landing of ${ids.join(' ')} was refused: ${String(e.message).slice(0, 400)}; trying again in 30 seconds (retry ${retry} of 20)`);
+          await pause(30000);
+        }
+      }
       for (const s of steps.filter((x) => String(x.detail).startsWith('NEEDS COORDINATOR: '))) say(s.detail);
       const up = steps.find((x) => x.step === 'upgrade');
       say(`hb release after the landing of ${ids.join(' ')}: ${up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ')}`);

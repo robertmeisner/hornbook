@@ -37,12 +37,12 @@ test('a nested repository created under the win32 environment reads core.longpat
   Object.assign(base, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: global });
   // A Node child, as a check would be, starts the Git processes and inherits only its environment.
   const child = `const { execFileSync, spawnSync } = require('node:child_process');
-execFileSync('git', ['init', '-q', 'nested']);
-const r = spawnSync('git', ['-C', 'nested', 'config', '--get', 'core.longpaths'], { encoding: 'utf8' });
+execFileSync('git', ['init', '-q', 'nested'], { windowsHide: true });
+const r = spawnSync('git', ['-C', 'nested', 'config', '--get', 'core.longpaths'], { encoding: 'utf8', windowsHide: true });
 process.stdout.write(JSON.stringify({ status: r.status, out: r.stdout }));`;
   const read = (env, name) => {
     fs.mkdirSync(path.join(dir, name));
-    const r = spawnSync(process.execPath, ['-e', child], { cwd: path.join(dir, name), env, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['-e', child], { cwd: path.join(dir, name), env, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, `status ${r.status}\nstdout ${r.stdout}\nstderr ${r.stderr}`);
     return JSON.parse(r.stdout);
   };
@@ -53,8 +53,8 @@ process.stdout.write(JSON.stringify({ status: r.status, out: r.stdout }));`;
 test('the shared run environment carries the entry and the base view numbers its includeIf after it', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-longpaths-view-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  spawnSync('git', ['init', '-q', dir]);
-  spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://example.invalid/repo.git']);
+  spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+  spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://example.invalid/repo.git'], { windowsHide: true });
   const runEnv = runGitEnv(dir, 'no-release', two, 'win32');
   assert.equal(runEnv.GIT_CONFIG_COUNT, '3');
   assert.equal(runEnv.GIT_CONFIG_KEY_2, 'core.longpaths');

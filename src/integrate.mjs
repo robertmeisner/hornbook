@@ -19,6 +19,7 @@ import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, shared
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
+import { withLongPaths } from './git-longpaths.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -221,6 +222,9 @@ export const setupOf = (project, release) => {
 export const lfsEnv = (project, release) => {
   try { return readJson(sharedWorkflowFile(releasePath(project, release), 'lfs.json'), {})?.runs === 'pointers' ? { GIT_LFS_SKIP_SMUDGE: '1' } : {}; } catch { return {}; }
 };
+// The environment of a run's Archon process and of host checks and their worktrees: `base` with the release's lfs
+// variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
+export const runGitEnv = (project, release, base = process.env, platform = process.platform) => ({ ...withLongPaths(base, platform), ...lfsEnv(project, release) });
 export const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
@@ -644,7 +648,7 @@ function hostChecks(project, at, candidate) {
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);
-  const env = { ...process.env, ...lfsEnv(project, j.release) };
+  const env = runGitEnv(project, j.release);
   const wt = path.join(markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-'))), 'wt');
   const added = run('git', ['worktree', 'add', '-q', '--detach', wt, candidate], { cwd: project, allowFail: true, env });
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);

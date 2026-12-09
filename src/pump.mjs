@@ -241,7 +241,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, io
     if (holders.length >= total) full = true;
     if (!full) return false;
     const text = holders.join(', ');
-    if (memo.totalHolders !== text) { memo.totalHolders = text; say(`all ${total} place${total === 1 ? '' : 's'} of --total ${total} are taken (${text}); this pump starts, claims and hands off nothing more in this cycle`); }
+    if (memo.totalHolders !== text) { memo.totalHolders = text; say(`no place is free under --total ${total} (held by ${text}); this pump starts, claims and hands off nothing more in this cycle`); }
     return true;
   };
   // The refresh-and-retry of a start that answered without a run: only when a fresh inventory and launch read show no

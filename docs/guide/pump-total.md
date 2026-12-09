@@ -10,7 +10,7 @@
 - every launch Archon has not named yet;
 - every start or handoff this cycle whose answer is held (below).
 
-When the run list or the pending-launch records cannot be read, every place counts as taken. When no place is free, the pump starts, claims and hands off nothing more in that cycle and prints one line naming what holds the places (run ids, launching task ids and unnamed launch names), for example `all 1 place of --total 1 are taken (run 1a2b..., launching APP-7); ...`. It says the line again only when that set changes.
+When the run list or the pending-launch records cannot be read, every place counts as taken. When no place is free, the pump starts, claims and hands off nothing more in that cycle and prints one line naming what holds the places (run ids, launching task ids and unnamed launch names), for example `no place is free under --total 1 (held by run 1a2b..., launching APP-7); ...`. It says the line again only when that set changes.
 
 **Held answers.** A start that answers without a run and without "nothing to do", and a handoff that does not answer that it started a successor, may still have launched something. Each keeps its place for the rest of the cycle, and only a later cycle's fresh count frees it. The pump refreshes and starts again a build whose branch names an older release only after a fresh run list and launch read show no run or launch of that task and a free place besides the one its first answer holds; otherwise it neither refreshes nor retries in that cycle.
 

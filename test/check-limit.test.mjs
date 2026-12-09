@@ -6,8 +6,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
@@ -1609,6 +1611,17 @@ test('a waiter keeps waiting while a live holder occupies the slot, however long
 
 // DH-1484: waiting checks take a freed slot in the order they arrived. One slot, in-process waiters with a log callback.
 const lineEnv = (home) => ({ HB_HOME: home, HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000' });
+// Stress option (DH-1755): HB_TEST_LINE_STRESS=<runs> repeats each line case that many times in a row while one worker
+// thread per core spins, for example
+//   HB_TEST_LINE_STRESS=20 node --test --test-name-pattern='arrival order|place in line|clock step' test/check-limit.test.mjs
+// Off by default and never part of npm test: the burner loads the whole machine, so only an operator runs it.
+const LINE_STRESS_RUNS = /^[1-9]\d*$/.test(process.env.HB_TEST_LINE_STRESS ?? '') ? Number(process.env.HB_TEST_LINE_STRESS) : 0;
+async function lineCase(body) {
+  if (!LINE_STRESS_RUNS) return body();
+  const burners = Array.from({ length: os.availableParallelism() }, () => new Worker('for (;;);', { eval: true }));
+  try { for (let run = 0; run < LINE_STRESS_RUNS; run++) await body(); }
+  finally { await Promise.all(burners.map((w) => w.terminate())); }
+}
 const settle = (promise, ms, label) => Promise.race([promise, new Promise((resolve, reject) => setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms).unref())]);
 
 // After a failed assertion, empties the slot folder until every waiter is admitted and releases them all, so no wait
@@ -1623,7 +1636,7 @@ async function drain(home, waiters) {
   if (done) for (const r of await all) if (r.status === 'fulfilled') r.value.releaseSync();
 }
 
-test('arrival order: three waiters take the freed slot in the order they began waiting', async () => {
+test('arrival order: three waiters take the freed slot in the order they began waiting', () => lineCase(async () => {
   const home = heavyHome('arrival-order');
   const holder = holdSlot(home);
   const admitted = [];
@@ -1646,7 +1659,7 @@ test('arrival order: three waiters take the freed slot in the order they began w
     }
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
   } finally { await drain(home, waiters); }
-});
+}));
 
 test('dead waiter: a gone waiter recorded ahead of a live one does not hold the line, and its record is removed', async () => {
   const home = heavyHome('dead-waiter');
@@ -1669,7 +1682,7 @@ test('dead waiter: a gone waiter recorded ahead of a live one does not hold the 
   } finally { await drain(home, waiters); }
 });
 
-test('place in line: the waiting messages of the second of two waiters name the one waiter ahead of it', async () => {
+test('place in line: the waiting messages of the second of two waiters name the one waiter ahead of it', () => lineCase(async () => {
   const home = heavyHome('place-in-line');
   const holder = holdSlot(home);
   const first = [], second = [];
@@ -1688,11 +1701,11 @@ test('place in line: the waiting messages of the second of two waiters name the 
     assert.equal(await b.release(), true);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
   } finally { await drain(home, waiters); }
-});
+}));
 
 // DH-1755: the wall clock can repeat a millisecond or step back between two arrivals, as it does under heavy load. The
 // clock is injected: each waiter reads a later arrival as no later than the one before it, and the line keeps the order.
-test('clock step: waiters that read the same or an earlier millisecond still queue behind the earlier arrivals', async () => {
+test('clock step: waiters that read the same or an earlier millisecond still queue behind the earlier arrivals', () => lineCase(async () => {
   const home = heavyHome('clock-step');
   const holder = holdSlot(home);
   const logs = [[], [], []];
@@ -1713,4 +1726,4 @@ test('clock step: waiters that read the same or an earlier millisecond still que
     for (const waiter of waiters) assert.equal(await (await settle(waiter, 10000, 'a waiter')).release(), true);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
   } finally { Date.now = now; await drain(home, waiters); }
-});
+}));

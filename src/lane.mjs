@@ -11,10 +11,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { atLoad, checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
 import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -218,9 +219,9 @@ function addTask(project, lane, task, lines, earlier = []) {
   if (lane.steps.some((s) => s.task === task)) return lines.push(`${task}: already on the lane`);
   const show = fresh(project, ['show', task, '--json']);
   const d = show.derived, rh = d.reviewedHead, base = head(lane), wt = lane.worktree;
-  // Every git call here that checks files out in the lane worktree runs with the release's lfs environment (DH-1527).
-  const lfs = lfsEnv(project, readActive(project).release);
-  const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: { ...process.env, ...lfs } });
+  // Every git call here that checks files out in the lane worktree runs with the release's run environment (DH-1527, DH-1551).
+  const lfs = runGitEnv(project, readActive(project).release);
+  const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: lfs });
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
   if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
@@ -295,7 +296,7 @@ function prepare(project, tasks, earlier = [], start = null) {
     if (!base) throw new Error(`${route.alias} has no readable ${integration}`);
     const id = `lane-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const worktree = path.join(os.tmpdir(), `hb-${id}`);
-    outIn(lfsEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
+    outIn(runGitEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
     lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now() };
     fs.mkdirSync(folder(project, lane), { recursive: true });
     save(project, lane);
@@ -381,8 +382,7 @@ export const checkLine = (name, r, tier) => {
 // changed files, from the lane's first merge base) run first; when one still fails, the whole suite does not run and its
 // records are the lane result (DH-1357).
 export function laneCheck(project) {
-  return locked(project, () => {
-    const lane = load(project);
+  return locked(project, () => attempted(project, load(project), (lane) => {
     const lines = [];
     return keepLines(lines, () => {
       if (!lane.steps.length) throw new Error('the lane holds no task');
@@ -401,7 +401,7 @@ export function laneCheck(project) {
       if (!validSetup(checkSetup)) throw new Error(`release ${release} has malformed checkSetup`);
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
-      const lfs = lfsEnv(project, release), env = { ...process.env, ...lfs };
+      const env = runGitEnv(project, release);
       const singleTest = singleTestOf(project, release);
       const candidate = steps.at(-1).merge;
       // The recheck is asked for before the suite is spent; it can be made while the checks run.
@@ -413,12 +413,15 @@ export function laneCheck(project) {
         const reusedSensitive = loadSensitiveOf(lane.result.records);
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
       }
+      // The attempt is recorded before the setup and the checks run, so hb lane status shows it as checking (DH-1546).
+      lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: now() };
+      save(project, lane);
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
       let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null;
       try {
-        outIn(lfs, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
+        outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
         if (checkSetup) {
           cleanupConfirmed = false;
@@ -492,6 +495,7 @@ export function laneCheck(project) {
         else if (!removed.ok) lines.push(`the check worktree ${wt} could not be removed (${removed.stderr.trim()}); git worktree prune clears its record`);
       }
       // onOrigin: the checked commit is on origin, so a failure there cannot be split away (laneStatus reads it without a fetch).
+      delete lane.checking;
       lane.result = { head: candidate, release, checks, checkSetup, setup, records, at: now(), onOrigin: k > 0 };
       save(project, lane);
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
@@ -524,7 +528,17 @@ export function laneCheck(project) {
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
       return { ok, head: candidate, checks: records, suspects, lines };
     });
-  });
+  }));
+}
+
+// A lane check's attempt record goes when the check ends, however it ends. One the check found was left by a check that
+// died, since the lane lock is held (DH-1546).
+function attempted(project, lane, fn) {
+  try {
+    return fn(lane);
+  } finally {
+    if (lane.checking) { delete lane.checking; save(project, lane); }
+  }
 }
 
 // Files the lane's state with what it left and removes the lane worktree; the folder is kept as the record.
@@ -715,6 +729,15 @@ export function laneLand(project, { actor }) {
   });
 }
 
+// A lane check's attempt record (DH-1546): `live` while its owner is alive and still the same process (a pid whose
+// identity cannot be read counts, as for a filing claim), `interrupted` once it is not and no result came after it, and
+// null for no record or one whose head is no step merge of this lane.
+function attemptOf(lane) {
+  const c = lane.checking, r = lane.result;
+  if (!c || !lane.steps.some((s) => s.merge === c.head) || (r?.head === c.head && !(r.at < c.at))) return null;
+  return liveOwner({ pid: c.pid, identity: c.identity, start: c.identity }) ? 'live' : 'interrupted';
+}
+
 // Read only, and without a fetch: what the lane holds and the next step.
 export function laneStatus(project) {
   const lane = readJson(stateFile(project), null);
@@ -722,15 +745,20 @@ export function laneStatus(project) {
   const H = head(lane), r = lane.result;
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
   const ran = !!r && lane.steps.some((s) => s.merge === r.head), prefix = ran && r.head !== H;
-  const checks = !ran ? 'not run on this head' : r.records.length === Object.keys(r.checks).length && r.records.every((c) => c.exitCode === 0) ? 'passed' : 'failed';
+  const attempt = attemptOf(lane), c = attempt && lane.checking;
+  const checking = c ? { head: c.head, pid: c.pid, at: c.at } : null;
+  const checks = attempt === 'live' ? 'checking' : attempt ? 'interrupted' : !ran ? 'not run on this head' : r.records.length === Object.keys(r.checks).length && r.records.every((c) => c.exitCode === 0) ? 'passed' : 'failed';
   const conflicts = lane.conflicts ?? [], loadSensitive = ran ? loadSensitiveOf(r.records) : [];
   const next = lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
-        : !lane.steps.length ? 'hb lane prep <task>...' : checks === 'passed' ? 'hb lane land --as <coordinator>'
+        : !lane.steps.length ? 'hb lane prep <task>...'
+          : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, running since ${c.at}; it records its result itself (hb lane status shows it)`
+          : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
+          : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,
     lines: [
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
       ...lane.steps.flatMap((s) => [`  ${s.task}: merge ${short(s.merge)}, ${s.how}; the patch ${s.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
@@ -738,7 +766,7 @@ export function laneStatus(project) {
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
-      `checks: ${checks}${prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
+      `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${attempt === 'live' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
       ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []), `next: ${next}`,
     ],
   };
@@ -788,10 +816,11 @@ export function laneWaiting(project) {
   const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
     .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
   if (!state) return { lane: null, refused };
-  const { checks, next } = laneStatus(project), r = state.result;
+  const { checks, next, checking } = laneStatus(project), r = state.result;
   // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
   const [stage, since] = state.recorded ? ['landed', r?.at] : state.partial ? ['landed in part', state.partial.at] : state.pushed ? ['pushed', r?.at]
-    : !state.steps.length ? ['empty', state.at] : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', state.at];
+    : !state.steps.length ? ['empty', state.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
+      : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', state.at];
   return { lane: { id: state.id, stage, since: since ?? null, next }, refused };
 }
 

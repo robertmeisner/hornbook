@@ -92,6 +92,7 @@ describe('a pending run that never started', () => {
   test('guard cases are refused, stay pending in Archon and write nothing', () => {
     fs.writeFileSync(path.join(STATE, 'abandon.keep'), '');
     try {
+      // KEPT: the stand-in keeps the run pending after workflow abandon, so the abandon is unconfirmed.
       for (const id of [YOUNG, OWNED, STEPPED, DIRTY, KEPT]) {
         assert.throws(() => retire(id), /nothing recorded/, id);
         assert.equal(statusOf(id), 'pending', id);
@@ -99,6 +100,14 @@ describe('a pending run that never started', () => {
       }
     } finally { fs.rmSync(path.join(STATE, 'abandon.keep')); }
     assert.ok(fs.existsSync(path.join(dirtyWt, 'unsaved.txt')), 'the uncommitted file stays');
+  });
+
+  test('a refusal says why: the uncommitted files, or the abandon Archon did not confirm', () => {
+    assert.throws(() => retire(DIRTY), /holds 1 uncommitted file \(unsaved\.txt\).*nothing abandoned, nothing recorded/);
+    fs.writeFileSync(path.join(STATE, 'abandon.keep'), '');
+    try { assert.throws(() => retire(KEPT), /asked to abandon, but Archon reports it pending.*nothing recorded/); }
+    finally { fs.rmSync(path.join(STATE, 'abandon.keep')); }
+    assert.deepEqual(lines(), []);
   });
 
   test('is abandoned in Archon, then retired with one line, and leaves the brief', () => {

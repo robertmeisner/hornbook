@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -201,14 +201,19 @@ function decisionOf(r, client) {
   return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>`, since: wait.waitingSince ?? null };
 }
 
-// A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision: it is stale and is retired.
-const staleRunOf = (r, finished) => (r.status === 'paused' && finished?.has(taskOf(r))
-  ? { stale: true, next: `hb run --retire ${r.id} --as <you> --reason "<why>"` } : null);
+// A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision, and a pending run that never
+// started (DH-1707) will not run: each is stale and is retired. `why` says which.
+const retireNext = (r) => `hb run --retire ${r.id} --as <you> --reason "<why>"`;
+const staleRunOf = (r, finished, now) => (r.status === 'paused' && finished?.has(taskOf(r))
+  ? { stale: true, why: 'its task is DONE or CLOSED', next: retireNext(r) }
+  : neverStarted(r, now ?? Date.now())
+    ? { stale: true, why: `pending with no owner and no step for over ${NEVER_STARTED_MS / 60000} minutes, so it never started`, next: retireNext(r) }
+    : null);
 
 export const activeRow = (r, now, client, finished = null) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
-  ...(staleRunOf(r, finished) ?? decisionOf(r, client)),
+  ...(staleRunOf(r, finished, now) ?? decisionOf(r, client)),
 });
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
@@ -753,7 +758,7 @@ function activeRows(active, now) {
   const unavailable = unavailableRows(active);
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
   return active.map((r) => (r.stale
-    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: its task is DONE or CLOSED; next: ${r.next}`
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: ${r.why ?? 'its task is DONE or CLOSED'}; next: ${r.next}`
     : r.decision
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
     : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`) + (r.park ? ` ${parkSuffix(r.park)}` : ''));

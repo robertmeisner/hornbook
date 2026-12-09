@@ -72,6 +72,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Check tiers](guide/checks.md#check-tiers)
   - [Check setup](guide/checks.md#check-setup)
   - [Git LFS content in run worktrees](guide/checks.md#git-lfs-content-in-run-worktrees)
+    - [Restoring only the LFS files checks need](guide/checks.md#restoring-only-the-lfs-files-checks-need)
   - [Windows long paths in run worktrees](guide/checks.md#windows-long-paths-in-run-worktrees)
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
 - [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.

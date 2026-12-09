@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { fetchBranch } from '../src/archon.mjs';
+import { archonTry, fetchBranch } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { stillWorking, thresholdMs, withProgress } from '../src/progress.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
@@ -93,10 +93,10 @@ test('the still-working line comes once the threshold has passed since the start
     t += 10000; stillWorking('f');
   }, opts);
   assert.deepEqual(said, [
-    'hb: still working: b (10 s so far)',
-    'hb: still working: d (20 s so far)',
-    'hb: still working: e (30 s so far)',
-    'hb: still working: f (40 s so far)',
+    'hb: still working: b (10 s so far; 0 s since a began)',
+    'hb: still working: d (20 s so far; 7 s since c began)',
+    'hb: still working: e (30 s so far; 10 s since d began)',
+    'hb: still working: f (40 s so far; 10 s since e began)',
   ]);
   t += 60000; stillWorking('after the entry');
   assert.equal(said.length, 4, 'off again when the entry ends');
@@ -115,6 +115,42 @@ test('a promise-returning entry stays on until it settles, and a failure switche
   assert.equal(said.length, 1, 'off after the rejection and after the throw');
 });
 
+// DH-1611 AC1: the line names how long the step that began last has taken, not only the step about to start.
+test('a line names the seconds since the previous named step began, and the entry hands over each step\'s time', () => {
+  let t = 0;
+  const said = [];
+  let steps;
+  withProgress(() => {
+    stillWorking('archon workflow status');
+    t += 38000; stillWorking('task show');
+    t += 1000;
+  }, { now: () => t, say: (line) => said.push(line), env: {}, onSteps: (list) => { steps = list; } });
+  assert.deepEqual(said, ['hb: still working: task show (38 s so far; 38 s since archon workflow status began)']);
+  assert.deepEqual(steps, [{ step: 'start', ms: 0 }, { step: 'archon workflow status', ms: 38000 }, { step: 'task show', ms: 1000 }]);
+});
+
+test('an entry inside another keeps the outer clock and list, and hands over only the steps named inside it', () => {
+  let t = 0;
+  let inner, outer;
+  withProgress(() => {
+    t += 500; stillWorking('task show');
+    withProgress(() => { t += 1000; stillWorking('fetch main from origin'); t += 250; }, { onSteps: (list) => { inner = list; } });
+    t += 2000;
+  }, { now: () => t, say: () => {}, env: {}, onSteps: (list) => { outer = list; } });
+  assert.deepEqual(inner, [{ step: 'start', ms: 1000 }, { step: 'fetch main from origin', ms: 250 }]);
+  assert.deepEqual(outer, [{ step: 'start', ms: 500 }, { step: 'task show', ms: 1000 }, { step: 'fetch main from origin', ms: 2250 }]);
+});
+
+// DH-1611 AC2: each Archon command-line read is a named step, `archon` and its first two arguments.
+test('an Archon call inside an entry names itself as a step before Archon starts', () => {
+  const stub = path.join(ROOT, 'archon-stub');
+  fs.writeFileSync(stub, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const said = [];
+  const answer = withProgress(() => archonTry(stub, project, ['workflow', 'status'], 30000, process.env), { say: (line) => said.push(line), env: { HB_STILL_WORKING_MS: '0' } });
+  assert.equal(answer, true, 'the stub answers');
+  assert.ok(said[0]?.startsWith('hb: still working: archon workflow status'), said.join('\n'));
+});
+
 test('HB_STILL_WORKING_MS is a whole number of milliseconds, ten seconds when unset, and anything else is refused', () => {
   assert.equal(thresholdMs({}), 10000);
   assert.equal(thresholdMs({ HB_STILL_WORKING_MS: '' }), 10000);
@@ -126,7 +162,7 @@ test('HB_STILL_WORKING_MS is a whole number of milliseconds, ten seconds when un
   }
   const said = [];
   withProgress(() => { stillWorking('x'); stillWorking('y'); }, { now: () => 5, say: (line) => said.push(line), env: { HB_STILL_WORKING_MS: '0' } });
-  assert.deepEqual(said, ['hb: still working: x (0 s so far)', 'hb: still working: y (0 s so far)'], 'a zero threshold says it before every step');
+  assert.deepEqual(said, ['hb: still working: x (0 s so far)', 'hb: still working: y (0 s so far; 0 s since x began)'], 'a zero threshold says it before every step');
 });
 
 // A release whose workflow has no AI step, a stub task script that answers `show`, and the project above as the checkout:
@@ -151,7 +187,7 @@ test('hb run --preflight with a zero threshold prints still-working lines to std
   assert.equal(quiet.stderr, '', 'a command that ends sooner than the threshold prints none');
   const loud = preflight({ HB_STILL_WORKING_MS: '0' });
   assert.equal(loud.status, 0, loud.stderr);
-  assert.match(loud.stderr, /^hb: still working: (task show|fetch main from origin) \(\d+ s so far\)$/m);
+  assert.match(loud.stderr, /^hb: still working: (task show|fetch main from origin) \(\d+ s so far(; \d+ s since [^)]+ began)?\)$/m);
   assert.equal(loud.stdout, quiet.stdout);
   const unset = preflight({});
   assert.equal(unset.status, 0, unset.stderr);

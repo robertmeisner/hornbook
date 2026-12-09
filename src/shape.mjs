@@ -88,9 +88,10 @@ export function slowChecks(sources, { now = Date.now() } = {}) {
   return { tier, files, suite };
 }
 
-export function shapeReport(project, { now = Date.now(), sources } = {}) {
+// `progress(read, total)` is passed to readMetricSources, as hb metrics passes it.
+export function shapeReport(project, { now = Date.now(), sources, progress } = {}) {
   const since = (BigInt(now) - BigInt(WINDOW_MS)) * NS_PER_MS;
-  const timing = sources ?? readMetricSources(project, readMetricActivations(project), { since });
+  const timing = sources ?? readMetricSources(project, readMetricActivations(project), { since, progress });
   return { since: new Date(now - WINDOW_MS).toISOString(), conflicts: conflictHotspots(project, { now }), long: longSharedFiles(project, { now }), checks: slowChecks(timing, { now }) };
 }
 

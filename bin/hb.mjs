@@ -1088,7 +1088,9 @@ const commands = {
   }, true),
   shape: () => withLocalGit(() => {
     if (args.length || Object.keys(opts).some((key) => key !== 'project')) throw new Error(`usage: ${HELP.shape}`);
-    console.log(formatShape(shapeReport(project, { now: invocationStarted })));
+    // Progress goes to stderr, as hb metrics writes it: 30 days of run records can take minutes to read.
+    const progress = (read, total) => { if (!read) console.error(`hb shape: reading ${total} runs of the last 30 days`); else if (read % 100 === 0) console.error(`hb shape: read ${read} of ${total} runs`); };
+    console.log(formatShape(shapeReport(project, { now: invocationStarted, progress })));
   }, true),
   runs: () => {
     if (args.length === 1 && args[0] === 'recent') {

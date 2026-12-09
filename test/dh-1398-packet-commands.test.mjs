@@ -166,3 +166,27 @@ test('a release check setup or an integrated commit missing locally shows every 
   assert.match(m.reason, /not in the local repository/);
   assert.deepEqual([...setup.runs, ...missing.runs], []);
 });
+
+// DH-1716: a test file named without its folder is listed by the one path the integrated commit tracks with that name.
+const checksOf = async (f) => {
+  const result = await deliverAt(f);
+  assert.equal(result.outcome, 'acceptance-required');
+  const { files, commands, unresolved } = result.packet.acceptanceChecks;
+  return { files, commands, unresolved };
+};
+
+test('a bare test file name is listed and commanded by its one tracked path', async () => {
+  const full = 'plugins/p/server/test/daily-check-tools.test.ts';
+  const f = fixture([{ checked: false, text: '`daily-check-tools.test.ts` passes.' }], { files: { [full]: '' }, singleTest: ['npm', 'test', '--', '{test}'] });
+  assert.deepEqual(await checksOf(f), { files: [full], commands: [`npm test -- ${full}`], unresolved: [] });
+});
+
+test('a bare test file name no tracked file has is unresolved and gets no command', async () => {
+  const f = fixture([{ checked: false, text: '`gone.test.mjs` passes.' }], { singleTest: ['npm', 'test', '--', '{test}'] });
+  assert.deepEqual(await checksOf(f), { files: [], commands: [], unresolved: [{ name: 'gone.test.mjs', reason: 'no tracked file has this name', matches: [] }] });
+});
+
+test('a bare test file name several tracked files have is unresolved with each match', async () => {
+  const f = fixture([{ checked: false, text: '`dup.test.mjs` passes.' }], { files: { 'b/dup.test.mjs': '', 'a/dup.test.mjs': '' }, singleTest: ['npm', 'test', '--', '{test}'] });
+  assert.deepEqual(await checksOf(f), { files: [], commands: [], unresolved: [{ name: 'dup.test.mjs', reason: 'several tracked files have this name', matches: ['a/dup.test.mjs', 'b/dup.test.mjs'] }] });
+});

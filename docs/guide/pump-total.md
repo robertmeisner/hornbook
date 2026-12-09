@@ -1,0 +1,19 @@
+# Hornbook guide: A total limit for the pump
+
+`hb pump --as <coordinator> --total N` keeps the whole project to at most N workflows at once, for example one on a small machine or a tight account. `--builds` and `--grooms` still limit builds and grooms as before; `--total` is one more limit that every start of [`hb pump`](parallel.md#keeping-the-places-full) shares: builds (also the deferred, idle and classified-failure retries), adjudications, grooms, the delivery retrospective, the claim of a READY task and the handoff of a quota-stopped run. `N` is a whole number of at least 1, the pump's start line names it as `total N`, and a pump that re-executes on a release or hb change, finite or `--continuous`, keeps it. Without `--total` the pump behaves as before.
+
+**What takes a place.** Before each start, claim and handoff the pump counts the occupied places afresh from the cycle's run list and hb's pending-launch records, each run or task once:
+
+- every live, paused or stale run of the project, of any workflow, also one started by hand and an integration run;
+- every active run that cannot be attributed to a repository;
+- every task hb's records show being launched (a launch proof with no run, or a launch line from the last five minutes) that no counted run names;
+- every launch Archon has not named yet;
+- every start or handoff this cycle whose answer is held (below).
+
+When the run list or the pending-launch records cannot be read, every place counts as taken. When no place is free, the pump starts, claims and hands off nothing more in that cycle and prints one line naming what holds the places (run ids, launching task ids and unnamed launch names), for example `all 1 place of --total 1 are taken (run 1a2b..., launching APP-7); ...`. It says the line again only when that set changes.
+
+**Held answers.** A start that answers without a run and without "nothing to do", and a handoff that does not answer that it started a successor, may still have launched something. Each keeps its place for the rest of the cycle, and only a later cycle's fresh count frees it. The pump refreshes and starts again a build whose branch names an older release only after a fresh run list and launch read show no run or launch of that task and a free place besides the one its first answer holds; otherwise it neither refreshes nor retries in that cycle.
+
+**What does not change.** Recording ended runs, every `NEEDS COORDINATOR:` line, and the pump's mechanical answer of a paused run whose items are all answered (it continues a run already counted) go on whether places are free or not. A paused run takes a place until it ends.
+
+**Not with `--land`.** `hb pump --total N --land` is refused with a usage error, because a lane's rechecks, conflict repairs and repair rechecks start runs the pump does not count. `--total 0`, or a value that is not a whole number, is refused too. The limit is a command option only; there is no setting for it.

@@ -29,10 +29,10 @@ else console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'ACCEPTAN
 // integration's node lines: preloaded into hb, it writes NODE_LINE whenever the delivery asks the task script for a status.
 const CHATTY = `import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-const spawnSync = cp.spawnSync;
-cp.spawnSync = (cmd, args, opts) => {
-  if (String(args?.[0]).endsWith('task.mjs') && args[1] === 'status') console.log(${JSON.stringify(NODE_LINE)});
-  return spawnSync(cmd, args, opts);
+const original = cp.spawnSync;
+cp.spawnSync = function spawnSync(c, a, o) {
+  if (String(a?.[0]).endsWith('task.mjs') && a[1] === 'status') console.log(${JSON.stringify(NODE_LINE)});
+  return original.call(this, c, a, o);
 };
 syncBuiltinESMExports();
 `;

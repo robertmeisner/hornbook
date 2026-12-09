@@ -1,12 +1,12 @@
 name: hornbook-conflict
-# hb:about Merges the integration branch into a task branch that no longer merges cleanly, and has one fresh agent resolve it in the conflicted files, the files their code moved into and the task's changed files. The coordinator starts it with hb run hornbook-conflict, or hb pump --land for a lane that ended in a conflict. It produces one checked merge commit; a recheck of that head is a separate run.
+# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in and one fresh agent resolves the conflicted files, the files their code moved into and the task's changed files. Started with hb run hornbook-conflict, or hb pump --land after a conflict; it produces one checked merge commit, and a recheck is a separate run.
 description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release the run started on and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run started on, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
@@ -15,7 +15,7 @@ nodes:
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files, the carried files and the task's changed files (taskChanged).
   - id: prepare
-    # hb:about Fetches the integration branch, refuses a dirty worktree or a branch that already holds it, starts the merge and lists the conflicted, carried and task-changed files.
+    # hb:about Starts the merge and finds where the two sides clash. Fetches the integration branch, refuses a dirty worktree or a branch that already has it, and lists conflicted, carried and task-changed files.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -24,7 +24,7 @@ nodes:
 
   # One fresh agent, only when git left a conflict. It edits the conflicted, carried and task-changed files; the finish gate judges and commits.
   - id: resolve
-    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted, carried and, where main's change reaches them, task-changed files so each keeps both sides' intent, without committing.
+    # hb:about An AI agent edits the clashing files so each keeps what both sides meant, when there are clashes. It covers conflicted, carried and, where main's change reaches them, task-changed files, uncommitted.
     # hb:lane Resolver
     depends_on: [prepare]
     when: "$prepare.output == 'conflict'"
@@ -52,7 +52,7 @@ nodes:
   # run starts this workflow on a task branch one release behind when the branch's own copy carries the line below.
   # hb:conflict-merged-release-check
   - id: final-gate # hb:gate
-    # hb:about Stages the resolution, refuses edits outside the conflicted, carried and task-changed files or leftover conflict markers, and commits the merge.
+    # hb:about Saves the resolved merge after checking that nothing else was changed. Refuses edits outside the conflicted, carried and task-changed files or leftover conflict markers, then commits the merge.
     # hb:lane Gates
     depends_on: [prepare, resolve]
     trigger_rule: all_done

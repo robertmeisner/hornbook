@@ -359,7 +359,7 @@ test('latest evidence: a row shows the newest line\'s day and its first sentence
   const summary = body.match(/<p class="imp-summary">([\s\S]*?)<\/p>/)[1];
   assert.match(plain(summary), / · log last updated 2026-12-09 · /, 'the newest evidence day across all entries');
   const none = viewOf([{ id: 'O1', status: 'works', evidence: [{ actor: 'a', text: 'no day' }] }], t).match(/<p class="imp-summary">([\s\S]*?)<\/p>/)[1];
-  assert.match(none, /<span class="none" title="No evidence line is dated">—<\/span> log last updated/, 'no dated line is a dash naming why');
+  assert.match(none, /log last updated <span class="none" title="No evidence line is dated">—<\/span>/, 'no dated line is a dash naming why');
 });
 
 test('open: a row opens to the full card with its option, id, facts and evidence links', (t) => {

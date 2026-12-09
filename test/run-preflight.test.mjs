@@ -780,6 +780,11 @@ const RELEASE_WARNING = 'hb: warning: the task branch tracks release source for 
 const ESTIMATE_LINE = 'estimate: no estimate is available for this release; original evidence is unavailable';
 // Every hornbook-task task run prints the effort it applies and its source (DH-1032); a card without the field takes the manifest's.
 const EFFORT_LINE = 'effort: max (manifest)';
+// A worktree launch also prints its one disk line (DH-1552), whose free space is the machine's own reading.
+const noDisk = (lines) => {
+  assert.equal(lines.filter((l) => l.startsWith('disk: ')).length, 1, JSON.stringify(lines));
+  return lines.filter((l) => !l.startsWith('disk: '));
+};
 const DELIVERY_WARNING = `hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${ID} --as ${ACTOR}) to deliver.`;
 
 test('a managed run whose task branch tracks an older release warns before it starts and keeps its launch plan', () => {
@@ -789,8 +794,8 @@ test('a managed run whose task branch tracks an older release warns before it st
   const cap = captureErrors();
   let prep;
   try { prep = prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
-  assert.deepEqual(cap.errs, [RELEASE_WARNING, ESTIMATE_LINE, EFFORT_LINE]);
-  assert.deepEqual(prep.warnings, [RELEASE_WARNING, ESTIMATE_LINE]);
+  assert.deepEqual(noDisk(cap.errs), [RELEASE_WARNING, ESTIMATE_LINE, EFFORT_LINE]);
+  assert.deepEqual(noDisk(prep.warnings), [RELEASE_WARNING, ESTIMATE_LINE]);
   // The warning changes neither the launch plan nor the delivery decision.
   assert.equal(prep.where[0], '--branch');
   assert.equal(prep.where[2], '--base');
@@ -804,8 +809,8 @@ test('a managed run whose task branch tracks the active release or no release so
     const cap = captureErrors();
     let prep;
     try { prep = prepareRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
-    assert.deepEqual(cap.errs, [ESTIMATE_LINE, EFFORT_LINE]);
-    assert.deepEqual(prep.warnings, [ESTIMATE_LINE]);
+    assert.deepEqual(noDisk(cap.errs), [ESTIMATE_LINE, EFFORT_LINE]);
+    assert.deepEqual(noDisk(prep.warnings), [ESTIMATE_LINE]);
   }
 });
 

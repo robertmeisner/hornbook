@@ -232,7 +232,10 @@ test('DH-870 controlled checks, reuse and baseline records keep their literal by
   const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 10 };
   const key = sha256(JSON.stringify([tree, { tier: 'full', contract: tiers }, 'r'])).slice(0, 32);
   const stem = sha256('f').slice(0, 16), log = path.join(out, 'check-f.log'), results = path.join(out, 'test-results-' + stem + '.json');
-  const expected = { name: 'f', command, exitCode: 0, log, head, tree, key, step: 'verify', executionId: uuid, reused: false, execution, durationMs: 0, loadAverage: 7, slowCheck: false, slowFiles: [], testConcurrency: null, testResults: results, testEvidenceAvailable: true };
+  // DH-1576: each record of the step carries the successful setup's proof, and a --reuse copy keeps it.
+  const setupLog = path.join(out, 'check-setup.log');
+  const proof = { command: setup, exitCode: 0, timedOut: false, log: setupLog, outputSha256: sha256('setup\n') };
+  const expected = { name: 'f', command, exitCode: 0, log, head, tree, key, step: 'verify', executionId: uuid, reused: false, execution, setup: proof, durationMs: 0, loadAverage: 7, slowCheck: false, slowFiles: [], testConcurrency: null, testResults: results, testEvidenceAvailable: true };
   const raw = file => fs.readFileSync(file, 'utf8');
   assert.equal(check('verify').status, 0);
   assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([expected], null, 2));

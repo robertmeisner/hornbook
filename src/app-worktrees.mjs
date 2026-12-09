@@ -1,0 +1,90 @@
+// Linked app worktrees behind the project's default branch (DH-1558): a desktop agent app may start each session in a
+// linked worktree that falls behind, so hb brief and hb doctor name each one with a command that keeps its work.
+// Read only: it fetches nothing and writes no file, ref or index (every status read uses --no-optional-locks).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { originRoute } from '../components/backlog/lib/remotes.mjs';
+import { archonBase } from './archon-home.mjs';
+import { integrationBranch } from './session.mjs';
+import { git } from './util.mjs';
+
+// The private integration branch as last fetched from the route, from the route ledger's settings; null when unreadable.
+export function routeIntegration(project, route) {
+  const settings = git(project, 'show', `${route.ref('hb/backlog')}:hb.json`);
+  let branch;
+  try { branch = settings.ok ? JSON.parse(settings.stdout).integration : null; } catch { /* unreadable ledger */ }
+  return typeof branch === 'string' && git(project, 'check-ref-format', `refs/heads/${branch}`).ok ? branch : null;
+}
+
+const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const inside = (child, parent) => { const rel = path.relative(parent, child); return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel)); };
+const firstLine = (text) => String(text ?? '').trim().split(/\r?\n/)[0];
+
+// The porcelain listing as [{ path, head, branch, detached, prunable }], the main worktree first.
+function listing(project) {
+  const list = git(project, 'worktree', 'list', '--porcelain');
+  if (!list.ok) throw new Error(`git worktree list failed: ${firstLine(list.stderr) || `git exited ${list.status}`}`);
+  return list.stdout.split(/\r?\n\s*\r?\n/).filter((block) => block.trim()).map((block) => {
+    const lines = block.split(/\r?\n/);
+    const value = (key) => lines.find((l) => l === key || l.startsWith(`${key} `))?.slice(key.length + 1);
+    const branch = value('branch');
+    return { path: value('worktree'), head: value('HEAD'), branch: branch?.startsWith('refs/heads/') ? branch.slice('refs/heads/'.length) : branch ?? null,
+      detached: lines.includes('detached'), prunable: lines.some((l) => l === 'prunable' || l.startsWith('prunable ')), bare: lines.includes('bare') };
+  });
+}
+
+// hb's own lane, integrate and baseline checkouts: a detached `hb-*` folder, or one inside an `hb-*` folder, directly under the temp folder.
+const hbTemp = (dir, tmp) => [dir, path.dirname(dir)].some((d) => path.basename(d).startsWith('hb-') && real(path.dirname(d)) === tmp);
+
+// The trusted default as { ref, name }: the ledger's integration branch, else the main worktree's branch, at its
+// last-fetched route ref, else the local branch. Nothing is fetched.
+function defaultRef(project, route, env) {
+  const branch = routeIntegration(project, route) ?? integrationBranch(project, env);
+  if (!branch) throw new Error('no default branch: the ledger names no integration branch and the main worktree is detached');
+  const at = (ref) => git(project, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  for (const [ref, name] of [[route.ref(branch), `${route.alias}/${branch}`], [`refs/heads/${branch}`, branch]]) {
+    const found = at(ref);
+    if (found.ok) return { name, sha: found.stdout.trim() };
+  }
+  throw new Error(`no default branch: neither ${route.alias}/${branch} nor ${branch} exists here`);
+}
+
+// The guidance a person can run as is: a fast-forward for a behind worktree, a merge that keeps the commits of a divergent one.
+function line(e, ref, mainPath) {
+  const head = `${e.path} (${e.branch ?? 'detached'})${e.current ? ' (this checkout)' : ''}`;
+  if (e.state === 'divergent') return `${head}: lacks ${e.behind} commit(s) of ${ref} and holds ${e.ahead} of its own; bring it up to date keeping its commits: git -C "${e.path}" merge ${ref}`;
+  const merge = `git -C "${e.path}" merge --ff-only ${ref}`;
+  if (!e.dirty) return `${head}: behind ${ref} by ${e.behind} commit(s), clean; bring it up to date: ${merge}`;
+  return `${head}: behind ${ref} by ${e.behind} commit(s), with uncommitted changes; bring it up to date: ${merge} (the uncommitted changes stay in place, and git refuses the merge if it would overwrite them), or start the session in the main checkout at ${mainPath}`;
+}
+
+// { ref, entries } for each linked app worktree that lacks commits of the default; { ref: null, entries: [] } when no
+// app worktree remains, without reading the default. Throws when the default or a worktree cannot be read.
+export function appWorktrees(project, { route = originRoute, env = process.env, tmpdir = os.tmpdir() } = {}) {
+  const [main, ...linked] = listing(project);
+  const tmp = real(tmpdir);
+  const archon = real(archonBase(env));
+  const here = real(project);
+  const candidates = linked.filter((w) => w.path && w.head && !w.prunable && !w.bare && !w.branch?.startsWith('hb/'))
+    .map((w) => ({ ...w, real: real(w.path) }))
+    .filter((w) => !inside(w.real, archon) && !(w.detached && hbTemp(w.real, tmp)));
+  if (!candidates.length) return { ref: null, entries: [] };
+  const base = defaultRef(project, route, env);
+  const entries = [];
+  for (const w of candidates) {
+    if (w.head === base.sha) continue;
+    const counts = git(project, 'rev-list', '--left-right', '--count', `${w.head}...${base.sha}`);
+    if (!counts.ok) throw new Error(`cannot compare ${w.path} with ${base.name}: ${firstLine(counts.stderr)}`);
+    const [ahead, behind] = counts.stdout.trim().split(/\s+/).map(Number);
+    if (!behind) continue;
+    const e = { path: w.path, branch: w.detached ? null : w.branch, head: w.head, state: ahead ? 'divergent' : 'behind', ahead, behind, current: w.real === here };
+    if (!ahead) {
+      const status = git(w.path, '--no-optional-locks', 'status', '--porcelain');
+      if (!status.ok) throw new Error(`cannot read the status of ${w.path}: ${firstLine(status.stderr)}`);
+      e.dirty = status.stdout.trim() !== '';
+    }
+    entries.push({ ...e, line: line(e, base.name, main.path) });
+  }
+  return { ref: base.name, entries };
+}

@@ -1,6 +1,6 @@
 // DH-1469: the hb ui reader of a project's runs in progress from Archon's run list (the list `hb report` reads), so the
 // page shows them with no console running. The list is injected and the clock is fixed: no Archon, network or timers
-// beyond one lowered bound.
+// beyond one lowered bound. DH-1693's cases at the end run a stand-in Archon with two fixture homes instead.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,6 +10,12 @@ import { T0, box, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 import * as own from '../src/ui-own-runs.mjs';
 import { ownRunsReader } from '../src/ui-own-runs.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { runWorkflow } from '../src/archon.mjs';
+import { writeJson } from '../src/util.mjs';
+import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import { readJournal, runHref } from '../src/ui-workflows.mjs';
+import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const cb = { id: 'cb1' };
@@ -135,4 +141,57 @@ test('a child alive past its bound is ended and its read gives an error', async 
   assert.ok(got.error, JSON.stringify(got));
   assert.ok(fs.existsSync(file), 'the stand-in recorded its pid');
   assert.throws(() => process.kill(Number(fs.readFileSync(file, 'utf8')), 0), 'the stand-in is no longer alive');
+});
+
+// DH-1693: a project whose runs ran under an Archon home of its own. Each launch records its home in the run journal, and
+// the reader lists every home the journal names beside the default one, so nothing has to be set up. Two fixture homes
+// answer through the stand-in Archon of archon-homes-fixture.mjs; the list runs the default way, in its child hb.
+const RUN = '2c4d7e1a-5b8f-4a3e-9d2c-1f0e6b7a8c95';
+const STAND_IN = path.join(TEST_TMP, 'homes-stand-in');
+const HB_HOME = path.join(TEST_TMP, 'hb-home');
+const TOOL = { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } };
+placeStandIn(path.join(HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath)));
+const homesEnv = (t) => { setEnv(t, 'HB_HOME', HB_HOME); setEnv(t, 'NODE_OPTIONS', homesShim(STAND_IN, { run: RUN })); };
+// The default home of the pinned engine, under the test's own ARCHON_HOME (temp-root.mjs).
+const defaultHome = () => path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test');
+
+// A project with an active release that pins the stand-in Archon and whose one gate is `done` (archon-projects.test.mjs).
+let worlds = 0;
+function world() {
+  const root = path.join(TEST_TMP, `homes-world-${++worlds}`);
+  const dir = path.join(root, 'project');
+  writeJson(path.join(dir, '.harness/active.json'), { release: 'test' });
+  writeJson(path.join(dir, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  writeJson(path.join(dir, '.harness/releases/test/release.json'), { id: 'test', components: {}, plugins: [], skills: {}, gates: { 'hornbook-selftest': ['done'] }, tools: { archon: TOOL } });
+  fs.mkdirSync(path.join(root, 'wt'), { recursive: true });
+  return { root, dir, key: 'cori', name: 'cori' };
+}
+
+test('a new launch records the Archon home it runs under in its launch row', async (t) => {
+  homesEnv(t);
+  const w = world();
+  fs.mkdirSync(path.join(w.root, 'artifacts', 'runs', RUN), { recursive: true });
+  writeJson(path.join(STAND_IN, 'detail.json'), { id: RUN, workflow_name: 'hornbook-selftest', status: 'completed', started_at: '2026-11-06T10:00:00.000Z', completed_at: '2026-11-06T10:05:00.000Z',
+    working_path: path.join(w.root, 'wt'), transcript_path: path.join(w.root, 'logs', `${RUN}.jsonl`), user_message: 'probe', nodes: [{ nodeId: 'done', state: 'completed' }] });
+  const r = await runWorkflow(w.dir, 'hornbook-selftest', 'probe', { noWorktree: true, pollMs: 600000 });
+  assert.equal(r.run, RUN);
+  const rows = fs.readFileSync(path.join(w.dir, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const launch = rows.find((row) => row.run === RUN && !row.verdict);
+  assert.equal(launch?.archonHome, defaultHome(), JSON.stringify(rows));
+  assert.deepEqual([...readJournal(w.dir).homes], [defaultHome()], 'the journal names the home');
+});
+
+test("runs under another Archon home the journal names count in Running now and in the page's running count", async (t) => {
+  homesEnv(t);
+  const w = world();
+  const other = path.join(w.root, 'own-base', 'hornbook-engines', 'test');
+  homeRuns(defaultHome(), [at(w.dir, ID(1), 'running', 0)]);
+  homeRuns(other, [at(w.dir, ID(2), 'running', 2), at(w.dir, ID(3), 'completed', 1), at(path.join(TEST_TMP, 'another'), ID(4), 'running', 3)]);
+  writeJournal(w.dir, box('homes-journal'), [{ run: ID(2), task: 'DH-2', archonHome: other }]);
+  const ownRuns = ownRunsReader({ timeoutMs: 60000, now: () => T0 });
+  assert.equal(await own.runningCount([w], ownRuns), 2, 'the default home run and the other home run');
+  const body = await OVERVIEW_VIEW.route({ project: w, parts: ['p', w.key, 'overview'], query: new URLSearchParams(), ctx: { now: T0, ownRuns }, projects: [w], read: async () => ({ tasks: [] }) });
+  const running = /<section class="ov-panel ov-running">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
+  for (const id of [ID(1), ID(2)]) assert.ok(running.includes(runHref(w, id)), `Running now lists ${id}`);
+  for (const id of [ID(3), ID(4)]) assert.ok(!running.includes(id), `Running now leaves out ${id}`);
 });

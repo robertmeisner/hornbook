@@ -164,7 +164,7 @@ export function runObject({ id, workflow = 'hornbook-task', status = 'completed'
 export function writeJournal(dir, b, rows) {
   const lines = [];
   for (const r of rows) {
-    if (r.launch !== false) lines.push({ launch: `l-${r.run.slice(0, 6)}`, run: r.run, workflow: r.workflow ?? 'hornbook-task', host: 'h', ...(r.task ? { task: r.task } : {}) });
+    if (r.launch !== false) lines.push({ launch: `l-${r.run.slice(0, 6)}`, run: r.run, workflow: r.workflow ?? 'hornbook-task', host: 'h', ...(r.task ? { task: r.task } : {}), ...(r.archonHome ? { archonHome: r.archonHome } : {}) });
     if (!r.verdict) continue;
     const artifacts = path.join(b.root, 'artifacts', r.run);
     for (const [rel, body] of Object.entries(r.files ?? {})) {

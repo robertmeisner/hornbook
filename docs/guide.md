@@ -149,6 +149,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Pump monitor](guide/monitor.md#pump-monitor)
   - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
+  - [Hand-over](guide/pump-continuous.md#hand-over)
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)

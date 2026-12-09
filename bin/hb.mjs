@@ -62,7 +62,7 @@ import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { apply as applyAll, format as formatAll, plan as planAll } from '../src/uninstall-all.mjs';
 import { readGuide } from '../src/guide.mjs';
-import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
+import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
@@ -1934,10 +1934,12 @@ if (asked) {
         }
         retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
-        // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
-        // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.
+        // Finished historical grooms, ordinary failed-task checks and completed task runs whose retained host refuses the
+        // committed active release's tools (DH-1712) use the verified reader. Other older runs keep their recorded host;
+        // unqualified engine or inconsistent historical evidence refuses before recording.
         const ordinary = !args.length && !['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
-        const failedTask = selected.detail.id === opts.check && currentWorkflow(selected.detail.workflow_name) === 'hornbook-task' && selected.detail.status === 'failed' && selected.provenance.run === opts.check && selected.provenance.workflow === selected.detail.workflow_name;
+        const taskRun = selected.detail.id === opts.check && currentWorkflow(selected.detail.workflow_name) === 'hornbook-task' && selected.provenance.run === opts.check && selected.provenance.workflow === selected.detail.workflow_name;
+        const recoverTask = taskRun && (selected.detail.status === 'failed' || (selected.detail.status === 'completed' && selected.bound.release.id !== readActive(project).release && await retainedToolsRefusal(snapshot, selected.query) !== null));
         if (selected.bound.release.id !== readActive(project).release && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== selected.detail.workflow_name)) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
         const finishedGroom = selected.detail.id === runId && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && ['completed', 'failed'].includes(selected.detail.status) && selected.provenance.run === runId && selected.provenance.workflow === selected.detail.workflow_name;
         if (finishedGroom && selected.bound.release.id !== readActive(project).release) {
@@ -1954,14 +1956,14 @@ if (asked) {
             } catch { throw Object.assign(new Error('historical run provenance changed or is unavailable; stop recording and inspect any completed writes'), { recoveryBinding: true }); }
           };
           recovery = { ...boundReader({ ...binding, verify }), workflow: selected.detail.workflow_name, status: selected.detail.status };
-        } else if (failedTask && selected.bound.release.id !== readActive(project).release) {
+        } else if (recoverTask && selected.bound.release.id !== readActive(project).release) {
           if (!ordinary) throw new Error('historical recovery supports only ordinary --check and --as');
           const active = readActive(project);
           const found = readRelease(project, active.release);
           if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
           const reader = boundReader(recoveryBinding(project, selected.query, found, selected.bound));
           const detail = reader.read(['workflow', 'get', opts.check, '--verbose']);
-          if (detail.id !== opts.check || detail.workflow_name !== selected.detail.workflow_name || detail.status !== 'failed' || selected.provenance.run !== opts.check || selected.provenance.workflow !== selected.detail.workflow_name) throw new Error('historical run evidence changed before recording');
+          if (detail.id !== opts.check || detail.workflow_name !== selected.detail.workflow_name || detail.status !== selected.detail.status || selected.provenance.run !== opts.check || selected.provenance.workflow !== selected.detail.workflow_name) throw new Error('historical run evidence changed before recording');
           const workflow = workflowFile(selected.bound.dir, detail.workflow_name);
           if (!exists(workflow)) throw new Error('historical recovery cannot verify the recorded workflow contract');
           const workflowText = fs.readFileSync(workflow, 'utf8');
@@ -1997,7 +1999,7 @@ if (asked) {
           if (!fullMessage) differs.push('message: the run has no full message to hash');
           else note('message hash', createHash('sha256').update(fullMessage).digest('hex'), proof?.messageHash);
           if (differs.length) throw Object.assign(new Error(`historical recovery requires matching original task and project launch evidence: ${differs.join('; ')}`), { problems: differs.map((text) => `historical recovery: ${text}`) });
-          recovery = { ...reader, workflow: detail.workflow_name, status: 'failed' };
+          recovery = { ...reader, workflow: detail.workflow_name, status: detail.status };
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
       if (recovery) await handler();

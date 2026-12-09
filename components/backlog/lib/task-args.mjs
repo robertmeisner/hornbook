@@ -1,6 +1,7 @@
 export function parseTaskArgs(argv) {
   const opts = parse(argv, {});
-  // Only goals takes --answer and --add-to many times; interpret --answer stays one value.
+  // Only goals takes --answer and --add-to many times, and evidence --file; interpret --answer stays one value.
+  if (opts._[0] === 'evidence') return parse(argv, { file: [] });
   return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }) : opts;
 }
 
@@ -40,5 +41,6 @@ export function taskWritesWorkflowRefs(args) {
   if (cmd === 'decision') return sub === 'record';
   if (cmd === 'docs') return sub === 'refresh';
   if (cmd === 'goals') return sub === 'review';
+  if (cmd === 'evidence') return opts.file.length > 0;
   return LEDGER_WRITES.has(cmd);
 }

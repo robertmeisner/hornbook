@@ -86,6 +86,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Answering an owner question](guide/tasks.md#answering-an-owner-question)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
+- [`guide/decision-evidence.md`](guide/decision-evidence.md): `hb task evidence` keeps the files a decision cites with the task on the ledger, under `evidence/<id>/<sha256>`: [Keeping a file](guide/decision-evidence.md#keeping-a-file), [Reading it back](guide/decision-evidence.md#reading-it-back) and [Limits and refusals](guide/decision-evidence.md#limits-and-refusals).
 - [`guide/landing.md`](guide/landing.md): the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch` and landing on a private workflow remote.
   - [Acceptance packet](guide/landing.md#acceptance-packet): the results of the commands the criteria name, run on the integrated head.
   - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)

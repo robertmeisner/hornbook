@@ -190,7 +190,7 @@ For a new project, commit the following paths.
 - `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.
 - With the optional `authoring` component on (`hb component enable authoring`, then `hb upgrade`), `hb-archon/` for people who create or change harness workflows, in both `.claude/skills/` and `.agents/skills/`.
 
-Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook).
+Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)).
 
 Reused, not copied: a component whose `reuse` is `user-if-identical` writes no project copy of a skill when your home folder already holds an identical one. The default profile sets `ds` to `"reuse": "none"`, so hb wrote all 12 `ds` skills on both surfaces in the test copy and reused none; the doctor row read `installed=12 skills, 0 surface copies reused from user`. When `HB_HOME` is set, hb reads that folder instead of your home folder.
 

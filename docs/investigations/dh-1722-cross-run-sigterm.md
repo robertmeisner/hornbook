@@ -10,7 +10,12 @@ completed in the same engine home (Archon 0.17.2, both launched by `hb pump`). `
 try, a long bash-only run waited in a SIGTERM probe while a short run in the same engine home completed. Each probe
 recorded `no signal`, and every long run ended `completed`. A code review of hb and of Archon 0.17.2 also found no route
 that sends SIGTERM to another run's Archon CLI when a run ends (see Candidates). Following the groom note and incident
-lesson 2, no fix was guessed. The task goes back to the coordinator with a `coordinator:` item.
+lesson 2, no fix was guessed. The task went back to the coordinator with a `coordinator:` item.
+
+**Sender: unknown.** The coordinator chose option (a), item 1 under Recommendation, under the 80/20 rule (DH-1185). This record therefore states
+that no sender was reproduced in 6 bounded tries, gives each reproduction command and its output, and leaves the sender
+unknown; naming a sender is not required. A green-only regression test keeps the shared-home route as it is (see
+Regression test).
 
 Nothing visible changed. No source, guide or behaviour was edited, so `docs/guide/runs.md` stays as it is.
 
@@ -132,7 +137,23 @@ The bound was six tries: two launch routes, both orders, and short runs of 0 s a
 - **A real hornbook-task run's `recordPieces`.** These tries recorded the short run's end through `checkRun` with
   fixture workflows, not with a full task's artifacts.
 
-## Recommendation for the coordinator
+## Regression test
+
+`test/dh-1722-cross-run-signal.test.mjs` runs the tries 2-6 route as one test. It launches the long probe run and then
+the short run with `launchDetached` in the test's own ARCHON_HOME (from `test/temp-root.mjs`, removed at exit). It links
+the pinned Archon instead of copying it. It waits on the probe's ready file and then on the short supervisor's exit,
+releases the probe, and waits for the long supervisor's exit. It then asserts that the probe saw no SIGTERM and that
+`archon workflow get <run> --json` reports `completed` for both runs. Finally it checks that every supervisor it started
+has ended. It skips when the pinned Archon is not cached or python3 is missing.
+
+- `node --test test/dh-1722-cross-run-signal.test.mjs`: pass, 1 test, about 19 s.
+- Check that the test can fail: a throwaway copy whose short run sends `kill -TERM` to the long probe's pid (a process
+  the test started) failed with `the long run received a SIGTERM while the short run ended`, `actual: 'SIGTERM from pid
+  739034: '`. The copy was deleted.
+- The test cannot be red on unchanged source, because no defect was reproduced. That is the coordinator's option (a).
+
+## Recommendation for the coordinator (decided: option 1)
+
 
 Acceptance criteria 1, 3 (the red half) and 4 need a reproduced sender, and none was found in the bounded tries.
 Options:

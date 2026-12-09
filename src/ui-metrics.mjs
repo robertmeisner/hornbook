@@ -8,7 +8,7 @@
 // model comparison and the three trend reports. DH-1571: nothing is read at page start or on a timer; each request
 // queues the reads it needs, one at a time per page, and a kept read 10 minutes old is served and read again.
 // A measure table shows at most five rows, with a link to the address that shows the whole table. DH-1264: the page opens
-// with a dashboard of one model cohort (a Period selector, five headline tiles, a build-time line chart, a step-time bar
+// with a dashboard of one model cohort (six headline tiles (DH-1747: Spend added, ahead of the pickers), a Period selector, a build-time line chart, a step-time bar
 // chart and a model comparison) read from the same default report and `headline`. DH-1390: the dashboard answers five
 // questions (faster, cheaper, passing first time, where the time goes, which cohort did the work), and the measure tables
 // below it sit in one closed fold for the shown cohort only; a cohort with no runs in the period is left out. DH-1431: each
@@ -616,7 +616,7 @@ async function metricsPage(project, query, read, signal, now) {
   // The Period picker sits in the head unless the dashboard draws it after its tiles.
   const head = (body, withPicker = true) => `<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
 <p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period and over six weeks.</p>
-${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same, and gives each tile's change over six weekly reports as lower, higher or same with its percent of the first week.</p>
+${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it, one report at a time, and kept; a request that finds a kept report ${esc(STALE_MS / 60000)} minutes old or more gets it at once and has it read again.</p>`)}
 ${tabs(project.key, when.params, '')}${withPicker ? picker : ''}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));

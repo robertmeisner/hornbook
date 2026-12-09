@@ -581,7 +581,7 @@ test('a release refused for any other reason stops at once with its NEEDS COORDI
   assert.match(p.needs()[0], /the build failed.*start the pump again/);
 });
 
-test('with pump.release off, absent or not true, or outside a source checkout, a landing calls no release', async () => {
+test('with pump.release off, absent or not true, or in a source checkout that is not hb\'s own, a landing calls no release', async () => {
   for (const releaseOn of [false, undefined]) {
     const p = project({ releaseOn });
     await p.cycle(true);

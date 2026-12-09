@@ -174,7 +174,7 @@ async function answer(state, project, parts, query) {
   const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, loading: state.starting.has(project) };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
-    if (typeof body === 'string') return { view, body };
+    if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
   }
   return null;
 }
@@ -224,6 +224,11 @@ function handler(state) {
       // it counts the page's project, or every named one on All projects (DH-1604).
       const running = runningCount(all ? state.projects : [project], state.ownRuns);
       const found = await answer(state, project, parts, url.searchParams);
+      // DH-1736: a file a view serves (a committed image) is sent as itself; opened alone it may load nothing and run nothing.
+      if (found?.body.bytes) {
+        res.writeHead(200, { ...HEADERS, 'content-type': found.body.type, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'content-length': found.body.bytes.length });
+        return res.end(method === 'HEAD' ? undefined : found.body.bytes);
+      }
       if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {

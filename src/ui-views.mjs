@@ -12,7 +12,8 @@
 //             that every registered view names an existing one
 //   on        optional: the path ids that mark this view's nav link (default `[id]`)
 //   route     `({ project, parts, query, ctx, read, metrics, signal, setup, named, views, projects })` -> the view's HTML
-//             body (or a promise of it), or null when it does not own the path; `parts` is the decoded path
+//             body (or a promise of it), `{ type, bytes }` for a file it serves as itself (a Buffer of the given
+//             content type, DH-1736), or null when it does not own the path; `parts` is the decoded path
 //             (`['p', key, id, ...]`, or `['overview']` for All projects, where `project` is the first named one),
 //             `query` the URLSearchParams, `ctx` the page's console, clock and limits, `read` the page's kept
 //             `(project, args)` task-script read (src/ui-reads.mjs), `metrics` the page's `hb metrics --json` reader,

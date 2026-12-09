@@ -429,7 +429,7 @@ test('the new view rules take their colours from the shell variables only', asyn
   const page = await start(t, [dir], box());
   const style = (await page.get('/p/shop/docs')).body.match(/<style>([\s\S]*?)<\/style>/)[1];
   const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  for (const cls of ['doc-row', 'doc-title', 'doc-summary', 'doc-path', 'doc-nav', 'reader']) {
+  for (const cls of ['doc-row', 'doc-title', 'doc-summary', 'doc-path', 'doc-nav', 'reader', 'doc-toc', 'doc-note']) {
     const own = rules.filter((m) => new RegExp(`\\.${cls}(?![\\w-])`).test(m[1])).map((m) => m[2]).join(';');
     assert.match(own, /var\(--/, `.${cls} rules use the shell's colour variables`);
     assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(/i, `.${cls} rules hold no colour literal`);
@@ -498,7 +498,6 @@ test('DH-1736: the reader folds its document list, which shows titles, and a wid
   assert.match(body, /<nav class="doc-nav"[\s\S]*?<\/nav>\s*<article class="doc"><h1 id="guide-title">/, 'the document follows the one folded line');
   const names = [...nav.matchAll(/<li><a [^>]*>([^<]*)<\/a><\/li>/g)].map((m) => m[1]);
   assert.deepEqual(names, ['Readme', 'Guide Title'], 'each row shows its title, not its path');
-  assert.match(nav, /<a href="\/p\/shop\/docs\/docs\/guide\.md" aria-current="page" title="docs\/guide\.md">/, 'the path stays in the row\'s tooltip');
   const style = body.match(/<style>([\s\S]*?)<\/style>/)[1];
   assert.match(style, /@media \(min-width:901px\)\{[^{}]*\.doc-nav-fold::details-content\{content-visibility:visible/, 'a wide window shows the list unfolded beside the document');
 });

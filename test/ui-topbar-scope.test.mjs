@@ -48,10 +48,10 @@ test('a paused run is counted apart: 1 running and 1 paused; with none paused th
   const run = (n, status) => runObject({ id: ID(n), status, origin: shop.dir, codebase: { id: 'cb1' } });
   const withPaused = ownRunsReader({ list: async () => ({ runs: [run(1, 'running'), run(2, 'paused')] }), now: () => T0 });
   const html = bar('tasks', await runningCount([shop], withPaused));
-  assert.ok(html.includes('<span class="counter running">1 running</span>'), html);
+  assert.ok(html.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), html);
   assert.ok(html.includes('<span class="counter paused">1 paused</span>'), html);
   const noPaused = ownRunsReader({ list: async () => ({ runs: [run(1, 'running'), run(3, 'queued'), run(4, 'pending')] }), now: () => T0 });
   const quiet = bar('tasks', await runningCount([shop], noPaused));
-  assert.ok(quiet.includes('<span class="counter running">3 running</span>'), `running, queued and pending count as running: ${quiet}`);
+  assert.ok(quiet.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>3 running</span>'), `running, queued and pending count as running: ${quiet}`);
   assert.ok(!quiet.includes('paused'), `no paused counter: ${quiet}`);
 });

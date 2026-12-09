@@ -603,7 +603,7 @@ test('no console running: the runs in progress from the run list come first with
     assert.match(row(n), new RegExp(`<td>${step}</td>`), `run ${n} shows the step the list names`);
   }
   assert.ok(!body.includes('live runs are not shown'), 'no "live runs are not shown" line');
-  assert.ok(body.includes('<span class="counter running">2 running</span>'));
+  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
 

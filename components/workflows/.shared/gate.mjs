@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
+import { workspaceLfs } from './lfs-bytes.mjs';
 import writes from './test-writes.cjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -1412,18 +1413,21 @@ async function checks(outDir, step = null, flag) {
   // The stop check starts its quick and verify phases itself; the workflow's own verify node uses the same step name.
   const phase = step === 'implement' ? 'stop-quick' : step === 'verify' && process.env.HB_CHECK_CALLER === 'stop' ? 'stop-verify' : step ?? 'required-check';
   const stopHandlers = stoppable();
+  // DH-1576: each record of this step carries the successful setup's proof, so integration can trust it with the record.
+  let setupProof = null;
   if (checkSetup) {
     const t = performance.now();
     const res = await runCheck('check-setup', checkSetup, process.env, seconds);
     const log = path.join(outDir, 'check-setup.log');
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
     fs.writeFileSync(log, text);
-    fs.writeFileSync(path.join(outDir, 'check-setup.json'), JSON.stringify({ command: checkSetup, exitCode: res.status, timedOut: res.timedOut, durationMs: Math.round(performance.now() - t), log }, null, 2));
+    fs.writeFileSync(path.join(outDir, 'check-setup.json'), JSON.stringify({ command: checkSetup, exitCode: res.status, timedOut: res.timedOut, durationMs: Math.round(performance.now() - t), log, lfs: res.status === 0 ? workspaceLfs(process.cwd()) : null }, null, 2));
     if (res.status !== 0) {
       console.log(`FAIL setup (${checkSetup.join(' ')})\n${text.slice(-2000)}`);
       stopHandlers();
       process.exit(1);
     }
+    if (!res.timedOut) setupProof = { command: checkSetup, exitCode: 0, timedOut: false, log, outputSha256: sha256(fs.readFileSync(log)) };
   }
   for (const [name, command] of list) {
     // Every check shares the machine-wide heavy-check limit, the quick-tier implement check too (DH-636, DH-1241).
@@ -1458,7 +1462,7 @@ async function checks(outDir, step = null, flag) {
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
     const executionId = randomUUID();
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, executionId, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, loadAverage: load, ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, executionId, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, ...(setupProof && { setup: setupProof }), durationMs, loadAverage: load, ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     const slowWrites = writeFields.slowWriteFiles?.length > 0;
     if (slowCheck || slowFiles.length || slowWrites) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null, ...(slowWrites && { fileWriteMB: writeBudget }) };

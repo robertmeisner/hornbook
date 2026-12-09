@@ -20,6 +20,7 @@ import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
+import { appWorktrees } from './app-worktrees.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -657,6 +658,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   return {
+    appWorktrees: part(() => appWorktrees(project, { route, env })),
     release, runs, lane, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
@@ -830,6 +832,8 @@ function goalsRows(goals) {
 export function briefText(result, now = new Date().toISOString()) {
   if (result.noHarness) return result.text;
   const lines = [];
+  const apps = result.appWorktrees;
+  if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor));

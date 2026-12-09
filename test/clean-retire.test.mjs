@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { retireRun } from '../src/clean.mjs';
+import { cleanPlan, retireRun } from '../src/clean.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const EXE = path.basename(process.execPath);
@@ -58,4 +58,26 @@ test('a checked run retires its own worktree and branch; uncommitted work is kep
   // A run that left nothing registered says nothing.
   assert.deepEqual(retireRun(project, id(9), path.join(TEST_TMP, 'nowhere')), []);
   assert.deepEqual(retireRun(project, id(9), undefined), []);
+});
+
+test('DH-1542: hb clean lists a failed run that hb run --retire settled for removal; an incomplete retired line keeps it', () => {
+  const { project } = makeProject();
+  fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
+  fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
+  const dir = path.join(TEST_TMP, 'retired-run-4');
+  git(project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-4', dir, 'main');
+  const wt = git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9);
+  fs.writeFileSync(RUNS, JSON.stringify({ runs: [{ id: id(4), workflow_name: 'hornbook-task', status: 'failed', working_path: wt }], total: 1, scopeFallback: false }));
+  const journal = (line) => fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: id(4), workflow: 'hornbook-task', retired: true, by: 'claude:coord', retiredAt: '2026-12-04T22:47:00Z', ...line })}\n`);
+  const worktreeIn = (items) => items.find((i) => i.kind === 'worktree' && path.resolve(i.path) === path.resolve(wt));
+
+  journal({ reason: 'November run, superseded' });
+  const listed = cleanPlan(project);
+  assert.equal(worktreeIn(listed.remove)?.branch, 'hb/hornbook-task-4');
+  assert.equal(worktreeIn(listed.keep), undefined);
+
+  journal({ reason: '  ' });
+  assert.equal(worktreeIn(cleanPlan(project).keep)?.reason, `run ${id(4)} is failed and hb has not recorded a blocked verdict; run hb run --check ${id(4)}`);
+  assert.equal(worktreeIn(cleanPlan(project).remove), undefined);
 });

@@ -306,7 +306,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
 });
 
 // DH-1316: one plain line under the heading says what the run is for and where it stands.
-const whyStopped = (body) => (body.match(/<section class="outcome[^"]*"[\s\S]*?<dt>Why it stopped<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '').replace(/<[^>]+>/g, '');
+const whyStopped = (body) => (body.match(/<section class="run-outcome-box[^"]*"[\s\S]*?<dt>Why it stopped<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '').replace(/<[^>]+>/g, '');
 const summaryLine = (body) => {
   const all = [...body.matchAll(/<p class="run-summary">([^<]*)<\/p>/g)];
   assert.equal(all.length, 1, 'the page holds one summary line');

@@ -636,7 +636,8 @@ function runSummary({ workflow, task, verdict, summary }) {
 
 // DH-1739: a time as its UTC date and minute, the full time on hover.
 const at = (ms) => (ms === null ? dash('no start time recorded') : `<time datetime="${new Date(ms).toISOString()}" title="${new Date(ms).toISOString()}">${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC</time>`);
-const SETTLED_OK = new Set(['passed', 'completed']);
+// A run that ended without a fault: no `Why it stopped` (`no-work` found nothing to do, `continued` went on in a new run).
+const SETTLED_OK = new Set(['passed', 'completed', 'no-work', 'continued']);
 
 // DH-1739: the run page opens with its outcome: where it stands, when it started and how long it took; a paused run since
 // when and for what; a stopped run why it stopped and what to do next, from its own records (runStop).
@@ -656,7 +657,7 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
   const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
   const stop = stopped || paused ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
   const facts = [stopped && ['Why it stopped', stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
-  return `<section class="outcome${stopped ? ' stopped' : ''}" id="outcome" aria-label="Outcome">
+  return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Outcome">
 <p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
 <p class="lead">${lead}.${first ? ` Task ${taskLink(project, first.task)}.` : ''}</p>${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}</section>`;
 }
@@ -769,8 +770,8 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .graph-section{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .graph-section h2{margin:0 0 12px;font-size:17px}
 .run-summary{margin:0 0 8px;font-size:16px;font-weight:600}
-.outcome{margin:0 0 12px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
-.outcome.stopped{border-left:4px solid var(--bad)}.outcome .lead{margin:0 0 6px}.outcome-paused{margin:0 0 6px;font-weight:600;color:var(--warn)}
+.run-outcome-box{margin:0 0 12px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.run-outcome-box.stopped{border-left:4px solid var(--bad)}.run-outcome-box .lead{margin:0 0 6px}.outcome-paused{margin:0 0 6px;font-weight:600;color:var(--warn)}
 .outcome-facts{display:grid;gap:8px;margin:8px 0 0;font-size:14px}.outcome-facts div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:0 10px}
 .outcome-facts dt{color:var(--muted);font-weight:650}.outcome-facts dd{margin:0;overflow-wrap:anywhere}.outcome-facts p{margin:0}
 @media (max-width:760px){.outcome-facts div{grid-template-columns:1fr}}

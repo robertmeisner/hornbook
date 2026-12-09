@@ -113,6 +113,8 @@ A `checkSetup` that restores every LFS file (`git lfs checkout` with no path) pa
 
 When a check starts reading another LFS file, add it to the list in the same change; the guard checks only listed files, so a file left off the list stays a pointer and that check fails on it. After the next run, `hb doctor`'s `lfs check setup:` line shows the setup's time and the LFS bytes in its worktree, so the saving can be compared with the earlier runs.
 
+A `pointers` release also appends one `- Git LFS pointers:` line to the policy, so every workflow step reads it: the implement, implement-continue and fix prompts through the node core, and review and every other AI step through the policy system prompt. It tells agents that each LFS file in a run worktree is a pointer text starting `version https://git-lfs.github.com/spec/v1`, that `checkSetup` fills only the files it names and only when checks run, and that before viewing, judging, hashing or comparing an LFS file they fill just the files they need with `git lfs checkout <path>`, report a missing object rather than judge the pointer, and never treat a pointer as the file. A release without the setting, or with `content`, has no such line, and a `GIT_LFS_SKIP_SMUDGE` set in the shell adds none, since the build cannot see it.
+
 ## Windows long paths in run worktrees
 
 Windows refuses a file path longer than 260 characters unless Git is told to allow long paths, and a run worktree sits much deeper on disk than the person's own checkout. So a check that passes in a short checkout can still fail in a deep run worktree, most often when it creates nested Git repositories of its own, which do not inherit a `core.longpaths` the project set in its own config.

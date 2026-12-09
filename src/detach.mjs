@@ -17,6 +17,7 @@ import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { restoreBaseView } from './archon-gitconfig.mjs';
 import { withProgress } from './progress.mjs';
+import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
@@ -545,6 +546,10 @@ export async function supervise() {
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
   if (workflowSourceDir) process.on('exit', () => removeTempDir(workflowSourceDir));
   if (view) process.on('exit', () => restoreBaseView(project, view, null, true));
+  // DH-1731: a fresh launch (no recovery argv, not a protected recheck) gives Archon a temp folder in memory, which this
+  // supervisor owns and removes after Archon has exited; a resume or adopt keeps today's temp folder.
+  const memory = boundary || argv ? null : memoryTmpFor(project);
+  if (memory) process.on('exit', () => removeTempDir(memory.dir));
   const out = (text) => fs.writeSync(1, text);
   // The channel to the stager is this supervisor's own and must not reach the run child.
   delete process.env.NODE_CHANNEL_FD;
@@ -591,7 +596,7 @@ export async function supervise() {
   try { process.send?.('owned', () => {}); } catch { /* the stager is already gone */ }
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
-    : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env } };
+    : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
   const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);

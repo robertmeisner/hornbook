@@ -8,6 +8,7 @@ import { providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
+import { memoryTmpDecision, memoryTmpFacts, memoryTmpLine } from './run-memory-tmp.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
 import { checkSetupLine, lastCheckSetup } from './lfs-setup.mjs';
@@ -762,6 +763,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.localRemote = localRemoteStatus(project);
   const { available, reason, providers } = protectedAdmission(project, env);
   report.stepBoundary = { available, ...(reason && { reason }), providers };
+  // DH-1731: whether runs here get a temp folder in memory, its free space or the reason they do not.
+  report.memoryTmp = memoryTmpDecision(external.memoryTmp ?? memoryTmpFacts(project, env));
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.
   report.probes = probeStatus(project);
   report.probeReminder = probeReminder(project, { now });
@@ -1011,6 +1014,7 @@ export function printDoctor(r) {
   if (r.hb) console.log(originLine(r.hb));
   if (r.platform) console.log(`platform ${r.platform.platform}; supported ${r.platform.supported.join(', ') || 'any'}`);
   if (r.stepBoundary) console.log(boundaryLine(r.stepBoundary));
+  if (r.memoryTmp) console.log(memoryTmpLine(r.memoryTmp));
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
   // The same rows hb brief prints, after the spend line; a hand-built report may carry none.
   if (r.quota) {

@@ -499,6 +499,14 @@ export function validate(m, MANIFEST = 'the manifest') {
       if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) fail('disk.runGB must be a positive number of GB');
     }
   }
+  // DH-1731: "run": { "memoryTmp": false } keeps workflow runs on the caller's temp folder (src/run-memory-tmp.mjs).
+  if (m.run !== undefined) {
+    if (m.run === null || typeof m.run !== 'object' || Array.isArray(m.run)) fail('run must be an object');
+    for (const [k, v] of Object.entries(m.run)) {
+      if (k !== 'memoryTmp') fail(`run.${k} is not a setting`);
+      if (typeof v !== 'boolean') fail(`run.memoryTmp must be true or false, not ${JSON.stringify(v)}`);
+    }
+  }
   if (m.checkTiers !== undefined) {
     const tiers = m.checkTiers;
     const object = (v) => v && typeof v === 'object' && !Array.isArray(v);

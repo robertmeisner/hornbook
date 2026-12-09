@@ -1316,8 +1316,10 @@ const commands = {
     else process.stdout.write(renderReport(data));
   },
   clean() {
-    const r = opts.yes ? cleanRemove(project, { archive: opts.archive, print: opts.json ? undefined : (s) => console.log(s) })
-      : { ...cleanPlan(project, { archive: opts.archive }), removed: [], failed: [] };
+    // Phase lines go to stderr; per-item remove lines only under --json, as plain --yes prints each item on stdout.
+    const progress = (s, item) => { if (!item || opts.json) process.stderr.write(`${s}\n`); };
+    const r = opts.yes ? cleanRemove(project, { archive: opts.archive, progress, print: opts.json ? undefined : (s) => console.log(s) })
+      : { ...cleanPlan(project, { archive: opts.archive, progress }), removed: [], failed: [] };
     if (opts.json) show(r);
     else if (!opts.yes) console.log(formatClean(r));
     if (r.failed.length) process.exitCode = 1;

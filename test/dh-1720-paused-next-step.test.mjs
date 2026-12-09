@@ -18,14 +18,17 @@ function setup() {
   return project;
 }
 
-test('the paused next step names the human owner and the words form, never the agent PO or owner (AC #2), and the agent still may not resume (AC #3)', () => {
+test('the paused next step names the human owner and the words form, never the agent PO or owner (AC #2)', () => {
   const project = setup();
   const res = run(project, ['next-step', 'DH-2'], { as: 'claude:coord' });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /human:robert/);
   assert.match(res.stdout, /hb task resume DH-2 --person human:robert --words /);
   assert.doesNotMatch(res.stdout, /\(claude:coord\)/);
+});
 
+test('the agent coordinator still may not resume by itself, and the human owner\'s words recorded by it lift the pause (AC #3)', () => {
+  const project = setup();
   const refused = run(project, ['resume', 'DH-2', '--channel', 'chat: lift the pause'], { as: 'claude:coord' });
   assert.equal(refused.status, 1, refused.stdout);
   assert.match(refused.stderr, /may not resume/);

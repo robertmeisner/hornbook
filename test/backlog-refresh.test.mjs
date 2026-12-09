@@ -153,6 +153,26 @@ function buildConflict() {
 }
 const conflict = () => sharedSnapshot('refresh conflict', buildConflict);
 
+// DH-1549: the branch and main both name the active rel-2, the branch has its own commit and main a newer one.
+function buildDrift(file = 'work.txt', mainFile = 'news.txt') {
+  const p = fixtures.claimed();
+  const { project } = p;
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
+  commitWork(project, file);
+  fs.appendFileSync(path.join(project, mainFile), 'newer main\n');
+  commitAll(project, 'newer main');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const drift = () => sharedSnapshot('refresh drift', () => buildDrift());
+// Both sides change app.txt on the same release: the drift merge conflicts.
+const driftConflict = () => sharedSnapshot('refresh drift conflict', () => buildDrift('app.txt', 'app.txt'));
+
 // A branch cut before any release commit has no ledger to compare.
 function buildNoBranchLedger() {
   const p = fixtures.claimed();
@@ -480,5 +500,62 @@ describe('hb task refresh', () => {
     assert.match(text, /is READY; a task branch is refreshed only at IMPLEMENTING or REVIEW/);
     assert.match(text, /nothing was merged/);
     assert.deepEqual(refreshDirs(), []);
+  });
+});
+
+describe('hb task refresh --drift', () => {
+  test('merges a newer integration target into a branch on the active release and keeps the claim', () => {
+    const p = drift();
+    const { project } = p;
+    const claim = () => read(project, ['status', ID, '--json', '--no-fetch']).claim;
+    const { actor, baseline } = claim();
+    const oldHead = originHead(p);
+
+    const out = task(project, ['refresh', ID, '--drift', '--json'], { as: 'codex:w1' });
+
+    assert.equal(out.outcome, 'pushed');
+    assert.deepEqual(out.release, { from: 'rel-2', to: 'rel-2' });
+    assert.equal(out.from, oldHead);
+    assert.equal(originHead(p), out.to);
+    assert.doesNotThrow(() => git(project, 'merge-base', '--is-ancestor', 'origin/main', `origin/${BRANCH}`));
+    assert.equal(git(project, 'show', `origin/${BRANCH}:work.txt`), 'task work');
+    assert.equal(claim().actor.id, actor.id);
+    assert.equal(claim().baseline, baseline);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('a drift conflict changes no branch, names the files and leaves no worktree', () => {
+    const p = driftConflict();
+    const before = branches(p);
+    const head = originHead(p);
+    const err = task(p.project, ['refresh', ID, '--drift'], { as: 'codex:w1', fail: true });
+
+    assert.match(err, /conflicts in app\.txt/);
+    assert.match(err, /resolve the conflicting files/);
+    assert.equal(originHead(p), head);
+    assert.deepEqual(branches(p), before);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('a branch that already holds the target is a no-op', () => {
+    const p = fresh();
+    const head = originHead(p);
+    const out = task(p.project, ['refresh', ID, '--drift', '--json'], { as: 'codex:w1' });
+
+    assert.equal(out.outcome, 'no-op');
+    assert.equal(originHead(p), head);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('without --drift a same-release branch behind its target is left alone and the text names --drift', () => {
+    const p = drift();
+    const head = originHead(p);
+    const out = task(p.project, ['refresh', ID, '--json'], { as: 'codex:w1' });
+
+    assert.equal(out.outcome, 'no-op');
+    assert.equal(out.release, 'rel-2');
+    assert.equal(originHead(p), head);
+    assert.match(task(p.project, ['refresh', ID], { as: 'codex:w1' }), /--drift/);
+    assert.equal(originHead(p), head);
   });
 });

@@ -11,6 +11,8 @@ With the coordinator, define concrete goals from the owner’s stated purpose in
 
 Before READY, critically assess demonstrated need, fit to the project's goal, proportionate scope and an observable outcome. After a passed groom, still decline, narrow, defer or close as appropriate. Use existing records; the coordinator records goal fit when roles differ.
 
+Before READY, also check that the task is written for people, by three rules: a plain title that says in plain words what a person gains; a plain opening, the Description's first paragraph, of two to four plain sentences a newcomer understands, saying what changes, for whom, and what is in and out, with technical detail after it; and outcome first criteria, each stating the outcome a person can see and then the check that proves it. Ask the drafter to fix a task that misses one; a grill reports it as a should finding, never a blocker.
+
 For owner acceptance, compare evidence with the goal and convey conclusions and limits in the handoff or decision record. A checklist alone does not prove progress; acceptance is the owner’s separate decision.
 
 ## What you decide, one command each

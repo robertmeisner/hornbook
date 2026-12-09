@@ -2,6 +2,7 @@
 // injected and the records are fixture files, so no server is started, stopped or probed over the network.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -62,13 +63,13 @@ test('a dead page record shows the proposal, and a dead pid is not read', async 
   assert.deepEqual(ui, { state: 'dead', url: 'http://127.0.0.1:3090/', pid: DEAD_PID, command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
   await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
 
-  // A live pid whose page does not answer is equally a dead record, after exactly one read.
+  // DH-1762: any HTTP answer from a live pid's port is a running page, whatever its status, after exactly one read.
   writeJson(pageRecordPath(dir), record(dir, {}));
-  let failed = 0;
-  const unanswered = await uiState(dir, { fetchImpl: async () => { failed += 1; return { ok: false }; } });
-  assert.equal(failed, 1);
-  assert.equal(unanswered.state, 'dead');
-  assert.equal(unanswered.pid, process.pid);
+  let answered = 0;
+  const erroring = await uiState(dir, { fetchImpl: async () => { answered += 1; return { ok: false, status: 500 }; } });
+  assert.equal(answered, 1);
+  assert.equal(erroring.state, 'live', 'an HTTP answer of any status means the page process serves its port');
+  assert.equal(erroring.pid, process.pid);
   let thrown = 0;
   const refused = await uiState(dir, { fetchImpl: async () => { thrown += 1; throw new Error('ECONNREFUSED'); } });
   assert.equal(thrown, 1, 'a refused connection is one failed read');
@@ -100,5 +101,45 @@ test('a live console record alone does not make the line say running', async () 
   const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true }; } });
   assert.equal(reads, 0, 'a console is not the page, so nothing is read');
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
+  await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
+});
+
+// DH-1762: a real page on a local port whose `/` answers at once with a redirect to a page that takes 2 seconds to render,
+// or, when silent, a port that accepts connections and never answers. The 2-second timer is cleared when the server
+// closes, so no test waits for it.
+async function slowPage({ silent = false } = {}) {
+  const timers = new Set();
+  const server = http.createServer((req, res) => {
+    if (silent) return;
+    if (req.url === '/') { res.writeHead(302, { location: '/project/overview' }); res.end(); return; }
+    const timer = setTimeout(() => { timers.delete(timer); res.end('overview'); }, 2000);
+    timers.add(timer);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const close = () => new Promise((resolve) => {
+    for (const timer of timers) clearTimeout(timer);
+    server.closeAllConnections();
+    server.close(resolve);
+  });
+  return { port: server.address().port, close };
+}
+
+test('a live page whose / redirects at once to a page that takes 2 seconds to render shows as running', async (t) => {
+  const page = await slowPage();
+  t.after(page.close);
+  const dir = fixture('slow');
+  writeJson(pageRecordPath(dir), record(dir, { port: page.port }));
+  const ui = await uiState(dir);
+  assert.deepEqual(ui, { state: 'live', url: `http://127.0.0.1:${page.port}/`, pid: process.pid });
+  await assertBothOutputs(dir, ui, new RegExp(`ui: running at http://127\\.0\\.0\\.1:${page.port}/ \\(pid ${process.pid}\\)`));
+});
+
+test('a live pid whose port gives no answer within the limit shows the proposal', async (t) => {
+  const page = await slowPage({ silent: true });
+  t.after(page.close);
+  const dir = fixture('silent');
+  writeJson(pageRecordPath(dir), record(dir, { port: page.port }));
+  const ui = await uiState(dir, { timeout: 50 });
+  assert.deepEqual(ui, { state: 'dead', url: `http://127.0.0.1:${page.port}/`, pid: process.pid, command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
   await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
 });

@@ -1849,3 +1849,43 @@ test('approval: a REFINING task whose READY gate lists two reasons keeps its NEE
   assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: approve READY for DH-61: hb task ready DH-61 --channel "<approval>" --as <po> (not approved by the pump: its READY gate needs more: ${reasons.join('; ')})`]);
   assert.deepEqual(p.calls.filter((c) => c.startsWith('ready')), []);
 });
+
+// DH-1705: a claim of the pump whose accepted findings are owed repair evidence, and the adjudication that accepted them.
+const REPAIR = `repair: hb run hornbook-task --task DH-90 --as ${ACTOR}`;
+const repairFake = ({ runs = [run('build', 'task', 'DH-90', 'completed', 60), run('adj', 'adjudicate', 'DH-90', 'completed', 30)], claim = {}, starts } = {}) => fake({
+  runs, starts, recorded: Object.fromEntries(runs.map((r) => [r.id, 'passed'])),
+  brief: { claims: [{ task: 'DH-90', actor: { id: ACTOR }, since: at(90), lastActivity: at(1), ...claim }], next: [{ id: 'DH-90', stage: 'REVIEW', action: REPAIR }] },
+});
+
+test('an accepted finding owed repair evidence gets one repair build, with no NEEDS COORDINATOR line', async () => {
+  const p = repairFake();
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-90']);
+  assert.deepEqual(p.lines, ['repair build of DH-90 started: run new-run-1']);
+  // The repair build runs now, so the next cycle starts nothing and says nothing.
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-90']);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a repair build is left to the coordinator, with the repair line, unless every condition holds', async () => {
+  const line = (build) => `NEEDS COORDINATOR: DH-90 is REVIEW${build ? ` and its last build ${build}` : ''}: ${REPAIR}`;
+  const cases = {
+    'a build since the adjudication': [{ runs: [run('adj', 'adjudicate', 'DH-90', 'completed', 30), run('fix', 'task', 'DH-90', 'completed', 20)] }, 3, line('fix ended passed')],
+    'no adjudication on record': [{ runs: [run('build', 'task', 'DH-90', 'completed', 60)] }, 3, line('build ended passed')],
+    'no build place': [{}, 0, line('build ended passed')],
+    'another actor\'s claim': [{ claim: { actor: { id: 'codex:w1' } } }, 3, line('build ended passed')],
+  };
+  for (const [name, [given, builds, expected]] of Object.entries(cases)) {
+    const p = repairFake(given);
+    await p.cycle(builds, 0);
+    assert.deepEqual(p.calls, [], name);
+    assert.deepEqual(p.needs(), [expected], name);
+  }
+  // A start that fails is named once and not tried again by the same pump.
+  const p = repairFake({ starts: { 'hornbook-task DH-90': { error: 'branch refused' } } });
+  await p.cycle(3, 0);
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-90']);
+  assert.deepEqual(p.needs(), ['NEEDS COORDINATOR: the repair build of DH-90 did not start: branch refused', line('build ended passed')]);
+});

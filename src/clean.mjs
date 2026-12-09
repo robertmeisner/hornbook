@@ -349,6 +349,15 @@ function size(dir, top = true) {
 }
 
 const order = (items) => KINDS.flatMap((k) => items.filter((i) => i.kind === k));
+// Calls progress with `clean: <name> <seconds since the last call>s<extra>`.
+function timer(progress) {
+  let start = performance.now();
+  return (name, extra = '') => {
+    const t = performance.now();
+    progress(`clean: ${name} ${((t - start) / 1000).toFixed(2)}s${extra}`);
+    start = t;
+  };
+}
 
 /** Plan: { remove, keep }, arrays of { kind, name, reason, sha, ... }; throws when the plan cannot be made. With
  * archive, a finished task's worktree kept only for its own commits, changes or an unfinished journal is listed for
@@ -360,12 +369,16 @@ export function cleanPlan(project, opts) {
 
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
 // re-read) and the ledger commit the plan read.
-function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date() } = {}) {
+// progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612).
+function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {} } = {}) {
+  const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
   // The run list first: when it is unusable the plan fails before any git work.
   const runs = archonRuns(project);
+  phase('runs');
   must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
+  phase('fetch');
   const { local, origin, defaultBranch } = refs(project);
   const [main, ...others] = worktrees(project);
   const holds = [...heldStops(project), ...runs.filter(isOperatorStop).map((run) => ({
@@ -374,6 +387,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const checked = verdicts(project);
   const ledger = origin.get('hb/backlog');
   const tasks = backlog(project, ledger);
+  phase('backlog');
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline, integration or receipt reason.
   const kept = new Map();
@@ -392,19 +406,26 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const isKept = (name) => name === 'hb/backlog' || name.startsWith('hb/keep/') || keptReason(name) !== null;
   const targets = [...origin].filter(([name]) => isKept(name));
 
-  // One git call per target: every hb ref whose tip the target contains.
-  const merged = new Map();
-  for (const [name, tip] of targets) {
-    const out = must(project, ['for-each-ref', '--format=%(objectname)', '--merged', tip, 'refs/heads/hb', 'refs/remotes/origin/hb'], 'git for-each-ref failed');
-    for (const sha of out.split('\n').filter(Boolean)) if (!merged.has(sha)) merged.set(sha, name);
+  // Every hb ref tip some target contains, in one git call per 200 distinct target tips (repeated --merged lists the
+  // refs reachable from any of them); 200 keeps the command line far below Windows' 32767 characters.
+  const reachable = new Set();
+  const tipList = [...new Set(targets.map(([, tip]) => tip))];
+  for (let i = 0; i < tipList.length; i += 200) {
+    const out = must(project, ['for-each-ref', '--format=%(objectname)', ...tipList.slice(i, i + 200).flatMap((tip) => ['--merged', tip]), 'refs/heads/hb', 'refs/remotes/origin/hb'], 'git for-each-ref failed');
+    for (const sha of out.split('\n').filter(Boolean)) reachable.add(sha);
   }
-  // Those listings cover every hb ref, so an hb tip none of them names is not merged; only a detached HEAD needs the
-  // merge-base below.
-  for (const [name, sha] of [...local, ...origin]) if (name.startsWith('hb/') && !merged.has(sha)) merged.set(sha, null);
+  const hbCount = [...local.keys(), ...origin.keys()].filter((name) => name.startsWith('hb/')).length;
+  phase('reachability', ` (${hbCount} hb branches, ${targets.length} kept branches)`);
+  // An hb tip outside that set is not merged. Any other commit, and a detached HEAD, is named lazily: the first target,
+  // in targets' order, among the origin refs that contain it, in one git call per distinct commit; an unknown commit is
+  // not merged.
+  const merged = new Map();
+  for (const [name, sha] of [...local, ...origin]) if (name.startsWith('hb/') && !reachable.has(sha)) merged.set(sha, null);
   const mergedInto = (sha) => {
     if (!merged.has(sha)) {
-      const t = targets.find(([, tip]) => tip === sha || git(project, 'merge-base', '--is-ancestor', sha, tip).ok);
-      merged.set(sha, t?.[0] ?? null);
+      const r = git(project, 'for-each-ref', '--format=%(refname)', '--contains', sha, 'refs/remotes/origin');
+      const containing = new Set(r.ok ? r.stdout.split('\n').filter(Boolean) : []);
+      merged.set(sha, targets.find(([name]) => containing.has(`refs/remotes/origin/${name}`))?.[0] ?? null);
     }
     return merged.get(sha);
   };
@@ -565,6 +586,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     remove.push(item);
   }
 
+  phase('worktrees');
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
     if (!CANDIDATE.test(name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
@@ -580,6 +602,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     const why = heldReason(holds, holder.get(name), name) ?? branchRule(name, sha) ?? (localRemote ? null : 'origin is not the local remote');
     (why ? keep : remove).push({ kind: 'origin-branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
+  phase('branches');
   return { remove: order(remove), keep: order(keep), remote: { path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null } };
 }
 
@@ -777,9 +800,12 @@ function archiveWorktree(project, item, tips, now) {
 }
 
 /** Recomputes the plan, prints it, then removes each removable item; returns { remove, keep, removed, failed }. */
-export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date() } = {}) {
+// progress also receives `clean: remove <i>/<n> <kind> <name>` as each item starts, with the item as its second argument,
+// and a timed remove line at the end.
+export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
-  const plan = completePlan(project, { cwd, archive, now });
+  const plan = completePlan(project, { cwd, archive, now, progress });
+  const phase = timer(progress);
   const { remote } = plan;
   // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
   const [remove, keep] = [plan.remove, plan.keep].map((items) => (only ? items.filter(only) : items));
@@ -793,6 +819,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
       failed.push(i);
       print(line('failed', i));
     }
+    phase('remove', ` (0 removed, ${failed.length} failed)`);
     return { remove, keep, removed, failed };
   };
   let release = null;
@@ -807,7 +834,8 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
   }
   try {
     const keptWorktrees = new Map();
-    for (const item of remove) {
+    for (const [n, item] of remove.entries()) {
+      progress(`clean: remove ${n + 1}/${remove.length} ${item.kind} ${item.name}`, item);
       let why = changed(project, item);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
@@ -843,5 +871,6 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
   } finally {
     release?.();
   }
+  phase('remove', ` (${removed.length} removed, ${failed.length} failed)`);
   return { remove, keep, removed, failed };
 }

@@ -51,7 +51,7 @@ test('hb pump refuses --continuous with --cycles or --once', () => {
     assert.equal(r.status, 1);
     assert.match(r.stderr, new RegExp(`--continuous cannot go with ${flag}`));
   }
-  assert.match(hb('pump', '--help').stdout, /\[--land\] \[--continuous\]/);
+  assert.match(hb('pump', '--help').stdout, /\[--land \[--lane N\]\] \[--continuous\]/);
 });
 
 test('a continuous pump runs 400 cycles with no signal listener, records no limit, and an error end starts no successor', async () => {

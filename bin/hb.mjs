@@ -15,7 +15,7 @@ import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
-import { listRuns } from '../src/pump.mjs';
+import { LANE_MAX, laneSizeOk, listRuns } from '../src/pump.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { continuousPump } from '../src/pump-continuous.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
@@ -187,11 +187,12 @@ const USAGE = `hb <command> [--project dir] [--help]
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]  keep build and groom places full;
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first);
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
     check and land, waiting for the suite; it never accepts a task;
+    --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
     release or hb change; docs/guide/pump-continuous.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
@@ -517,7 +518,7 @@ const HELP = {
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
@@ -610,7 +611,7 @@ try {
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
-    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, continuous: { type: 'boolean' },
+    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
     'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
@@ -1424,12 +1425,16 @@ const commands = {
     };
     const limits = { builds: count('builds', 0), grooms: count('grooms', 0), cycles: count('cycles', 1), once: opts.once };
     for (const flag of ['cycles', 'once']) if (opts.continuous && opts[flag] !== undefined) throw new Error(`--continuous cannot go with --${flag}: a continuous pump has no cycle limit`);
+    // DH-1725: --lane sets the landing batch size for this pump, over pump.lane in hornbook.json.
+    const lane = opts.lane === undefined ? undefined : /^\d+$/.test(opts.lane) ? Number(opts.lane) : NaN;
+    if (lane !== undefined && opts.land !== true) throw new Error('--lane goes only with --land: it sets how many tasks one landing batch takes');
+    if (lane !== undefined && !laneSizeOk(lane)) throw new Error(`--lane needs a whole number from 1 to ${LANE_MAX}, not "${opts.lane}"`);
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     const actor = opts.as ?? process.env.HB_ACTOR;
-    if (opts.continuous) await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true });
-    else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true });
+    if (opts.continuous) await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true, lane });
+    else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane });
   },
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
@@ -1855,6 +1860,7 @@ if (asked) {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
     if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd)) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
+    if (opts.lane !== undefined && cmd !== 'pump') throw new Error('--lane applies only to hb pump --land');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
     // A dry-run flag never reaches deliver, lane or pump, which would launch, merge and record (DH-1608).

@@ -52,8 +52,11 @@ const REGRILL_WAIT_MS = 10 * 60 * 1000;
 // A task whose launch line is this recent is still being launched: the cycle's Archon list may not show its run yet.
 const LAUNCH_HOLD_MS = 5 * 60000;
 const GROOMS = 2;
-// shortcut: a lane under --land takes at most this many tasks, since the pump cannot know the suite time per task; make it an option when a project needs another size.
+// A lane under --land takes at most this many tasks unless --lane or the project's pump.lane names another size from 1
+// to LANE_MAX (DH-1725).
 const LANE = 5;
+export const LANE_MAX = 30;
+export const laneSizeOk = (n) => Number.isInteger(n) && n >= 1 && n <= LANE_MAX;
 const CYCLES = 360;
 const WAITING = Symbol('waiting for hb');
 const CLAIM_CHANGED = Symbol('claim changed');
@@ -151,7 +154,7 @@ export function launchOutcomes(project) {
 //   and without it no delivery retrospective starts
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, and memo.landing is the landing in flight, if any.
-export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
+export async function pumpCycle({ actor, builds, grooms, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
   // A journal deferral a fresh status shows against another claim is not that claim's attempt: dropping it for the
@@ -801,6 +804,15 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   async function landing() {
     // A failed release after a landing holds every later lane of this pump until it is started again (DH-1529).
     if (memo.releaseHold) return;
+    // The batch size: --lane, else pump.lane read at each landing so an edit needs no restart, else LANE (DH-1725).
+    let size = laneSize;
+    if (size === undefined) {
+      let setting;
+      try { setting = io.laneSetting?.(); } catch (e) { tell(`land:size-read:${e.message}`, `pump.lane could not be read (${quote(e)}); this pump lands nothing now`); return; }
+      if (setting == null) size = LANE;
+      else if (laneSizeOk(setting)) size = setting;
+      else { need(`land:size:${JSON.stringify(setting)}`, `pump.lane in hornbook.json is ${JSON.stringify(setting)}, not a whole number from 1 to ${LANE_MAX}; this pump prepares no lane until it is fixed, and builds and grooms go on`); return; }
+    }
     // The tasks a lane left out with a conflict get their repair once origin holds what they conflict with: after the
     // lane landed, or at once when no task joined it (the conflict is with origin itself).
     const conflicted = (...results) => {
@@ -832,7 +844,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     const set = [];
     for (const { id, condition } of verifying) {
       // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
-      if (set.length >= LANE || busy(id) || condition === 'PAUSED') continue;
+      if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
         if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) continue;
@@ -933,6 +945,9 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     }
   }
 }
+
+// The project's pump.lane as its manifest holds it, unchecked; undefined when it is not set (DH-1725).
+export const pumpLaneSetting = (project) => readProjectManifest(project)?.pump?.lane;
 
 // True when the pump releases after each landing: hb's own source checkout whose manifest sets pump.release to true.
 export const pumpReleaseOn = (project, own = ownCheckout) => own(project) && readProjectManifest(project)?.pump?.release === true;
@@ -1180,6 +1195,7 @@ export function projectIo(project, actor) {
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
     retro: () => readRetroFacts(project),
     releaseOn: () => pumpReleaseOn(project),
+    laneSetting: () => pumpLaneSetting(project),
     // hb release itself, as a process of its own so cycles go on beside it; its steps, or a throw naming its failed steps.
     async release(branch) {
       syncIntegration(project, branch);
@@ -1209,9 +1225,9 @@ export function hbDrift(seen, now) {
 
 // Hands over to `hb pump` on the hb now on disk: starts it with stdio inherited, in this process group (not detached),
 // and returns once it has started, so this process can exit and leave one pump. A failure to start is thrown.
-export async function reexecPump(project, { actor, builds, grooms, profile, cycles, land }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
+export async function reexecPump(project, { actor, builds, grooms, profile, cycles, land, lane }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
   const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
-    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), '--project', project], { stdio: 'inherit' });
+    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project], { stdio: 'inherit' });
   await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
   child.unref();
 }
@@ -1220,7 +1236,7 @@ export async function reexecPump(project, { actor, builds, grooms, profile, cycl
 // cycle after the first it hands over to a new pump, with the cycles left, when the active release or the hb code changed,
 // and returns without waiting for it.
 export async function pump(project, actor, {
-  builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, land = false, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
+  builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   drift = () => hbState(project), reexec = (args) => reexecPump(project, args),
 } = {}) {
@@ -1254,10 +1270,10 @@ export async function pump(project, actor, {
         held = false;
         await release();
         // The new pump prints its own lines and refusals on the inherited terminal; this one ends here.
-        await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }) });
+        await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }) });
         return;
       }
-      try { places = await pumpCycle({ actor, builds, grooms, land, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, land, lane, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);
     }
     await memo.landing;

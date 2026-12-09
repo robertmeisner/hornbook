@@ -999,6 +999,21 @@ test('filter form and bad input: a GET task box carrying the other filters; inva
   }
 });
 
+// DH-1733: runs recorded before the workflow rename carry the old name; the filter counts them under the current one.
+test('renamed workflows: one chip per workflow under its current name, listing runs of both names, each row keeping its own name', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, [
+    { run: ID(560), task: 'DH-1', workflow: 'hornbook-groom', verdict: 'passed', at: iso(20 * MIN), cost: 1, usd: 1 },
+    { run: ID(561), task: 'DH-1', workflow: 'harness-groom', verdict: 'passed', at: iso(10 * MIN), cost: 1, usd: 1 },
+  ]);
+  const chipTexts = (body) => [...body.split('<div class="fchips" role="group" aria-label="Workflow">')[1].split('</div>')[0].matchAll(/<a class="fchip"[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
+  assert.deepEqual(chipTexts(await page(s.url, '/p/shop/workflows')), ['All', 'hornbook-groom'], 'one chip under the current name, none for the old one');
+  const chosen = await page(s.url, '/p/shop/workflows?workflow=hornbook-groom');
+  assert.deepEqual(runIds(chosen), [ID(560), ID(561)], 'choosing the chip lists the runs of both names');
+  const row = chosen.slice(chosen.indexOf(`<tr data-run="${ID(561)}"`)).split('</tr>')[0];
+  assert.match(row, /<a class="run-link"[^>]*>harness-groom<\/a>/, 'the old run still names harness-groom on its row');
+});
+
 // ---- DH-1472: one line per run, the Round / step column only with a run in progress, and today's strip ----
 
 const headers = (html) => [...html.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]);

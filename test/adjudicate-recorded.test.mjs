@@ -106,13 +106,13 @@ describe('inspecting an adjudication a receipt already names', () => {
     const receipt = confirmed(hb, prop);
     assert.equal(status(p).stage, 'VERIFY');
     task(p, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'rework', '--channel', 'chat: no'], { as: 'human:robert' });
-    assert.equal(history(p).find((r) => r.receipt === receipt)?.counted, false, 'the reject set the receipt aside');
     const inspect = hb('--check', run, '--as', 'claude:coord');
     assert.equal(inspect.status, 0, err(inspect));
     assert.ok(inspect.stdout.equals(prop.bytes), 'stdout is exactly the proposal bytes');
     assert.ok(err(inspect).includes(`already recorded in ${receipt}`), err(inspect));
     assert.match(err(inspect), /a new --digest is refused as stale: groom DH-1 again/);
     assert.ok(!err(inspect).includes('nothing recorded; to confirm'), err(inspect));
+    assert.equal(history(p).find((r) => r.receipt === receipt)?.counted, false, 'the reject set the receipt aside');
   });
 
   test('a confirmed task adjudication that still counts is reported recorded, with no refusal note and no --digest action', () => {
@@ -122,7 +122,6 @@ describe('inspecting an adjudication a receipt already names', () => {
     const prop = propose(p, 'task', run);
     const hb = fakeArchon(p, root, prop, 'task');
     const receipt = confirmed(hb, prop);
-    assert.equal(history(p).find((r) => r.receipt === receipt)?.run, run);
     const inspect = hb('--check', run, '--as', 'claude:coord');
     assert.equal(inspect.status, 0, err(inspect));
     assert.ok(inspect.stdout.equals(prop.bytes), 'stdout is exactly the proposal bytes');
@@ -131,5 +130,6 @@ describe('inspecting an adjudication a receipt already names', () => {
     const json = JSON.parse(hb('--check', run, '--as', 'claude:coord', '--json').stdout);
     assert.ok(json.actionable.next_action.includes(`already recorded in ${receipt}`), json.actionable.next_action);
     assert.doesNotMatch(json.actionable.next_action, /--digest/);
+    assert.equal(history(p).find((r) => r.receipt === receipt)?.run, run);
   });
 });

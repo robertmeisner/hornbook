@@ -186,6 +186,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
       - [A checkout that replaces a registered clone](guide/customising.md#a-checkout-that-replaces-a-registered-clone): the `hb doctor` relocation line and how to move a registration without losing its runs
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
     - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+    - [Where each setting comes from](guide/customising.md#where-each-setting-comes-from)
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.

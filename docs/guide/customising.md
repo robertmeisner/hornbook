@@ -142,19 +142,7 @@ A domain harness is a repository of your own that builds on this builder for ano
 
 **What it cannot change.** The build does not stop a project from removing, disabling or replacing the shipped `workflows` component, but a project that does so has no delivery workflows: the shipped policy asks agents to add domain-specific workflows of their own and to propose changes to the shipped ones upstream instead. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
 
-**Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
-
-- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it. A disabled tool component, such as `"rtk": { "enabled": false }`, stays listed in the release but is not downloaded by `hb apply` or `hb tools`, gets no hook from hb (`hb apply` removes the Codex project hook entry it wrote earlier), and `hb doctor` shows its row as disabled without checking or suggesting its hooks. A command that needs a disabled Archon that is not installed stops with `Archon is not installed: the archon component is disabled, so hb tools does not install it`.
-- `checks`, `archon`, `limits`, `testBudget`, `optimisation` and `improvement` merge key by key.
-- `checks` also takes the single string `"none"`, which declares that no internal check runs: a file's own `"none"` replaces an inherited map, and a file's own map, an empty one included, replaces an inherited `"none"`.
-- `providers` merge by provider, then by vendor under its `keys`.
-- `providerProfiles` is inherited whole, or replaced whole by the file's own policy: it never merges key by key, so a project that supplies one must repeat every profile it keeps. Its `accounts` are references only, and each profile's own mapping is checked where it is built. A release built from the policy selects one allowed profile per fresh run with `--profile <id>` (or the first allowed when omitted), and an explicit profile is refused on a release built without the run-time selection capability. See [provider profiles](models.md#provider-profiles).
-- An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
-- `policy.append` lines are the base's lines followed by yours.
-- `modelClasses` takes the value the extending file sets, and the base's otherwise, in the manifest check; `hb metrics` reads it from the project's own manifest file only, because it runs offline and never fetches a base. See [model classes](models.md#model-classes).
-- Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
-
-`hb component add` with an id the base already has writes that id into the extending file, so its fields merge over the inherited component by the first rule.
+**Merge rules.** How each setting of a layer combines with the layer it extends, and where hb reads it, is in [Where each setting comes from](#where-each-setting-comes-from).
 
 **Layout.** The example below is a `2d-game` repository. Its files are:
 
@@ -283,6 +271,134 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 8. **Undo with `hb rollback`.** The previous installed release becomes active. Review settings and pins separately and inspect the working tree before deciding what to keep. To restore the layout after a name change, first reverse the recorded moves. See [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names).
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the manifest version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
+
+### Where each setting comes from
+
+A `hornbook.json` that extends another file is a layer over it: a project over a domain harness, a domain harness over the builder's profile. For each setting, the table says how a layer's value combines with the layer below, whether hb reads the merged result or only the project's own file, and which `hb diff` output shows a change. `src/manifest.mjs` (`loadManifest`) does the merge; a setting read from the project's own file only has no effect when a domain layer sets it.
+
+| Key | How a layer's value combines with the one below | Read from | `hb diff` shows it as |
+| --- | --- | --- | --- |
+| `components` | Merged by id, one level deep: a field the layer sets replaces that field, so a `source` replaces the whole source; `null` removes the component | merged layers | `Components:` lines; security line `component: <id>` for a component added, removed, moved to another pin, or enabled or disabled |
+| `checks` | Merged key by key; `"none"` replaces an inherited map, and a map, an empty one included, replaces an inherited `"none"` | merged layers | `Checks:` lines (of `checkTiers.full` instead when that is set); security lines `check: <name>` for a check removed or emptied, and `check: checks: none` |
+| `checkSetup` | Replaced whole | merged layers | not shown |
+| `checkTiers` | Replaced whole; with a merged `checks: "none"` it is refused | merged layers | `Checks:` lines, which compare its `full` tier |
+| `limits` | Merged key by key | merged layers | security line `limit: <name>` when `runUsd`, `runTokens`, `stepUsd`, `dayUsd` or `dayTokens` is raised or removed |
+| `testBudget` | Merged key by key | merged layers | not shown |
+| `archon` (with `workflowPlugins`) | Merged key by key, so a nested value such as `workflowPlugins` is replaced whole; an inherited `workflowPlugins`, when the layer sets none, drops the ids the layer removes with `null` | merged layers | `Archon:` lines for `provider`, `model` and `effort`; security line `provider: <id>` for a provider added (`workflowPlugins` not shown) |
+| `providers` | Merged by provider, then key by key under its `keys` | merged layers | not shown |
+| `providerProfiles` | Replaced whole | merged layers | not shown |
+| `policy` | `append` lines appended: the lower layer's lines first, then this layer's | merged layers | `Policy: changed` or `Policy: unchanged`; security line `policy: <line>` for a line removed |
+| `modelSet` | Replaced whole | merged layers; a project's own `workflow-models.yaml` wins over it | security line `provider: <id>` when the set brings in a provider |
+| `modelClasses` | Replaced whole | merged layers for the build and its check; `hb metrics` reads the project's own file only (src/model-classes.mjs) | not shown |
+| `jev` | Replaced whole | merged layers | not shown |
+| `lfs` | Replaced whole | merged layers | not shown |
+| `taskRunLimit` | Replaced whole | merged layers | not shown |
+| `version` | Replaced whole | merged layers for the release id; a bump (`hb build --bump`, `hb upgrade`) reads and writes the project's own file only (`bumpVersion` in src/build.mjs) | not shown |
+| `pump` | Replaced whole | the project's own file only: `hb pump` reads `pump.release` there (src/pump.mjs) | not shown |
+| `deliveryRetro` | Replaced whole | the project's own file only (src/retro-due.mjs, src/ui-retro.mjs); a lower layer's value is only checked | not shown |
+| `integration` | Replaced whole | the project's own file only, as committed (src/integrate.mjs) | not shown |
+| `workflowRemote` | Replaced whole | the project's own file only; a linked worktree reads its primary checkout's file (components/backlog/lib/remotes.mjs) | not shown |
+| `release` | Replaced whole | merged layers (`hb release` in src/release.mjs, and the build) | not shown |
+| `optimisation`, `improvement` | Merged key by key | merged layers | not shown |
+| Any other top-level key, such as `name`, `agents`, `implementMaxTries` or `checkLimitSeconds` | Replaced whole: the most derived layer that sets it wins | merged layers | not shown |
+
+**A three-layer example.** A small local base, a domain that extends it and a project that extends the domain. A real domain harness extends the shipped profile (`hb:default`, or the builder by git reference) instead of a small local base like this one. The three files sit in sibling folders.
+
+`base/hornbook.json`:
+
+```json
+{
+  "name": "base",
+  "version": "1.0.0",
+  "components": {
+    "notes": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/notes.git", "commit": "1111111111111111111111111111111111111111" } },
+    "lint-guard": { "kind": "plugin", "source": { "type": "git", "url": "https://example.com/lint-guard.git", "commit": "2222222222222222222222222222222222222222" } }
+  },
+  "checks": { "test": "npm test" },
+  "checkTiers": {
+    "quick": { "test": "npm run test:quick" },
+    "full": { "test": "npm test" },
+    "singleTest": ["npm", "test", "--", "{test}"]
+  },
+  "limits": { "runUsd": 20, "stepUsd": 5 },
+  "policy": { "append": ["- Keep changes small."] }
+}
+```
+
+`domain/hornbook.json`, which disables `notes`, removes `lint-guard` and adds `sprites`:
+
+```json
+{
+  "name": "2d-game",
+  "version": "0.1.0",
+  "extends": "../base",
+  "components": {
+    "notes": { "enabled": false },
+    "lint-guard": null,
+    "sprites": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/sprites.git", "commit": "3333333333333333333333333333333333333333" } }
+  },
+  "checks": { "sprite-names": "node check-sprite-names.mjs" },
+  "checkTiers": {
+    "quick": { "sprite-names": "node check-sprite-names.mjs" },
+    "full": { "test": "npm test", "sprite-names": "node check-sprite-names.mjs" },
+    "afterFix": { "sprite-names": "node check-sprite-names.mjs" },
+    "singleTest": ["node", "--test", "{test}"]
+  },
+  "limits": { "runUsd": 40 },
+  "policy": { "append": ["- Sprite files use lowercase kebab-case names."] }
+}
+```
+
+`project/hornbook.json`, which moves `sprites` to another commit and sets its own check command, step limit and check tiers:
+
+```json
+{
+  "name": "my-game",
+  "version": "0.3.0",
+  "extends": "../domain",
+  "components": {
+    "sprites": { "source": { "type": "git", "url": "https://example.com/sprites.git", "commit": "4444444444444444444444444444444444444444" } }
+  },
+  "checks": { "test": "npm run test:all" },
+  "checkTiers": {
+    "quick": { "test": "npm run test:quick" },
+    "full": { "test": "npm run test:all" },
+    "singleTest": ["npm", "test", "--", "{test}"]
+  },
+  "limits": { "stepUsd": 8 },
+  "policy": { "append": ["- Levels live under levels/."] }
+}
+```
+
+The merged result for the project, as `loadManifest` returns it, leaving out `extends` (the project's own), the empty `bases` record hb adds, and the empty `archon`, `testBudget` and `optimisation` maps the merge always returns. `notes` keeps its base fields and is disabled, `lint-guard` is gone, `sprites` has the project's source, `checks` and `limits` merged key by key, the policy lines run base first, and `checkTiers` is the project's own, without the domain's `afterFix`:
+
+```json
+{
+  "name": "my-game",
+  "version": "0.3.0",
+  "components": {
+    "notes": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/notes.git", "commit": "1111111111111111111111111111111111111111" }, "enabled": false },
+    "sprites": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/sprites.git", "commit": "4444444444444444444444444444444444444444" } }
+  },
+  "checks": { "test": "npm run test:all", "sprite-names": "node check-sprite-names.mjs" },
+  "checkTiers": {
+    "quick": { "test": "npm run test:quick" },
+    "full": { "test": "npm run test:all" },
+    "singleTest": ["npm", "test", "--", "{test}"]
+  },
+  "limits": { "runUsd": 40, "stepUsd": 8 },
+  "policy": { "append": ["- Keep changes small.", "- Sprite files use lowercase kebab-case names.", "- Levels live under levels/."] }
+}
+```
+
+**Notes on single settings.**
+
+- **A disabled component.** `{ "enabled": false }` keeps everything else and disables the component. A disabled tool component, such as `"rtk": { "enabled": false }`, stays listed in the release but is not downloaded by `hb apply` or `hb tools`, gets no hook from hb (`hb apply` removes the Codex project hook entry it wrote earlier), and `hb doctor` shows its row as disabled without checking or suggesting its hooks. A command that needs a disabled Archon that is not installed stops with `Archon is not installed: the archon component is disabled, so hb tools does not install it`.
+- **`hb component add` with a base id.** With an id the base already has, it writes that id into the extending file, so its fields merge over the inherited component by id.
+- **`checks: "none"`.** The single string `"none"` declares that no internal check runs. A file's own `"none"` replaces an inherited map, and a file's own map, an empty one included, replaces an inherited `"none"`.
+- **`workflowPlugins`.** An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
+- **`providerProfiles`.** It is inherited whole, or replaced whole by the file's own policy: it never merges key by key, so a project that supplies one must repeat every profile it keeps. Its `accounts` are references only, and each profile's own mapping is checked where it is built. A release built from the policy selects one allowed profile per fresh run with `--profile <id>` (or the first allowed when omitted), and an explicit profile is refused on a release built without the run-time selection capability. See [provider profiles](models.md#provider-profiles).
+- **`modelClasses`.** The manifest check takes the value the extending file sets, and the base's otherwise; `hb metrics` reads it from the project's own manifest file only, because it runs offline and never fetches a base. See [model classes](models.md#model-classes).
 
 ### Moving a project's own harness into a domain harness
 

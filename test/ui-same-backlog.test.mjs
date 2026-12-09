@@ -55,7 +55,7 @@ test('#1 the Project options name a clashing manifest name with its folder and k
 test('#1 a clash of folder basenames too names the full folder; a fake with no manifest name keeps its name', () => {
   const projects = [{ dir: path.join(TEST_TMP, 'a', 'app'), name: 'App' }, { dir: path.join(TEST_TMP, 'b', 'app'), name: ' app ' }];
   assignKeys(projects);
-  assert.deepEqual(projects.map((p) => p.name), [`App (${projects[0].dir})`, ` app  (${projects[1].dir})`]);
+  assert.deepEqual(projects.map((p) => p.name), [`App (${projects[0].dir})`, `app (${projects[1].dir})`]);
   const fake = [{ key: 'x', name: 'x' }];
   assert.equal(frame(fake).includes('>x</option>'), true);
 });

@@ -2,7 +2,7 @@
 // mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page address, Help and
 // the console link, and a top bar with the breadcrumb and live counters.
 import { BRAND_MARK } from './ui-brand-mark.mjs';
-import { dash, escapeHtml as escape, newTab } from './ui-components.mjs';
+import { dash, escapeHtml as escape, newTab, repeatsBacklog } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { restartScript } from './ui-restart.mjs';
@@ -266,7 +266,8 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   // DH-1604: the counters count the page's project, or every named one on All projects, and their title says which.
-  const needYou = (all ? projects : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
+  // DH-1653: on All projects a backlog two checkouts read counts once.
+  const needYou = (all ? projects.filter((p) => !repeatsBacklog(p, projects)) : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
   const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running)}<span class="counter amber">${needYou} need you</span></div>`;
   return `<!doctype html>
 <html lang="en">

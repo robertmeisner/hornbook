@@ -68,6 +68,12 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Projects with files of their own](guide/getting-started.md#projects-with-files-of-their-own)
       - [Legacy refusal transcripts](guide/getting-started.md#legacy-refusal-transcripts)
     - [Checked on](guide/getting-started.md#checked-on)
+- [`guide/local-remote.md`](guide/local-remote.md): where the local remote `hb init --local-remote` makes lives, moving a checkout, re-adopting its bare and which copies share Git LFS data.
+  - [Where the local remote lives](guide/local-remote.md#where-the-local-remote-lives)
+  - [Moving or renaming a checkout](guide/local-remote.md#moving-or-renaming-a-checkout)
+  - [Re-adopting a moved local remote](guide/local-remote.md#re-adopting-a-moved-local-remote)
+  - [A bare outside the store](guide/local-remote.md#a-bare-outside-the-store)
+  - [Git LFS data: checkouts, worktrees, clones and bares](guide/local-remote.md#git-lfs-data-checkouts-worktrees-clones-and-bares)
 - [`guide/checks.md`](guide/checks.md): check tiers, check setup, Git LFS content in run worktrees and projects graded outside the harness.
   - [Check tiers](guide/checks.md#check-tiers)
   - [Check setup](guide/checks.md#check-setup)

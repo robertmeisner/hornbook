@@ -4560,7 +4560,9 @@ const HELP = `usage: task.mjs <command> [args]
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>
-  pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
+  pause <id> --reason R
+    a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's chat words with hb task resume <id> --person human:<name> --words "..." --source "..."
+  resume <id> --channel C | scope-change <id> --reason R [--regrill]
   handover <task...|*> --authorization FILE --as <appointed-agent>  record explicit human words/source for existing tasks atomically
   appoint-coordinator <task|*> --delegate <actor> --channel <appointment>  record a human owner's appointment
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R

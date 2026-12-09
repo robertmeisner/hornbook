@@ -68,7 +68,7 @@ test('#2 the /overview summary rows name both novenuma checkouts by folder', asy
   assert.deepEqual(rows, ['novenuma (novenuma)', 'novenuma (novenuma-b)', 'shop']);
 });
 
-const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).toString().trim();
 
 test('#3 two clones of one bare repository share a non-empty identity; a clone pushed to another remote gets another', () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'identity-'));

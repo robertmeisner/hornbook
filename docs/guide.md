@@ -184,6 +184,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Archon projects and probes](guide/customising.md#archon-projects-and-probes)
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
     - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+    - [Checking a domain harness before tagging](guide/customising.md#checking-a-domain-harness-before-tagging), with `hb validate --domain`
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.

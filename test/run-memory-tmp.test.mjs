@@ -63,7 +63,7 @@ test('a launch-time sweep removes a leftover of an exited owner and an old one w
   const env = { HB_TEST_MEMORY_TMP_ROOT: root, HB_TEST_DISK_FREE_BYTES: String(8 * GB) };
   const dir = path.join(root, `hb-run-${process.getuid()}`);
   fs.mkdirSync(dir, { mode: 0o700 });
-  const exited = spawnSync(process.execPath, ['-e', '0']).pid;
+  const exited = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
   const dead = fs.mkdtempSync(path.join(dir, 'run-'));
   fs.writeFileSync(path.join(dead, 'owner.json'), JSON.stringify({ pid: exited, host: os.hostname() }));
   const live = markTempOwner(fs.mkdtempSync(path.join(dir, 'run-')));

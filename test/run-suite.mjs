@@ -146,8 +146,8 @@ const TEXT_READERS = [
   // Relative link destinations outside the pages enumerated above.
   [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
   [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
-  // DH-1536: the README's pictures, which readme-graphics regenerates and readme-shape requires.
-  [/^docs\/assets\/readme-(?:how-it-works|before-after|hb-ui)\.svg$/, 'guide-links readme-quickstart readme-shape'],
+  // DH-1536: the README's pictures, which readme-graphics regenerates and readme-shape requires, with their DH-1652 narrow drawings.
+  [/^docs\/assets\/readme-(?:how-it-works|before-after|hb-ui)(?:-narrow)?\.svg$/, 'guide-links readme-quickstart readme-shape'],
   [/^docs\/assets\/readme-(?:architecture|workflow)\.svg$/, 'readme-quickstart'],
   ['scripts/readme-graphics.mjs', 'readme-quickstart'],
   [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],

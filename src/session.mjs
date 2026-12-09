@@ -418,7 +418,7 @@ const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom',
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {
     const [sub, ...rest] = args;
-    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && rest.includes('--example')) || (sub === 'next' && rest.includes('--parallel')) || rest.includes('--dry-run');
+    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && rest.includes('--example')) || (sub === 'next' && rest.includes('--parallel')) || (sub === 'evidence' && !rest.includes('--file')) || rest.includes('--dry-run');
   }
   if (READS.has(cmd) || opts.help || opts.version) return true;
   if (cmd === 'run') return !!opts.preflight || opts.wait !== undefined || opts.cancel !== undefined || (opts.check !== undefined && !opts.digest && !opts.reconcile && !opts.close);

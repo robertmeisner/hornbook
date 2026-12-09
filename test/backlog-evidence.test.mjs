@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { readsOnly } from '../src/session.mjs';
 import { fixtures, ledgerTip, run, task, tmp } from './backlog-helpers.mjs';
 
 const dir = tmp();
@@ -87,4 +88,11 @@ test("only the task's coordinator, PO, owner or their delegate may add", () => {
   const payload = put(JSON.stringify({ files: [{ name: 'payload.txt', bytes: 12, sha256: sha('a rerun log\n') }] }), 'payload.json');
   const record = refused(p, ['record', 'DH-1', 'evidence', '--file', payload]);
   assert.match(record.stderr, /hb task evidence/);
+});
+
+test('evidence list and show are reads for an unoriented session; an add is a write', () => {
+  assert.equal(readsOnly('task', ['evidence', 'DH-1']), true);
+  assert.equal(readsOnly('task', ['evidence', 'DH-1', '--json']), true);
+  assert.equal(readsOnly('task', ['evidence', 'DH-1', '--show', 'a'.repeat(64)]), true);
+  assert.equal(readsOnly('task', ['evidence', 'DH-1', '--file', 'x.log']), false);
 });

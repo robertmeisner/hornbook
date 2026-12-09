@@ -167,6 +167,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Goal questions and reviews](guide/roles.md#goal-questions-and-reviews): `hb task goals show` and `hb task goals review`
   - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only as a summary of counts, then one compact row per experiment grouped by decision (a short title, the decision, its before and after numbers and next check) that opens to the full card (its option as the title, then why, measured, decision, next check, and the evidence folded), beside run suggestions and lessons on open improvement tasks
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
+- [`guide/optimise-review.md`](guide/optimise-review.md): `hb optimise review --as <you>` measures each due optimisation entry from the run records, settles it as works, fails or unclear, and files an improvement or an hb draft for a new drop.
 - [`guide/retro.md`](guide/retro.md): the read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, which writes a delivery retrospective and a list of proposals; `hb pump` also starts it at the `deliveryRetro` cadence in `hornbook.json`.
   - [Running it](guide/retro.md#running-it)
   - [Cadence](guide/retro.md#cadence)

@@ -14,6 +14,7 @@ export async function reexecContinuous(project, { actor, builds, grooms, profile
     ...(sessionArg(carried) ? ['--carry-session', sessionArg(carried)] : [])], { stdio: 'inherit' });
   await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
   child.unref();
+  return child; // DH-1607: the hand-over checks that this child took over
 }
 
 // pump()'s two lines that would name Infinity cycles, said for a pump with no limit.

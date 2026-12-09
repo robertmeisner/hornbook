@@ -305,6 +305,7 @@ test('comments and presentational tags are left out and an image shows as its de
     'README.md': [
       '<p align="center">', '  <img src="docs/assets/logo.png" alt="x">', '  <br>', '</p>',
       '<p align="center"><em>Route text</em></p>', '',
+      '<picture>', '  <source media="(max-width: 700px)" srcset="docs/pic-narrow.svg">', '  <img src="docs/pic.png" alt="A drawn picture">', '</picture>', '',
       '# Readme', '',
       '<!-- One-line-comment -->', '',
       'Before <!-- Inline-comment --> after.', '',
@@ -330,7 +331,7 @@ test('comments and presentational tags are left out and an image shows as its de
   assert.ok(doc.includes('<p>Visible text</p>') && doc.includes('<p>Before  after.</p>'), 'the text around a comment stays');
   assert.ok(doc.includes('<code>&lt;!-- kept-in-span --&gt;</code>') && doc.includes('<pre><code>&lt;!-- kept-in-fence --&gt;</code></pre>'), 'a comment in code stays code');
   assert.ok(doc.includes('<p>Route text</p>'), 'the presentational tags go and their text stays');
-  for (const tag of ['&lt;p', '&lt;img', '&lt;br', '&lt;em']) assert.ok(!doc.includes(tag), `no ${tag} text`);
+  for (const tag of ['&lt;p', '&lt;img', '&lt;br', '&lt;em', '&lt;picture', '&lt;source', '&lt;/picture']) assert.ok(!doc.includes(tag), `no ${tag} text`);
   assert.ok(doc.includes('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;'), 'a script tag stays escaped text');
   assert.ok(doc.includes('&lt;a href=&quot;https://evil.example/r&quot;&gt;raw anchor&lt;/a&gt;'), 'an anchor tag stays escaped text');
   assert.ok(doc.includes('<span class="doc-image">ci</span>'), 'an image shows as its description');

@@ -278,24 +278,46 @@ export function tasksBoard(project, { read, selected, ctx, dates, allDone = fals
 
 // DH-1698: the Tasks page's script on the board and list layouts (not Links, DH-1680). A plain click on a card's or row's task link fetches that address and
 // swaps in its pane, its layout switch, its Show all done link and its selected mark, then pushes the address, so the
-// board keeps its element and scroll; Back and Forward swap the same way. A modified or middle click, a click another
-// script handled, a failed fetch or a page without a pane on both sides is an ordinary navigation. It uses only
-// single-class selectors. shortcut: a board with no task open has no pane to swap, so its first click loads the page; wrap
-// the board in place if that reload is reported.
+// board keeps its element and scroll; Back and Forward swap the same way. A board with no task open is wrapped in place
+// in the fetched tasks view beside the pane, and a board address unwraps it again. A modified or middle click, a click
+// another script handled, a failed fetch or a page that is neither a pane nor the board is an ordinary navigation. It
+// uses only single-class selectors.
 export const PANE_SCRIPT = `(() => {
   const here = () => location.pathname + location.search;
   let shown = here(), asked = 0;
   const items = (d) => [...d.querySelectorAll('.stage-card'), ...d.querySelectorAll('.task-row')];
+  // The board's nodes, from the one after the layout switch (or the first) to its scroll box, move into the fetched
+  // tasks view's board column, in place of the fetched board.
+  const wrap = (next) => {
+    const scroll = document.querySelector('.stage-scroll'), view = next.querySelector('.tasks-view');
+    if (!scroll || !view || !view.querySelector('.board-col')) return false;
+    const box = scroll.parentNode, kids = [...box.children], nav = document.querySelector('.layout-switch');
+    const board = kids.slice(nav && nav.parentNode === box ? kids.indexOf(nav) + 1 : 0, kids.indexOf(scroll) + 1);
+    const fresh = document.importNode(view, true);
+    box.insertBefore(fresh, board[0]);
+    fresh.querySelector('.board-col').replaceChildren(...board);
+    return true;
+  };
+  const unwrap = () => {
+    const view = document.querySelector('.tasks-view'), col = view && view.querySelector('.board-col');
+    if (!col) return false;
+    view.replaceWith(...col.children);
+    return true;
+  };
   const swap = (html) => {
     const next = new DOMParser().parseFromString(html, 'text/html');
     const pane = document.querySelector('.task-pane'), fresh = next.querySelector('.task-pane');
-    if (!pane || !fresh) return false;
-    pane.replaceWith(document.importNode(fresh, true));
+    // Moving the board resets its sideways scroll in a browser, so it is put back.
+    const scroll = document.querySelector('.stage-scroll'), left = scroll ? scroll.scrollLeft : 0;
+    const theirs = items(next), at = theirs.findIndex((li) => li.classList.contains('selected'));
+    if (pane && fresh) pane.replaceWith(document.importNode(fresh, true));
+    else if (!(fresh ? wrap(next) : next.querySelector('.stage-scroll') && unwrap())) return false;
+    if (scroll) scroll.scrollLeft = left;
     const nav = document.querySelector('.layout-switch'), freshNav = next.querySelector('.layout-switch');
     if (nav && freshNav) nav.replaceWith(document.importNode(freshNav, true));
     const all = next.querySelector('.stage-all');
     if (all) for (const a of document.querySelectorAll('.stage-all')) a.setAttribute('href', all.getAttribute('href'));
-    const mine = items(document), theirs = items(next), at = theirs.findIndex((li) => li.classList.contains('selected'));
+    const mine = items(document);
     // A list that changed since the page was read keeps its marks rather than mark the wrong card.
     if (mine.length === theirs.length) mine.forEach((li, i) => {
       li.classList.toggle('selected', i === at);
@@ -303,7 +325,7 @@ export const PANE_SCRIPT = `(() => {
     });
     // At 1100 px and below the pane sits above the board: bring it into view when it is above the window.
     const opened = document.querySelector('.task-pane');
-    if (opened.getBoundingClientRect().top < 0) opened.scrollIntoView();
+    if (opened && opened.getBoundingClientRect().top < 0) opened.scrollIntoView();
     return true;
   };
   const load = async (url, push) => {

@@ -19,7 +19,7 @@ import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, shared
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
-import { withLongPaths } from './git-longpaths.mjs';
+import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -224,7 +224,15 @@ export const lfsEnv = (project, release) => {
 };
 // The environment of a run's Archon process and of host checks and their worktrees: `base` with the release's lfs
 // variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
-export const runGitEnv = (project, release, base = process.env, platform = process.platform) => ({ ...withLongPaths(base, platform), ...lfsEnv(project, release) });
+// A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
+// the base or a Git config the project reads already sets is kept, and no Git config file is written.
+export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
+  const lfs = lfsEnv(project, release);
+  const env = { ...withLongPaths(base, platform), ...lfs };
+  if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
+  if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
+  return withConfigEntry(env, 'checkout.workers', '0');
+};
 export const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,

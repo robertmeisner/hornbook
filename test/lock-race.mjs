@@ -16,7 +16,7 @@ export const ledgerPush = (command, args) => (command === 'git' && args[0] === '
 // Another writer moves origin's ledger by one commit from its clone `other`: an empty commit, or one that changes `file`
 // (its content is the parent's id, so every write changes it). Returns the old and the new ledger commit.
 export function rivalWrite(other, file) {
-  const git = (args, env) => cp.execFileSync('git', args, { cwd: other, encoding: 'utf8', windowsHide: true, ...(env && { env: { ...process.env, ...env } }) }).trim();
+  const git = (args, env) => cp.execFileSync('git', args, { cwd: other, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true }).trim();
   git(['fetch', '-q', 'origin', `+${LEDGER}:refs/remotes/origin/hb/backlog`]);
   const old = git(['rev-parse', 'refs/remotes/origin/hb/backlog']);
   let tree = `${old}^{tree}`;

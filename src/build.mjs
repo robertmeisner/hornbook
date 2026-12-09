@@ -818,12 +818,12 @@ function workflowSources(dir) {
 
 // The provider-profile bundle (DH-1169): each allowed profile rendered from the same pristine workflow sources as the
 // conventional render, its step caps derived from this project's runs by the variant's own binding, and its variant
-// bytes hashed beside the resolved routing, efforts, gates and sessions. `recordedCaps` reproduces a build's caps on
-// recovery instead of deriving them from later runs.
-function renderProfiles(manifest, projectDir, releaseDir, pristine, tokens, agents, stepUsd, nodeCore, recordedCaps) {
+// bytes hashed beside the resolved routing, efforts, gates and sessions. `runs` are the journal runs the caps are measured
+// from (none when the project turned measured caps off); `recordedCaps` reproduces a build's caps on recovery instead of
+// deriving them from later runs.
+function renderProfiles(manifest, runs, releaseDir, pristine, tokens, agents, stepUsd, nodeCore, recordedCaps) {
   const compiled = compileProfiles(manifest, pristine, agents);
   if (!compiled) return null;
-  const runs = journalRuns(projectDir);
   const profiles = compiled.profiles.map((profile) => {
     const dest = path.join(releaseDir, 'provider-profiles', profile.id);
     let stepCaps = recordedCaps?.[profile.id];
@@ -1067,16 +1067,17 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     // so a first render with the configured caps alone learns each workflow's capped Claude steps; the record then goes
     // into the limits file, whose hash the second render's core digest carries. A recovery rebuild reproduces the record
     // its release was built with (or none, for a release built before derived caps), never deriving from later runs.
+    // With deriveStepCaps false no run is read, so every step records its configured cap with no sample (DH-1645).
+    const runs = limits.deriveStepCaps ? journalRuns(dir) : [];
     if (stepCaps === undefined) {
       const configured = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { write: false }).steps;
-      const runs = journalRuns(dir);
       stepCaps = Object.fromEntries(Object.entries(configured).map(([workflow, steps]) => [workflow, capsForSteps(steps, measuredSamples(runs, workflow), limits.stepUsd)]));
     }
     writeJson(path.join(tmp, LIMITS_FILE), stepCaps ? { ...limits, stepCaps } : limits);
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { caps: renderedCaps(stepCaps) }));
     // The profile variants live outside the installed workflow tree, so ordinary discovery keeps seeing the conventional render only.
     if (manifest.providerProfiles) {
-      profileBundle = renderProfiles(manifest, dir, tmp, pristine, renderTokens(), agents, limits.stepUsd, node.text, profileCaps);
+      profileBundle = renderProfiles(manifest, runs, tmp, pristine, renderTokens(), agents, limits.stepUsd, node.text, profileCaps);
       writeJson(path.join(tmp, PROFILES_FILE), profileBundle);
     }
   } else {

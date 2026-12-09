@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseNodes } from './models.mjs';
-import { workflowFile, workflowLayout } from './names.mjs';
+import { builderRoot } from './identity.mjs';
+import { RELEASE_LOCK, WORKFLOW_RENAMES, statePath, workflowFile, workflowLayout } from './names.mjs';
 import { readAbout } from './workflow-about.mjs';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -32,7 +33,10 @@ function list(text) {
 export function parseDefinition(text, name = 'workflow') {
   const yaml = text.replace(/\r\n/g, '\n');
   const { lines, nodes, owner } = parseNodes(yaml);
-  const { about, steps } = readAbout(yaml, name);
+  const { about: marked, steps } = readAbout(yaml, name);
+  // DH-1692: a workflow with no `# hb:about` marker, like a project's own, is described by its top-level `description:`.
+  const described = yaml.match(/^description:(.*)((?:\n[ \t]+.*)*)/m);
+  const about = marked ?? (described && (/^\s*[|>]/.test(described[1]) ? described[2].trim().replace(/\s+/g, ' ') : scalar(described[1]))) ?? null;
   // A workflow's own keys start at column 0; every node line is indented.
   const top = (key) => scalar(yaml.match(new RegExp(`^${key}:(.*)$`, 'm'))?.[1] ?? '');
   const defaults = { model: top('model'), effort: top('effort') };
@@ -68,18 +72,38 @@ const ROOT = path.join('.archon', 'workflows');
 const rel = (dir, file) => path.relative(dir, file).split(path.sep).join('/');
 const entries = (folder) => { try { return fs.readdirSync(folder, { withFileTypes: true }); } catch { return []; } };
 
-// Every installed definition: [{ name, file, source }], `file` relative to `dir`. Each `<pack>/<name>/<name>.yaml` under
-// .archon/workflows is listed, the active Hornbook pack's as 'shipped' and any other folder's as 'project' (an inactive
-// Hornbook pack is skipped), then each `.archon/workflows/<name>.yaml` as 'project'.
+// The workflow names this hb ships (its `workflows` component), old names included.
+const SHIPPED = new Set([...entries(path.join(builderRoot, 'components', 'workflows')).filter((e) => e.isDirectory() && NAME.test(e.name)).map((e) => e.name),
+  ...Object.keys(WORKFLOW_RENAMES)]);
+
+// DH-1692: whether the active release installed a workflows component of the project's own into Hornbook's pack, beside
+// the shipped `workflows` one.
+function ownComponent(dir) {
+  try {
+    const { release } = JSON.parse(fs.readFileSync(statePath(dir, 'active.json'), 'utf8'));
+    const { components } = JSON.parse(fs.readFileSync(statePath(dir, 'releases', release, RELEASE_LOCK), 'utf8'));
+    return Object.entries(components).some(([id, c]) => c?.kind === 'workflows' && id !== 'workflows');
+  } catch { return false; }
+}
+
+// Every installed definition: [{ name, file, source }], `file` relative to `dir`, in each layout Archon runs: every
+// `<pack>/<name>/<name>.yaml` under .archon/workflows, the active Hornbook pack's as 'shipped' and any other folder's as
+// 'project' (an inactive Hornbook pack is skipped), then each `<name>/<name>.yaml` in its own folder and each
+// `<name>.yaml` at the root as 'project'. With a project workflows component installed, a name in the active pack that
+// this hb does not ship is that component's, so 'project'.
 // shortcut: a name listed twice keeps its first file (shipped first), until a page needs to show both.
+// shortcut: a component workflow is told apart by the names this hb ships, so a shipped workflow a newer hb dropped reads
+// as 'project'; record each workflow's component in the release when that matters.
 export function listDefinitions(dir) {
   const root = path.join(dir, ROOT);
   const active = workflowLayout(dir, 'installed').pack;
+  const own = ownComponent(dir);
   const packs = entries(root).filter((e) => e.isDirectory() && !e.name.startsWith('.') && (e.name === active || !['hornbook', 'harness'].includes(e.name)))
     .map((e) => e.name).sort((a, b) => (b === active) - (a === active) || a.localeCompare(b));
   const found = [
     ...packs.flatMap((pack) => entries(path.join(root, pack)).filter((e) => e.isDirectory() && NAME.test(e.name))
-      .map((e) => ({ name: e.name, file: path.join(root, pack, e.name, `${e.name}.yaml`), source: pack === active ? 'shipped' : 'project' }))),
+      .map((e) => ({ name: e.name, file: path.join(root, pack, e.name, `${e.name}.yaml`), source: pack === active && (!own || SHIPPED.has(e.name)) ? 'shipped' : 'project' }))),
+    ...packs.filter((pack) => pack !== active && NAME.test(pack)).map((name) => ({ name, file: path.join(root, name, `${name}.yaml`), source: 'project' })),
     ...entries(root).filter((e) => e.isFile() && /\.yaml$/.test(e.name) && NAME.test(e.name.slice(0, -5)))
       .map((e) => ({ name: e.name.slice(0, -5), file: path.join(root, e.name), source: 'project' })),
   ].filter((d) => fs.existsSync(d.file)).sort((a, b) => a.name.localeCompare(b.name));

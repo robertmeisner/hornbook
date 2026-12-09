@@ -2275,11 +2275,12 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.liveIntegration || show.meta.integration || 'main';
     if (show.liveIntegration || show.liveBaseline) warnings.push(retiredNote(show));
     refuseOrigin(project, integration, task, route);
-    const { ref } = checkTaskBranch(project, task, { integration, actor, route, behind: 'allow' });
+    const { ref, behind } = checkTaskBranch(project, task, { integration, actor, route, behind: 'allow' });
     // A branch that already holds the integration head (a hand merge got there first) is not launched: its prepare gate
     // would refuse it inside the run (DH-1511). One line, with no brief pointer and no refusal code to file.
     if (ancestor(project, route.ref(integration), ref) === true) throw Object.assign(new Error(`hb/task/${task} already holds ${route.key ? route.ref(integration) : `origin/${integration}`}; nothing to merge, nothing launched`), { oneLine: true });
-    refuseUnsaved(project, ref);
+    // A branch one release behind gets the release files with the merge, so they are checked where it takes them (DH-1701).
+    refuseUnsaved(project, behind ? route.ref(integration) : ref);
     base = `hb/task/${task}`;
     message = task;
   }

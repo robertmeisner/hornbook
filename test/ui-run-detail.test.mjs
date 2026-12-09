@@ -258,12 +258,13 @@ test('first screen: the outcome block follows the heading, the description is fo
   assert.match(heredoc[1], /<code>cat &gt; notes\.md &lt;&lt;&#39;EOF&#39;<\/code> <span class="muted">\+3 lines<\/span>/, 'the first line and how many follow');
   assert.ok(heredoc[2].includes('Heredoc-Body-Marker line two\nline three\nEOF'), 'the full text sits in the fold');
   const long = calls.match(/<li data-call="[^"]*" class="failed"><details><summary>([\s\S]*?)<\/summary><pre>([\s\S]*?)<\/pre><\/details><\/li>/);
-  assert.ok(long && long[2] === LONG_CALL, 'a long one-line call is folded with its full text');
+  assert.ok(long && long[2] === LONG_CALL, 'a long one-line call opens to its full text');
   for (const s of [...calls.matchAll(/<summary>([\s\S]*?)<\/summary>/g)].map((m) => m[1])) assert.ok(!s.includes('\n'), 'every call summary is one line');
   const log = section(body, 'log');
   for (const s of [...log.matchAll(/<details class="tool"><summary>([\s\S]*?)<\/summary>/g)].map((m) => m[1])) assert.ok(!s.includes('\n'), 'every log tool call summary is one line');
   assert.ok(/<details class="tool"><summary><code>cat &gt; notes\.md/.test(log), 'the heredoc is a log tool call too');
   assert.match(body, /\.calls>li,\.calls summary,\.e-body details\.tool>summary\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/, 'a call line never wraps');
-  // A short one-line call stays a plain line.
-  assert.ok(stepDetail(f.detail, 'review').includes('<li data-call="command"><code>git status --short</code> <span class="muted">ok · 2.0 s</span></li>'));
+  // A short call is one line too, and opens to its full text, so a narrow screen that cuts it hides nothing.
+  assert.ok(stepDetail(f.detail, 'review').includes('<li data-call="command"><details><summary><code>git status --short</code> <span class="muted">ok · 2.0 s</span></summary><pre>git status --short</pre></details></li>'));
+  assert.match(log, new RegExp(`<details class="tool"><summary><code>node --test test/a\\.test\\.mjs [^<]*</code>[\\s\\S]*?</summary><pre class="input">${LONG_CALL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</pre>`), 'a long command repeats in full inside its log entry');
 });

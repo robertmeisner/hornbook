@@ -391,19 +391,17 @@ function componentRows(ev) {
   return `${rows ? table('detail-components', ['Component', 'Kind', 'Fired / used', 'Allowed', 'Blocked', 'Rewrote', 'Failed'], rows) : ''}${loads}`;
 }
 
-// DH-1739: a tool call is one line, its first; a call with more lines or a long line keeps its full text in a fold.
+// DH-1739: a tool call is one line, its first, and opens to its full text.
 const callText = (e) => e.command ?? (e.skill ? `Skill ${e.skill}` : e.tool);
 const callHead = (e) => {
   const [first, ...rest] = callText(e).split('\n');
   return `<code>${esc(first)}</code>${rest.length ? ` <span class="muted">+${rest.length} line${rest.length === 1 ? '' : 's'}</span>` : ''}`;
 };
 const callState = (e) => `<span class="muted">${e.terminal ? (e.failed ? 'failed' : 'ok') : 'no result'} · ${esc(took(e.durationMs))}</span>`;
-const LONG_CALL = 80;
-const callLine = (e) => {
-  const text = callText(e);
-  const head = `${callHead(e)} ${callState(e)}`;
-  return `<li data-call="${esc(e.tool)}"${e.failed ? ' class="failed"' : ''}>${text.includes('\n') || text.length > LONG_CALL ? `<details><summary>${head}</summary><pre>${esc(text)}</pre></details>` : head}</li>`;
-};
+// A line never wraps, so a call a narrow screen cuts short still opens to its full text.
+const callLine = (e) => `<li data-call="${esc(e.tool)}"${e.failed ? ' class="failed"' : ''}><details><summary>${callHead(e)} ${callState(e)}</summary><pre>${esc(callText(e))}</pre></details></li>`;
+// A command longer than a phone line, or over several lines, repeats in full inside its log entry.
+const LONG_CALL = 40;
 
 function stepSections(project, id, detail, attached) {
   return detail.steps.map((s) => {
@@ -426,7 +424,7 @@ function entryBody(e) {
     case 'message': return `<p class="msg">${esc(clip(e.text))}</p>`;
     case 'thought': return `<p class="thought">${esc(clip(e.text))}</p>`;
     case 'prompt': return `<details><summary>prompt</summary><pre>${esc(e.text)}</pre></details>`;
-    case 'tool': return `<details class="tool"><summary>${callHead(e)} ${callState(e)}</summary>${e.input || e.command?.includes('\n') ? `<pre class="input">${esc(e.input ?? e.command)}</pre>` : ''}<pre class="output">${esc(e.output ?? 'no output recorded')}</pre></details>`;
+    case 'tool': return `<details class="tool"><summary>${callHead(e)} ${callState(e)}</summary>${e.input || e.command?.includes('\n') || e.command?.length > LONG_CALL ? `<pre class="input">${esc(e.input ?? e.command)}</pre>` : ''}<pre class="output">${esc(e.output ?? 'no output recorded')}</pre></details>`;
     case 'hook': return e.source === 'claude'
       ? `<p class="hook">hook ${esc(e.component)}${e.hookName ? ` <span class="muted">${esc(e.hookName)}</span>` : ''}: <strong class="o-${esc(e.outcome)}">${esc(e.outcome)}</strong>${e.reason ? ` · ${esc(e.reason)}` : ''}${e.rewritten ? ` · <code>${esc(e.rewritten)}</code>` : ''}</p>`
       : `<p class="hook">hook ${esc(e.component)}: ${esc(e.outcome)} <span class="muted">(block reason and rewrite unavailable in the Archon log)</span></p>`;

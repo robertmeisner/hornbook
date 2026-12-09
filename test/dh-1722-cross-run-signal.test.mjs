@@ -18,7 +18,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const plat = `${process.platform}-${process.arch}`;
 const pin = JSON.parse(fs.readFileSync(path.join(ROOT, 'hornbook.lock.json'), 'utf8')).components.archon;
 const archon = process.env.HB_TEST_REAL_ARCHON ?? path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', pin.version, pin.assets[plat]?.name ?? '');
-const python = spawnSync('python3', ['--version']).status === 0;
+const python = spawnSync('python3', ['--version'], { windowsHide: true }).status === 0;
 const skip = process.platform === 'win32' ? 'POSIX signals only'
   : !fs.existsSync(archon) ? `the pinned Archon ${pin.version} is not cached at ${archon}`
     : !python && 'python3 is not installed';
@@ -62,7 +62,7 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
 
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
-  spawnSync('git', ['init', '-q', '-b', 'main', p]);
+  spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
   const texts = {
     'hornbook-selftest': `name: hornbook-selftest\ndescription: long probe\nnodes:\n  - id: x # hb:gate\n    bash: "python3 ${path.join(TEST_TMP, 'probe.py')} ${out} ${release}"\n    timeout: 600000\n`,
     'hornbook-groom': 'name: hornbook-groom\ndescription: short\nnodes:\n  - id: x # hb:gate\n    bash: "echo short done"\n',
@@ -76,8 +76,8 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
   fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
   fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools }));
-  spawnSync('git', ['add', '-f', '-A'], { cwd: p });
-  spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'release'], { cwd: p });
+  spawnSync('git', ['add', '-f', '-A'], { cwd: p, windowsHide: true });
+  spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
   importHost(ROOT, builder, { HB_HOME: home });
   const before = process.env.HB_HOME;
   process.env.HB_HOME = home;
@@ -99,7 +99,7 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
     await until('the long run supervisor to exit', () => !alive(long.supervisorPid));
 
     const get = (run) => {
-      const r = spawnSync(bin, ['workflow', 'get', run, '--json'], { cwd: p, env: { ...process.env, ARCHON_HOME: path.join(process.env.ARCHON_HOME, 'hornbook-engines/test') }, encoding: 'utf8' });
+      const r = spawnSync(bin, ['workflow', 'get', run, '--json'], { cwd: p, env: { ...process.env, ARCHON_HOME: path.join(process.env.ARCHON_HOME, 'hornbook-engines/test') }, encoding: 'utf8', windowsHide: true });
       try { return JSON.parse(r.stdout).status; } catch { throw new Error(`workflow get ${run}: status ${r.status}\n${r.stdout}\n${r.stderr}`); }
     };
     assert.equal(early, 'no signal yet', 'the long run received a SIGTERM while the short run ended');

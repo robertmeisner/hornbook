@@ -9,12 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, allRunsJson, archonBin, archonEnv, gone, isOperatorStop, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, gone, isOperatorStop, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { REFUSALS } from './integrate.mjs';
-import { taskIdInRun } from './task-launch.mjs';
+import { repositoryOf, taskIdInRun } from './task-launch.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
@@ -92,13 +92,37 @@ export function worktrees(project) {
   });
 }
 
+const LIST_LIMIT = 100000;
+// Every known home's runs, so a legacy run's worktree is still protected after cutover. A home that has no project for
+// this folder lists every project's runs (scope fallback, DH-1553): that list is taken only when it is complete, fewer
+// rows than the limit and not fewer than its own total, and its rows are marked `_fallback` for completePlan.
 function archonRuns(project) {
-  // Both known homes, so a legacy run's worktree is still protected after cutover.
-  const out = allRunsJson(project, ['workflow', 'runs', '--limit', '100000']);
-  if (!out) throw new Error('Archon did not return every run of this project from its known homes');
-  if (out.scopeFallback === true) throw new Error('Archon could not limit the run list to this project');
-  if (!Array.isArray(out.runs) || out.runs.length < out.total) throw new Error(`Archon returned ${out.runs?.length ?? 0} of ${out.total} runs`);
-  return out.runs;
+  let rows = 0, total = 0;
+  const runs = [];
+  for (const { listing } of engineListings(project, { limit: LIST_LIMIT })) {
+    if (!Array.isArray(listing?.runs)) throw new Error('Archon did not return every run of this project from its known homes');
+    if (listing.scopeFallback === true) {
+      const n = listing.runs.length;
+      if (n >= LIST_LIMIT || (Number.isInteger(listing.total) && n < listing.total)) throw new Error(`Archon listed every project's runs and returned ${n} of ${listing.total ?? `at least ${n}`} runs`);
+      runs.push(...listing.runs.map((r) => ({ ...r, _fallback: true })));
+      continue;
+    }
+    // A scoped listing without a total is the whole list it returned; a total smaller than its rows is not a whole list.
+    const seen = Number.isInteger(listing.total) ? listing.total : listing.runs.length;
+    if (seen < listing.runs.length) throw new Error('Archon did not return every run of this project from its known homes');
+    rows += listing.runs.length;
+    total += seen;
+    runs.push(...listing.runs);
+  }
+  if (rows < total) throw new Error(`Archon returned ${rows} of ${total} runs`);
+  return runs;
+}
+// Why a fallback row may be another repository's run, or null: its recorded checkout must be this repository's.
+function foreignRun(r, own) {
+  const origin = r.metadata?.workflow_source?.origin;
+  if (!r._fallback || origin === undefined) return null;
+  return own && repositoryOf(origin) === own ? null
+    : `run ${r.id} names another repository (${origin}) in a run list Archon could not limit to this project`;
 }
 
 // A run is checked only by a verification line, passed or blocked, and the last one wins. Launch, stop and paused
@@ -431,6 +455,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     return mainRule(name) ?? branchRule(name, sha);
   };
 
+  const own = repositoryOf(path.resolve(project));
   // Why --archive may not take a worktree: a task that is not DONE or CLOSED, or a branch other than an unprotected
   // hb/ run branch. An unmerged branch is no bar: its commits go into the bundle, and the branch stays.
   const stageBar = (ids) => {
@@ -498,7 +523,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       if (r.status === 'completed') return checked.has(r.id) && !['interrupted', 'retired'].includes(checked.get(r.id)) ? null : `hb has not checked run ${r.id}; run hb run --check ${r.id}`;
       return `run ${r.id} is ${r.status}`;
     };
-    const unsafe = used.map(problem).find(Boolean);
+    const foreign = used.map((r) => foreignRun(r, own)).find(Boolean);
+    const unsafe = foreign ?? used.map(problem).find(Boolean);
     // A refused-for-good integration's own evidence wins over the blocked verdict hb run --check records for that run.
     const refused = used.filter((r) => evidence.get(r.id)?.refused);
     const retirable = used.filter((r) => !refused.includes(r) && r.status === 'failed' && failedRecorded(checked.get(r.id)) && !ownerProblem(r));
@@ -532,7 +558,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       const ended = used.every((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !problem(r, true) && !ownerProblem(r));
       const own = [`branch ${wt.branch}: ${unmerged}`, `detached HEAD: ${unmerged}`, 'has uncommitted changes'].includes(reason) || reason === unsafe;
       const ids = used.map((r) => taskIdInRun(r.user_message));
-      const bar = !ended || !own || inside(project, wt.path) || inside(cwd, wt.path) || ids.includes(null) ? true
+      // A run of another repository is never archived here: that repository owns its worktree.
+      const bar = foreign || !ended || !own || inside(project, wt.path) || inside(cwd, wt.path) || ids.includes(null) ? true
         : archiveBranchBar(wt.branch) ?? stageBar(ids) ?? statusBar(wt.path);
       if (!bar) { toArchive(item, `${reason}; task ${[...new Set(ids)].map((t) => `${t} is ${tasks.stages.get(t)}`).join(', ')}`); continue; }
     }

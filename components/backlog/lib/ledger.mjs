@@ -463,16 +463,47 @@ function buildCommit(repo, base, changes, message) {
   return { commit: ids[mark - 1], blobs: new Map(stored.map((p, n) => [p, ids[n]])) };
 }
 
+// A change between two ledger commits is the own record of a task when it touches its file under tasks/, its
+// receipts/<id>/ folder or a ledger-wide record; any other change (other tasks' records, versions/ snapshots, other
+// files) is unrelated to it (DH-1699).
+const LEDGER_WIDE = /^(?:receipts\/_global\/|config\.yml$|hb\.json$)/;
+export const ownRecord = (file, ids) => LEDGER_WIDE.test(file)
+  || ids.some((id) => { const f = file.toLowerCase(), k = id.toLowerCase(); return f.startsWith(`tasks/${k} - `) || f.startsWith(`receipts/${k}/`); });
+// The task ids whose records a write's changed paths touch.
+export const taskIdsOf = (paths) => [...new Set([...paths].map((p) => (p.match(/^receipts\/([^/]+)\//)?.[1] ?? p.match(/^tasks\/(.+?) - /)?.[1])?.toLowerCase()))]
+  .filter((id) => id && id !== '_global');
+// Whether the ledger moved an own record of `ids` from `from` to `to`, and its newest commit as `<id> "<subject>"`. A `to`
+// that does not descend from `from` (a rewritten ledger) counts as own.
+export function ledgerMoves(repo, from, to, ids) {
+  const last = `${to.slice(0, 12)} "${git(repo, ['log', '-1', '--format=%s', to]).out}"`;
+  if (from === to) return { own: false, last };
+  if (!from || !git(repo, ['merge-base', '--is-ancestor', from, to], { allowFail: true }).ok) return { own: true, last };
+  const own = git(repo, ['diff', '--name-only', '-z', '--no-renames', from, to]).out.split('\0').some((f) => f && ownRecord(f, ids));
+  return { own, last };
+}
+
+// The wait after the nth race (from 0) lost only to unrelated writes: 100 ms doubling to 2 s, each spread between half
+// and all of it so racing writers part. shortcut: HB_TEST_LEDGER_WAIT_MS caps it for tests.
+export function unrelatedWait(n) {
+  const test = callEnv.HB_TEST_LEDGER_WAIT_MS;
+  const ms = Math.min(/^\d+$/.test(test ?? '') ? Number(test) : 2000, 100 * 2 ** n);
+  return ms / 2 + Math.random() * (ms / 2);
+}
+export const UNRELATED_ATTEMPTS = 20;
+
 // Builds a commit on top of the fetched tip without touching any working tree, then pushes it.
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
-export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, route = originRoute } = {}) {
+// A race lost to a change of the write's own records (ownRecord) counts against `attempts`; one lost only to unrelated
+// changes counts against `unrelatedAttempts`, with a longer wait. Every attempt prepares the write again on the new tip.
+export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRELATED_ATTEMPTS, trailers = {}, cache, route = originRoute } = {}) {
   let lastErr = '';
   // The tip the rejection check fetched, the next attempt's base: a lost race fetches once, not twice (DH-994).
   let fetched = null;
   // Pushes sent and server faults answered across the whole write, so a lost race does not reset the retry budget.
   let pushes = 0;
   let faults = 0;
-  for (let i = 0; i < attempts; i++) {
+  let own = 0, unrelated = 0, last = null, i = 0;
+  for (; ; i++) {
     const base = fetched ?? fetchLedger(repo, route);
     fetched = null;
     const plan = prepare(base, i);
@@ -517,9 +548,13 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, ro
     const ledgerRace = raced !== base;
     if (ledgerRace) fetched = raced;
     if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan, route)) throw new Error(`push failed: ${route.detail(lastErr)}`);
-    if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
+    // A leased task branch that moved is the write's own race.
+    const move = ledgerRace && raced ? ledgerMoves(repo, base, raced, taskIdsOf(plan.changes.keys())) : { own: true, last };
+    last = move.last;
+    if (move.own ? ++own >= attempts : ++unrelated >= unrelatedAttempts) break;
+    starter.sleep(move.own ? 10 * 2 ** (own - 1) : unrelatedWait(unrelated - 1));
   }
-  const e = new Error(`contention: the ledger moved during ${attempts} attempts; run the command again`);
+  const e = new Error(`contention: the ledger moved during ${i + 1} attempts${last ? `; the last move was ${last}` : ''}; run the command again`);
   e.contention = true;
   throw e;
 }

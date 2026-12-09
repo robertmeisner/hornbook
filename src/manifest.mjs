@@ -491,6 +491,14 @@ export function validate(m, MANIFEST = 'the manifest') {
   if (m.checks === 'none' && m.checkTiers !== undefined) fail(`${CHECK_FORMS}; "none" cannot be combined with checkTiers, so keep one form`);
   if (m.checkSetup !== undefined && !(Array.isArray(m.checkSetup) && m.checkSetup.length && m.checkSetup.every((x) => typeof x === 'string' && x.trim()))) fail('checkSetup must be a nonempty argv array of nonempty strings');
   if (m.lfs !== undefined) checkLfs(m.lfs, fail);
+  // DH-1552: the free space one run needs where Archon creates run worktrees, checked before every worktree launch.
+  if (m.disk !== undefined) {
+    if (m.disk === null || typeof m.disk !== 'object' || Array.isArray(m.disk)) fail('disk must be an object');
+    for (const [k, v] of Object.entries(m.disk)) {
+      if (k !== 'runGB') fail(`disk.${k} is not a setting`);
+      if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) fail('disk.runGB must be a positive number of GB');
+    }
+  }
   if (m.checkTiers !== undefined) {
     const tiers = m.checkTiers;
     const object = (v) => v && typeof v === 'object' && !Array.isArray(v);

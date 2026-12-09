@@ -3,6 +3,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
+import { repairDue } from '../components/backlog/lib/state.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
@@ -807,11 +808,12 @@ export async function deliver(project, id, actor, {
     }
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
     // workflow. Existing recovery evidence keeps precedence; with none, the build below starts as for an IMPLEMENTING task (DH-1547).
+    // A task whose only VERIFY gap is repair evidence for accepted findings takes the same path: the build repairs them (DH-1705).
     if (state.status.stage === 'REVIEW') {
       // The derived VERIFY reason names the missing batch review; any other REVIEW reason keeps its own refusal.
       const lacksBatchReview = (state.status.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [])
         .some((r) => r.startsWith('no review covering the batch'));
-      if (!lacksBatchReview) return stop('task needs a different action before delivery', state);
+      if (!lacksBatchReview && !repairDue(state.status)) return stop('task needs a different action before delivery', state);
       let attempt;
       try {
         const unfinished = integrationRefusal(openIntegrations());

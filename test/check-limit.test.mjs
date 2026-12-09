@@ -1689,3 +1689,28 @@ test('place in line: the waiting messages of the second of two waiters name the 
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
   } finally { await drain(home, waiters); }
 });
+
+// DH-1755: the wall clock can repeat a millisecond or step back between two arrivals, as it does under heavy load. The
+// clock is injected: each waiter reads a later arrival as no later than the one before it, and the line keeps the order.
+test('clock step: waiters that read the same or an earlier millisecond still queue behind the earlier arrivals', async () => {
+  const home = heavyHome('clock-step');
+  const holder = holdSlot(home);
+  const logs = [[], [], []];
+  const waiters = [];
+  const now = Date.now;
+  try {
+    for (const [n, at] of [1000000, 1000000, 999950].entries()) {
+      Date.now = () => at;
+      try { waiters.push(acquireHeavyCheck({ project: `/work/w${n}`, run: `w${n}`, env: lineEnv(home), pollMs: 20, waitLimitMs: 600000, log: (t) => logs[n].push(t) })); }
+      finally { Date.now = now; }
+    }
+    assert.deepEqual(logs.map((log) => log[0]), [
+      'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free',
+      'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free; 1 waiter ahead in line',
+      'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free; 2 waiters ahead in line',
+    ]);
+    fs.rmSync(holder);
+    for (const waiter of waiters) assert.equal(await (await settle(waiter, 10000, 'a waiter')).release(), true);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { Date.now = now; await drain(home, waiters); }
+});

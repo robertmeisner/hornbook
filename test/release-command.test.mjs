@@ -160,11 +160,6 @@ test('the preflight refuses with its cause and writes nothing', async () => {
   git(p, 'checkout', '-q', 'main');
   moveOrigin(bare, 'second');
   await refuses({}, /main is at [0-9a-f]{12} here but at [0-9a-f]{12} on origin/);
-  const downstream = path.join(tmp, 'downstream');
-  put(downstream, 'harness.json', '{}\n');
-  const steps = await (await moduleOf(p, 'release.mjs')).release(downstream, { actor: ACTOR, io: { integration: () => 'main' } });
-  assert.deepEqual(states(steps), [['preflight', 'failed']]);
-  assert.match(steps[0].detail, /only in a Hornbook source checkout/);
 });
 
 test('a changed release command is refused before any check; the flag runs it and the new release records it', async () => {

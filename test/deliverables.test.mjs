@@ -12,7 +12,7 @@ import { preserveDeliverables } from '../src/deliverables.mjs';
 const RUN = '0a1b2c3d-0000-4000-8000-000000001635';
 const TASK = 'DH-7';
 const BRANCH = `hb/task/${TASK}`;
-const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
 

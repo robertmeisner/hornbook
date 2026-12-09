@@ -266,6 +266,7 @@ test('long criterion: the lead is about 120 characters and never cuts inside an 
 // An attribute's value as a browser reads it.
 const unescape = (v) => v.replace(/&(amp|quot|lt|gt|#39);/g, (_, n) => ({ amp: '&', quot: '"', lt: '<', gt: '>', '#39': "'" })[n]);
 const VOID = new Set(['meta', 'br', 'hr', 'img', 'input', 'link', 'wbr']);
+const detach = (x) => { if (x.parent) { x.parent.children.splice(x.parent.children.indexOf(x), 1); x.parent = null; } };
 function parse(html, paneTop) {
   const element = (tag, attrs, parent) => {
     const classes = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
@@ -281,7 +282,11 @@ function parse(html, paneTop) {
       closest: (sel) => { const c = only(sel); for (let x = e; x; x = x.parent) if (x.classList.contains(c)) return x; return null; },
       querySelectorAll: (sel) => { const c = only(sel), out = []; const walk = (x) => { for (const k of x.children) { if (k.classList.contains(c)) out.push(k); walk(k); } }; walk(e); return out; },
       querySelector: (sel) => e.querySelectorAll(sel)[0] ?? null,
-      replaceWith: (other) => { e.parent.children[e.parent.children.indexOf(e)] = other; other.parent = e.parent; },
+      get parentNode() { return e.parent; },
+      // A node put elsewhere leaves its old parent first, as in a browser.
+      replaceWith: (...nodes) => { const box = e.parent; nodes.forEach(detach); box.children.splice(box.children.indexOf(e), 1, ...nodes); nodes.forEach((x) => { x.parent = box; }); e.parent = null; },
+      insertBefore: (node, ref) => { detach(node); e.children.splice(e.children.indexOf(ref), 0, node); node.parent = e; return node; },
+      replaceChildren: (...nodes) => { nodes.forEach(detach); for (const x of e.children) x.parent = null; e.children = nodes; nodes.forEach((x) => { x.parent = e; }); },
       importNode: (node) => node,
       getBoundingClientRect: () => ({ top: paneTop }),
       scrollIntoView: () => { e.scrolled += 1; },
@@ -400,11 +405,46 @@ test('DH-1698 ordinary link: Ctrl, Shift, Meta and middle clicks and a failed or
     assert.deepEqual(broken.calls.pushed, [], `${JSON.stringify(opts)}: nothing pushed`);
     assert.equal(broken.paneTitle(), 'DH-5 Title of DH-5', `${JSON.stringify(opts)}: the pane is unchanged`);
   }
-  // A fetched page with no pane (a board with no task open) is opened as a link too.
-  const bare = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: boardPage(null) });
-  fire(bare.cardLink('DH-6'), 'click');
+  // A fetched page that is neither a pane nor the board (an error page) is opened as a link too.
+  const odd = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: '<h1>Not found</h1>' });
+  fire(odd.cardLink('DH-6'), 'click');
   await settle();
-  assert.deepEqual(bare.calls.assigned, [to], 'no pane to swap: an ordinary navigation');
+  assert.deepEqual(odd.calls.assigned, [to], 'nothing to swap: an ordinary navigation');
+  assert.equal(odd.paneTitle(), 'DH-5 Title of DH-5', 'the pane is unchanged');
+});
+
+test('DH-1698 bare board: the first click on a board with no task open wraps the board in place beside the pane; Back to the board removes the pane', async () => {
+  const bare = tasksHref('shop', {}), to = tasksHref('shop', { task: 'DH-6' });
+  const page = live(boardPage(null), bare, { [to]: boardPage('DH-6'), [bare]: boardPage(null) });
+  const { doc, win, calls } = page;
+  assert.equal(doc.querySelector('.task-pane'), null, 'the board opens with no pane');
+  const board = doc.querySelector('.stage-board'), scroll = doc.querySelector('.stage-scroll'), box = scroll.parentNode;
+  const nodes = [...box.children];
+  scroll.scrollLeft = 140;
+  assert.equal(fire(page.cardLink('DH-6'), 'click'), true, 'the click is taken over, not followed');
+  await settle();
+  assert.deepEqual(calls.fetched, [to]);
+  assert.deepEqual(calls.assigned, [], 'no navigation');
+  assert.deepEqual(calls.pushed, [to], 'pushState with the task address');
+  assert.equal(page.paneTitle(), 'DH-6 Title of DH-6', 'the fetched pane is shown');
+  const view = doc.querySelector('.tasks-view');
+  assert.ok(view.classList.contains('on-board') && view.parentNode === box, 'the board sits in the tasks view where it was');
+  assert.equal(doc.querySelector('.task-pane').parentNode, view, 'with the pane beside it');
+  assert.equal(doc.querySelector('.stage-board'), board, 'the board element is the same');
+  assert.equal(doc.querySelector('.stage-scroll'), scroll, 'its scroll box is the same');
+  assert.equal(scroll.parentNode, view.querySelector('.board-col'), 'inside the board column');
+  assert.equal(doc.querySelectorAll('.stage-scroll').length, 1, 'and the fetched board is not added');
+  assert.equal(scroll.scrollLeft, 140, 'its scroll position is kept');
+  assert.deepEqual(page.marked(), [to], 'the opened task card is marked current');
+  [win.location.pathname, win.location.search] = [bare, ''];
+  win.listeners.popstate({});
+  await settle();
+  assert.equal(doc.querySelector('.task-pane'), null, 'Back to the board removes the pane');
+  assert.equal(doc.querySelector('.tasks-view'), null, 'and the tasks view');
+  assert.deepEqual([...box.children], nodes, 'the board nodes are back where they were');
+  assert.equal(scroll.scrollLeft, 140, 'with the scroll position kept');
+  assert.deepEqual(page.marked(), [], 'and no card marked');
+  assert.deepEqual(calls.assigned, [], 'without navigation');
 });
 
 test('DH-1698 list: the route carries the script; a row click swaps the pane and the layout switch, and a pane above the window is scrolled to', async () => {

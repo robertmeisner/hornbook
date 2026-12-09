@@ -36,7 +36,7 @@ A waiter is told once which projects and runs hold the slots (`heavy checks: wai
 
 ## Check setup
 
-Set `"checkSetup": ["node", "scripts/check-setup.mjs"]` in `hornbook.json` to run a project-owned argv command once before each real check run, including the tiered baseline and integration host worktrees. Fresh groom baselines run this command before optional `baselineSetup` and the selected checks; fresh lane host checks run it before project checks. A reused passing result runs no setup or checks. The command runs under `checkLimitSeconds`, must be offline and repeatable, and must leave the worktree clean. Task checks retain `check-setup.json` and `check-setup.log`. Groom records command, outcome, timing and output digest in `groom-baseline/results.json` with `groom-baseline/check-setup.log`. Lane and integration hosts retain setup records and raw logs under `.hornbook/integration/host-checks/<run-or-lane>/` and bind setup proof to each check/verify record. Failure or timeout stops later checks and prevents landing. Groom, sibling and host reuse require the same setup argv and intact successful output; missing or altered proof causes a fresh run. The harness installs nothing.
+Set `"checkSetup": ["node", "scripts/check-setup.mjs"]` in `hornbook.json` to run a project-owned argv command once before each real check run, including the tiered baseline and integration host worktrees. Fresh groom baselines run this command before optional `baselineSetup` and the selected checks; fresh lane host checks run it before project checks. A reused passing result runs no setup or checks. The command runs under `checkLimitSeconds`, must be offline and repeatable, and must leave the worktree clean. Task checks retain `check-setup.json` and `check-setup.log`, and after a successful setup each check record of that step carries a `setup` proof: the argv, exit 0, not timed out, the log's path and its SHA-256; a reused or post-fix copy keeps the proof it was written with. Groom records command, outcome, timing and output digest in `groom-baseline/results.json` with `groom-baseline/check-setup.log`. Lane and integration hosts retain setup records and raw logs under `.hornbook/integration/host-checks/<run-or-lane>/` and bind setup proof to each check/verify record. Failure or timeout stops later checks and prevents landing. Groom, sibling and host reuse require the same setup argv and intact successful output; missing or altered proof causes a fresh run. Integration reuses the reviewed run's final-gate full-tier pass only when every reused record carries the same successful proof for the configured argv and its retained log still matches the recorded digest; the journal and verify receipt then name it as `sourceSetup`. Otherwise integration runs setup and checks fresh. The harness installs nothing.
 
 For example, commit `scripts/check-setup.mjs` to link the primary checkout's dependencies:
 
@@ -71,7 +71,47 @@ A check that needs some LFS files fills them in `checkSetup`. `git lfs checkout`
 }
 ```
 
-This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count and whether the active release gives runs pointers or content, and for content names `"lfs": { "runs": "pointers" }` as the setting to try when worktree creation is slow or times out.
+This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count and whether the active release gives runs pointers or content, and for content names `"lfs": { "runs": "pointers" }` as the setting to try when worktree creation is slow or times out. The next line, `lfs check setup:`, shows what the newest recorded check setup cost: its run and workflow, how many seconds it took, and the bytes of LFS content in its worktree once it ended, for example `lfs check setup: run 3ba1c5ad (hornbook-task) took 361 s; 11234567890 bytes (11.2 GB) of LFS content in its worktree`. A failed setup shows `failed (exit <code>)` or `timed out` with no byte count, and a project with no recorded setup shows `lfs check setup: unknown; no recorded run has a check setup record`. The number comes from the files in the worktree, not from the LFS store, so it is not a download size; in content mode those files were there before the setup ran. The `hb doctor --json` report holds the same facts as `lfs.setup`, and the run's `check-setup.json` holds them as `lfs: { files, bytes }` (`null` after a failed setup).
+
+### Restoring only the LFS files checks need
+
+A `checkSetup` that restores every LFS file (`git lfs checkout` with no path) pays for content no check reads, on every run: in one media project that was about 11 GB and 6 minutes per run. Restore only what the checks read instead, from a list the project keeps in Git:
+
+1. The need list, `checks/lfs-needs.txt`: one path or glob per line, for each LFS file a check reads; `#` starts a comment.
+
+   ```text
+   # LFS files the checks read; update this list when a check starts reading another one.
+   assets/textures/*.png
+   fixtures/audio/short.wav
+   ```
+
+2. A setup script, `scripts/lfs-restore.mjs`, that restores only the listed paths from the local LFS store, offline, and then guards only those: it fails when a listed file is still pointer text, so a missing object stops the checks with a clear message instead of a confusing test failure.
+
+   ```js
+   import { execFileSync } from 'node:child_process';
+   import fs from 'node:fs';
+
+   const needs = fs.readFileSync('checks/lfs-needs.txt', 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+   if (!needs.length) process.exit(0); // with no path, git lfs checkout would restore every LFS file
+   execFileSync('git', ['lfs', 'checkout', '--', ...needs], { stdio: 'inherit' });
+   const listed = execFileSync('git', ['ls-files', '-z', '--', ...needs], { encoding: 'utf8' }).split('\0').filter(Boolean);
+   const pointers = listed.filter((f) => fs.statSync(f).size < 1024 && fs.readFileSync(f, 'utf8').startsWith('version https://git-lfs.github.com/spec/v1'));
+   if (pointers.length) {
+     console.error(`still LFS pointer text: ${pointers.join(', ')}; run git lfs pull in your own checkout`);
+     process.exit(1);
+   }
+   ```
+
+3. The setting in `hornbook.json`, from the next release built:
+
+   ```json
+   {
+     "lfs": { "runs": "pointers" },
+     "checkSetup": ["node", "scripts/lfs-restore.mjs"]
+   }
+   ```
+
+When a check starts reading another LFS file, add it to the list in the same change; the guard checks only listed files, so a file left off the list stays a pointer and that check fails on it. After the next run, `hb doctor`'s `lfs check setup:` line shows the setup's time and the LFS bytes in its worktree, so the saving can be compared with the earlier runs.
 
 ## Windows long paths in run worktrees
 

@@ -139,7 +139,9 @@ writeFile(path.join(project, '.harness/bin/task.mjs'), "console.log(JSON.stringi
 fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/\n.archon/\n');
 
 const preflight = (env) => spawnSync(process.execPath, [CLI, 'run', 'hornbook-groom', '--task', 'DH-1', '--preflight', '--as', 'claude:tester', '--project', project], {
-  cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(ROOT, 'home'), HB_STILL_WORKING_MS: '', ...env },
+  cwd: TEST_TMP, encoding: 'utf8', windowsHide: true,
+  // A fixed free-space reading (DH-1552): the live one moves between calls on a busy machine and the stdouts are compared.
+  env: { ...process.env, HB_HOME: path.join(ROOT, 'home'), HB_STILL_WORKING_MS: '', HB_TEST_DISK_FREE_BYTES: '50000000000', ...env },
 });
 
 test('hb run --preflight with a zero threshold prints still-working lines to stderr and the same stdout as without', () => {

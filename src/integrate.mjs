@@ -165,6 +165,11 @@ export function mergeSuffix(project, commit) {
   if (!shown.ok) return { ok: true, suffix: '' };
   let value;
   try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }
+  return checkMergeSuffix(value);
+}
+
+// The rules of integration.mergeMessageSuffix for a value from any source: absent, null or empty means none.
+export function checkMergeSuffix(value) {
   if (value === undefined || value === null || value === '') return { ok: true, suffix: '' };
   const bad = (reason) => ({ ok: false, reason });
   if (typeof value !== 'string') return bad('integration.mergeMessageSuffix is not a string');
@@ -431,8 +436,9 @@ const hook = (point, cwd) => {
 
 // A host-verified source run can supply checks only for the reviewed tree and the same execution contract. A completed
 // final gate proves a full-tier pass either by the key-and-log chain of a result it reused, or by the bare key it printed
-// for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks.
-export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
+// for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks. Under a pinned checkSetup every
+// record must carry one identical successful proof of that setup whose retained log still hashes to it (DH-1576).
+export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, checkSetup = null, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } }, digest = (file) => { try { return sha256(fs.readFileSync(file)); } catch { return null; } } }) {
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
@@ -442,7 +448,13 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   const fresh = !chain && lines.some((line) => line === `checks key ${key}`);
   if (!fresh && !chain) return null;
   if (!record.checks.every((c, i) => c.name === list[i][0] && c.wholeSuiteOwed !== true && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === chain && (!fresh || c.step === 'final-gate') && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
-  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
+  const proof = record.checks[0].setup;
+  if (checkSetup && (!proof || JSON.stringify(proof.command) !== JSON.stringify(checkSetup) || proof.exitCode !== 0 || proof.timedOut !== false
+    || typeof proof.log !== 'string' || typeof proof.outputSha256 !== 'string' || !record.checks.every((c) => JSON.stringify(c.setup) === JSON.stringify(proof))
+    || digest(proof.log) !== proof.outputSha256)) return null;
+  // Named sourceSetup, not setup, so keptPass and keptSetup never take it for a host setup record.
+  const sourceSetup = checkSetup ? { sourceSetup: { command: proof.command, outputSha256: proof.outputSha256, log: proof.log } } : {};
+  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key, ...sourceSetup }));
 }
 
 // The `node` that runs the workflow gate and the project's checks. Under Node that is this runtime; under Bun (a compiled
@@ -486,8 +498,6 @@ export const hostCheckRecord = (fields) => ({
 // host checks. The review, task and release pins below hold a fast-lane task to the same evidence.
 function sourceChecks(project, j, candidate) {
   try {
-    // Source-run records have no retained host setup proof; run fresh when one is required.
-    if (j.checkSetup) return null;
     const release = releasePath(project, j.release);
     const shared = sharedWorkflowFile(release, '');
     const tiersFile = path.join(shared, 'check-tiers.json');
@@ -507,7 +517,8 @@ function sourceChecks(project, j, candidate) {
       if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
       const execution = checkExecution(project, j.release);
       if (!execution) return null;
-      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution });
+      // Under checkSetup only records carrying the run's intact successful setup proof are reused (DH-1576).
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution, checkSetup: j.checkSetup ?? null });
     }
   } catch { /* No trusted matching evidence: run the candidate checks. */ }
   return null;

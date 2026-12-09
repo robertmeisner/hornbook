@@ -482,9 +482,10 @@ export function ledgerMoves(repo, from, to, ids) {
   return { own, last };
 }
 
-// The wait after the nth race (from 0) lost only to unrelated writes: 100 ms doubling to 2 s, each spread between half
-// and all of it so racing writers part. shortcut: HB_TEST_LEDGER_WAIT_MS caps it for tests.
-export function unrelatedWait(n) {
+// The wait after the nth race (from 0) lost only to unrelated writes, or before a landing's nth validation round again:
+// 100 ms doubling to 2 s, each spread between half and all of it so racing writers part.
+// shortcut: HB_TEST_LEDGER_WAIT_MS caps it for tests.
+export function raceWait(n) {
   const test = callEnv.HB_TEST_LEDGER_WAIT_MS;
   const ms = Math.min(/^\d+$/.test(test ?? '') ? Number(test) : 2000, 100 * 2 ** n);
   return ms / 2 + Math.random() * (ms / 2);
@@ -552,7 +553,7 @@ export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRE
     const move = ledgerRace && raced ? ledgerMoves(repo, base, raced, taskIdsOf(plan.changes.keys())) : { own: true, last };
     last = move.last;
     if (move.own ? ++own >= attempts : ++unrelated >= unrelatedAttempts) break;
-    starter.sleep(move.own ? 10 * 2 ** (own - 1) : unrelatedWait(unrelated - 1));
+    starter.sleep(move.own ? 10 * 2 ** (own - 1) : raceWait(unrelated - 1));
   }
   const e = new Error(`contention: the ledger moved during ${i + 1} attempts${last ? `; the last move was ${last}` : ''}; run the command again`);
   e.contention = true;

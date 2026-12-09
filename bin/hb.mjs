@@ -74,6 +74,7 @@ import { exists, run, userHome } from '../src/util.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade, upgradeExitCode } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
+import { validateDomain } from '../src/domain-validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
@@ -109,6 +110,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
+  validate --domain <folder>            check a domain harness folder before tagging: its tracked *.test.mjs files, a
+    build in a scratch project that extends it and the release check of that build; writes nothing in the folder
   install <release-dir> [--no-activate] add a release to the project
   activate <release-id> [--force]       make an installed release active
   rollback [--to <release-id>]          return to the previous release
@@ -548,7 +551,7 @@ const EXAMPLE = {
   release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
   diff: 'hb diff {state}/releases/<release-a> {state}/releases/<release-b>',
-  validate: 'hb validate {state}/build/<release-id>',
+  validate: 'hb validate {state}/build/<release-id>, or hb validate --domain ../2d-game before tagging a domain harness',
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
   rollback: 'hb rollback',
@@ -608,7 +611,7 @@ try {
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, continuous: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
-    limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
+    limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
@@ -625,6 +628,7 @@ try {
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -636,6 +640,7 @@ const project = path.resolve(namedProjects.at(-1) ?? '.');
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help', 'trust'].includes(cmd);
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
+if (!opts.help && cmd === 'validate' && opts.domain && args.length !== 1) { console.error('hb: usage: hb validate --domain <folder>'); process.exit(2); }
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
 if (!opts.help && cmd === 'deliver' && opts.batch === true && (args.length < 2 || opts.digest !== undefined)) {
   console.error(`hb: hb deliver --batch needs two or more task ids${opts.digest !== undefined ? ' and takes no --digest (confirm a weighing with hb deliver <task> --digest)' : ''}; usage: hb deliver --batch <task> <task>... --as host:name`);
@@ -1183,7 +1188,7 @@ const commands = {
     else printDiff(result);
   },
   async validate() {
-    const r = await validateRelease(path.resolve(args[0]));
+    const r = opts.domain ? await validateDomain(args[0]) : await validateRelease(path.resolve(args[0]));
     show(r);
     if (!r.ok) process.exitCode = 1;
   },

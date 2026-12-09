@@ -977,6 +977,8 @@ const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.ar
 // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
 const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
+// An inspected adjudication a receipt already names (DH-1632): a set-aside receipt cannot be confirmed again by --digest.
+const adjudicatedLine = (a) => `already recorded in ${a.receipt}${a.counted ? '' : `; a later reject or reopen set it aside, so a new --digest is refused as stale: groom ${a.task} again with hb run hornbook-groom --task ${a.task} --as <coordinator>`}`;
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
@@ -1567,6 +1569,7 @@ const commands = {
         : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
           : r.recorded?.refused ? `Fix the recording refusal and retry: ${check}`
           : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
+            : r.proposal && r.adjudicated ? `Nothing to confirm: ${adjudicatedLine(r.adjudicated)}`
             : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
       const summary = { run: r.run, status: r.status, verdict: r.verdict, ...recordNotes(r), problems: r.problems, failedChecks: r.failedChecks, baselineFailures: r.baselineFailures, gates: r.gates,
@@ -1579,6 +1582,7 @@ const commands = {
         suggestions: r.suggestions ?? null,
         taskRecord: r.taskRecord ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
+        ...(r.adjudicated && { adjudicated: r.adjudicated }),
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
@@ -1644,7 +1648,7 @@ const commands = {
       // stdout carries exactly the proposal bytes that were hashed; everything else goes to stderr.
       console.error(JSON.stringify(summary, null, 2));
       process.stdout.write(r.proposal.bytes);
-      console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\nnothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`);
+      console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\n${r.adjudicated ? adjudicatedLine(r.adjudicated) : `nothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`}`);
       if (r.proposal.by) console.error(proposalRouteLine(r.proposal.by));
       suggestionsTo((line) => console.error(line));
       costs();

@@ -18,7 +18,7 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
+import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
@@ -87,7 +87,11 @@ export function projectRuns(runs, project, { isGone = gone, host = os.hostname()
     if (typeof r?.id !== 'string' || typeof r.workflow_name !== 'string' || !STATUSES.includes(r.status)) throw new Error(`Archon lists a run this pump cannot read (${r?.id ?? 'no id'}, status ${r?.status ?? 'none'})`);
     const owner = r.metadata?.execution_owner;
     const stale = r.status === 'running' && owner?.host === host && isGone(owner.pid);
-    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task: taskIdInRun(r.user_message), status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
+    const task = taskIdInRun(r.user_message);
+    // An adjudication or recheck message is `<task> <subject> ...`; any other message names no subject.
+    const words = String(r.user_message ?? '').trim().split(/\s+/);
+    const subject = task && words[0] === task && ['task', 'code'].includes(words[1]) ? words[1] : null;
+    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task, subject, status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
       started: Date.parse(r.started_at) || 0, ended: Date.parse(r.completed_at ?? r.started_at) || 0 });
   }
   return out;
@@ -149,6 +153,7 @@ export function launchOutcomes(project) {
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
+//   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, and memo.landing is the landing in flight, if any.
 export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
@@ -304,7 +309,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     return paced.level === 'stop' || live(workflow).length >= 1;
   };
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication.
-  const last = (workflow, task) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled').sort((a, b) => b.started - a.started)[0] ?? null;
+  const last = (workflow, task, keep = () => true) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled' && keep(r)).sort((a, b) => b.started - a.started)[0] ?? null;
   const conflicts = new Set();
   // The reason the last start gave for a launcher deferral or an ordinary refusal, so its caller can record it.
   let deferredReason = null, startError = null;
@@ -607,6 +612,18 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     return true;
   };
 
+  // The adjudication receipt the ledger holds for a run, or null: an io without the fact, or a failed read, finds none.
+  // A found receipt stays found for the life of the pump, so each run's receipt is read until it is found.
+  const adjudications = (memo.adjudicated ??= new Map());
+  const adjudicatedIn = (id, runId) => {
+    if (!adjudications.has(runId)) {
+      let found = null;
+      try { found = io.adjudicated?.(id, runId)?.receipt ?? null; } catch { /* unreadable: no receipt, as before */ }
+      if (found) adjudications.set(runId, found);
+    }
+    return adjudications.get(runId) ?? null;
+  };
+
   // (b) A groom that passed is followed by its adjudication; an adjudication that ended waits for the coordinator.
   // Higher priority first, the ledger's order within a priority; a row without priority ranks as medium.
   const refining = io.refining().filter((t) => !t.condition && !waits.has(t.id)).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
@@ -618,9 +635,17 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     if (!groom || regrilled(t, groom)) continue;
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
-    const adjudication = last('hornbook-adjudicate', t.id);
+    // Any adjudication after the groom keeps a new one from starting, but only one of task findings is weighed here: a
+    // code adjudication is not the adjudication of a groom (a run with no subject, as from an older Archon row, counts).
+    const latest = last('hornbook-adjudicate', t.id);
+    const adjudication = last('hornbook-adjudicate', t.id, (r) => r.subject !== 'code');
+    const again = `groom ${t.id} again with hb run hornbook-groom --task ${t.id} --as ${actor}, or approve READY`;
     if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run hornbook-groom --task ${t.id} --as ${actor}`);
-    else if (adjudication && adjudication.started >= groom.started) {
+    else if (latest && latest.started >= groom.started && !(adjudication && adjudication.started >= groom.started)) need(`groomed:${groom.id}`, `${t.id} is REFINING after its groom passed (run ${groom.id}) and no adjudication of task findings followed it; ${again}`);
+    else if (latest && latest.started >= groom.started) {
+      // A receipt that already names the run is not inspected or confirmed again: a new --digest could only be refused.
+      const receipt = adjudicatedIn(t.id, adjudication.id);
+      if (receipt) { need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} (run ${adjudication.id}) is already recorded in ${receipt}; ${again}`); continue; }
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
     } else if (!quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
@@ -1160,6 +1185,7 @@ export function projectIo(project, actor) {
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
+    adjudicated: (id, run) => adjudicationReceipt(project, id, run, { fetch: false }),
     // One task's current stage and condition, from the same local ledger the list read.
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: (options) => runningTasks(project, options)?.running ?? null,

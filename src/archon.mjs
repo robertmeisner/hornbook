@@ -3902,7 +3902,11 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     if (record.operatorStop) { writeVerdict(); return { result: record, record, retro: false }; }
     if (kind === ADJUDICATE || kind === RECHECK) {
       writeVerdict();
-      if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
+      if (digest === undefined) {
+        const proposal = inspectProposal(record);
+        const adjudicated = kind === ADJUDICATE && proposal ? inspectedReceipt(project, record, proposal) : null;
+        return { result: { ...record, recorded: null, proposal, ...(adjudicated && { adjudicated }) }, record, retro: false };
+      }
       const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
       const recorded = kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
       return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
@@ -4732,6 +4736,23 @@ export function inspectProposal(record) {
 export const proposalRouteLine = (by) => (by?.route === 'jev' ? `proposed by: jev ${by.model}` : `proposed by: agent (${by?.cause ?? 'unknown'})`);
 // DH-897: a gone worktree can show the stored verdict and note a build record, or retry an unfinished recording.
 export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ' (may show the stored verdict or verify and record again; a build record may be noted)' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
+
+// The adjudication receipt of a task that names a run, as { task, receipt, counted }, or null when none names it; counted
+// is false once a later reject or reopen set the receipt aside. Read-only: hb task history of that task alone.
+export function adjudicationReceipt(project, task, run, { fetch = true } = {}) {
+  const { history } = taskScript(project, ['history', '--task', task, ...(fetch ? [] : ['--no-fetch']), '--json']);
+  const row = history.findLast((h) => h.type === 'adjudication' && h.run === run);
+  return row ? { task, receipt: row.receipt, counted: row.counted !== false } : null;
+}
+
+// The receipt an inspected adjudication proposal is already recorded in, from the task the proposal names; a proposal
+// naming no task, or a failed ledger read, gives null, and the inspection then reads as before.
+function inspectedReceipt(project, record, proposal) {
+  try {
+    const task = JSON.parse(proposal.bytes).task;
+    return typeof task === 'string' && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) ? adjudicationReceipt(project, task, record.run) : null;
+  } catch { return null; }
+}
 
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');

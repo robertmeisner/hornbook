@@ -28,7 +28,7 @@ import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
-import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
@@ -37,6 +37,7 @@ import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
+import { diskCheck } from './disk-capacity.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
@@ -259,17 +260,21 @@ function savedListing(all, entry, limit, marks) {
   if (entry.selected) return null;
   const saved = all?.[entry.home];
   const runs = saved?.listing?.runs;
+  // DH-1591: a saved fallback (an earlier release's, or one whose --all proof failed) is read live and proven again.
+  if (saved?.listing?.scopeFallback === true) return null;
   if (!Number.isInteger(saved?.limit) || !Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
   if (saved.limit < limit && !isWhole(saved.listing)) return null;
   return runs.every((r) => FINISHED.has(r?.status)) ? { ...saved.listing, runs: runs.slice(0, limit) } : null;
 }
 // Saves an unselected home's live answer with the marks read before that read, so a run that starts during the read moves
 // a mark past the saved one. A lost race between two writers only costs a later live read. An entry with the same marks
-// read with a larger limit, whose runs are all finished, is kept: it still answers this limit.
+// read with a larger limit, whose runs are all finished, is kept: it still answers this limit. DH-1579: the file is
+// written only where git ignores it (an older release's ignore file may not), so the save never dirties the checkout.
 function saveListing(project, entry, limit, marks, listing) {
   if (entry.selected || !Array.isArray(listing?.runs)) return;
   try {
     const file = statePath(project, SAVED_LISTINGS);
+    if (!git(project, 'check-ignore', '-q', '--', file).ok) return;
     let all = {};
     try { all = readJson(file, {}); } catch { /* unreadable: replaced */ }
     if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
@@ -315,7 +320,7 @@ export function engineListings(project, { limit = 1000, timeout = LIST_MS, relea
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
     if (saved) return { ...entry, listing: saved };
-    const listing = (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
+    const listing = provenEmpty(project, entry, (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)), limit, timeout);
     if (save) saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
   }));
@@ -347,6 +352,15 @@ export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } =
     }
     return { ...entry, listing: { runs, total: HOLDING_STATUSES.reduce((n, s) => n + counts[s], 0), scopeFallback: first.scopeFallback } };
   }).filter((e) => !holdsNone(e)));
+}
+
+// DH-1591: an unselected home whose list falls back to another scope has no record of this project. It counts as empty
+// only when Archon's explicit all-projects query answers whole, with no rows and no fallback of its own; any other
+// answer, a failure included, leaves the fallback listing, which keeps the merged list refusing.
+function provenEmpty(project, entry, listing, limit, timeout) {
+  if (entry.selected || listing?.scopeFallback !== true) return listing;
+  const all = archonTry(entry.bin, project, ['workflow', 'runs', '--all', '--limit', String(limit), '--json'], timeout, listEnv(entry));
+  return Array.isArray(all?.runs) && all.runs.length === 0 && all.total === 0 && all.scopeFallback !== true ? { runs: [], total: 0 } : listing;
 }
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
@@ -403,7 +417,7 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = 
         const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
         result = { value: mergeListings(usedListings(project, entries.map(({ entry, marks, saved }, i) => {
           if (saved) return { ...entry, listing: saved };
-          const listing = answer(children[i].out);
+          const listing = provenEmpty(project, entry, answer(children[i].out), limit, timeout);
           saveListing(project, entry, limit, marks, listing);
           return { ...entry, listing };
         }))) };
@@ -487,6 +501,7 @@ export async function installTools(project, { exec = run, onProvider = () => {},
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,
 // a spawn error or invalid JSON. SIGKILL on timeout, so a call that ignores SIGTERM still ends.
 export function archonTry(bin, project, args, timeout, env = archonEnv()) {
+  stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
   return tryAnswer(run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }), args);
 }
 function tryAnswer(r, args) {
@@ -601,6 +616,7 @@ export const STATUS_READ_MS = 60000;
 // A call that names no release still runs the selected engine, so it reads the home that engine writes (DH-1152); a
 // bound route (withArchonHome) supplies its own binary and home.
 export const archonJson = (project, args, timeout = 120000, release) => {
+  stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
   const selected = release ?? (boundBin() ? undefined : activeRelease(project));
   return JSON.parse(run(boundBin() ?? archonBinFor(selected), [...args, '--json'], { env: archonEnv(selected), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 };
@@ -2534,7 +2550,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       if (!decision.available) return { ok: false, lines };
       selectRecheckTarget(project, task, subject, head);
       lines.push('recheck target: checked against local refs; launch fetches current refs');
-      return { ok: true, lines };
+      const disk = diskCheck(decision.dir, path.join(storeDir(), 'step-boundary'), env);
+      lines.push(disk.ok ? disk.line : `unmet: ${disk.line}`);
+      return { ok: disk.ok, lines };
     } catch (error) { return { ok: false, lines: [...lines, `unmet: ${error.message}`] }; }
   }
   const kind = currentWorkflow(workflow);
@@ -2599,6 +2617,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
+  // The launch's disk check, read in the Archon home a launch on this release uses (DH-1552).
+  const disk = kind === INTEGRATE || !noWorktree ? diskCheck(releasePath(project, release.id), path.join(archonEnv(release).ARCHON_HOME, 'workspaces'), env) : null;
+  if (disk) lines.push(disk.ok ? disk.line : `unmet: ${disk.line}`);
   let launchOk = true;
   try {
     refuseObsoleteWorkflow(project, workflow);
@@ -2628,7 +2649,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     // The unusable-folder refusal is printed above; the launch check throws the same text with the brief pointer after it.
     if (!(refusal && err.message.startsWith(refusal))) lines.push(`unmet: ${err.message}`);
   }
-  return { ok: launchOk && !refusal && [...needs.values()].every((n) => n.present), lines };
+  return { ok: launchOk && !refusal && (disk?.ok ?? true) && [...needs.values()].every((n) => n.present), lines };
 }
 
 // The task's size class, when the ledger records one; a preflight without --task has none.
@@ -2809,6 +2830,10 @@ function prepareProtectedRun(project, workflow, options) {
   const dayBefore = todaySpend(project);
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  // A protected recheck stages its checkout in the store's step-boundary folder, not in the Archon home (DH-1552).
+  const disk = diskCheck(dir, path.join(storeDir(), 'step-boundary'));
+  if (!disk.ok) throw new Error(`${disk.line}; nothing launched`);
+  console.error(disk.line);
   const boundary = stageBoundary(project, options.launchId, { ...approved, workflowFile: workflowFile(dir, workflow) }, selection, baseline);
   const message = `${selection.id} code ${selection.head} --hb-protected-recheck`;
   const billing = runChargeMode(release, process.env, workflow);
@@ -2971,6 +2996,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  // DH-1552: a launch that makes a worktree (an integration always does) checks the free space where Archon makes it,
+  // before any message file, delivery line or workflow run; a refusal deletes nothing.
+  const disk = launch || !noWorktree ? diskCheck(releasePath(project, release.id), path.join(plain.ARCHON_HOME, 'workspaces')) : null;
+  if (disk && !disk.ok) throw new Error(`${disk.line}; nothing launched`);
   const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek, limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point. A private route pins the base's private tip.
@@ -3014,10 +3043,12 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   }
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
-  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
+  // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
+  const runEnv = runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath));
+  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv) : null;
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
-    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
@@ -3272,7 +3303,7 @@ const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 // branch and the release's pinned rtk and LFS setting. Recovery and the decision answer both continue a run this way, so
 // Archon's process runs the rest of the workflow in the environment the run's nodes expect (DH-1175).
 function continuedEnv(project, release, env, route, integration, bin) {
-  return { ...stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix, bin), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) };
+  return runGitEnv(project, release.id, stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix, bin), { rtk: pinnedRtk(release) }));
 }
 
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that

@@ -45,6 +45,15 @@ test('hit: a list --json read stores an entry, and the next read prints the entr
   assert.equal(read(project, ['list', '--json']), MARKER);
 });
 
+// DH-1578: hb ui reads its list at a pinned commit, so a --ref naming a full commit id answers from its stored entry.
+test('hit: a list --json --ref <full commit id> read stores an entry, and the next identical read prints the entry it finds', () => {
+  const { project } = fixtures.tasks(1);
+  const args = ['list', '--json', '--ref', git(project, 'rev-parse', 'origin/hb/backlog')];
+  const { file } = stored(project, args);
+  mark(file);
+  assert.equal(read(project, args), MARKER);
+});
+
 test('bypass: --now, --ref and --out read afresh', () => {
   const { project } = fixtures.tasks(1);
   const { out, file } = stored(project, ['list', '--json']);

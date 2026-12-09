@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.395",
-  "content": "fcd473631a4e05669fd690f6ad7068eb67ead44d8028f4e36fc43a2ff48df2bd",
-  "lockFingerprint": "2fc1966de3159e4442755f6d7af950464a21e55b72776afc0f86bf032511ad48",
+  "release": "hornbook-0.12.405",
+  "content": "bc08f36b4b23535d88fcc5822a664639f24a3f028df03c5105266e2a8ff6758d",
+  "lockFingerprint": "d88e86d030e72f317b2e7dd8e7cc192cc87b8165482399c39f78bac792a7667d",
   "builder": {
-    "version": "0.12.395",
-    "fingerprint": "8810a4d864e18e4cf6a857b2f3a11ec372537954450fb98381fac75f08bcf5cb",
-    "hostFingerprint": "c38f5b0d53bfb607fa7d25c5ca2a06efc9013364853534ef24050f2f6a70348d",
+    "version": "0.12.405",
+    "fingerprint": "05f2ec151f1e21a689657db0b143966cf2331a932935d106d6ec9ae4dd645880",
+    "hostFingerprint": "2a8304cfe2f0d1859df77f3c9449feaa6c7c940ec8afeb6ea29b7280b46f47e5",
     "revision": null,
-    "sourceContent": "a3ea3c9be8ddb9cd576fadf7b3d8b72dcf604d70f5e915900a07a4ef9c26f7ec",
-    "source": "files:a3ea3c9be8ddb9cd576fadf7b3d8b72dcf604d70f5e915900a07a4ef9c26f7ec"
+    "sourceContent": "3443057edfffbd205c84b14ae44004dfeb141c8e2559b453c503cbf0266cfbb9",
+    "source": "files:3443057edfffbd205c84b14ae44004dfeb141c8e2559b453c503cbf0266cfbb9"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -20,7 +20,7 @@
     "hornbook-conflict": {
       "resolve": {
         "usd": 0.36,
-        "samples": 15
+        "samples": 14
       }
     },
     "hornbook-groom": {
@@ -100,7 +100,7 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.35,
+        "usd": 1.49,
         "samples": 20
       }
     },
@@ -117,7 +117,7 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 2.03,
+        "usd": 1.98,
         "samples": 20
       },
       "fix-r1": {
@@ -290,36 +290,36 @@
       },
       "hornbook-groom": {
         "draft-r1": {
-          "usd": 3.68,
+          "usd": 3.73,
           "samples": 20
         },
         "grill-structure-r1": {
-          "usd": 1.9,
+          "usd": 1.93,
           "samples": 20
         },
         "grill-risk-r1": {
-          "usd": 2.28,
-          "samples": 18
+          "usd": 2.39,
+          "samples": 19
         },
         "synthesize-r1": {
-          "usd": 0.71,
-          "samples": 10
+          "usd": 0.85,
+          "samples": 8
         },
         "draft-r2": {
-          "usd": 1.26,
-          "samples": 9
+          "usd": 1.98,
+          "samples": 7
         },
         "grill-structure-r2": {
-          "usd": 0.55,
-          "samples": 9
+          "usd": 0.81,
+          "samples": 7
         },
         "grill-structure-fresh-r2": {
           "usd": 9999,
           "samples": 0
         },
         "grill-risk-r2": {
-          "usd": 0.46,
-          "samples": 9
+          "usd": 0.99,
+          "samples": 8
         },
         "grill-risk-fresh-r2": {
           "usd": 9999,
@@ -365,7 +365,7 @@
       "hornbook-integrate": {},
       "hornbook-recheck": {
         "review": {
-          "usd": 1.35,
+          "usd": 1.49,
           "samples": 20
         }
       },
@@ -382,7 +382,7 @@
           "samples": 0
         },
         "review-r1": {
-          "usd": 2.03,
+          "usd": 1.98,
           "samples": 20
         },
         "fix-r1": {
@@ -419,11 +419,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.395",
-    "fingerprint": "8810a4d864e18e4cf6a857b2f3a11ec372537954450fb98381fac75f08bcf5cb",
+    "version": "0.12.405",
+    "fingerprint": "05f2ec151f1e21a689657db0b143966cf2331a932935d106d6ec9ae4dd645880",
     "revision": null,
-    "source": "files:a3ea3c9be8ddb9cd576fadf7b3d8b72dcf604d70f5e915900a07a4ef9c26f7ec",
-    "sourceContent": "a3ea3c9be8ddb9cd576fadf7b3d8b72dcf604d70f5e915900a07a4ef9c26f7ec"
+    "source": "files:3443057edfffbd205c84b14ae44004dfeb141c8e2559b453c503cbf0266cfbb9",
+    "sourceContent": "3443057edfffbd205c84b14ae44004dfeb141c8e2559b453c503cbf0266cfbb9"
   },
   "previous": null,
   "history": []

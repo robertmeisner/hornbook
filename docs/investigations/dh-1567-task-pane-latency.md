@@ -163,3 +163,28 @@ During a refresh the selection now reads on the page's worker while the `report`
 - The trace's refresh reads used `origin/hb/backlog~1` as the new revision, not the revision its `report` read names, so the refresh's `list` read built a second model. In a real refresh the two are the same and that `list` read is quicker. It does not change the selection's queue wait, which ends with `report`.
 - Load was high and uncontrolled, and both traces ran once per case.
 - Timings on the integrated revision and a look at the pane in a browser are for the coordinator after integration.
+
+## Timings on the integrated revision
+
+- **Measured by.** The coordinator, on 2026-12-05, on this WSL machine.
+- **Code.** Integration commit `d985b7ddf`, served by release hornbook-0.12.381, which activated at `897ed381`.
+- **Ledger.** Pinned at `553c521a04ce`.
+- **Load and repeats.** Machine load was not recorded. Each case ran once.
+- **Raw files.** The raw trace and browser summary are not in the repository.
+
+Times in milliseconds.
+
+| Layout | In-process first worker | In-process repeat | First-worker model build (`list`) | Live first TTFB | Live repeat TTFB |
+|---|---|---|---|---|---|
+| Board | 13,364 | 638 | 12,434 | 5,579 | 4,973 |
+| List | 16,161 | 67 | 16,025 | 4,782 | 2,725 |
+
+The table holds three kinds of sample, kept apart:
+
+- **In-process first worker.** These figures include the cold model build.
+- **In-process repeat.** Repeats are answered by a warm worker.
+- **Live time to first byte (TTFB).** These samples came from a running page serving four projects, with its model already warmed at startup. They show no cold-worker time.
+
+**Browser check.** Board and List at 1440 and 390 pixels wide, in Light and Dark: eight views in all. Each showed DH-1562 with its title, description, stage, six criteria and History, with no new clipping or horizontal overflow. The title clamp is unchanged: the pane heading is clamped to two lines (`.pane-title`, src/ui-tasks.mjs:53), and its `title` attribute carries the full title (src/ui-tasks.mjs:184).
+
+**Remaining work.** The cold first model build is DH-1578, and mixed-release project switching is DH-1579.

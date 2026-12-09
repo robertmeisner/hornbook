@@ -89,3 +89,17 @@ test('Quality and cost is read only on demand: a default request calls no metric
   assert.ok(calls.length > 0, 'the open section reads metrics');
   assert.ok(open.includes('ov-wait'), 'and keeps the place of the pending read');
 });
+
+// Owner look at 390 px (DH-1603 rejection): the fifth column sat off-screen in the scroll box. A phone-width rule makes
+// each summary row a four-column grid, the project's name on its own line above its four values, so the panel's about
+// 300 px hold all five columns (measured in Chromium at 390 and 360 px; tests run no browser, so the rule is pinned).
+test('at phone width the summary holds all five columns: each row is a four-column grid under the project name', () => {
+  const blocks = [...OVERVIEW_VIEW.style.matchAll(/@media \(max-width:(\d+)px\)\{((?:[^{}]*\{[^{}]*\})*)\}/g)];
+  const narrow = blocks.find(([, , css]) => css.includes('table.ov-summary'));
+  assert.ok(narrow, 'a narrow-width rule for the summary');
+  assert.ok(Number(narrow[1]) >= 390 && Number(narrow[1]) < 1440, `it applies at 390 px and not at 1440 px: ${narrow[1]}`);
+  const css = narrow[2];
+  assert.match(css, /table\.ov-summary tr\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)\}/, 'a row is four equal columns that may shrink');
+  assert.match(css, /table\.ov-summary tr>:first-child\{grid-column:1\/-1/, 'the project cell and its header take a line of their own');
+  assert.match(css, /table\.ov-summary,table\.ov-summary thead,table\.ov-summary tbody\{display:block\}/, 'the table box no longer sizes the columns to their widest words');
+});

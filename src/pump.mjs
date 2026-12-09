@@ -18,7 +18,7 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
+import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
@@ -127,7 +127,7 @@ export function launchOutcomes(project) {
 }
 
 // One cycle. io supplies the facts and the actions, so the decisions here are tested with fakes:
-//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked')
+//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired')
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
@@ -146,6 +146,7 @@ export function launchOutcomes(project) {
 //   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
+//   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
@@ -217,13 +218,15 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   for (const id of runs.unattributed ?? []) tell(`unattributed:${id}`, `run ${id} is active but cannot be attributed to a repository (its checkout may be gone); this pump does not count it, and a launch of a task it may name is refused until it ends; inspect it with hb run --check ${id} --as ${actor}`);
   const recorded = io.recorded();
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
-  for (const id of refused.keys()) recorded.delete(id);
+  // A complete hb run --retire line, also one written while this pump runs, settles the run.
+  for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
   const of = (r) => (r.task ? ` of ${r.task}` : '');
 
   // (a) Record what ended.
   for (const r of runs) {
     if (r.stale) need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone; end it with hb run --cancel ${r.id}, or continue a build with hb run --resume ${r.id} --as ${actor}`);
     if (r.status === 'paused') {
+      if (recorded.get(r.id) === 'retired') continue;
       // A hornbook-task run paused at its decision wait is the coordinator's: it names the items and the exact command,
       // and once every item already has a recorded answer the pump makes the mechanical answer itself. It decides nothing.
       let decision = null;
@@ -618,7 +621,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
     const adjudication = last('hornbook-adjudicate', t.id);
-    if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run hornbook-groom --task ${t.id} --as ${actor}`);
+    if (recorded.get(groom.id) === 'retired') need(`groom-retired:${groom.id}`, `the last groom of ${t.id} (run ${groom.id}) was retired with hb run --retire; start a new groom with hb run hornbook-groom --task ${t.id} --as ${actor}`);
+    else if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run hornbook-groom --task ${t.id} --as ${actor}`);
     else if (adjudication && adjudication.started >= groom.started) {
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
@@ -909,7 +913,17 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     // no next lane starts on the old release and the drift check hands over to the new hb once it is active.
     try {
       if (!io.release || !io.releaseOn?.()) return;
-      const steps = await io.release(landed.integration);
+      // DH-1541: a launch holds the reservation for minutes at most, so a release refused only for it is tried again every
+      // 30 seconds, at most 20 more times (10 minutes); any other refusal, or the last one, holds landing below.
+      const pause = io.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+      let steps;
+      for (let retry = 1; ; retry++) {
+        try { steps = await io.release(landed.integration); break; } catch (e) {
+          if (retry > 20 || !/holds the project launch reservation/.test(String(e?.message))) throw e;
+          say(`hb release after the landing of ${ids.join(' ')} was refused: ${String(e.message).slice(0, 400)}; trying again in 30 seconds (retry ${retry} of 20)`);
+          await pause(30000);
+        }
+      }
       for (const s of steps.filter((x) => String(x.detail).startsWith('NEEDS COORDINATOR: '))) say(s.detail);
       const up = steps.find((x) => x.step === 'upgrade');
       say(`hb release after the landing of ${ids.join(' ')}: ${up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ')}`);
@@ -1042,11 +1056,11 @@ export function projectIo(project, actor) {
     },
     saveQuota: (rows) => writeQuota(project, rows),
     recorded() {
+      // Only the retired kind of settledRunLine is taken: its other verdicts (interrupted and the like) are left to check.
       const out = new Map();
-      let text = '';
-      try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      for (const line of text.split('\n')) {
-        try { const r = JSON.parse(line); if (r?.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict); } catch { /* a blank or partial line */ }
+      for (const r of journalLines(project)) {
+        if (r.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict);
+        else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
       }
       return out;
     },
@@ -1100,7 +1114,11 @@ export function projectIo(project, actor) {
       // Pin the read to the claim write so a same-actor replacement cannot supply the receipt.
       try { return taskScript(project, ['status', id, '--no-fetch', '--ref', claimed.ledger, '--json']).claim?.receipt; } catch { return null; }
     },
-    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length }; },
+    // po and coordinator are the effective holders show gives in roles (a handover applied); the file fields only for an older script.
+    roles: (id) => {
+      const t = taskScript(project, ['show', id, '--no-fetch', '--json']);
+      return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length };
+    },
     // The split drafts hb task ready refuses (DH-1274), from the task's draft receipts as the ledger stores them.
     splitDrafts(id, version) {
       const { ledger, history } = taskScript(project, ['history', '--task', id, '--no-fetch', '--json']);

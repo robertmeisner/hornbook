@@ -176,6 +176,16 @@ test('a claimed task whose newest build ended within a day with no recorded verd
   assert.equal(text.split('\n')[5], `refresh: skipped - DH-7: a run is live, so its branch was not refreshed; when the run ends, run hb task refresh DH-7 --as ${ACTOR}`);
 });
 
+test('a paused claimed task is not refreshed', async () => {
+  const { p } = checkout('paused');
+  const refreshed = [];
+  const { steps, text } = await go(p, { io: { claims: () => ['DH-1', 'DH-2'], paused: () => ['DH-1'], runs: () => [], refresh: (_, id) => { refreshed.push(id); return { outcome: 'no-op', stage: 'IMPLEMENTING' }; } } });
+  // DH-1 was paused to keep its branch as it is; DH-2 is refreshed as before.
+  assert.deepEqual(refreshed, ['DH-2']);
+  assert.deepEqual(states(steps), [...PUSHED, ['refresh', 'skipped'], ['refresh', 'no-op']]);
+  assert.equal(text.split('\n')[5], `refresh: skipped - DH-1: it is paused, so its branch was left as it is; after it is resumed, run hb task refresh DH-1 --as ${ACTOR}`);
+});
+
 test('an unreadable claim or run list skips every refresh, is reported in one line and does not fail the release', async () => {
   for (const [name, io] of [
     ['claims', { claims: () => { throw new Error('task brief: no backlog'); } }],

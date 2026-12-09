@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import test from 'node:test';
 import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
-import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, readAt, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 
 const DESCRIPTION = 'Pane-Description-Marker uses `pane-code-marker` and <script>alert(1)</script> here.';
@@ -37,7 +37,8 @@ test('the Tasks detail pane beside the board', async (t) => {
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
-  const url = await pageUrl(out);
+  // DH-1578: Tasks answers before the start report, so the board is read once that report has answered.
+  const url = await readyUrl(out);
   const at = (route) => readAt(new URL(route, url).toString());
   const plain = await at('/p/shop/tasks');
   const selected = await at('/p/shop/tasks?task=DH-1');

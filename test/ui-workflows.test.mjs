@@ -1145,8 +1145,8 @@ test('available workflows', async (t) => {
   assert.match(section, /<h2>Available workflows<\/h2>/);
   const head = section.slice(section.indexOf('<thead>')).split('</thead>')[0];
   assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost']);
-  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Shipped', String(GROOM_IDS.length), 'not measured yet']);
-  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'Project', '1', 'not measured yet']);
+  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Hornbook', String(GROOM_IDS.length), 'not measured yet']);
+  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'This project', '1', 'not measured yet']);
   assert.ok(body.indexOf('<table class="runs"') < 0 || body.indexOf('<table class="runs"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
@@ -1155,7 +1155,7 @@ test('definition page', async (t) => {
   const s = await start(t, { up: false });
   catalogueProject(s.dir);
   const body = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
-  assert.match(body, /<h1>hornbook-groom <span class="badge">Shipped<\/span><\/h1>/);
+  assert.match(body, /<h1>hornbook-groom <span class="badge">Hornbook<\/span><\/h1>/);
   assert.match(body, /<div class="flow definition">/, 'the steps are drawn dashed');
   assert.deepEqual(drawnIds(body).sort(), GROOM_IDS.slice().sort(), 'every defined step is drawn');
   const model = (id) => barOf(body, id).match(/<span class="def-model">([^<]*)<\/span>/)?.[1] ?? null;
@@ -1193,6 +1193,50 @@ test('descriptions on three pages', async (t) => {
   const tidy = await page(s.url, '/p/shop/workflows/def/tidy');
   assert.match(aboutLine(tidy) ?? '', /^<span class="muted">no description<\/span>/, 'a workflow with none says so');
   assert.match(stepAbout(tidy, 'sweep'), /<span class="muted">no description<\/span>/);
+});
+
+// DH-1692: a project's own workflows in every layout Archon runs: in its own folder (Cori's diary-acceptance, described by
+// its `description:` key), at the root, in a pack, and from the project's own workflows component inside Hornbook's pack.
+const DIARY_YAML = `name: diary-acceptance
+description: Independent assessment of one integrated Diary task.
+nodes:
+  - id: input
+    bash: |
+      true
+  - id: verifier
+    depends_on: [input]
+    prompt: |
+      verify
+`;
+function ownWorkflowsProject(dir) {
+  catalogueProject(dir);
+  const root = path.join(dir, '.archon', 'workflows');
+  for (const [rel, text] of [['diary-acceptance/diary-acceptance.yaml', DIARY_YAML], ['nightly.yaml', TIDY_YAML.replace('tidy', 'nightly')], ['hornbook/diary-review/diary-review.yaml', TIDY_YAML.replace('tidy', 'diary-review')]]) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  }
+  // The active release's lock names the project's own workflows component beside the shipped one.
+  fs.writeFileSync(statePath(dir, 'releases', 'rel-1', 'harness.lock.json'), JSON.stringify({ components: {
+    workflows: { kind: 'workflows', source: { type: 'local', path: 'components/workflows' } },
+    'diary-workflows': { kind: 'workflows', source: { type: 'local', path: 'harness/workflows' } },
+  } }));
+}
+
+test('project workflows', async (t) => {
+  const s = await start(t, { up: false });
+  ownWorkflowsProject(s.dir);
+  const list = await page(s.url, '/p/shop/workflows');
+  const row = (name) => catalogueRow(list, name);
+  assert.deepEqual(row('diary-acceptance'), ['<a class="wf-link" href="/p/shop/workflows/def/diary-acceptance">diary-acceptance</a>', 'Independent assessment of one integrated Diary task.', 'This project', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
+  assert.equal(row('nightly')[2], 'This project', 'a workflow at the root');
+  assert.equal(row('tidy')[2], 'This project', 'a workflow in a pack of its own');
+  assert.equal(row('diary-review')[2], 'This project', 'a workflow from the project\'s own workflows component');
+  assert.equal(row('hornbook-groom')[2], 'Hornbook', 'a workflow Hornbook ships');
+  const def = await page(s.url, '/p/shop/workflows/def/diary-acceptance');
+  assert.match(def, /<h1>diary-acceptance <span class="badge">This project<\/span><\/h1>/);
+  assert.match(def, /Read from <code>\.archon\/workflows\/diary-acceptance\/diary-acceptance\.yaml<\/code>/);
+  assert.deepEqual(drawnIds(def).sort(), ['input', 'verifier'], 'every step is drawn');
+  assert.match(def, /<li data-step="input">[\s\S]*<li data-step="verifier">/, 'the steps are listed');
 });
 
 test('measured', async (t) => {

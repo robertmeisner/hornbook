@@ -164,7 +164,6 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .detail p{margin:0;white-space:pre-line}
 .criteria,.findings,.advice,.history{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .criteria li,.history li{padding:9px 12px;background:var(--panel-2);border-radius:10px}
-.criteria .done{color:var(--muted);text-decoration:line-through}
 .finding,.advice-item{padding:10px 12px;background:var(--panel-2);border-radius:10px}
 .finding .severity,.advice-item .severity{display:inline-block;padding:0 8px;margin-right:8px;border-radius:999px;background:var(--warn-bg);font-size:12px;font-weight:650;color:var(--warn)}
 .history .type{font-weight:650;margin-right:8px}

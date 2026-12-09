@@ -11,7 +11,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
+import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
@@ -1899,7 +1899,12 @@ if (asked) {
           }
           // A run Archon failed at launch is recorded once and reported; every other run keeps the refusal.
           const report = err.detail && err.starting === undefined && await recordLaunchFailure(project, runId, err.detail, actor);
-          throw report ? Object.assign(new Error(report), { exitCode: 1 }) : err;
+          if (report) throw Object.assign(new Error(report), { exitCode: 1 });
+          // An ended run with no provenance whose verdict is already recorded is reported as recorded, and nothing is written (DH-1702).
+          const settled = opts.check !== undefined && err.detail && err.starting === undefined
+            && await withRecordLock(project, runId, () => journalLines(project).filter((row) => row.run === runId).map(settledRunLine).filter(Boolean).at(-1));
+          if (settled) throw Object.assign(err, { recordedResult: { run: runId, status: err.detail.status ?? null, verdict: settled.verdict, problems: [], recorded: { unchanged: true } } });
+          throw err;
         }
         retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
@@ -2002,7 +2007,11 @@ if (asked) {
     } else await handler();
   } catch (err) {
     if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
-    else {
+    else if (err.recordedResult) {
+      if (opts.json) show(err.recordedResult);
+      else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
+      console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
+    } else {
       if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;

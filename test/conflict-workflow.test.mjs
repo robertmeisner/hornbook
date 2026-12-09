@@ -168,7 +168,7 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   const yaml = fs.readFileSync(YAML, 'utf8');
   const resolve = yaml.slice(yaml.indexOf('- id: resolve'), yaml.indexOf('- id: final-gate'));
   assert.match(resolve, /when: "\$prepare\.output == 'conflict'"/);
-  assert.match(yaml, /gate\.mjs conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
+  assert.match(yaml, /node "\$gate" conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
   assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /trigger_rule: all_done[\s\S]*gate\.mjs conflict-finish "\$ARTIFACTS_DIR"[\s\S]*gate\.mjs commits "\$ARTIFACTS_DIR"/);
   assert.match(resolve, /carried/, 'the resolve prompt names the carried files (DH-1494)');
   assert.match(resolve, /taskChanged/, 'the resolve prompt names the files the task changed (DH-1508)');
@@ -195,7 +195,9 @@ test('the final gate checks the release only through conflict-finish; provenance
   const yaml = fs.readFileSync(YAML, 'utf8');
   assert.match(yaml, /^\s*# hb:conflict-merged-release-check$/m);
   const provenance = yaml.slice(yaml.indexOf('- id: provenance'), yaml.indexOf('- id: prepare'));
-  assert.match(provenance, /gate\.mjs verify \{\{releaseId\}\} \{\{coreDigest\}\}/);
+  // DH-1701: a worktree on the run release verifies it there; one behind verifies it at the integration head, with that head's scripts.
+  assert.match(provenance, /if \[ "\$held" = "\{\{releaseId\}\}" \]; then\n\s*node \.archon\/workflows\/hornbook\/\.shared\/gate\.mjs verify \{\{releaseId\}\} \{\{coreDigest\}\}\n/);
+  assert.match(provenance, /node "\$ARTIFACTS_DIR\/release-gate\/\.archon\/workflows\/hornbook\/\.shared\/gate\.mjs" verify \{\{releaseId\}\} \{\{coreDigest\}\} "\$head"/);
   const finalGate = yaml.slice(yaml.indexOf('- id: final-gate'));
   assert.doesNotMatch(finalGate.slice(0, finalGate.indexOf('conflict-finish')), /gate\.mjs verify/);
 });
@@ -474,7 +476,7 @@ function buildReleases(mainRelease) {
     write('.hornbook/active.json', JSON.stringify({ release, lockFingerprint: `fp-${release}`, builder: { version: release } }));
     const files = [...listFiles(path.join(seed, '.archon/workflows/hornbook')).map((f) => `.archon/workflows/hornbook/${f}`), ...listFiles(path.join(seed, '.hornbook/bin')).map((f) => `.hornbook/bin/${f}`)];
     write('.hornbook/ledger.json', `${JSON.stringify({ release, files: Object.fromEntries(files.map((f) => [f, hash(fs.readFileSync(path.join(seed, f)))])) })}\n`);
-    const core = files.filter((f) => f !== `${SHARED}/jev.json`).map((f) => [f.replace(/^\.hornbook\//, '.harness/'), f]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    const core = files.filter((f) => f.startsWith(`${SHARED}/`) ? f !== `${SHARED}/jev.json` : f.startsWith('.hornbook/')).map((f) => [f.replace(/^\.hornbook\//, '.harness/'), f]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
     return sha256(core.map(([name, f]) => `${name}\0${hash(fs.readFileSync(path.join(seed, f)))}\n`).join(''));
   };
   gitIn(seed, 'init', '-q', '-b', 'main');

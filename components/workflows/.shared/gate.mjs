@@ -10,7 +10,7 @@ import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import writes from './test-writes.cjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
-import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -85,39 +85,98 @@ function walk(dir, prefix = '') {
   });
 }
 
+// The files the release checks read: the worktree's, or with `commitFiles` one commit's tree (DH-1701), so a conflict run on a
+// task branch one release behind checks the release its integration head holds while the worktree stays on the task head.
+const WORKTREE = {
+  commit: null,
+  get state() { return stateName('.'); },
+  exists: (f) => fs.existsSync(f),
+  entries: (d) => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).map((e) => ({ name: e.name, dir: e.isDirectory() })) : []),
+  walk: (d) => walk(d),
+  hash: (f) => hashFile(f),
+  json: (f) => readJson(f),
+};
+
+function commitFiles(rev) {
+  const resolved = spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { encoding: 'utf8' });
+  if (resolved.status !== 0) die(`cannot resolve ${rev}`);
+  const commit = resolved.stdout.trim();
+  const ls = spawnHidden('git', ['ls-tree', '-r', '-z', commit], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (ls.status !== 0) die(`cannot read the tree of ${commit}: ${ls.stderr.trim()}`);
+  const blobs = new Map();
+  for (const entry of ls.stdout.split('\0')) {
+    const tab = entry.indexOf('\t');
+    const [, type, object] = entry.slice(0, tab).split(' ');
+    if (tab > 0 && type === 'blob') blobs.set(entry.slice(tab + 1), object);
+  }
+  const names = [...blobs.keys()];
+  const under = (d) => names.filter((f) => f.startsWith(`${d}/`)).map((f) => f.slice(d.length + 1));
+  const bytes = new Map();
+  // One git process reads every file the caller names; each answer is "<object> blob <size>\n<content>\n".
+  const load = (files) => {
+    const want = [...new Set(files)].filter((f) => blobs.has(f) && !bytes.has(f));
+    if (!want.length) return;
+    const r = spawnHidden('git', ['cat-file', '--batch'], { input: `${want.map((f) => blobs.get(f)).join('\n')}\n`, maxBuffer: 1 << 30 });
+    if (r.status !== 0) die(`cannot read the files of ${commit}: ${String(r.stderr).trim()}`);
+    let at = 0;
+    for (const f of want) {
+      const nl = r.stdout.indexOf(10, at);
+      const size = Number(r.stdout.subarray(at, nl).toString('latin1').split(' ')[2]);
+      bytes.set(f, r.stdout.subarray(nl + 1, nl + 1 + size));
+      at = nl + 2 + size;
+    }
+  };
+  const read = (f) => { load([f]); return bytes.get(f); };
+  return {
+    commit,
+    state: STATE_DIRS.find((d) => blobs.has(`${d}/ledger.json`)) ?? stateName('.'),
+    exists: (f) => blobs.has(f) || under(f).length > 0,
+    entries: (d) => [...new Map(under(d).map((f) => [f.split('/')[0], f.includes('/')]))].map(([name, dir]) => ({ name, dir })),
+    walk: under,
+    load,
+    hash: (f) => { const b = read(f); return b ? sha256(b.toString('latin1').replace(/\r\n/g, '\n')) : null; },
+    json: (f) => { const b = read(f); if (!b) die(`${commit} has no ${f}`); return JSON.parse(b.toString('utf8')); },
+  };
+}
+
 // The build's digest covers the release's plugins only (claude/hb-<component>, each holding .claude-plugin/plugin.json). A skill
 // folder of the project's own, such as hb-guide (generated from the builder's documents) or hb-archon, is no plugin and stays
 // out of the digest; it stays in the drift check below.
-function coreDigest() {
-  const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-') && fs.existsSync(`.claude/skills/${e.name}/.claude-plugin/plugin.json`));
+function coreDigest(t = WORKTREE) {
+  const plugins = t.entries('.claude/skills').filter((e) => e.dir && e.name.startsWith('hb-') && t.exists(`.claude/skills/${e.name}/.claude-plugin/plugin.json`));
   // Each entry is [the name in the digest, the file]: the digest names the state folder by its fixed name, whatever the project calls it.
   const entries = [
-    ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => [`.claude/skills/${e.name}/${f}`, `.claude/skills/${e.name}/${f}`])),
-    ...['bin', 'rules'].flatMap((r) => walk(statePath('.', r)).map((f) => [`${DIGEST_STATE}/${r}/${f}`, statePath('.', r, f)])),
-    ...walk(SHARED).filter((f) => f !== 'jev.json').map((f) => [`${SHARED}/${f}`, `${SHARED}/${f}`]),
+    ...plugins.flatMap((e) => t.walk(`.claude/skills/${e.name}`).map((f) => [`.claude/skills/${e.name}/${f}`, `.claude/skills/${e.name}/${f}`])),
+    ...['bin', 'rules'].flatMap((r) => t.walk(`${t.state}/${r}`).map((f) => [`${DIGEST_STATE}/${r}/${f}`, `${t.state}/${r}/${f}`])),
+    ...t.walk(SHARED).filter((f) => f !== 'jev.json').map((f) => [`${SHARED}/${f}`, `${SHARED}/${f}`]),
   ].sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  return sha256(entries.map(([name, file]) => `${name}\0${hashFile(file)}\n`).join(''));
+  t.load?.(entries.map(([, file]) => file));
+  return sha256(entries.map(([name, file]) => `${name}\0${t.hash(file)}\n`).join(''));
 }
 
-// The worktree's ledger names `release` and no harness file drifts from it: a refusal reason, or null.
-function releaseProblem(release) {
-  const ledgerFile = statePath('.', 'ledger.json');
-  if (!fs.existsSync(ledgerFile)) return `no ${ledgerFile}; activation is not committed and pushed`;
-  const ledger = readJson(ledgerFile);
-  if (ledger.release !== release) return `worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`;
-  const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
-  const rulesDir = stateRel('.', 'rules');
-  const roots = ['.archon/workflows/hornbook', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
-  roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
-  for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
-  return drift.length ? `harness surfaces drifted: ${drift.join(', ')}` : null;
+// The ledger names `release` and no harness file drifts from it, in the worktree or the commit `t` reads: a refusal reason, or null.
+function releaseProblem(release, t = WORKTREE) {
+  const ledgerFile = `${t.state}/ledger.json`;
+  if (!t.exists(ledgerFile)) return t.commit ? `${t.commit} has no ${ledgerFile}` : `no ${ledgerFile}; activation is not committed and pushed`;
+  const ledger = t.json(ledgerFile);
+  if (ledger.release !== release) return `${t.commit ? `integration head ${t.commit.slice(0, 12)}` : 'worktree'} holds ${ledger.release}, workflow expects ${release}; activation not pushed`;
+  const listed = { ...ledger.files, ...ledger.preexisting };
+  t.load?.(Object.keys(listed));
+  const drift = Object.entries(listed).filter(([f, h]) => !t.exists(f) || t.hash(f) !== h).map(([f]) => f);
+  const rulesDir = `${t.state}/rules`;
+  const roots = ['.archon/workflows/hornbook', `${t.state}/bin`, ...t.entries(rulesDir).map((e) => `${rulesDir}/${e.name}`), ...t.entries('.claude/skills').filter((e) => e.dir && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`)];
+  roots.push(...new Set(Object.keys(listed).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
+  for (const root of roots) for (const f of t.walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
+  return drift.length ? `harness surfaces drifted${t.commit ? ` in ${t.commit.slice(0, 12)}` : ''}: ${drift.join(', ')}` : null;
 }
 
-function verify(release, digest) {
-  const problem = releaseProblem(release);
+// With `commit`, every release input comes from that commit's tree, not the worktree (DH-1701).
+function verify(release, digest, commit) {
+  const t = commit ? commitFiles(commit) : WORKTREE;
+  const problem = releaseProblem(release, t);
   if (problem) die(problem);
-  if (coreDigest() !== digest) die('core digest differs from the digest built into this workflow');
-  console.log(`harness ${release} verified`);
+  if (coreDigest(t) !== digest) die(`core digest${t.commit ? ` of ${t.commit.slice(0, 12)}` : ''} differs from the digest built into this workflow`);
+  console.log(`harness ${release} verified${t.commit ? ` at integration head ${t.commit}` : ''}`);
 }
 
 // The slow lines of one result, from its recorded fields and the budget recorded with them.
@@ -1657,10 +1716,13 @@ function taskCriteria(task) {
   return { id: identities[0][1], version: identities[0][2], criteria };
 }
 
-function provenance(outDir, runId, workflow, task) {
+// With `commit` (hornbook-conflict on a branch one release behind, DH-1701) the release, identity and workflow come from that
+// commit, recorded as integrationHead; the baseline and branch stay the worktree's.
+function provenance(outDir, runId, workflow, task, commit) {
   const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
-  const identity = readJson(`${SHARED}/identity.json`);
-  const active = readJson(statePath('.', 'active.json'));
+  const t = commit ? commitFiles(commit) : WORKTREE;
+  const identity = t.json(`${SHARED}/identity.json`);
+  const active = t.json(`${t.state}/active.json`);
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const originalTask = task;
   let snapshot;
@@ -1703,13 +1765,14 @@ function provenance(outDir, runId, workflow, task) {
     ...(snapshot && { criteriaSnapshot: snapshot }),
     run: runId, workflow, task: originalTask, claimBaseline: workflow === 'hornbook-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
-    workflowDigest: hashFile(path.join('.archon/workflows/hornbook', workflow, `${workflow}.yaml`)),
+    workflowDigest: t.hash(`.archon/workflows/hornbook/${workflow}/${workflow}.yaml`),
+    ...(t.commit && { integrationHead: t.commit }),
     ...(profile && { profile: { id: profile[1], variant: profile[2] } }),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(outDir, 'provenance.json'), JSON.stringify(record, null, 2));
-  console.log(JSON.stringify({ release: record.release, baseline: record.baseline }));
+  console.log(JSON.stringify({ release: record.release, baseline: record.baseline, ...(t.commit && { integrationHead: t.commit }) }));
 }
 
 const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' });
@@ -3138,8 +3201,13 @@ async function conflictPrepare(outDir, message) {
   await fetchRefs(`cannot fetch ${integration}`, `+refs/heads/${integration}:refs/remotes/origin/${integration}`, task);
   const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
   const head = gitOut('rev-parse', 'HEAD');
-  const theirs = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
-  if (!head || !theirs) die(`cannot resolve ${head ? ref : 'HEAD'}`);
+  const tip = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  if (!head || !tip) die(`cannot resolve ${head ? ref : 'HEAD'}`);
+  // The integration head provenance checked the release of (DH-1701) is merged, not a newer tip the fetch brought.
+  let recorded;
+  try { recorded = readJson(path.join(outDir, 'provenance.json')).integrationHead; } catch { /* no provenance: the fetched tip */ }
+  if (recorded !== undefined && (typeof recorded !== 'string' || !/^[0-9a-f]{40,64}$/.test(recorded) || git('merge-base', '--is-ancestor', recorded, tip).status !== 0)) die(`provenance.json names integration head ${JSON.stringify(recorded)}, which is not a commit of ${ref}`);
+  const theirs = recorded ?? tip;
   if (git('merge-base', '--is-ancestor', theirs, head).status === 0) die(`the task branch already holds ${ref}; nothing to merge`);
   const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-commit', '--no-verify', theirs],
     { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });

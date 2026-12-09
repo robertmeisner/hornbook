@@ -47,7 +47,7 @@ function integration(f, { status = 'failed', journal = {} } = {}) {
   const launch = `l${n}-abcdef0${n}`;
   const branch = `hb/hornbook-integrate-${launch}`;
   git(f.project, 'worktree', 'add', '-q', '-b', branch, path.join(TEST_TMP, `integrate-${n}`), 'main');
-  const wt = git(f.project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9);
+  const wt = git(f.project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((w) => path.basename(w) === `integrate-${n}`);
   const run = id(n);
   const target = git(f.project, 'rev-parse', 'main');
   const j = { v: 1, workflow: 'hornbook-integrate', launch, run, task: 'DH-2', integration: 'main', target, candidate: null, phase: 'refused',

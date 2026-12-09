@@ -292,11 +292,11 @@ function ladderView(project, id, query, read, signal, now) {
   const here = options.get(sel.step);
   if (view.needs === 'model') sel.model = MODEL.test(query.get('model') ?? '') ? query.get('model') : [...(here?.models ?? [])].sort()[0];
   if (view.needs === 'class') sel.class = MODEL_CLASSES.includes(query.get('class')) ? query.get('class') : MODEL_CLASSES.find((c) => here?.classes.has(c));
-  const pick = (name, items, current) => `<div class="picker"><span class="picker-name">${name}</span>${items.map(([value, extra]) => `<a href="${esc(addr(project.key, `/${id}`, [...when.params, ['step', sel.step], ...extra]))}"${value === current ? ' class="on"' : ''}>${esc(value)}</a>`).join('')}</div>`;
-  // Choosing another step drops the model or class, so the new step starts on its own default.
-  const pickers = pick('Step', [...options.keys()].map((s) => [s, []]), sel.step)
-    + (view.needs === 'model' ? pick('Model', [...(here?.models ?? [])].sort().map((m) => [m, [['model', m]]]), sel.model) : '')
-    + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['class', c]]]), sel.class) : '');
+  const pick = (name, items, current) => `<div class="picker"><span class="picker-name">${name}</span>${items.map(([value, extra]) => `<a href="${esc(addr(project.key, `/${id}`, [...when.params, ...extra]))}"${value === current ? ' class="on"' : ''}>${esc(value)}</a>`).join('')}</div>`;
+  // Each link carries the choice it names. Choosing another step drops the model or class, so it starts on its own default.
+  const pickers = pick('Step', [...options.keys()].map((s) => [s, [['step', s]]]), sel.step)
+    + (view.needs === 'model' ? pick('Model', [...(here?.models ?? [])].sort().map((m) => [m, [['step', sel.step], ['model', m]]]), sel.model) : '')
+    + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['step', sel.step], ['class', c]]]), sel.class) : '');
   if (view.needs && !sel[view.needs]) return head(`<p class="cross-banner">${esc(view.label)}: ${esc(view.what(sel))}</p>${pickers}<p class="empty">This step has no ${view.needs} to compare.</p>`);
   const args = ['--view', id, '--step', sel.step, ...(sel.model ? ['--model', sel.model] : []), ...(sel.class ? ['--class', sel.class] : []), ...when.args];
   const entry = cached(project, read, args, signal, now);
@@ -350,26 +350,30 @@ function dashCohort(p, asked) {
 
 // The one direction word the page gives for two reported values: `a` set against `b`.
 const direction = (a, b) => (a < b ? 'lower' : a > b ? 'higher' : 'same');
+// DH-1747: whether a direction is good for a tile whose `better` direction is lower or higher; same is neither.
+const verdict = (word, better) => (word === 'same' ? '' : `, <span class="${word === better ? 'better' : 'worse'}">${word === better ? 'better' : 'worse'}</span>`);
 
-// The one comparison of a tile: two reported values set side by side for one direction word.
-function finding(now, before, format) {
+// The one comparison of a tile: two reported values set side by side for one direction word and whether it is better.
+function finding(now, before, format, better) {
   const [a, b] = [now?.value, before?.value];
   const word = known(a) && known(b) ? direction(a, b) : null;
   // DH-1474: no earlier value is a fact of the period, not a fault, so it is muted text and not the warning badge.
-  return `<span class="finding">${shown(a, format)} now, ${known(b) ? `${esc(FORMATS[format](b))} before` : '<span class="meta">no earlier data</span>'}${word ? ` · ${word}` : ''}</span>`;
+  return `<span class="finding">${shown(a, format)} now, ${known(b) ? `${esc(FORMATS[format](b))} before` : '<span class="meta">no earlier data</span>'}${word ? ` · ${word}${verdict(word, better)}` : ''}</span>`;
 }
 
 const wholeRow = (w, id, key) => (w?.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
 // The project's own full-suite row (lane and integration runs), never a model cohort's build-side row.
 const suiteRow = (w) => (w?.rows ?? []).find((r) => r.measureId === 'timing.suite.ms' && r.cohort === 'none' && r.dimensions?.tier === 'full' && r.dimensions?.check === 'test' && Object.keys(r.dimensions).length === 2);
-// The five tiles, each reading its figure from one window for the shown cohort; three answer a question against the
-// previous period. `project` marks the tile that reads the project's own row rather than the cohort's.
+// The six tiles, each reading its figure from one window for the shown cohort; three answer a question against the
+// previous period, and Spend (DH-1747, the cohort's whole task.usd row, never a sum across cohorts) is compared with it too.
+// `better` is the direction that is good; `project` marks the tile that reads the project's own row rather than the cohort's.
 const TILES = [
-  { label: 'Median lead time', get: (w, key) => w?.headline?.[key]?.leadTime, format: 'duration', question: 'Are builds faster?' },
-  { label: 'First-pass build rate', get: (w, key) => wholeRow(w, 'quality.first_pass_builds', key), format: 'rate', question: 'Do more pass first time?' },
-  { label: 'Median review rounds', get: (w, key) => wholeRow(w, 'quality.review_rounds', key), format: 'rounds' },
-  { label: 'Cost per task', get: (w, key) => w?.headline?.[key]?.usdPerTask, format: 'usd', question: 'Are they cheaper?' },
-  { label: 'Suite time', get: suiteRow, format: 'duration', project: true },
+  { label: 'Median lead time', get: (w, key) => w?.headline?.[key]?.leadTime, format: 'duration', question: 'Are builds faster?', better: 'lower' },
+  { label: 'First-pass build rate', get: (w, key) => wholeRow(w, 'quality.first_pass_builds', key), format: 'rate', question: 'Do more pass first time?', better: 'higher' },
+  { label: 'Median review rounds', get: (w, key) => wholeRow(w, 'quality.review_rounds', key), format: 'rounds', better: 'lower' },
+  { label: 'Cost per task', get: (w, key) => w?.headline?.[key]?.usdPerTask, format: 'usd', question: 'Are they cheaper?', better: 'lower' },
+  { label: 'Spend', get: (w, key) => wholeRow(w, 'task.usd', key), format: 'usd', compare: true, better: 'lower' },
+  { label: 'Suite time', get: suiteRow, format: 'duration', project: true, better: 'lower' },
 ];
 
 // how: the manual link for an anchor; the tiles and their trend have no heading, so one line above them links both.
@@ -377,7 +381,7 @@ function tiles(p, key, trend, how) {
   return `<p class="dash-how">Headline tiles${how('the-headline-tiles')}<span class="sep" aria-hidden="true">·</span>Six-week trend and release ticks${how('the-six-week-trend-and-release-ticks')}</p><div class="dash-tiles">${TILES.map((t) => {
     const stat = t.get(p.current, key);
     const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
-    return `<div class="tile">${t.question ? `<span class="tile-question">${esc(t.question)}</span>` : ''}<span class="tile-label">${esc(t.label)}</span><span class="tile-value">${shown(stat?.value, t.format)}</span><span class="meta">${esc(note)}</span>${t.question ? finding(stat, t.get(p.previous, key), t.format) : ''}${trend.read ? trendLine(t, trend, key) : ''}</div>`;
+    return `<div class="tile">${t.question ? `<span class="tile-question">${esc(t.question)}</span>` : ''}<span class="tile-label">${esc(t.label)}</span><span class="tile-value">${shown(stat?.value, t.format)}</span><span class="meta">${esc(note)}</span>${t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : ''}${trend.read ? trendLine(t, trend, key) : ''}</div>`;
   }).join('')}</div>${trend.note}`;
 }
 
@@ -421,15 +425,16 @@ function weeks(reads) {
   return { list, marks, read: list.some((w) => w.window), note: waiting + failed.join(''), pending: pending.length > 0, failed: failed.join('') };
 }
 
-// The first-to-last change of the weeks with a value: a direction word and its size in percent of the first value.
-function trendFinding(values) {
+// The first-to-last change of the weeks with a value: a direction word, its size in percent of the first value and whether
+// it is better or worse for a tile whose good direction is `better`. Answers HTML of numbers and fixed words.
+function trendFinding(values, better) {
   const have = values.filter(known);
   const count = `${have.length} of ${WEEKS} weeks with a value`;
   if (have.length < 2) return `Six weeks: fewer than two weeks with a value, so no direction · ${count}`;
   const [first, last] = [have[0], have.at(-1)];
   const word = direction(last, first);
   const size = first === 0 ? (word === 'same' ? '' : ' (from zero)') : ` (${last > first ? '+' : ''}${Math.round(((last - first) / Math.abs(first)) * 100)} %)`;
-  return `Six weeks: ${word}${size}, first to last week with a value · ${count}`;
+  return `Six weeks: ${word}${size}${verdict(word, better)}, first to last week with a value · ${count}`;
 }
 
 // One tile's six weekly values as a small line: a week whose read is pending or failed, in which the cohort has no row,
@@ -443,7 +448,7 @@ function trendLine(t, { list, marks }, key) {
   const week = (i) => `${dayLabel(utcDate(list[i].since))} to ${dayLabel(utcDate(list[i].since + WEEK_MS - DAY_MS))}`;
   const ticks = marks.map(({ r, at, week: i }) => `<line class="trend-release" data-week="${i}" x1="${x(i)}" x2="${x(i)}" y1="0" y2="${H}"><title>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(utcDate(at)))}</title></line>`).join('');
   const dots = pts.map((pt, i) => (pt ? `<circle class="trend-point" data-week="${i}" data-value="${values[i]}" cx="${pt[0]}" cy="${pt[1]}" r="2.5"><title>${esc(week(i))}: ${esc(FORMATS[t.format](values[i]))}</title></circle>` : '')).join('');
-  return `<figure class="trend"><svg class="trend-line" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t.label)} per week, six weeks">${ticks}<path class="trend-series" d="${series(pts)}"/>${dots}</svg><figcaption class="trend-finding">${esc(trendFinding(values))}</figcaption></figure>`;
+  return `<figure class="trend"><svg class="trend-line" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t.label)} per week, six weeks">${ticks}<path class="trend-series" d="${series(pts)}"/>${dots}</svg><figcaption class="trend-finding">${trendFinding(values, t.better)}</figcaption></figure>`;
 }
 
 // DH-1438: one project's six-week trend for the Overview, from the reads the Metrics view keeps. The cohort is the one the
@@ -481,12 +486,15 @@ export function overviewHeadline(project, read, now, signal) {
 function lineChart(p, key, how = '') {
   const days = p.current?.headline?.[key]?.buildDays ?? [];
   const before = p.previous?.headline?.[key]?.buildDays ?? [];
-  const n = Math.round((Date.parse(p.current?.until) - Date.parse(p.current?.since)) / DAY_MS);
-  // A window's UTC dates, its last day the one before `until`.
-  const dates = (w) => (w?.since && w?.until ? `, ${dayLabel(w.since.slice(0, 10))} to ${dayLabel(new Date(Date.parse(w.until) - DAY_MS).toISOString().slice(0, 10))}` : '');
-  const hadBuilds = before.some((d) => known(d.value));
+  // DH-1747: the count, the legend and the axis all come from the drawn days, the UTC days the window touches; a window
+  // the report lists no days for falls back to its length and its own UTC dates, its last day the one before `until`.
+  const n = days.length || Math.round((Date.parse(p.current?.until) - Date.parse(p.current?.since)) / DAY_MS);
+  const dates = (list, w) => (list.length ? `, ${dayLabel(list[0].day)} to ${dayLabel(list.at(-1).day)}`
+    : w?.since && w?.until ? `, ${dayLabel(w.since.slice(0, 10))} to ${dayLabel(new Date(Date.parse(w.until) - DAY_MS).toISOString().slice(0, 10))}` : '');
+  const drawnBefore = days.length ? before.slice(0, days.length) : before;
+  const hadBuilds = drawnBefore.some((d) => known(d.value));
   const built = days.filter((d) => known(d.value)).length;
-  const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days${esc(dates(p.current))}</span><span class="dashed">Previous ${esc(n)} days${esc(dates(p.previous))}${hadBuilds ? '' : ': no builds of this cohort'}</span></p><p class="meta">Builds on ${esc(built)} of ${esc(n)} days</p>`;
+  const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days${esc(dates(days, p.current))}</span><span class="dashed">Previous ${esc(drawnBefore.length || n)} days${esc(dates(drawnBefore, p.previous))}${hadBuilds ? '' : ': no builds of this cohort'}</span></p><p class="meta">Builds on ${esc(built)} of ${esc(n)} days</p>`;
   const values = [...days, ...before.slice(0, days.length)].map((d) => d.value).filter(known);
   if (!values.length) return panel('line', 'Median build time per day', `<p class="empty">No build in this period</p>`, how);
   const [W, H, L, R, T, B] = [560, 230, 64, 28, 14, 28];
@@ -587,9 +595,10 @@ function periodPicker(key, when) {
   return `<div class="picker"><span class="picker-name">Period</span>${links}${when.days === 'custom' ? '<span class="on custom">Custom</span>' : ''}<span class="meta">vs the previous period</span></div>`;
 }
 
-function dashboard(project, p, when, asked, compare, trend) {
+// DH-1747: `picker` is the Period picker, drawn after the tiles so they lead the first screen at every width.
+function dashboard(project, p, when, asked, compare, trend, picker) {
   const key = dashCohort(p, asked);
-  if (!key) return `<p class="empty">No model cohort ran in this period</p>${compare}`;
+  if (!key) return `${picker}<p class="empty">No model cohort ran in this period</p>${compare}`;
   // The cohort shown is named; the other real cohorts the address can pick, and the raw key, wait behind a closed toggle.
   const link = (c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`;
   const others = ranCohorts(p).filter((c) => c.key !== key).map((c) => p.cohorts?.find((e) => e.key === c.key) ?? { key: c.key });
@@ -598,16 +607,18 @@ function dashboard(project, p, when, asked, compare, trend) {
     ? `<details class="cohort-more"><summary>Other cohorts (${others.length})</summary><div class="cohort-links">${others.map(link).join('')}</div>${keyLine}</details>`
     : `<details class="cohort-more"><summary>Cohort key</summary>${keyLine}</details>`;
   const how = (anchor) => howLink(project.key, 'metrics', anchor);
-  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div>${tiles(p, key, weeks(trend), how)}<div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
+  return `${tiles(p, key, weeks(trend), how)}${picker}<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div><div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
 }
 
 async function metricsPage(project, query, read, signal, now) {
   const when = periodOf(query, now);
-  const head = (body) => `<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
+  const picker = periodPicker(project.key, when);
+  // The Period picker sits in the head unless the dashboard draws it after its tiles.
+  const head = (body, withPicker = true) => `<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
 <p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period and over six weeks.</p>
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same, and gives each tile's change over six weekly reports as lower, higher or same with its percent of the first week.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it, one report at a time, and kept; a request that finds a kept report ${esc(STALE_MS / 60000)} minutes old or more gets it at once and has it read again.</p>`)}
-${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problems(when.notes)}${body}`;
+${tabs(project.key, when.params, '')}${withPicker ? picker : ''}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
   // DH-1571: the request demands its reads, the report first, then the comparison and the trend; each is kept.
@@ -616,7 +627,11 @@ ${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problem
   const trend = only ? null : trendReads(project, read, now, signal);
   if (!entry.done) return head(PENDING);
   const got = outcome(entry);
-  return head(got.problem ? problems([got.problem]) : defaultView(project, got.value, when.params, only, (p) => dashboard(project, p, when, query.get('cohort'), comparison(compare), trend), query.get('cohort')));
+  if (got.problem) return head(problems([got.problem]));
+  let drawn = false;
+  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(compare), trend, picker); };
+  const body = defaultView(project, got.value, when.params, only, board, query.get('cohort'));
+  return head(body, !drawn);
 }
 
 const STYLE = `
@@ -704,6 +719,8 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .measures-fold>summary{cursor:pointer;margin:0 0 12px;font-weight:600}
 .tile-question,.dash-panel .question{margin:0;font-size:14px;font-weight:650}
 .finding{margin:0;font-size:13px;color:var(--muted)}
+.finding .better,.trend-finding .better{color:var(--ok);font-weight:650}
+.finding .worse,.trend-finding .worse{color:var(--bad);font-weight:650}
 .cohort-chart .cohort-model{font-size:14px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
 .cohort-chart .cohort-setup{font-size:12px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .cohort-fold summary{cursor:pointer;font-size:13px;color:var(--muted)}

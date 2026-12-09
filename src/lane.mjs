@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -40,6 +40,9 @@ const singletonFailureAdvice = (task) => 'A one-task lane cannot be split; fix t
 export const MOVED_ORIGIN = /'s \S+ is at [0-9a-f]{12}, the lane starts at [0-9a-f]{12}; nothing is pushed or recorded/;
 const REFRESH_ADVICE = "When no commit it gained changes a file of the lane's tasks, rebuild the lane on it with hb lane refresh, then hb lane check; otherwise remove the lane with hb lane drop and build it again";
 const save = (project, lane) => writeJsonAtomic(stateFile(project), lane);
+// A lane prepared with --bootstrap-merge-suffix holds its one task only, so no rebuild ever has to carry the value.
+const BOOTSTRAPPED = (lane) => `lane ${lane.id} carries the bootstrap merge suffix ${JSON.stringify(lane.mergeSuffix.value)}`;
+const suffixLine = (m) => `merge subject suffix: ${!m ? 'not saved (a lane from an older release reads it at its start commit)' : m.value ? `${JSON.stringify(m.value)} from ${m.source === 'bootstrap' ? 'hb lane prep --bootstrap-merge-suffix' : 'integration.mergeMessageSuffix at the lane start'}` : 'none (the lane start configures none)'}`;
 // One lane command at a time in a project.
 const locked = (project, fn) => withLock(path.join(lockDir(project), 'lane.lock'), fn);
 
@@ -161,7 +164,8 @@ function addStep(project, lane, { task, base, reviewedHead, how, files }, lines,
   lane.steps.push(step);
   lane.result = null;
   save(project, lane);
-  lines.push(`${task}: ${how}; merge ${short(merge)}${kept ? ' kept from the earlier lane' : ''}; the patch ${step.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`);
+  lines.push(`${task}: ${how}; merge ${short(merge)}${kept ? ' kept from the earlier lane' : ''}; the patch ${step.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
+    `  subject: ${out(lane.worktree, 'log', '-1', '--format=%s', merge)}`);
   if (range.ok) return;
   lines.push(`  ${task} cannot land yet: ${range.problems.join('; ')}`);
   if (step.samePatch) return;
@@ -236,7 +240,8 @@ function addTask(project, lane, task, lines, earlier = []) {
     lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
     return addStep(project, lane, { task, base, reviewedHead: rh, how: old.how, files: old.files }, lines, true);
   }
-  const suffix = mergeSuffix(project, lane.base);
+  // A lane from before DH-1577 saved no suffix and reads it at its start commit.
+  const suffix = lane.mergeSuffix ? { ok: true, suffix: lane.mergeSuffix.value } : mergeSuffix(project, lane.base);
   if (!suffix.ok) throw new Error(suffix.reason);
   // The subject is the one hornbook-integrate gives its merge commit.
   const message = path.join(folder(project, lane), `merge-${task}.txt`);
@@ -276,28 +281,40 @@ function addTask(project, lane, task, lines, earlier = []) {
 export const ACTIVATION_NOT_COMMITTED = 'the activation is written but not committed';
 // Builds or extends the lane. Nothing is pushed and nothing is written to the ledger. A lane prepared while the checkout
 // holds an activation HEAD does not would fail its check (hostRelease), so prep waits for that commit.
-export function lanePrep(project, tasks) {
+export function lanePrep(project, tasks, { bootstrapSuffix = null } = {}) {
   const upgrading = upgradeBuilding(project);
   if (upgrading) throw new Error(`an hb upgrade (process ${upgrading}) is running and will write an activation, treated as the same wait: ${ACTIVATION_NOT_COMMITTED}; run hb lane prep again once its activation is committed; nothing was prepared`);
   const drift = activeDrift(project);
   if (drift) throw new Error(`the checkout's active release (${drift.checkout}) differs from the one at HEAD (${drift.head}): ${ACTIVATION_NOT_COMMITTED}; commit and push it, then run hb lane prep again; nothing was prepared`);
-  return locked(project, () => prepare(project, tasks));
+  return locked(project, () => prepare(project, tasks, [], null, bootstrapSuffix));
 }
-// `start`, from refresh, is the commit a new lane starts at in place of origin's tip read now.
-function prepare(project, tasks, earlier = [], start = null) {
+// `start`, from refresh, is the commit a new lane starts at in place of origin's tip read now. `bootstrap` is the merge
+// subject suffix of a new one-task lane whose start commit configures none (DH-1577); every refusal comes before any write.
+function prepare(project, tasks, earlier = [], start = null, bootstrap = null) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
+  if (lane?.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)} and takes no other task; nothing is added. Land it with hb lane check and hb lane land, or remove it with hb lane drop`);
+  if (lane && bootstrap !== null) throw new Error(`--bootstrap-merge-suffix starts a new lane only, and lane ${lane.id} exists; nothing is added. Land it, or remove it with hb lane drop`);
   if (!lane) {
     if (!tasks.length) throw new Error('usage: hb lane prep <task>...');
+    if (bootstrap !== null) {
+      if (tasks.length !== 1) throw new Error(`--bootstrap-merge-suffix applies to a lane of exactly one task, not ${tasks.length}; nothing was prepared`);
+      const valid = checkMergeSuffix(bootstrap);
+      if (!bootstrap || !valid.ok) throw new Error(`--bootstrap-merge-suffix is refused: ${bootstrap ? valid.reason.replace('integration.mergeMessageSuffix', 'the value') : 'the value is empty'}; nothing was prepared`);
+    }
     const integration = integrationOf(fresh(project, ['show', tasks[0], '--json']));
     if (!integration) throw new Error(`${tasks[0]} has no integration branch`);
     const route = routeOf(project);
     const base = start ?? targetTip(project, integration, route);
     if (!base) throw new Error(`${route.alias} has no readable ${integration}`);
+    const configured = mergeSuffix(project, base);
+    if (bootstrap !== null && (!configured.ok || configured.suffix)) throw new Error(`the manifest at ${short(base)} on ${route.alias}'s ${integration} ${configured.ok ? `sets integration.mergeMessageSuffix to ${JSON.stringify(configured.suffix)}, which the lane uses` : `has an integration.mergeMessageSuffix that is refused (${configured.reason})`}; --bootstrap-merge-suffix applies only where none is configured; nothing was prepared`);
     const id = `lane-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const worktree = path.join(os.tmpdir(), `hb-${id}`);
     outIn(runGitEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
-    lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now() };
+    // An invalid configured value is saved as no field, so addTask refuses it from the start commit as before DH-1577.
+    const saved = !configured.ok ? null : configured.suffix ? { value: configured.suffix, source: 'target' } : bootstrap !== null ? { value: bootstrap, source: 'bootstrap' } : { value: '', source: 'none' };
+    lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now(), ...(saved && { mergeSuffix: saved }) };
     fs.mkdirSync(folder(project, lane), { recursive: true });
     save(project, lane);
     lines.push(`lane ${id} starts at ${short(base)} for ${integration}; worktree ${worktree}`);
@@ -758,9 +775,10 @@ export function laneStatus(project) {
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, next,
     lines: [
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
+      suffixLine(lane.mergeSuffix),
       ...lane.steps.flatMap((s) => [`  ${s.task}: merge ${short(s.merge)}, ${s.how}; the patch ${s.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
         ...(s.samePatch ? [] : [`    land needs an independent recheck of the merge commit ${s.merge} on the ledger; material ${materialOf(project, lane, s.task)}`])]),
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
@@ -907,6 +925,7 @@ export function laneRefresh(project) {
   return locked(project, () => {
     const lane = load(project);
     if (lane.recorded) throw new Error('the lane is landed and recorded; nothing is refreshed');
+    if (lane.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)}, which a rebuilt lane does not carry; nothing is refreshed. Remove it with hb lane drop, then run hb lane prep ${lane.steps[0]?.task ?? '<task>'} --bootstrap-merge-suffix <text> again`);
     if (!lane.steps.length) throw new Error('the lane holds no task; nothing is refreshed');
     const pre = [];
     const { tip, k } = onOrigin(project, lane, pre);

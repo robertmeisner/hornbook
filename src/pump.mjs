@@ -18,7 +18,7 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
+import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
@@ -127,7 +127,7 @@ export function launchOutcomes(project) {
 }
 
 // One cycle. io supplies the facts and the actions, so the decisions here are tested with fakes:
-//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked')
+//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired')
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
@@ -218,13 +218,15 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   for (const id of runs.unattributed ?? []) tell(`unattributed:${id}`, `run ${id} is active but cannot be attributed to a repository (its checkout may be gone); this pump does not count it, and a launch of a task it may name is refused until it ends; inspect it with hb run --check ${id} --as ${actor}`);
   const recorded = io.recorded();
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
-  for (const id of refused.keys()) recorded.delete(id);
+  // A complete hb run --retire line, also one written while this pump runs, settles the run.
+  for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
   const of = (r) => (r.task ? ` of ${r.task}` : '');
 
   // (a) Record what ended.
   for (const r of runs) {
     if (r.stale) need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone; end it with hb run --cancel ${r.id}, or continue a build with hb run --resume ${r.id} --as ${actor}`);
     if (r.status === 'paused') {
+      if (recorded.get(r.id) === 'retired') continue;
       // A hornbook-task run paused at its decision wait is the coordinator's: it names the items and the exact command,
       // and once every item already has a recorded answer the pump makes the mechanical answer itself. It decides nothing.
       let decision = null;
@@ -619,7 +621,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
     const adjudication = last('hornbook-adjudicate', t.id);
-    if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run hornbook-groom --task ${t.id} --as ${actor}`);
+    if (recorded.get(groom.id) === 'retired') need(`groom-retired:${groom.id}`, `the last groom of ${t.id} (run ${groom.id}) was retired with hb run --retire; start a new groom with hb run hornbook-groom --task ${t.id} --as ${actor}`);
+    else if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run hornbook-groom --task ${t.id} --as ${actor}`);
     else if (adjudication && adjudication.started >= groom.started) {
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
@@ -1053,11 +1056,11 @@ export function projectIo(project, actor) {
     },
     saveQuota: (rows) => writeQuota(project, rows),
     recorded() {
+      // Only the retired kind of settledRunLine is taken: its other verdicts (interrupted and the like) are left to check.
       const out = new Map();
-      let text = '';
-      try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      for (const line of text.split('\n')) {
-        try { const r = JSON.parse(line); if (r?.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict); } catch { /* a blank or partial line */ }
+      for (const r of journalLines(project)) {
+        if (r.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict);
+        else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
       }
       return out;
     },

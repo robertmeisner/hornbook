@@ -257,6 +257,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     checks once on the batch head, land pushes it and records one verify receipt
     per task. Only the coordinator or PO of every task may land; no task is accepted
     and no recheck is recorded: a reviewer records the recheck of a changed merge
+  lane prep <task> --bootstrap-merge-suffix <text>
+    start a one-task lane whose merge subject ends with <text>, only where the
+    manifest at its start sets no integration.mergeMessageSuffix; a set value
+    wins. The lane takes no other task and refresh refuses it: hb lane drop
   lane recheck --as host:name
     start hb run hornbook-recheck --head <merge> for every lane merge that has no
     recheck on the ledger, at most 4 at once, while hb lane check runs; waits and
@@ -511,7 +515,7 @@ const HELP = {
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
-  lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
+  lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
@@ -565,7 +569,7 @@ const EXAMPLE = {
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
   deliver: 'hb deliver APP-3 --as claude:coordinator (admission defaults to auto below parallel.max; an authorized owner can require --admission for each launch with hb task set admission declared --channel "<why>" --as <owner>; with findings open delivery weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; for an eligible unclaimed IDEA or REFINING task it returns fast-lane-proposed with the confirmation command; grooming or confirming the lane leads to approval-required when only PO approval is missing)',
-  lane: 'hb lane prep APP-3 APP-4, then hb lane recheck --as claude:coordinator beside hb lane check, then hb lane land --as claude:coordinator',
+  lane: 'hb lane prep APP-3 APP-4, then hb lane recheck --as claude:coordinator beside hb lane check, then hb lane land --as claude:coordinator; hb lane prep APP-5 --bootstrap-merge-suffix "[skip ci]" for the one task that adds integration.mergeMessageSuffix',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1; a route held after a credits error is cleared with hb run --clear-route-hold claude/claude-sonnet-5-5 --as claude:coordinator',
@@ -607,7 +611,7 @@ try {
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, continuous: { type: 'boolean' },
-    'give-up': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -623,6 +627,7 @@ try {
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
+  if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
 } catch (err) {
@@ -1388,7 +1393,7 @@ const commands = {
   // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
   async lane(host = null) {
     const [sub, ...tasks] = args;
-    if (!['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+    if (!['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
     // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
     if (!['status', 'recheck'].includes(sub)) {
       await (host ? host.recoverRelease : recoverRelease)(project);
@@ -1396,7 +1401,7 @@ const commands = {
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     }
     if (host) await host.revalidate();
-    const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR }) : sub === 'prep' ? lanePrep(project, tasks) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
+    const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
       : sub === 'split' ? laneSplit(project, tasks) : sub === 'refresh' ? laneRefresh(project) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     // The JSON keeps the lines, so hb pump --land can show what a lane command said.
     if (opts.json) show(r); else for (const line of r.lines) console.log(line);

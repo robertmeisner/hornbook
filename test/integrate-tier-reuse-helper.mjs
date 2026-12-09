@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, task } from './backlog-helpers.mjs';
@@ -43,9 +44,10 @@ assert.equal(!!journal(p, result.integration.run).hostChecks[0].reused, tier ===
 }
 
 // The same reviewed run for an ordinary task with no fast-lane attestation: `evidence` returns the final-gate preview and
-// the run's checks.json as the gate leaves them, and the delivery then integrates under a declared admission.
-export function ordinaryReuse(evidence) {
-const p = fixture({ delivery: true, tiers: true });
+// the run's checks.json as the gate leaves them, and the delivery then integrates under a declared admission. With a
+// `checkSetup` argv the release configures it and the run's check-setup.log and each record's setup proof are written (DH-1576).
+export function ordinaryReuse(evidence, { checkSetup } = {}) {
+const p = fixture({ delivery: true, tiers: true, ...(checkSetup && { checkSetup }) });
 const archon = useArchon(p);
 process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
 importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
@@ -66,8 +68,11 @@ const key = checksKey(tree, { tier: 'full', contract: tiers }, 'test');
 const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS };
 const log = path.join(art, 'check-test.log');
 fs.writeFileSync(log, 'pass');
-const entry = { name: 'test', command: tiers.full.test, exitCode: 0, reused: false, step: 'final-gate', head: review.head, tree, key, log, execution };
-const { preview, checks } = evidence?.({ p, archon, review, art, tiers, tree, key, execution, entry }) ?? { preview: `checks key ${key}`, checks: [entry] };
+const setupLog = path.join(art, 'check-setup.log');
+if (checkSetup) fs.writeFileSync(setupLog, 'setup\n');
+const setup = checkSetup && { command: checkSetup, exitCode: 0, timedOut: false, log: setupLog, outputSha256: createHash('sha256').update('setup\n').digest('hex') };
+const entry = { name: 'test', command: tiers.full.test, exitCode: 0, reused: false, step: 'final-gate', head: review.head, tree, key, log, execution, ...(setup && { setup }) };
+const { preview, checks } = evidence?.({ p, archon, review, art, tiers, tree, key, execution, entry, setupLog }) ?? { preview: `checks key ${key}`, checks: [entry] };
 fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify(checks));
 const dbFile = path.join(archon.state, 'db.json');
 const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
@@ -75,5 +80,5 @@ db.details[review.run].nodes.find((n) => n.nodeId === 'final-gate').outputPrevie
 fs.writeFileSync(dbFile, JSON.stringify(db));
 const before = archon.checksRun();
 const result = deliver();
-return { p, archon, review, tiers, tree, key, before, result };
+return { p, archon, review, tiers, tree, key, before, result, setup };
 }

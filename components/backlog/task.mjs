@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
-import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
+import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
@@ -21,6 +21,7 @@ import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindin
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
+import { blobPath, readEvidence, sha256 as bytesDigest } from './lib/evidence.mjs';
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from './lib/goals.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, prospectiveRealpath, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile, within } from './lib/names.mjs';
@@ -1612,7 +1613,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing', 'evidence'];
 
 // --- refreshing a task branch after a release ---
 
@@ -2333,7 +2334,7 @@ const commands = {
       if (refused) throw new Error(`${refused}; record --example takes one of ${RECORD_EXAMPLE_TYPES}`);
       return print(opts, RECORD_EXAMPLES[opts.example]);
     }
-    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
+    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {
@@ -3158,9 +3159,10 @@ const commands = {
 
   // Brings a stale task branch up to the workflow remote's task-specific integration target after a release: a merge in a temporary
   // worktree, pushed without force by the claimant, coordinator or PO. --no-push keeps the merge and prints the push.
+  // --drift also merges a target that holds newer commits on the same release (DH-1549); automatic callers never pass it.
   refresh(opts) {
     const id = opts._[0];
-    if (!id) throw new Error('usage: refresh <id> [--no-push] --as <actor>');
+    if (!id) throw new Error('usage: refresh <id> [--drift] [--no-push] --as <actor>');
     if (opts.dryRun) throw new Error('refresh writes no ledger; use --no-push to merge without pushing');
     if (opts.ref) throw new Error('refresh reads the current backlog and the active release; --ref is not allowed');
     if (!opts.noPush) {
@@ -3189,7 +3191,8 @@ const commands = {
     const head = git(call.project, ['rev-parse', remote.ref]).out;
     const branchRelease = releaseAt(head);
     if (!branchRelease) throw new Error(`${branch} has no readable ${stateRel(call.project, 'ledger.json')} naming a release; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
-    if (branchRelease === active) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed.`);
+    const drift = branchRelease === active;
+    if (drift && !opts.drift) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed. To merge newer ${integration} commits on the same release, run hb task refresh ${id} --drift.`);
 
     // Who may push this branch: its claimant, its coordinator or its PO, and no one else.
     const allowed = [d.claim?.actor.id, ...effectiveRoles(model, t).po.actors, ...effectiveRoles(model, t).coordinator.actors].filter(Boolean);
@@ -3207,6 +3210,7 @@ const commands = {
     }
     // Merging would change nothing here, but the branch's ledger would stay stale: report it rather than push a no-op.
     if (git(call.project, ['merge-base', '--is-ancestor', targetHead, head], { allowFail: true }).ok) {
+      if (drift) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} names the active harness ${active} and already contains ${routeName()}/${integration}; nothing was merged or pushed.`);
       throw new Error(`${branch} already contains ${routeName()}/${integration}, but its ledger names ${branchRelease} rather than the active ${active}; nothing was merged or pushed. Move the branch to the active release, or claim ${id} again.`);
     }
 
@@ -3361,9 +3365,11 @@ const commands = {
         if (!fetched.has(integration)) {
           const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
           if (!f.ok) throw new Error(fetchFailure(integration, f.err));
+          // The stage check below reads the ref listing, so it is listed again to see the tip the admission checks see.
+          staleRefs(call.project);
           fetched.add(integration);
         }
-        const tip = `refs/remotes/origin/${integration}`;
+        const tip = refs(call.project).get(`refs/remotes/origin/${integration}`) ?? `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
         for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined, d.settled)) no(gap);
         if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in this repository`); continue; }
@@ -3852,6 +3858,44 @@ const commands = {
     ].join('\n'));
   },
 
+  // Keep chosen text files with a task on the ledger (DH-1548), so a decision can cite evidence/<id>/<sha256> after the
+  // scratch copy is gone: add with --file (repeatable), list (read only), or print one file with --show <sha256>.
+  evidence(opts) {
+    const [id, ...extra] = opts._;
+    const files = opts.file ?? [];
+    if (!id || extra.length || (files.length && opts.show !== undefined)) throw new Error('usage: evidence <id> --file <path> [--file <path>...] --as <actor> | evidence <id> [--json] | evidence <id> --show <sha256>');
+    if (!files.length) {
+      const model = load(opts);
+      task(model, id);
+      const list = (model.receipts.get(id) ?? []).filter((r) => r.type === 'evidence' && !validateReceipt(r).length)
+        .flatMap((r) => r.files.map((f) => ({ reference: blobPath(id, f.sha256), name: f.name, bytes: f.bytes, sha256: f.sha256, actor: r.actor.id, date: r.at })));
+      if (opts.show === undefined) {
+        return print(opts, { id, ledger: model.commit, evidence: list }, list.length ? list.map((e) => `${e.reference} ${e.name} ${e.bytes} bytes, ${e.actor} ${e.date}`).join('\n') : `${id} has no retained evidence`);
+      }
+      const text = list.some((e) => e.sha256 === opts.show) ? model.files.get(blobPath(id, opts.show)) : undefined;
+      if (text === undefined) throw new Error(`${id} has retained no evidence ${opts.show}; hb task evidence ${id} lists what it has`);
+      if (bytesDigest(Buffer.from(text, 'utf8')) !== opts.show) throw new Error(`${blobPath(id, opts.show)} does not match its digest; it is not printed`);
+      out('stdout', text);
+      return;
+    }
+    const actor = makeActor(opts, call.env);
+    // Every file is read and checked before the ledger is, so a refusal writes nothing and never quotes the content.
+    const kept = readEvidence(files.map((f) => path.resolve(call.cwd, f)));
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const role = coordinatorFor(model, t, actor.id) ? 'coordinator' : roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, t, 'owner', actor.id) ? 'owner' : null;
+      if (!role) throw refuse(`${actor.id} may not add evidence to ${id}; only the coordinator (${t.meta.coordinator || 'unset'}), the PO (${t.meta.po || 'unset'}), the owner (${ownerHolder(model, t) || 'unset'}) or a delegate they recorded may`);
+      const listed = kept.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 }));
+      return {
+        message: `Keep evidence for ${id}`,
+        result: listed,
+        changes: [...kept.map((f) => [blobPath(id, f.sha256), f.text]), newReceipt('evidence', id, { files: listed }, actor, role)],
+      };
+    });
+    const evidence = res.result.map((f) => ({ reference: blobPath(id, f.sha256), ...f }));
+    print(opts, { id, ledger: res.commit, evidence }, evidence.map((e) => `${e.reference} ${e.name} ${e.bytes} bytes`).join('\n'));
+  },
+
   // Replace a groomed, READY or claimed task's paths and record a path-change receipt binding the old and new versions.
   // The gates follow a verified chain of such receipts, so earlier grills, rechecks, adjudications, READY approvals and
   // the active claim keep counting. Only the coordinator or PO (or a recorded delegate) may change the paths; hand edits
@@ -4095,11 +4139,13 @@ const commands = {
 
 // list, show and status, run as the command itself, print a stored result when nothing it depends on changed: the script,
 // the ledger commit, the project and route, the options, every listed ref and the release files the fast-lane proposal reads.
-// An explicit --now, --ref or --out, and a status a write prints, are read afresh; loadLocal readers are never cached.
+// An explicit --now, a --ref that is not a full commit id (DH-1578) or --out, and a status a write prints, are read afresh;
+// loadLocal readers are never cached. A --ref commit is its own ledger commit; the listed refs key its ancestry check.
 // shortcut: the git object store is not in the key, so an object fetched without any ref moving is seen only after a ref moves.
 function cachedRead(name, read, opts) {
-  if (call.cmd !== name || opts.now !== undefined || opts.ref !== undefined || opts.out !== undefined) return read(opts);
-  const ledger = ledgerCommit(opts);
+  const pinned = opts.ref !== undefined && isId(opts.ref);
+  if (call.cmd !== name || opts.now !== undefined || (opts.ref !== undefined && !pinned) || opts.out !== undefined) return read(opts);
+  const ledger = pinned ? opts.ref : ledgerCommit(opts);
   if (!ledger) return read(opts);
   const listed = [...refs(call.project, call.route)].map(([ref, sha]) => `${sha} ${ref}`).sort().join('\n');
   const options = Object.entries(opts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -4112,7 +4158,7 @@ function cachedRead(name, read, opts) {
   }
   if (hit !== null) { out('stdout', hit); return; }
   const [from, errors] = [call.stdout.length, call.stderr.length];
-  const validUntil = read({ ...opts, [LEDGER_COMMIT]: ledger });
+  const validUntil = read(pinned ? opts : { ...opts, [LEDGER_COMMIT]: ledger });
   if (call.stderr.length === errors) store.putResult(key, call.stdout.slice(from).join(''), validUntil ?? null);
 }
 for (const name of ['list', 'show', 'status']) commands[name] = cachedRead.bind(null, name, commands[name]);
@@ -4420,6 +4466,10 @@ const HELP = `usage: task.mjs <command> [args]
   path-ownership <id> <path...> [--json]  current advisory path ownership; a file, a folder such as src/ or ./src, or '.' for the root; no reservation or authority
   paths <id> <path...> [--json]        replace only the paths of a groomed, READY or claimed task (coordinator or PO);
                                        one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
+  evidence <id> --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
+                                       keep UTF-8 text files with the task (coordinator, PO, owner or a delegate; 256 KiB a file,
+                                       1 MiB a call; no credential, absolute path or e-mail address) and print each reference
+                                       evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
   report [--json] [--since <iso>] [--now <iso>]
@@ -4469,8 +4519,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        receipt goes to the private ledger
   list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
-  refresh <id> [--no-push]             merge the workflow remote's integration target into a stale task branch after a release;
-                                       only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge
+  refresh <id> [--drift] [--no-push]   merge the workflow remote's integration target into a stale task branch after a release;
+                                       only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge;
+                                       --drift also merges newer target commits into a branch already on the active release
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
   fast-lane <id> --attest observable | --attest signs | --full
                                        coordinator or PO selects after inspecting criteria (observable), selects an eligible
@@ -4557,6 +4608,7 @@ const EXAMPLES = {
   intake: 'hb task intake --events events.json --as claude:coordinator --json',
   lesson: 'hb task lesson "the groom run timed out on a 30k task" --task APP-3 --as claude:coordinator',
   'path-ownership': 'hb task path-ownership APP-3 src/export.mjs --json',
+  evidence: 'hb task evidence APP-3 --file rerun.log --as claude:coordinator (then cite evidence/APP-3/<sha256> in --channel)',
 };
 
 // The usage lines of one command (its line and the indented lines under it) with its example; null when HELP has none.

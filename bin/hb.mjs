@@ -977,6 +977,11 @@ const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.ar
 // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
 const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
+// Each declared deliverable hb could not keep, with its recovery (DH-1635); it never changes the exit code.
+const deliverablesNote = (r) => {
+  if (r.deliverables?.status !== 'incomplete') return;
+  for (const i of r.deliverables.items) if (i.recovery) console.error(`deliverables: incomplete: ${i.path}: ${i.status}; ${i.recovery}`);
+};
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
@@ -1578,10 +1583,12 @@ const commands = {
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
         suggestions: r.suggestions ?? null,
         taskRecord: r.taskRecord ?? null,
+        deliverables: r.deliverables ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
+      deliverablesNote(r);
       quotaNote(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
@@ -1619,6 +1626,8 @@ const commands = {
       suggestions: r.suggestions ?? null,
       // The build's record noted on the run's task; a failed note never changes the exit code either.
       taskRecord: r.taskRecord ?? null,
+      // The run's declared deliverables kept in the project; one that could not be kept never changes the exit code.
+      deliverables: r.deliverables ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     quotaNote(r);
@@ -1652,6 +1661,7 @@ const commands = {
     }
     show(summary);
     taskRecordFailure(r);
+    deliverablesNote(r);
     if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));

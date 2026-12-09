@@ -144,9 +144,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     or grow a seeded sample. The report includes regressions, paired results and harness step costs.
     Set HB_CLAUDE_CONFIG_DIR for a Claude subscription login. Costs are list prices on subscriptions.
     docs/guide/benchmark.md
-  bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]
-    list this project's DONE, landed tasks whose accepted change holds test files, for a replay benchmark;
-    writes only --out, which must be outside every git work tree; read only, no model call
+  bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]
+    list this project's DONE, landed tasks whose accepted change holds test files (--source tests, the default), or
+    every DONE, landed task (--source landed), for a replay benchmark; writes only --out, which must be outside every
+    git work tree; read only, no model call
   bench-replay validate --set <replay-set.json> [--task <id>] [--json]
     an instance is valid when its held-back tests fail at the baseline and pass at the accepted commit, and the full
     check passes there; runs in scratch copies with the project's checkTiers, no model call
@@ -504,7 +505,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
+  'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--archive] [--yes] [--json]',
   tools: 'hb tools',
@@ -618,13 +619,14 @@ try {
   // Other commands, including run, still take a run ID after --resume.
   const benchCommand = (argv.includes('bench') || argv.includes('bench-replay'))
     && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
-  if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
+  if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1277,7 +1279,7 @@ const commands = {
       const r = gradeAttempt(project, { set: opts.set, task: opts.task, worktree: opts.worktree });
       return opts.json ? show(r) : console.log(gradeText(r));
     }
-    const { out, ...set } = selectReplaySet(project, { classes: opts.classes, limit: opts.limit, seed: opts.seed, out: opts.out });
+    const { out, ...set } = selectReplaySet(project, { classes: opts.classes, limit: opts.limit, seed: opts.seed, source: opts.source, out: opts.out });
     if (opts.json) show(set); else console.log(replaySetText({ ...set, out }));
   },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.

@@ -13,7 +13,7 @@ import { errorView } from './ui-backlog.mjs';
 import { badge, bar, chip, escapeHtml as esc, howLink, newTab, stableLink, table } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
-import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources } from './ui-run-detail.mjs';
+import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
@@ -275,6 +275,8 @@ export function buildGraph({ definition, events, run, record, now }) {
     const f = facts.get(id) ?? {};
     let state = s.state;
     if (state === 'running' && settled) state = 'stopped';
+    // DH-1739: a paused run runs nothing; its step that was running waits.
+    else if (state === 'running' && run?.status === 'paused') state = 'waiting';
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
     const model = d.binding?.model;
@@ -412,12 +414,15 @@ function runPanel(project, { title, row, summary }) {
   const nodes = summary?.graph.nodes ?? [];
   const most = Math.max(0, ...nodes.map((n) => n.durationMs ?? 0));
   // DH-1473: the steps that ran get a bar; the skipped ones are one fold of their names.
+  // DH-1739: the steps that never ran are one "n not reached" fold of their names.
   const skipped = nodes.filter((n) => n.state === 'skipped');
-  const bars = nodes.filter((n) => n.state !== 'skipped').map((n) => {
+  const unreached = nodes.filter((n) => n.state === 'pending');
+  const bars = nodes.filter((n) => n.state !== 'skipped' && n.state !== 'pending').map((n) => {
     const width = most > 0 && n.durationMs !== null ? (100 * n.durationMs) / most : 0;
     return `<li data-step="${esc(n.id)}"><span class="t-name">${esc(n.id)}</span>${bar(width, `st-${n.state}`)}<span class="t-time">${n.durationMs === null ? dash('the step reported no duration') : esc(duration(n.durationMs))}</span></li>`;
   }).join('');
-  const fold = skipped.length ? `<details class="t-skipped"><summary>${skipped.length} skipped</summary><ul>${skipped.map((n) => `<li>${esc(n.id)}</li>`).join('')}</ul></details>` : '';
+  const names = (cls, list, text) => (list.length ? `<details class="${cls}"><summary>${list.length} ${text}</summary><ul>${list.map((n) => `<li>${esc(n.id)}</li>`).join('')}</ul></details>` : '');
+  const fold = `${names('t-skipped', skipped, 'skipped')}${names('t-unreached', unreached, 'not reached')}`;
   const facts = [['Workflow', row?.workflow ? esc(row.workflow) : dash('no workflow name recorded')], ['Current step', esc(summary ? summary.step : 'not read')],
     ['Elapsed', row?.elapsed ? esc(row.elapsed) : dash(row?.elapsedWhy ?? 'no start or end time recorded')], ['Verdict', verdictChip(row?.verdict)], ['Task', taskLink(project, row?.task)]];
   return `<aside class="run-panel" data-panel="${esc(row?.run ?? '')}"><h2>${esc(title)}</h2>${howLink(project.key, 'workflows', 'the-run-panel')}<dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
@@ -615,7 +620,8 @@ const roundChips = (project, row, summary) => (row?.artifacts && summary
 const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'hornbook-recheck': 'Recheck', 'hornbook-adjudicate': 'Adjudication', 'hornbook-integrate': 'Landing', 'hornbook-selftest': 'Self-test' };
 
 // One line on what the run is for and where it stands (DH-1316): the verdict, then from a read step graph its round, the
-// steps done and the step that failed, waits or runs. With no graph read, the noun, task and verdict alone.
+// steps done and the step that failed, waits or runs. With no graph read, the noun, task and verdict alone. The failed
+// step's reason is the outcome block's `Why it stopped` (DH-1739).
 function runSummary({ workflow, task, verdict, summary }) {
   const head = `${NOUN[workflow] ?? workflow} of ${task}: ${verdict ?? 'no verdict recorded'}`;
   const nodes = summary && !summary.unread ? summary.graph.nodes : [];
@@ -624,8 +630,35 @@ function runSummary({ workflow, task, verdict, summary }) {
   const failed = nodes.find((n) => n.state === 'failed');
   const waiting = nodes.find((n) => n.state === 'waiting');
   const running = nodes.filter((n) => n.state === 'running').map((n) => n.id);
-  const where = failed ? ` · failed at ${failed.id}: ${failed.reason}` : waiting ? ` · waiting for an answer at ${waiting.id}` : running.length ? ` · running ${running.join(', ')}` : '';
+  const where = failed ? ` · failed at ${failed.id}` : waiting ? ` · waiting for an answer at ${waiting.id}` : running.length ? ` · running ${running.join(', ')}` : '';
   return `${head}${round ? ` · round ${round}` : ''} · ${nodes.filter((n) => n.state === 'completed').length} of ${nodes.length} steps done${where}`;
+}
+
+// DH-1739: a time as its UTC date and minute, the full time on hover.
+const at = (ms) => (ms === null ? dash('no start time recorded') : `<time datetime="${new Date(ms).toISOString()}" title="${new Date(ms).toISOString()}">${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC</time>`);
+const SETTLED_OK = new Set(['passed', 'completed']);
+
+// DH-1739: the run page opens with its outcome: where it stands, when it started and how long it took; a paused run since
+// when and for what; a stopped run why it stopped and what to do next, from its own records (runStop).
+function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, status, summary, row, heading }) {
+  const nodes = summary?.graph.nodes ?? [];
+  const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at);
+  const paused = status === 'paused';
+  const stopped = Boolean(status) && !SETTLED_OK.has(status) && !ACTIVE.has(status);
+  const lead = [first ? `Verdict ${esc(word(first.verdict))}` : status ? esc(word(status)) : 'Hornbook has recorded no verdict for this run', `started ${at(start)}`,
+    paused ? null : first ? `took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}`
+      : start !== null ? `running for ${esc(duration(ctx.now - start))}` : null,
+    first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
+  const waiting = nodes.find((n) => n.state === 'waiting');
+  const items = Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
+  const what = items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
+  const pause = paused ? `<p class="outcome-paused">Paused since ${at(waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
+  const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
+  const stop = stopped || paused ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
+  const facts = [stopped && ['Why it stopped', stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
+  return `<section class="outcome${stopped ? ' stopped' : ''}" id="outcome" aria-label="Outcome">
+<p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
+<p class="lead">${lead}.${first ? ` Task ${taskLink(project, first.task)}.` : ''}</p>${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}</section>`;
 }
 
 async function runView(project, ctx, id, q, query) {
@@ -664,9 +697,8 @@ async function runView(project, ctx, id, q, query) {
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 <h1>${esc(heading)}${status ? ` ${badge(word(status))}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
-${aboutLine(drawn.definition?.about, usual)}
-<p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>
-<p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
+${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, status, summary, row, heading })}
+<details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
 ${notes(live)}${runTop(runPanel(project, { title, row: row ?? { run: id, workflow: workflow, verdict: status }, summary }), card, graph)}
 ${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now })}`;
@@ -731,12 +763,18 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .panel-facts{display:grid;gap:4px;margin:0;font-size:14px}.panel-facts div{display:grid;grid-template-columns:110px 1fr}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
 .timings{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px}
 .timings li{display:grid;grid-template-columns:1fr auto;gap:0 10px}.t-name{grid-column:1/-1}.t-time{color:var(--muted);font-size:12px}
-.t-skipped{margin:8px 0 0;font-size:13px}.t-skipped summary{cursor:pointer;color:var(--muted)}.t-skipped ul{margin:4px 0 0;padding-left:18px;overflow-wrap:anywhere}
+:is(.t-skipped,.t-unreached){margin:8px 0 0;font-size:13px}:is(.t-skipped,.t-unreached) summary{cursor:pointer;color:var(--muted)}:is(.t-skipped,.t-unreached) ul{margin:4px 0 0;padding-left:18px;overflow-wrap:anywhere}
 .bar{height:8px;border-radius:999px;background:var(--panel-2);overflow:hidden;align-self:center}.bar .fill{display:block;height:100%;border-radius:999px;background:var(--accent)}
 .bar .fill.st-completed{background:#60a5fa}.bar .fill.st-failed{background:#ef4444}
 .graph-section{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .graph-section h2{margin:0 0 12px;font-size:17px}
 .run-summary{margin:0 0 8px;font-size:16px;font-weight:600}
+.outcome{margin:0 0 12px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.outcome.stopped{border-left:4px solid var(--bad)}.outcome .lead{margin:0 0 6px}.outcome-paused{margin:0 0 6px;font-weight:600;color:var(--warn)}
+.outcome-facts{display:grid;gap:8px;margin:8px 0 0;font-size:14px}.outcome-facts div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:0 10px}
+.outcome-facts dt{color:var(--muted);font-weight:650}.outcome-facts dd{margin:0;overflow-wrap:anywhere}.outcome-facts p{margin:0}
+@media (max-width:760px){.outcome-facts div{grid-template-columns:1fr}}
+details.wf-fold{margin:0 0 4px;color:var(--muted);font-size:13px}details.wf-fold>summary{cursor:pointer}details.wf-fold .wf-about{margin:6px 0;color:var(--text)}
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
 .run-filters{display:grid;gap:8px;margin:0 0 12px;font-size:14px}
 .run-filter{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0}.run-filter label{display:flex;gap:6px;align-items:center}

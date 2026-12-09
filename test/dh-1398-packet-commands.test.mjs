@@ -190,3 +190,15 @@ test('a bare test file name several tracked files have is unresolved with each m
   const f = fixture([{ checked: false, text: '`dup.test.mjs` passes.' }], { files: { 'b/dup.test.mjs': '', 'a/dup.test.mjs': '' }, singleTest: ['npm', 'test', '--', '{test}'] });
   assert.deepEqual(await checksOf(f), { files: [], commands: [], unresolved: [{ name: 'dup.test.mjs', reason: 'several tracked files have this name', matches: ['a/dup.test.mjs', 'b/dup.test.mjs'] }] });
 });
+
+test('a bare test file name is unresolved when the integrated commit is not in the local repository', async () => {
+  const f = fixture([{ checked: false, text: '`x.test.mjs` and `test/x.test.mjs` pass.' }], { integrated: 'a'.repeat(40) });
+  const { files, unresolved } = await checksOf(f);
+  assert.deepEqual(files, ['test/x.test.mjs']);
+  assert.deepEqual(unresolved, [{ name: 'x.test.mjs', reason: 'the integrated commit is not in the local repository', matches: [] }]);
+});
+
+test('a bare name and its full path named together give one entry', async () => {
+  const f = fixture([{ checked: false, text: '`x.test.mjs` and `test/x.test.mjs` pass.' }]);
+  assert.deepEqual((await checksOf(f)).files, ['test/x.test.mjs']);
+});

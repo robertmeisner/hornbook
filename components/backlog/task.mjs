@@ -3158,9 +3158,10 @@ const commands = {
 
   // Brings a stale task branch up to the workflow remote's task-specific integration target after a release: a merge in a temporary
   // worktree, pushed without force by the claimant, coordinator or PO. --no-push keeps the merge and prints the push.
+  // --drift also merges a target that holds newer commits on the same release (DH-1549); automatic callers never pass it.
   refresh(opts) {
     const id = opts._[0];
-    if (!id) throw new Error('usage: refresh <id> [--no-push] --as <actor>');
+    if (!id) throw new Error('usage: refresh <id> [--drift] [--no-push] --as <actor>');
     if (opts.dryRun) throw new Error('refresh writes no ledger; use --no-push to merge without pushing');
     if (opts.ref) throw new Error('refresh reads the current backlog and the active release; --ref is not allowed');
     if (!opts.noPush) {
@@ -3189,7 +3190,8 @@ const commands = {
     const head = git(call.project, ['rev-parse', remote.ref]).out;
     const branchRelease = releaseAt(head);
     if (!branchRelease) throw new Error(`${branch} has no readable ${stateRel(call.project, 'ledger.json')} naming a release; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
-    if (branchRelease === active) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed.`);
+    const drift = branchRelease === active;
+    if (drift && !opts.drift) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed. To merge newer ${integration} commits on the same release, run hb task refresh ${id} --drift.`);
 
     // Who may push this branch: its claimant, its coordinator or its PO, and no one else.
     const allowed = [d.claim?.actor.id, ...effectiveRoles(model, t).po.actors, ...effectiveRoles(model, t).coordinator.actors].filter(Boolean);
@@ -3207,6 +3209,7 @@ const commands = {
     }
     // Merging would change nothing here, but the branch's ledger would stay stale: report it rather than push a no-op.
     if (git(call.project, ['merge-base', '--is-ancestor', targetHead, head], { allowFail: true }).ok) {
+      if (drift) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} names the active harness ${active} and already contains ${routeName()}/${integration}; nothing was merged or pushed.`);
       throw new Error(`${branch} already contains ${routeName()}/${integration}, but its ledger names ${branchRelease} rather than the active ${active}; nothing was merged or pushed. Move the branch to the active release, or claim ${id} again.`);
     }
 
@@ -4469,8 +4472,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        receipt goes to the private ledger
   list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
-  refresh <id> [--no-push]             merge the workflow remote's integration target into a stale task branch after a release;
-                                       only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge
+  refresh <id> [--drift] [--no-push]   merge the workflow remote's integration target into a stale task branch after a release;
+                                       only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge;
+                                       --drift also merges newer target commits into a branch already on the active release
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
   fast-lane <id> --attest observable | --attest signs | --full
                                        coordinator or PO selects after inspecting criteria (observable), selects an eligible

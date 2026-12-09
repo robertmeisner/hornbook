@@ -32,7 +32,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], launches: new Map(), launched: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -41,6 +41,8 @@ export function readJournal(dir) {
     if (invalid) { out.unreadable++; continue; }
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
+    // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
+    if (typeof row.archonHome === 'string' && row.archonHome) out.homes.add(row.archonHome);
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
     else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
   }

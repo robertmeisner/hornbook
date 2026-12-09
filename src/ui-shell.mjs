@@ -6,6 +6,7 @@ import { dash, escapeHtml as escape, newTab } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { restartScript } from './ui-restart.mjs';
+import { stopScript } from './ui-stop.mjs';
 
 // DH-1017: the page's glyphs are drawn inline in code and the logo is embedded as a data address (DH-1314), so it
 // fetches no asset and names no URL of its own. Each view's own icon is in its descriptor.
@@ -123,6 +124,9 @@ details.more[open]>summary{margin-bottom:6px}
 .release-banner{margin:0;padding:10px clamp(20px,3vw,32px);background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--line);font-weight:600}
 .release-banner code{font:13px var(--font-mono);overflow-wrap:anywhere}
 .release-banner .control{margin-left:4px}
+.side-foot .stop-button{align-self:flex-start;margin:8px 10px 0}
+.stop-status{padding:0 10px;color:var(--muted)}
+.stop-status:empty{display:none}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
 th{overflow-wrap:normal}
@@ -256,8 +260,9 @@ function runningCounter(running) {
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before. DH-1604: the project switcher stays outside it, in the header row beside the button.
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
-// `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given.
-export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null }) {
+// `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
+// ({ token, command }) renders the footer's Turn off button, its status line and script.
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null, stop = null }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs.
@@ -295,6 +300,7 @@ ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : 
 ${consoleLink}
 ${boardLink}
 ${THEME_SWITCH}
+${stop ? `<button type="button" class="control stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button><span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}
 </footer>
 </div>
 </aside>

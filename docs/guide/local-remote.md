@@ -2,7 +2,7 @@
 
 ## Where the local remote lives
 
-A project with no hosting service can keep its shared copy in a bare repository that `hb init --local-remote --as <host>:<name>` makes on the same machine ([Install and initialise](getting-started.md#install-and-initialise)). The folder is `remotes/<folder name>-<first 8 hex of the sha256 of the absolute checkout path>.git` under the user store ([User store](overview.md#user-store)), for example `~/.hornbook/remotes/game-3f9a01c2.git` for a checkout at `/home/me/game`. The name follows the checkout path, not the repository: the same repository checked out at another path, or reached through a symlinked spelling of its path, gets another name.
+A project with no hosting service can keep its shared copy in a bare repository that `hb init --local-remote --as <host>:<name>` makes on the same machine ([Install and initialise](getting-started.md#install-and-initialise)). The folder is `remotes/<folder name>-<first 8 hex of the sha256 of the absolute checkout path>.git` under the user store ([User store](overview.md#user-store)), for example `~/.hornbook/remotes/game-5431288f.git` for a checkout at `/srv/game`. The name follows the checkout path, not the repository: the same repository checked out at another path, or reached through a symlinked spelling of its path, gets another name.
 
 `hb doctor` prints one `origin:` line beside the `remotes` line, and `hb doctor --json` the same data as `localRemote` (`status`, `actual`, `canonical`):
 

@@ -12,6 +12,7 @@ These rules apply to any work kept in git, code or not. A unit of work is a feat
 - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
 - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
 - Where a project has automated checks, no check depends on the wall clock, the time of day, machine load, the order checks run in or the exact count of output lines: such checks fail at random when many agents run them at once on a busy machine.
-- Where a project has automated checks, each unit's checks sit in a file of their own that runs alone in seconds, with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+- Where a project has automated checks, each unit's checks sit in a file of their own that runs alone within a stated time limit (the project's `testBudget.fileSeconds` where set, 60 seconds otherwise), with a configured way to rerun a single check: an agent then checks its own change quickly and retries a failure without the whole suite.
+- Test scratch, the temporary files and folders a check writes, goes in a temporary folder held in memory where the machine has one (such as `/dev/shm` on Linux) and is removed when the check ends: many checks writing scratch to disk at once slow every agent on the machine.
 
 A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.

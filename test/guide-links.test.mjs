@@ -22,7 +22,7 @@ const TOPIC_FILES = ['overview', 'features', 'getting-started', 'local-remote', 
   ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'manual'].map((v) => `ui-${v}`),
   // DH-1595: the project event feed, next to the other watch-and-run pages; DH-1605: the continuous pump after it;
   // DH-1558: app worktrees behind the default after that.
-  'monitor', 'pump-continuous', 'app-worktrees', 'parallel', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
+  'monitor', 'pump-continuous', 'app-worktrees', 'parallel', 'project-shape', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
 // DH-1462: the hb ui manual's own pages, served by the page from the package and not part of the guide skill.
 const MANUAL = 'manual';
 // Anchors that dangled before the guide was split; fixing them is another task.

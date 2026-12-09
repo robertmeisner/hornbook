@@ -151,7 +151,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
   - [Hand-over](guide/pump-continuous.md#hand-over)
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
-- [`guide/run-memory-tmp.md`](guide/run-memory-tmp.md): on Linux a fresh workflow run's temp folder lives in memory under `/dev/shm`; when it does not, the cleanup and the `run.memoryTmp` setting.
+- [`guide/run-memory-tmp.md`](guide/run-memory-tmp.md): on Linux a fresh workflow run's temp folder lives in memory under `/dev/shm`: [The folder](guide/run-memory-tmp.md#the-folder), [When a run keeps its usual temp folder](guide/run-memory-tmp.md#when-a-run-keeps-its-usual-temp-folder), [Cleanup](guide/run-memory-tmp.md#cleanup), [Turning it off](guide/run-memory-tmp.md#turning-it-off) and [Risks](guide/run-memory-tmp.md#risks).
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)

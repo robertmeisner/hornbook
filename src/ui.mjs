@@ -20,12 +20,12 @@ import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-
 import { listArgs } from './ui-backlog.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
-import { assignKeys, ledgerTip, loadProject, refreshProject, resolveProjects } from './ui-project.mjs';
+import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { boardTarget } from './ui-open-board.mjs';
-import { endReaders, pageReader, runScript } from './ui-reads.mjs';
+import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { buildViews } from './ui-views.mjs';
@@ -149,9 +149,27 @@ async function idle(state) {
   }
 }
 
-// The first view whose route returns a body for the path: { view, body }, or null.
+// The paths Tasks owns, which answer while the project's start report still runs (DH-1578).
+const TASK_PATHS = new Set(['tasks', 'task']);
+
+// The start reads a path waits for: none for Tasks, else its project's (every project's, for the Overview of All projects).
+const startsFor = (state, project, parts) => (TASK_PATHS.has(parts[2]) ? [] : parts[0] === 'overview' ? state.projects : [project])
+  .map((p) => state.starting.get(p)).filter(Boolean);
+
+// DH-1578: every request but Tasks waits for its start reports (startsFor); it is not in flight meanwhile, so the report's
+// move to a newer revision, which waits for no request in flight, does not wait for it. The warm reads do not wait.
+async function started(state, project, parts) {
+  const pending = startsFor(state, project, parts);
+  if (!pending.length) return;
+  state.requests -= 1;
+  if (!state.requests) for (const resolve of state.idlers.splice(0)) resolve();
+  try { await Promise.all(pending); } finally { state.requests += 1; }
+}
+
+// The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
+// report still runs (DH-1578).
 async function answer(state, project, parts, query) {
-  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns };
+  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, loading: state.starting.has(project) };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string') return { view, body };
@@ -199,6 +217,7 @@ function handler(state) {
         const keep = ['links=1', q.get('show') === 'all' && 'done=all', q.get('focus') && `task=${encodeURIComponent(q.get('focus'))}`].filter(Boolean);
         return redirect(`/p/${encodeURIComponent(project.key)}/tasks?${keep.join('&')}`);
       }
+      await started(state, project, parts);
       // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console.
       const running = runningCount(state.projects, state.ownRuns);
       const found = await answer(state, project, parts, url.searchParams);
@@ -225,7 +244,7 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
-    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, runList,
+    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, runList,
     restart = null,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -249,10 +268,9 @@ export async function openUi(named = [], options = {}) {
   };
   const read = pageReader(tracked, reads.signal);
   for (const project of projects) {
-    // DH-1324: the task list read of the fetched tip goes to the reader while the start report runs, so the reader
-    // builds its model meanwhile; it is the Tasks view's own read whenever the report pins that tip.
-    const fetched = (ledger) => { read(project, listArgs({ ledger })).catch(() => {}); };
-    try { loadProject(project, now().toISOString(), fetched); healthy += 1; } catch (e) { project.error = e.message; }
+    // DH-1578: the page pins the fetched tip and reads its task list at once (DH-1324), so Tasks answers before the
+    // start report does.
+    try { const ledger = pinProject(project); read(project, listArgs({ ledger })).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
     for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now });
   }
   if (!healthy) {
@@ -264,7 +282,7 @@ export async function openUi(named = [], options = {}) {
   // DH-1430: the release this page started on and its own boot id; an open page reloads when the boot id changes.
   const startRelease = activeFacts(projects[0].dir).release;
   const release = { at: now().getTime(), id: startRelease };
-  const state = { boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
+  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), setup, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
   const started = [];
   // A console the page started is kept apart from the boards: a restart leaves it running (DH-1599).
   const consoles = [];
@@ -282,7 +300,9 @@ export async function openUi(named = [], options = {}) {
   // next tick tries again. The new revision's list must read before it replaces the old one.
   const refreshing = new Map();
   state.refresh = (project) => {
-    if (project.error || ended) return null;
+    if (ended || state.starting.has(project)) return null;
+    if (failedStart.has(project)) return start(project);
+    if (project.error) return null;
     if (!refreshing.has(project)) {
       const warm = async (next) => { await warmViews(state, next); await read(next, listArgs(next)); };
       const run = refreshProject(project, { tipOf, read: tracked, now: now().toISOString(), warm, idle: () => idle(state) })
@@ -292,6 +312,24 @@ export async function openUi(named = [], options = {}) {
     }
     return refreshing.get(project);
   };
+  // DH-1578: each project's start report, in a child process of its own (reportRead), runs in the background; until it
+  // answers, state.starting holds it. A failed one leaves its error on the project's views and the next refresh tries again.
+  const failedStart = new Set();
+  const start = (project) => {
+    const reportOf = (p, args) => {
+      const report = reportRead(p, args, { signal: reads.signal });
+      inflight.add(report);
+      report.then(() => inflight.delete(report), () => inflight.delete(report));
+      return report;
+    };
+    const warm = async (next) => { await warmViews(state, next); await read(next, listArgs(next)); };
+    const run = startReport(project, { read: reportOf, now: now().toISOString(), warm, idle: () => idle(state) })
+      .then(() => { project.error = null; failedStart.delete(project); }, (e) => { project.error = e.message; failedStart.add(project); })
+      .finally(() => state.starting.delete(project));
+    state.starting.set(project, run);
+    return run;
+  };
+  for (const project of projects) if (!project.error) start(project);
   let ticker = null;
   const finish = async ({ keepConsoles = false } = {}) => {
     if (ended) return;
@@ -320,7 +358,7 @@ export async function openUi(named = [], options = {}) {
     await bindPage(page, port);
     state.pagePort = page.address().port;
     // The start reads run in the background; a request for a view whose read is still running waits for that read.
-    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => warmViews(state, p)));
+    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([warmViews(state, p), state.starting.get(p)])));
     ticker = setInterval(() => { for (const project of projects) state.refresh(project); }, refreshMs);
     ticker.unref();
     // One record per named project, written before the URL is announced so a session that reads the line right after

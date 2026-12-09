@@ -82,6 +82,11 @@ test('the Tasks detail pane beside the board', async (t) => {
     }
   });
 
+  await t.test('met criteria carry no strike-through (DH-1735)', () => {
+    assert.match(selected, /\.criteria li/, 'the page carries the criteria style');
+    assert.doesNotMatch(selected, /\.criteria [^{]*\{[^}]*line-through/, 'no criteria rule strikes text through');
+  });
+
   await t.test('no scripting', () => {
     assert.deepEqual(selected.match(/<script\b[^>]*>/gi), ['<script id="theme-switch">', '<script id="release-reload">'], 'the shell theme switch and release reload are the only script tags');
     assert.ok(!/<script/i.test(selected.replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the pane and the board add no script');
@@ -97,4 +102,52 @@ test('selected task: a checked criterion shows its checked mark beside an open o
   const read = async (_, args) => (args[0] === 'list' ? { tasks: [{ id: 'DH-1', title: 'Task 1', stage: 'DONE' }] } : args[0] === 'show' ? show : {});
   const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('task=DH-1'), ctx: { now: 0 }, read });
   assert.match(paneOf(body), /<ul class="criteria"><li class="done">&#9745; Done-Marker<\/li><li class="">&#9744; Open-Marker<\/li><\/ul>/);
+});
+
+// DH-1735: the page states the runs, children and met criteria plainly. Rendered in-process over a fake pinned read; the
+// project names no journal, so every run listed comes from the History receipts.
+const RUN = '5f0c2a71-9d3e-4b8a-a1c2-0d9e8f7a6b5c';
+const AT = '2026-12-09T04:10:00.000Z';
+async function paneFor(show, history = []) {
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], dir: '/nonexistent-hb-dh-1735' };
+  const read = async (_, args) => (args[0] === 'list' ? { tasks: [{ id: show.id, title: 'T', stage: show.derived?.stage ?? 'DONE' }] }
+    : args[0] === 'show' ? show : args[0] === 'history' ? { history } : {});
+  return paneOf(await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(`task=${show.id}`), ctx: { now: Date.parse(AT) }, read }));
+}
+const section = (pane, heading) => new RegExp(`<section><h2>${heading}</h2>([\\s\\S]*?)</section>`).exec(pane)?.[1] ?? '';
+
+test('criterion 1: a passed run in the History is listed under Workflow runs', async () => {
+  const history = [
+    { type: 'claim', at: AT, outcome: null, actor: { kind: 'agent', id: 'claude:builder' } },
+    { type: 'run', at: AT, outcome: 'passed', actor: { kind: 'agent', id: 'claude:builder', session: RUN } },
+    { type: 'review', at: AT, outcome: 'pass', actor: { kind: 'workflow-node', id: `archon:${RUN}:review-r1` } },
+  ];
+  const runs = section(await paneFor({ id: 'DH-1', meta: { title: 'T' }, sections: { description: 'D' }, derived: { stage: 'VERIFY' } }, history), 'Workflow runs');
+  assert.ok(runs.includes(`href="/p/shop/workflows/run/${RUN}"`), `the run links its page: ${runs}`);
+  assert.match(runs, /<span class="verdict v-passed">passed<\/span>/, 'with its verdict');
+  assert.ok(!runs.includes('No recorded runs'), 'and the card does not say there are none');
+  assert.equal(runs.split(`/workflows/run/${RUN}"`).length - 1, 1, 'the run and its review receipt are one entry');
+});
+
+test('criterion 2: a parent lists its children as links with their stages and says its stage follows them', async () => {
+  const children = [{ id: 'DH-1701', stage: 'REVIEW' }, { id: 'DH-1702', stage: 'VERIFY' }];
+  const pane = await paneFor({ id: 'DH-1640', meta: { title: 'Parent' }, sections: { description: 'D' }, derived: { stage: 'REVIEW', children } });
+  for (const c of children) {
+    assert.ok(pane.includes(`<a href="/p/shop/tasks?task=${c.id}">${c.id}</a> <span class="stage-chip" data-stage="${c.stage}">${c.stage}</span>`), `${c.id} is a link with its stage`);
+  }
+  assert.equal(pane.match(/stage follows its children/g)?.length, 1, 'one line says the parent\'s stage follows its children');
+});
+
+test('criterion 3: dates read plainly, met criteria carry no strike-through, a long title shows whole and one more criterion is singular', async () => {
+  const history = [{ type: 'run', at: AT, outcome: 'passed', actor: { kind: 'agent', id: 'claude:builder', session: RUN } }];
+  const title = 'A'.repeat(140);
+  const acceptance = Array.from({ length: 6 }, (_, i) => ({ checked: true, text: `Met-${i}` }));
+  const pane = await paneFor({ id: 'DH-1612', meta: { title }, sections: { description: 'D', acceptance }, derived: { stage: 'DONE' } }, history);
+  assert.ok(pane.includes('>9 Dec 2026, 04:10<'), 'a date reads as 9 Dec 2026, 04:10');
+  assert.ok(!pane.includes(`>${AT}<`), 'no date shows raw');
+  assert.ok(section(pane, 'Workflow runs').includes('9 Dec 2026, 04:10'), 'the run shows its date plainly');
+  assert.match(pane, new RegExp(`<h2 class="pane-title"[^>]*>DH-1612 ${title}</h2>`), 'the heading holds the whole title');
+  assert.doesNotMatch(TASKS_VIEW.style, /\.pane-title\{[^}]*line-clamp/, 'and does not clamp it');
+  assert.ok(pane.includes('<li class="done">&#9745; Met-0</li>'), 'a met criterion keeps its tick');
+  assert.ok(pane.includes('Show 1 more criterion<'), 'one more criterion is singular');
 });

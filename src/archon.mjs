@@ -501,6 +501,7 @@ export async function installTools(project, { exec = run, onProvider = () => {},
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,
 // a spawn error or invalid JSON. SIGKILL on timeout, so a call that ignores SIGTERM still ends.
 export function archonTry(bin, project, args, timeout, env = archonEnv()) {
+  stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
   return tryAnswer(run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }), args);
 }
 function tryAnswer(r, args) {
@@ -615,6 +616,7 @@ export const STATUS_READ_MS = 60000;
 // A call that names no release still runs the selected engine, so it reads the home that engine writes (DH-1152); a
 // bound route (withArchonHome) supplies its own binary and home.
 export const archonJson = (project, args, timeout = 120000, release) => {
+  stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
   const selected = release ?? (boundBin() ? undefined : activeRelease(project));
   return JSON.parse(run(boundBin() ?? archonBinFor(selected), [...args, '--json'], { env: archonEnv(selected), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 };

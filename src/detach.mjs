@@ -16,6 +16,7 @@ import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { restoreBaseView } from './archon-gitconfig.mjs';
+import { withProgress } from './progress.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
@@ -167,7 +168,10 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   // run, and until the named run is confirmed.
   const began = performance.now();
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
-  const prep = prepareRun(project, workflow, message, { ...opts, launchId: launch, guardedTaskLaunch });
+  // The preparation's named steps and their times (DH-1611), on the launch's monotonic clock.
+  let prepareSteps = [];
+  const prep = withProgress(() => prepareRun(project, workflow, message, { ...opts, launchId: launch, guardedTaskLaunch }),
+    { now: () => Math.round(performance.now()), onSteps: (steps) => { prepareSteps = steps; } });
   if (prep.noWork) return { noWork: prep.noWork };
   const token = randomBytes(12).toString('hex');
   const log = statePath(project, `last-run-${launch}.log`);
@@ -196,6 +200,8 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     if (guardedTaskLaunch) attempt = beginTaskAttempt(project, guardedTaskLaunch.id, workflow, prep.message, guardedTaskLaunch.rows, log, prep.deliveryLaunch);
     const fd = fs.openSync(log, 'a');
     try {
+      const prepared = prepareSteps.reduce((sum, { ms }) => sum + ms, 0);
+      fs.writeSync(fd, `prepare ${prepared} ms: ${prepareSteps.map(({ step, ms }) => `${step} ${ms} ms`).join(', ')}\n`);
       if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
       // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
       child = startSupervisor(project, prep.boundary ? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, log);
@@ -309,7 +315,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       const confirmed = performance.now();
       return { started: { run: line.run, workflow, status: detail.status, launch, log, ...(prep.boundary && { stepBoundary: true }),
         wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}`,
-        timing: { prepareMs: ms(began, spawned), nameMs: ms(spawned, named), confirmMs: ms(named, confirmed) } }, supervisorPid: supervisorPidIn(log) };
+        timing: { prepareMs: ms(began, spawned), nameMs: ms(spawned, named), confirmMs: ms(named, confirmed), prepareSteps } }, supervisorPid: supervisorPidIn(log) };
     }
     await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
   }

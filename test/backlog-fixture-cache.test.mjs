@@ -23,7 +23,7 @@ function template(name, built, users = []) {
 test('building a template removes expired ones no running test uses, and keeps the new one and one in use', (t) => {
   // A day old: past the two-hour template age and its margin, short of the two-day prune by folder time.
   const built = Date.now() - 86400000;
-  const exited = spawnSync(process.execPath, ['-e', '']).pid;
+  const exited = spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
   const unused = template('unused', built);
   const abandoned = template('abandoned', built, [exited]);
   const used = template('used', built, [process.pid]);

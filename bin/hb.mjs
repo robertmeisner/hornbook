@@ -547,7 +547,7 @@ const EXAMPLE = {
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
   release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
-  diff: 'hb diff {state}/releases/<release-a> {state}/releases/<release-b>',
+  diff: 'hb diff <release-a> <release-b> (release ids under {state}/releases, or release directory paths)',
   validate: 'hb validate {state}/build/<release-id>',
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
@@ -1174,10 +1174,15 @@ const commands = {
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');
-    const dirs = args.map((arg) => path.resolve(arg));
-    if (dirs.some((dir) => !exists(path.join(dir, 'release.json')))) {
-      throw new Error('release history unavailable: a release directory is missing; read the current hb guide and available history');
-    }
+    // Each argument is a release directory path, else a bare release id under the project's releases folder.
+    const dirs = args.map((arg) => {
+      const dir = path.resolve(arg);
+      if (exists(path.join(dir, 'release.json'))) return dir;
+      const id = path.basename(arg) === arg && arg !== '.' && arg !== '..' ? releasePath(project, arg) : null;
+      if (id && exists(path.join(id, 'release.json'))) return id;
+      const releases = stateRel(project, 'releases');
+      throw new Error(`${arg} is neither a release id nor a release directory: hb diff takes a release id from ${releases} or a release directory path, for example hb diff ${releases}/<old> ${releases}/<new>; read the current hb guide and available history`);
+    });
     const result = diffReleases(dirs[0], dirs[1], readActive(project).history ?? []);
     if (opts.json) show(result);
     else printDiff(result);

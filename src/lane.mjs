@@ -755,6 +755,20 @@ function attemptOf(lane) {
   return liveOwner({ pid: c.pid, identity: c.identity, start: c.identity }) ? 'live' : 'interrupted';
 }
 
+// The recheck line of a merge whose patch differs (DH-1769): the ledger's code recheck of that exact merge commit, read
+// without a fetch, or what land still needs. An unreadable ledger keeps the need, as before. Only the line changes: land
+// itself still applies the ledger's full gate (an independent reviewer, adjudicated findings).
+function recheckLine(project, lane, s) {
+  let found = null;
+  try {
+    const { ledger, history } = taskScript(project, ['history', '--task', s.task, '--json', '--no-fetch']);
+    found = history.filter((h) => h.type === 'recheck').reverse()
+      .find((h) => { const r = JSON.parse(out(project, 'show', `${ledger}:${h.receipt}`)); return r.subject === 'code' && r.head === s.merge; });
+  } catch { /* the ledger cannot be read here: the need stays named */ }
+  return found ? `    the recheck of the merge commit ${s.merge} is recorded on the ledger: ${found.receipt} by ${found.actor?.id ?? 'unknown'}`
+    : `    land needs an independent recheck of the merge commit ${s.merge} on the ledger; material ${materialOf(project, lane, s.task)}`;
+}
+
 // Read only, and without a fetch: what the lane holds and the next step.
 export function laneStatus(project) {
   const lane = readJson(stateFile(project), null);
@@ -780,7 +794,7 @@ export function laneStatus(project) {
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
       suffixLine(lane.mergeSuffix),
       ...lane.steps.flatMap((s) => [`  ${s.task}: merge ${short(s.merge)}, ${s.how}; the patch ${s.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
-        ...(s.samePatch ? [] : [`    land needs an independent recheck of the merge commit ${s.merge} on the ledger; material ${materialOf(project, lane, s.task)}`])]),
+        ...(s.samePatch ? [] : [recheckLine(project, lane, s)])]),
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),

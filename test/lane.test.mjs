@@ -260,5 +260,5 @@ test('lane status asks for the recheck of a differing merge until the recheck of
   const recheck = task(p.project, ['history', '--task', 'DH-2', '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;
   const shown = lines();
   assert.doesNotMatch(shown, /needs an independent recheck/);
-  assert.match(shown, new RegExp(`the independent recheck of the merge commit ${merge} is recorded on the ledger: ${recheck.replace(/[.]/g, '\\.')}`));
+  assert.match(shown, new RegExp(`the recheck of the merge commit ${merge} is recorded on the ledger: ${recheck.replace(/[.]/g, '\\.')}`));
 });

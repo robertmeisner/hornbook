@@ -12,7 +12,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      held=$(node -e "const fs=require('fs');const d=['.hornbook','.harness'].find((d)=>fs.existsSync(d+'/ledger.json'));process.stdout.write(d?String(JSON.parse(fs.readFileSync(d+'/ledger.json','utf8')).release):'')")
+      held=$(node --input-type=module -e "import fs from 'node:fs';import {STATE_DIRS} from './.archon/workflows/hornbook/.shared/names.mjs';const d=STATE_DIRS.find((d)=>fs.existsSync(d+'/ledger.json'));process.stdout.write(d?String(JSON.parse(fs.readFileSync(d+'/ledger.json','utf8')).release):'')")
       if [ "$held" = "{{releaseId}}" ]; then
         node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
         node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"

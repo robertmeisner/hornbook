@@ -37,9 +37,13 @@ function viewCard(key, view) {
   const end = words > WHOLE_WORDS ? /[.!?](?=\s|$)/.exec(view.help) : null;
   const at = end ? end.index + 1 : view.help.length;
   const rest = view.help.slice(at).trim();
-  const how = view.manual && view.id !== 'manual' ? ` ${howLink(key, view.manual, titleId(view.manual))}` : '';
-  return `<article class="help-card"><h3><a href="/p/${encodeURIComponent(key)}/${encodeURIComponent(view.id)}">${view.icon} ${escape(view.label)}</a>${how}</h3>
-<p>${view.help.slice(0, at)}</p>${rest ? details('More', `<p>${rest}</p>`) : ''}</article>`;
+  const manual = view.manual && view.id !== 'manual';
+  const link = manual ? howLink(key, view.manual, titleId(view.manual)) : '';
+  // DH-1738: More is one short point per sentence, ending with a link into the view's manual page.
+  const points = rest ? rest.split(/(?<=[.!?])\s+(?=[A-Z<])/).map((s) => `<li>${s}</li>`) : [];
+  if (points.length && link) points.push(`<li>${link.replace('>How this works<', '>More in the manual<')}</li>`);
+  return `<article class="help-card"><h3><a href="/p/${encodeURIComponent(key)}/${encodeURIComponent(view.id)}">${view.icon} ${escape(view.label)}</a>${link && ` ${link}`}</h3>
+<p>${view.help.slice(0, at)}</p>${points.length ? details('More', `<ul class="help-points">${points.join('')}</ul>`) : ''}</article>`;
 }
 
 function helpPane({ project, named, views }) {
@@ -91,6 +95,6 @@ export const HELP_VIEW = {
     + '.help-card,.help-box{min-width:0;padding:14px 16px;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius)}'
     + '.help-card>:last-child,.help-box>:last-child{margin-bottom:0}.help-card h3{margin:0 0 6px;font-size:15px}'
     + '.help-card h3>a{color:var(--text);text-decoration:none}.help-box h2{margin:0 0 6px}.help-wide{grid-column:1/-1}'
-    + '.help-grid code{overflow-wrap:anywhere}@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',
+    + '.help-points{margin:0;padding-left:18px;font-size:14px}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',
   route: ({ project, parts, named, views }) => (parts[2] === 'help' && parts.length === 3 ? helpPane({ project, named, views }) : null),
 };

@@ -43,7 +43,7 @@ export function personNameRefusal({ actor, command, name, session, project, env 
   let selected;
   const args = task >= 0 ? command.slice(task + 1).filter((_, i, all) => all[i - 1] !== '--project' && all[i] !== '--project') : command;
   if (task >= 0) {
-    const boolean = new Set(['json', 'no-fetch', 'adopt', 'regrill', 'decline', 'dry-run', 'judge', 'short', 'help', 'full', 'no-push', 'clear', 'closed', 'all']);
+    const boolean = new Set(['json', 'no-fetch', 'adopt', 'regrill', 'decline', 'dry-run', 'judge', 'short', 'help', 'full', 'no-push', 'clear', 'closed', 'all', 'drift']);
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
       if (!a.startsWith('--') || boolean.has(a.slice(2))) continue;
@@ -418,7 +418,7 @@ const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom',
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {
     const [sub, ...rest] = args;
-    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && rest.includes('--example')) || (sub === 'next' && rest.includes('--parallel')) || rest.includes('--dry-run');
+    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && rest.includes('--example')) || (sub === 'next' && rest.includes('--parallel')) || (sub === 'evidence' && !rest.includes('--file')) || rest.includes('--dry-run');
   }
   if (READS.has(cmd) || opts.help || opts.version) return true;
   if (cmd === 'run') return !!opts.preflight || opts.wait !== undefined || opts.cancel !== undefined || (opts.check !== undefined && !opts.digest && !opts.reconcile && !opts.close);

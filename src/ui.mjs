@@ -23,7 +23,7 @@ import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
-import { ownRunsReader } from './ui-own-runs.mjs';
+import { ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
@@ -92,15 +92,6 @@ const send = (res, status, body, method, type = HEADERS['content-type']) => {
 
 // The path ids a view answers besides its own: a task page belongs to Tasks, a decision page to Decisions.
 const PAGE_IDS = ['task', 'decision'];
-
-// DH-1259: the top bar's running counter: the runs in progress of every named project. DH-1469: from Archon's run list
-// (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds), so it needs no console; `{ error }` when a list
-// cannot be read, and the counter is then a muted dash saying why (DH-1271).
-async function runningCount(state) {
-  const lists = await Promise.all(state.projects.map((p) => state.ownRuns(p)));
-  const failed = lists.find((l) => l.error);
-  return failed ? { error: failed.error } : lists.reduce((n, l) => n + l.runs.length, 0);
-}
 
 // DH-1430: the first named project's active release id, read again at most every 5 seconds; null when unreadable.
 const RELEASE_REUSE_MS = 5000;
@@ -227,7 +218,8 @@ function handler(state) {
         return redirect(`/p/${encodeURIComponent(project.key)}/tasks?${keep.join('&')}`);
       }
       await started(state, project, parts);
-      const running = runningCount(state);
+      // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console.
+      const running = runningCount(state.projects, state.ownRuns);
       const found = await answer(state, project, parts, url.searchParams);
       if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);

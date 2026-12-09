@@ -81,3 +81,15 @@ test('each value point under Why a team uses it ends with its source and date, a
     if (!/^hb /.test(m[1])) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `${m[1]} exists`);
   }
 });
+
+// DH-1536 rework: at 1440x900 the note, the logo and the 740-px hero filled the first screen and pushed the promise, the
+// value points and the How it works picture one and two screens down, so the README leads with them and the hero follows.
+test('the promise, the value points and a short How it works picture come before the hero and the For AI agents note', () => {
+  const at = (needle) => { const i = README.indexOf(needle); assert.ok(i >= 0, `README.md holds ${needle}`); return i; };
+  const points = /^## Why a team uses it\n\n(?:[-*] .*\n)+/m.exec(README);
+  assert.ok(points, 'README.md lists the value points under `## Why a team uses it`');
+  const lead = Math.max(at('Hornbook lets a team'), at('docs/assets/readme-how-it-works.svg'), points.index + points[0].length);
+  for (const later of ['docs/assets/hero.png', '> [!NOTE]']) assert.ok(at(later) > lead, `${later} comes after the promise, the value points and the How it works picture`);
+  const height = Number(/<svg\b[^>]*\bheight="(\d+)"/.exec(read('docs/assets/readme-how-it-works.svg'))?.[1]);
+  assert.ok(height <= 130, `the How it works picture is ${height} px tall; at most 130 keeps it on the first screen with the value points`);
+});

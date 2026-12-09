@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.401",
-  "content": "6d372a84b1ffe18abd54be357149b530ac5e15f8fac56a95fdd1df3797acca1e",
-  "lockFingerprint": "6834d68b1297d11582c2f6dad403fbdcda54f662da181cb0a5709ceadffca909",
+  "release": "hornbook-0.12.402",
+  "content": "87db71cceb338d3b62b95dad1ff7185dbb3f385c33d0120f57b3a5ea98ce7ffe",
+  "lockFingerprint": "5ff79f47a0c024e29a98d6afe14f65e159b5fc2bb37b9363bdb875ca573a95c3",
   "builder": {
-    "version": "0.12.401",
-    "fingerprint": "e3d5cb77e22369446ef31d7f4cffbe342311ee9aa2b7c406f61836c71eb7e0b0",
-    "hostFingerprint": "5bbefb90fa646e710707742da7ecdba2e7dcf8f8f99a36d0f81abc571beacd48",
+    "version": "0.12.402",
+    "fingerprint": "5854ef9814abc6651a0b891f93d7e78747cce5c2830f8fb9b29a1f800ea29244",
+    "hostFingerprint": "75a87175d49b79fb8a375f5f96d01b005ae44b9dad43993c325a138b8c5bc872",
     "revision": null,
-    "sourceContent": "58d191d83496711ed96d3bcc35a2e246c938f4f66f0d753e06071e98f332bf42",
-    "source": "files:58d191d83496711ed96d3bcc35a2e246c938f4f66f0d753e06071e98f332bf42"
+    "sourceContent": "b8d960221f356531db44288cc111026683c7694a193756884ead136f17d13793",
+    "source": "files:b8d960221f356531db44288cc111026683c7694a193756884ead136f17d13793"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -20,7 +20,7 @@
     "hornbook-conflict": {
       "resolve": {
         "usd": 0.36,
-        "samples": 15
+        "samples": 14
       }
     },
     "hornbook-groom": {
@@ -419,11 +419,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.401",
-    "fingerprint": "e3d5cb77e22369446ef31d7f4cffbe342311ee9aa2b7c406f61836c71eb7e0b0",
+    "version": "0.12.402",
+    "fingerprint": "5854ef9814abc6651a0b891f93d7e78747cce5c2830f8fb9b29a1f800ea29244",
     "revision": null,
-    "source": "files:58d191d83496711ed96d3bcc35a2e246c938f4f66f0d753e06071e98f332bf42",
-    "sourceContent": "58d191d83496711ed96d3bcc35a2e246c938f4f66f0d753e06071e98f332bf42"
+    "source": "files:b8d960221f356531db44288cc111026683c7694a193756884ead136f17d13793",
+    "sourceContent": "b8d960221f356531db44288cc111026683c7694a193756884ead136f17d13793"
   },
   "previous": null,
   "history": []

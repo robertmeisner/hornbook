@@ -71,6 +71,14 @@ A check that needs some LFS files fills them in `checkSetup`. `git lfs checkout`
 
 This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count and whether the active release gives runs pointers or content, and for content names `"lfs": { "runs": "pointers" }` as the setting to try when worktree creation is slow or times out.
 
+## Windows long paths in run worktrees
+
+Windows refuses a file path longer than 260 characters unless Git is told to allow long paths, and a run worktree sits much deeper on disk than the person's own checkout. So a check that passes in a short checkout can still fail in a deep run worktree, most often when it creates nested Git repositories of its own, which do not inherit a `core.longpaths` the project set in its own config.
+
+On Windows, hb starts the Archon process of every run, new or resumed, and the worktrees and checks it starts for integration host checks, for `hb lane` and for packet checks run under a release, with `core.longpaths=true` as a process-scoped Git setting: the `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n` environment variables, which every child process inherits, nested repositories included. Entries already in the environment are kept and the new one takes the next free index. A `core.longpaths` already set the same way in the environment (or with `git -c`), of any value, is left as it is. hb writes no Git config file, and on Linux and macOS it adds nothing. `hb doctor` on Windows prints one `longpaths:` line saying whether runs get the setting from hb or keep the one from the environment.
+
+A test that creates nested repositories should still prefer a folder under `os.tmpdir()` over one inside the worktree: the path stays short, and the test does not depend on where the checkout sits.
+
 ## Checks judged outside the harness
 
 Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. Such a project declares that no internal check runs with the exact string:

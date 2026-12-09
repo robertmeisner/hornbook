@@ -10,8 +10,8 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.395 efd06fcc71258048df959b45314c55f8dd5ed738e0fc3b4f5e63308275373bee
-      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro retro
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.400 df7e642f3afecceb239f0c61ddd52ac259bc5442a8b5960031f54ee8bbe6df55
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro "$ARGUMENTS"
 
   - id: evidence
     # hb:about Reads the run journal and the ledger through hb runs report, hb metrics and hb task list and writes evidence.json with the counts of this period and the one before.
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.395 efd06fcc71258048df959b45314c55f8dd5ed738e0fc3b4f5e63308275373bee
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.400 df7e642f3afecceb239f0c61ddd52ac259bc5442a8b5960031f54ee8bbe6df55
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

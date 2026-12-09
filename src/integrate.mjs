@@ -19,6 +19,7 @@ import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, shared
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
+import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -220,6 +221,17 @@ export const setupOf = (project, release) => {
 // Git LFS leaves pointer files in their worktrees; {} for any other release, which keeps an inherited GIT_LFS_SKIP_SMUDGE.
 export const lfsEnv = (project, release) => {
   try { return readJson(sharedWorkflowFile(releasePath(project, release), 'lfs.json'), {})?.runs === 'pointers' ? { GIT_LFS_SKIP_SMUDGE: '1' } : {}; } catch { return {}; }
+};
+// The environment of a run's Archon process and of host checks and their worktrees: `base` with the release's lfs
+// variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
+// A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
+// the base or a Git config the project reads already sets is kept, and no Git config file is written.
+export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
+  const lfs = lfsEnv(project, release);
+  const env = { ...withLongPaths(base, platform), ...lfs };
+  if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
+  if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
+  return withConfigEntry(env, 'checkout.workers', '0');
 };
 export const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
@@ -644,7 +656,7 @@ function hostChecks(project, at, candidate) {
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);
-  const env = { ...process.env, ...lfsEnv(project, j.release) };
+  const env = runGitEnv(project, j.release);
   const wt = path.join(markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-'))), 'wt');
   const added = run('git', ['worktree', 'add', '-q', '--detach', wt, candidate], { cwd: project, allowFail: true, env });
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);

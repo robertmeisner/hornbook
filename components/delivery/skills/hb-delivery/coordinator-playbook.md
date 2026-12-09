@@ -296,7 +296,9 @@ A project extends its harness through a task, never by editing generated paths:
 
 ## After a harness update
 
-At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
+At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate right after it lands, with runs in flight, since each run finishes on the release it started on. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
+
+A release task carries only the pin edit in `hornbook.json` and the lock `hb update` writes; after it lands, `hb release --bump patch --as <you>` activates the locked release with checks and one `Activate <release id>` commit, or a pump under `--land` with `"pump": { "release": true }` does it after each landing (the guide's "A release task in a consumer project" in `guide/updating.md`).
 
 Before a minor or major `hb upgrade` or `hb release` in a project whose `docs/goals.md` has goal questions, record `hb task goals review --as <you>` for the current cycle (major.minor of the manifest `version`): without it both refuse, naming that command, and build nothing. One review opens one such release, since it moves the cycle; a patch release is not gated.
 

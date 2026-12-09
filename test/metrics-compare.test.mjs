@@ -133,6 +133,9 @@ test('two-window fixture compares run counts either side of the 15 November anch
   assert.deepEqual([row.before.value, row.before.sampleSize, row.after.value, row.after.sampleSize, row.difference, row.unit],
     [2, 2, 3, 3, 1, 'runs']);
   assert.deepEqual([row.before.complete, row.after.complete, row.reason], [true, true, null]);
+  const rate = total(p, 'quality.first_pass_builds');
+  // A rate keeps the count it stands on: no build passed first time, so the sample alone would hide the 2 and 3 builds.
+  assert.deepEqual([rate.before.sampleSize, rate.before.eligibleCount, rate.after.sampleSize, rate.after.eligibleCount], [0, 2, 0, 3]);
   // An explicit window length changes both sides: three days either side keeps one run before and one after.
   const [narrow] = compare([f.project], 'date:2026-11-15', { days: '3' }).projects;
   assert.deepEqual([narrow.before.since, narrow.after.until], ['2026-11-12T00:00:00.000Z', '2026-11-18T00:00:00.000Z']);

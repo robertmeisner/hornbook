@@ -30,7 +30,7 @@ import { changesText, countLine, hbId, projectsList, projectsText, readingList, 
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
+import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -819,7 +819,8 @@ function hostForRun(id) {
   }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
-  const bound = hostRelease(project, { baseline, provenance });
+  // A hornbook-conflict run on a branch one release behind is bound to the integration head it merged (DH-1701).
+  const bound = hostRelease(project, { baseline, provenance, ...conflictAnchor(project, id, detail) });
   return { bound, detail, provenance, query };
 }
 

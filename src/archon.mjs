@@ -38,6 +38,7 @@ import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFi
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
+import { releaseAnchor } from './host.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
@@ -611,11 +612,13 @@ export const archonJson = (project, args, timeout = 120000, release) => {
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
 // uses the copy in use and the baseline ledger too. A run with no provenance is checked against the active release.
-// release is null when that copy cannot be trusted; problems then say why.
-function runRelease(project, provenance, baseline) {
+// release is null when that copy cannot be trusted; problems then say why. A hornbook-conflict run's release is read at
+// its release anchor (DH-1701) when `integrationRef` and the delivered `head` prove the integration head it names.
+export function runRelease(project, provenance, start, { integrationRef, head } = {}) {
   const active = activeRelease(project);
   if (typeof provenance?.release !== 'string') return { id: active.id, release: active, ledger: readLedger(project), problems: [] };
   const id = provenance.release;
+  const baseline = typeof start === 'string' && /^[0-9a-f]{7,64}$/.test(start) ? releaseAnchor(project, { baseline: start, provenance, integrationRef, head }) : start;
   let base = null;
   if (typeof baseline === 'string' && /^[0-9a-f]{7,64}$/.test(baseline)) {
     const res = showState((spec) => git(project, 'show', spec), baseline, 'ledger.json');
@@ -896,7 +899,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // A record marked unfinished asks for another recording, so its earlier verdict line does not stand for this one.
   const unfinishedBefore = !!readJson(path.join(artifacts, 'run-record.json'), null)?.unfinished;
   if (recovery && (detail.id !== runId || detail.workflow_name !== expectedWorkflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
-  const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+  const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null, conflictAnchor(project, runId, detail));
   if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
   if (recordStops && isOperatorStop(detail) && workflow === expectedWorkflow) {
     recovery?.verify();
@@ -1248,6 +1251,20 @@ export function deliveryLaunchOf(project, runId, workflow = 'hornbook-task') {
   return found;
 }
 
+// The release anchor facts of a hornbook-conflict run (DH-1701): the integration ref its launch proof names and the head it
+// delivered, its run branch tip or its worktree HEAD. A head still at the baseline delivered nothing, so only the ancestry of
+// the recorded integration head is checked then. Any other run, or one without the proof, gets none and keeps its baseline.
+export function conflictAnchor(project, runId, detail) {
+  if (currentWorkflow(detail?.workflow_name) !== CONFLICT) return {};
+  const proof = deliveryLaunchOf(project, runId, CONFLICT);
+  if (typeof proof?.integration !== 'string' || !proof.integration) return {};
+  const tip = (cwd, spec) => { const r = cwd ? git(cwd, 'rev-parse', '--verify', '--quiet', `${spec}^{commit}`) : { ok: false }; return r.ok ? r.stdout.trim() : null; };
+  const head = (typeof proof.branch === 'string' && tip(project, `refs/heads/${proof.branch}`))
+    || (typeof detail?.working_path === 'string' && exists(detail.working_path) && tip(detail.working_path, 'HEAD')) || null;
+  const baseline = detail?.checkout_baseline?.commit ?? null;
+  return { integrationRef: runRoute(project).ref(proof.integration), ...(head && head !== baseline && { head }) };
+}
+
 // The provider profile a run's host launch line records, from the first journal line that names one: a resume appends
 // lines of its own, and the original launch decides. Null when the run recorded none.
 export function profileOf(project, runId) {
@@ -1423,7 +1440,7 @@ function recordOperatorStop(project, runId, detail, read, started, known) {
   const workflow = detail.workflow_name;
   if (detail.id !== runId || !provenance || provenance.run !== runId || provenance.workflow !== workflow
       || typeof provenance.release !== 'string' || startProblems(provenance, detail.checkout_baseline).length) return null;
-  const release = started ?? runRelease(project, provenance, baseline);
+  const release = started ?? runRelease(project, provenance, baseline, conflictAnchor(project, runId, detail));
   if (!release.release || release.problems.length) return null;
   const proof = deliveryLaunchOf(project, runId);
   const task = stopTask(detail.user_message);
@@ -2996,7 +3013,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const readonly = readOnlyValue(project, route);
   // A hornbook-conflict run is delivered to hb/task/<id> too, so it carries the same launch proof (DH-1360).
   let deliveryLaunch = (kind === 'hornbook-task' || kind === CONFLICT) && task && !branch && !noWorktree
-    ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }) } : null;
+    ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }),
+      // A conflict run names the integration branch its release anchor must stay on (DH-1701).
+      ...(kind === CONFLICT && pre.integration && { integration: pre.integration }) } : null;
   // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's effort override
   // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
   // that owns the run. It is written once every other refusal passed, after the branch and base.
@@ -3549,7 +3568,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs, stageOf 
   const provenance = (() => { try { return readJson(path.join(artifacts, 'provenance.json'), null); } catch { return null; } })();
   let problems = [];
   if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
-    const checked = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+    const checked = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null, conflictAnchor(project, id, detail));
     if (checked.release) throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
     problems = checked.problems;
   }

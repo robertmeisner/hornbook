@@ -87,3 +87,17 @@ test('runRelease keeps the baseline refusal for the same cases', () => {
     assert.match(started.problems.join('\n'), /provenance\.json names release rel-B but the run's baseline [0-9a-f]{12} holds rel-A/, name);
   }
 });
+
+// hb's own launch proof names the integration branch; the run branch tip is the delivered head, and a branch still at the
+// baseline delivered nothing, so no head is passed then. Any other workflow gets no anchor facts.
+test('conflictAnchor reads the integration ref from the launch proof and the head from the run branch', () => {
+  const run = '11111111-2222-4333-8444-555555555555';
+  const branch = 'hb/hornbook-conflict-1';
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run, workflow: 'hornbook-conflict', deliveryLaunch: { task: 'DH-6', branch, integration: 'main' } })}\n`);
+  const detail = { workflow_name: 'hornbook-conflict', checkout_baseline: { commit: baseline } };
+  git('update-ref', `refs/heads/${branch}`, merged);
+  assert.deepEqual(archon.conflictAnchor(project, run, detail), { integrationRef, head: merged });
+  git('update-ref', `refs/heads/${branch}`, baseline);
+  assert.deepEqual(archon.conflictAnchor(project, run, detail), { integrationRef });
+  assert.deepEqual(archon.conflictAnchor(project, run, { ...detail, workflow_name: 'hornbook-task' }), {});
+});

@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.399.
+Applies to builder 0.12.400.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg); the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all five diagrams; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -86,6 +86,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Answering an owner question](guide/tasks.md#answering-an-owner-question)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
+- [`guide/decision-evidence.md`](guide/decision-evidence.md): `hb task evidence` keeps the files a decision cites with the task on the ledger, under `evidence/<id>/<sha256>`: [Keeping a file](guide/decision-evidence.md#keeping-a-file), [Reading it back](guide/decision-evidence.md#reading-it-back) and [Limits and refusals](guide/decision-evidence.md#limits-and-refusals).
 - [`guide/landing.md`](guide/landing.md): the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch` and landing on a private workflow remote.
   - [Acceptance packet](guide/landing.md#acceptance-packet): the results of the commands the criteria name, run on the integrated head.
   - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)

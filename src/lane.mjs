@@ -318,10 +318,10 @@ const RECHECKS = 4;
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const hbReason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
 // One recheck, as a coordinator starts it by hand: hb run hornbook-recheck, then hb run --wait until the run pauses or ends.
-// The run proposes the recheck; its reviewer confirms it, as for every recheck.
-async function startRecheck(project, { task, merge, actor }) {
-  const hb = (...args) => runAsync(process.execPath, [HB, ...args, '--project', project], { cwd: project, ...startEnv(process.env) });
-  const r = await hb('run', 'hornbook-recheck', '--task', task, '--subject', 'code', '--head', merge, '--as', actor, '--json');
+// The run proposes the recheck; its reviewer confirms it, as for every recheck. A profile goes to hb run (DH-1700).
+export async function startRecheck(project, { task, merge, actor, profile }, run = runAsync) {
+  const hb = (...args) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, ...startEnv(process.env) });
+  const r = await hb('run', 'hornbook-recheck', '--task', task, '--subject', 'code', '--head', merge, '--as', actor, ...(profile === undefined ? [] : ['--profile', profile]), '--json');
   let started = null;
   try { started = JSON.parse(r.stdout); } catch { /* the reason is in stderr */ }
   if (!r.ok || !started?.run) throw new Error(started?.message ?? hbReason(r));
@@ -336,7 +336,7 @@ async function startRecheck(project, { task, merge, actor }) {
 // Starts the independent recheck of every lane merge the ledger still asks one for, at most RECHECKS at once, waits for
 // them all and reports each. It takes no lane lock and writes no lane state: hb lane check holds that lock for the
 // whole suite, and the rechecks run beside it. The lane records no recheck: each run's reviewer does.
-export async function laneRecheck(project, { actor, start = (s) => startRecheck(project, s) } = {}) {
+export async function laneRecheck(project, { actor, profile, start = (s) => startRecheck(project, s) } = {}) {
   if (!ACTOR.test(actor ?? '') || actor === 'pool:agents') throw new Error('name who starts the rechecks with --as <host>:<name>');
   const lane = load(project);
   const lines = [], owed = [], skipped = [];
@@ -350,7 +350,7 @@ export async function laneRecheck(project, { actor, start = (s) => startRecheck(
   const worker = async () => {
     while (next < owed.length) {
       const { task, merge } = owed[next++];
-      try { results.push({ task, merge, result: 'done', ...(await start({ task, merge, actor })) }); } catch (e) { results.push({ task, merge, result: 'failed', reason: e.message }); }
+      try { results.push({ task, merge, result: 'done', ...(await start({ task, merge, actor, ...(profile !== undefined && { profile }) })) }); } catch (e) { results.push({ task, merge, result: 'failed', reason: e.message }); }
     }
   };
   await Promise.all(Array.from({ length: Math.min(RECHECKS, owed.length) }, worker));

@@ -141,6 +141,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Pump monitor](guide/monitor.md#pump-monitor)
   - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
+- [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
@@ -183,8 +184,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Delegating named files](guide/customising.md#delegating-named-files) in interactive Claude Code with DeepSeek and a person-recorded allowance. Workflow steps use bounded reads or search.
     - [Guards in workflow steps](guide/customising.md#guards-in-workflow-steps)
     - [Archon projects and probes](guide/customising.md#archon-projects-and-probes)
+      - [A checkout that replaces a registered clone](guide/customising.md#a-checkout-that-replaces-a-registered-clone): the `hb doctor` relocation line and how to move a registration without losing its runs
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
     - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+    - [Where each setting comes from](guide/customising.md#where-each-setting-comes-from)
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.

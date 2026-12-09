@@ -56,6 +56,28 @@ function checkOptimisation(o, MANIFEST) {
   }
 }
 
+// DH-1555: these keyed settings are checked per layer as well as merged, so a key a newer base adds is refused naming that base.
+function checkImprovement(o, fail) {
+  for (const [k, v] of Object.entries(o ?? {})) {
+    if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
+    if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
+  }
+}
+function checkTestBudget(o, fail) {
+  for (const [k, v] of Object.entries(o ?? {})) {
+    if (!['suiteSeconds', 'fileSeconds', 'fileWriteMB'].includes(k)) fail(`testBudget.${k} is not a setting`);
+    if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
+  }
+}
+// DH-1137: whether run and host-check worktrees get the Git LFS content or its pointer files.
+function checkLfs(o, fail) {
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) fail('lfs must be an object');
+  for (const [k, v] of Object.entries(o)) {
+    if (k !== 'runs') fail(`lfs.${k} is not a setting`);
+    if (!['pointers', 'content'].includes(v)) fail('lfs.runs must be pointers or content');
+  }
+}
+
 // The delivery retrospective's cadence (DH-1459): hb pump starts hornbook-retro at the first threshold reached since the
 // last one. A threshold is a positive integer or null to leave it out; `off: true` switches the cadence off.
 export const DELIVERY_RETRO = { everyHours: 72, everyAccepted: 10, everyLanded: 10, off: false };
@@ -255,12 +277,30 @@ export function parseGitRef(text, MANIFEST = 'the manifest') {
   return { url, constraint, path: subpath };
 }
 
+// The checks each layer passes before the merge; `name` prefixes the message and names the layer.
+function checkLayer(raw, name) {
+  const fail = (msg) => { throw new Error(`${name}: ${msg}`); };
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if ('testBudget' in raw && !object(raw.testBudget)) fail('testBudget must be an object');
+  if ('checks' in raw) checkChecks(raw.checks, name);
+  if ('optimisation' in raw) checkOptimisation(raw.optimisation, name);
+  if ('deliveryRetro' in raw) checkDeliveryRetro(raw.deliveryRetro, name);
+  if ('providers' in raw) checkProviders(raw.providers, name);
+  if ('providerProfiles' in raw) checkProviderProfiles(raw.providerProfiles, name);
+  if ('limits' in raw && !object(raw.limits)) fail('limits must be an object');
+  if ('improvement' in raw && !object(raw.improvement)) fail('improvement must be an object');
+  checkImprovement(raw.improvement, fail);
+  checkTestBudget(raw.testBudget, fail);
+  if ('lfs' in raw) checkLfs(raw.lfs, fail);
+}
+
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
 // offline never fetches: a git base is read from its lock pin and a complete store snapshot only (the outdated check).
 export function loadManifest(projectDir, { refresh = false, locked = false, offline = false } = {}) {
   const MANIFEST = manifestName(projectDir);
   const LOCK = path.basename(lockPath(projectDir));
+  const root = path.resolve(projectDir, MANIFEST);
   // The lock is read only when a git base is loaded, so a build with no git base never parses it.
   let pinsRead;
   const pinsOf = () => (pinsRead ??= readJson(lockPath(projectDir), {}).bases ?? {});
@@ -291,26 +331,31 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     } catch (err) {
       throw new Error(`${MANIFEST}: ${ref}: ${err.message}`);
     }
-    return load(file, next, ref);
+    return load(file, next, ref, ref);
   };
-  const load = (file, chain, from) => {
+  // DH-1555: a git layer's setting error names the running hb and, when the lock pins another commit, the locked way out.
+  const gitHint = (ref) => {
+    let pin;
+    try { pin = pinsOf()[ref]; } catch { /* an unreadable lock offers no locked way out */ }
+    const version = readJson(path.join(builderRoot, 'package.json')).version;
+    return `This hb is ${version}; ${pin?.commit && pin.commit !== bases[ref].commit ? `keep the locked ${pin.version} with hb upgrade --locked, or update hb` : 'update hb'}.`;
+  };
+  // `gitRef` is set only on the layer a git reference resolved to; a layer under it has its own file or reference.
+  const load = (file, chain, from, gitRef = null) => {
     const raw = readJson(file);
     if ('bases' in raw) throw new Error(`${MANIFEST}: bases is written by hb into ${LOCK}; remove it`);
     const rel = path.relative(PROFILES, file);
     if (rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)) checkShippedPins(file, raw.components ?? {});
-    const tb = raw.testBudget;
-    if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
-    if ('checks' in raw) checkChecks(raw.checks, MANIFEST);
+    // A layer other than the project's own is named, so its error does not read as a fault in the project's manifest.
+    const where = gitRef ? `${MANIFEST}: ${gitRef} (resolved ${bases[gitRef].version} at ${bases[gitRef].commit.slice(0, 12)})`
+      : file === root ? MANIFEST : `${MANIFEST}: ${file}`;
+    try {
+      checkLayer(raw, where);
+    } catch (err) {
+      throw gitRef ? new Error(`${err.message}. ${gitHint(gitRef)}`) : err;
+    }
     // Layers load from the most derived to the base, so the first one that says none is the one the project's own text wins from.
     if (raw.checks === 'none' && !checksNoneAt) checksNoneAt = from ? { ref: from } : { file };
-    if ('optimisation' in raw) checkOptimisation(raw.optimisation, MANIFEST);
-    if ('deliveryRetro' in raw) checkDeliveryRetro(raw.deliveryRetro, MANIFEST);
-    if ('providers' in raw) checkProviders(raw.providers, MANIFEST);
-    if ('providerProfiles' in raw) checkProviderProfiles(raw.providerProfiles, MANIFEST);
-    const lim = raw.limits;
-    if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
-    const imp = raw.improvement;
-    if ('improvement' in raw && (imp === null || typeof imp !== 'object' || Array.isArray(imp))) throw new Error(`${MANIFEST}: improvement must be an object`);
     const dir = path.dirname(file);
     const own = { ...raw, components: absolutize(structuredClone(raw.components ?? {}), dir) };
     if (!raw.extends) {
@@ -349,7 +394,6 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
   };
-  const root = path.resolve(projectDir, MANIFEST);
   const manifest = load(root, [{ id: root, label: root }], null);
   validate(manifest, MANIFEST);
   const checksNone = manifest.checks === 'none' && checksNoneAt
@@ -439,27 +483,14 @@ export function validate(m, MANIFEST = 'the manifest') {
     checkProviderProfiles(m.providerProfiles, MANIFEST, { ...PROVIDER_TABLE.pi.keys, ...(m.providers?.pi?.keys ?? {}) });
   }
   resolveLimits(m.limits, MANIFEST);
-  for (const [k, v] of Object.entries(m.improvement ?? {})) {
-    if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
-    if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
-  }
+  checkImprovement(m.improvement, fail);
   if (m.optimisation !== undefined) checkOptimisation(m.optimisation, MANIFEST);
   if (m.deliveryRetro !== undefined) checkDeliveryRetro(m.deliveryRetro, MANIFEST);
-  for (const [k, v] of Object.entries(m.testBudget ?? {})) {
-    if (!['suiteSeconds', 'fileSeconds', 'fileWriteMB'].includes(k)) fail(`testBudget.${k} is not a setting`);
-    if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
-  }
+  checkTestBudget(m.testBudget, fail);
   // `none` declares that no internal check runs, so a tier map has nothing to run: the two forms cannot be combined.
   if (m.checks === 'none' && m.checkTiers !== undefined) fail(`${CHECK_FORMS}; "none" cannot be combined with checkTiers, so keep one form`);
   if (m.checkSetup !== undefined && !(Array.isArray(m.checkSetup) && m.checkSetup.length && m.checkSetup.every((x) => typeof x === 'string' && x.trim()))) fail('checkSetup must be a nonempty argv array of nonempty strings');
-  // DH-1137: whether run and host-check worktrees get the Git LFS content or its pointer files.
-  if (m.lfs !== undefined) {
-    if (m.lfs === null || typeof m.lfs !== 'object' || Array.isArray(m.lfs)) fail('lfs must be an object');
-    for (const [k, v] of Object.entries(m.lfs)) {
-      if (k !== 'runs') fail(`lfs.${k} is not a setting`);
-      if (!['pointers', 'content'].includes(v)) fail('lfs.runs must be pointers or content');
-    }
-  }
+  if (m.lfs !== undefined) checkLfs(m.lfs, fail);
   if (m.checkTiers !== undefined) {
     const tiers = m.checkTiers;
     const object = (v) => v && typeof v === 'object' && !Array.isArray(v);

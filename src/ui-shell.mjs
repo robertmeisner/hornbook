@@ -241,8 +241,13 @@ setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}
 // carries the restart token, and the Restart dashboard button, its status line and script only with an owned restart path.
 const releaseBanner = ({ running, active, command, token = '', owned = false }, boot) => `<p class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''}</p>${owned ? `<script id="release-restart">${restartScript(boot, token, command)}</script>` : ''}`;
 
-// DH-1469: `running` is a count, or `{ error }` when Archon's run list cannot be read.
+// DH-1469: `running` is a count, or `{ error }` when Archon's run list cannot be read; DH-1579: `{ count, unread }` when
+// some projects answered, the count with a muted mark whose hover names each unread project and why.
 const unread = (why) => `Active runs are not counted: Archon's run list cannot be read (${why}). The next page load asks again`;
+const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archon run list cannot be read (${u.error})`).join('; ')}. The next page load asks again`;
+const runningCounter = (running) => (typeof running === 'number' ? `<span class="counter running">${running} running</span>`
+  : Array.isArray(running?.unread) ? `<span class="counter running">${running.count} running <span class="dash" title="${escape(partly(running.unread))}">?</span></span>`
+    : `<span class="counter running unread">${dash(unread(running?.error ?? 'no answer'))} running</span>`);
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before.
@@ -257,7 +262,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
-  const counters = `${typeof running === 'number' ? `<span class="counter running">${running} running</span>` : `<span class="counter running unread">${dash(unread(running?.error ?? 'no answer'))} running</span>`}<span class="counter amber">${needYou} need you</span>`;
+  const counters = `${runningCounter(running)}<span class="counter amber">${needYou} need you</span>`;
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

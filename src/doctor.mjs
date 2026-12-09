@@ -3,17 +3,20 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { archonProjects, protectedAdmission, runRoute, todaySpend } from './archon.mjs';
+import { activeRelease, archonBin, archonEnv, archonProjects, protectedAdmission, runRoute, todaySpend } from './archon.mjs';
+import { providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
+import { longPathsState } from './git-longpaths.mjs';
 import { runsInProgress } from './activation.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
+import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
@@ -33,7 +36,7 @@ import { profileLines, profileStatus } from './profile-status.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
-import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
 import { sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
@@ -298,14 +301,6 @@ function originBase(project) {
   return { refs, base };
 }
 
-// The private integration branch as last fetched from the route, from the route ledger's settings; null when unreadable.
-function routeIntegration(project, route) {
-  const settings = git(project, 'show', `${route.ref('hb/backlog')}:hb.json`);
-  let branch;
-  try { branch = settings.ok ? JSON.parse(settings.stdout).integration : null; } catch { /* unreadable ledger */ }
-  return typeof branch === 'string' && git(project, 'check-ref-format', `refs/heads/${branch}`).ok ? branch : null;
-}
-
 // Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
 // not committed and pushed makes the step fail instead of running unguarded. pushState reports a missing remote.
 // A release with no Claude step has no step that names a plugin, so it gets no warning.
@@ -405,21 +400,81 @@ export function instructionWarnings(project) {
 
 const LEFTOVER = ': remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME';
 
+// A folder as doctor compares folders: resolved, and case-insensitively on Windows.
+const folderKey = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+
 // One warning for each Archon project whose folder is gone or lies in one of the temporary roots. A root matches
-// by path prefix ending at a separator, and case-insensitively on Windows.
-export function projectWarnings(projects, { roots, exists: present }) {
-  const key = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+// by path prefix ending at a separator, and case-insensitively on Windows. A project in `skip` gets no line here.
+export function projectWarnings(projects, { roots, exists: present, skip = new Set() }) {
   const inside = (dir, root) => {
-    const d = key(dir);
-    const r = key(root);
+    const d = folderKey(dir);
+    const r = folderKey(root);
     return d === r || d.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
   };
   return projects.flatMap((p) => {
+    if (skip.has(p)) return [];
     const folder = p.default_cwd;
     if (typeof folder !== 'string' || !present(folder)) return [`Archon project ${p.name} at ${folder} has no folder${LEFTOVER}`];
     if (roots.some((root) => inside(folder, root))) return [`Archon project ${p.name} at ${folder} is in a temporary folder${LEFTOVER}`];
     return [];
   });
+}
+
+// A remote as Archon 0.17.2 compares remotes: no scheme, no user part, `host:path` read as `host/path`, no trailing
+// slashes or `.git`, in lower case. Host aliases and insteadOf rewrites are not resolved.
+export function remoteKey(url) {
+  if (typeof url !== 'string' || !url.trim()) return null;
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i;
+  let s = url.trim();
+  const scp = !scheme.test(s);
+  s = s.replace(scheme, '').replace(/^[^@/]*@/, '');
+  if (scp) s = s.replace(/^([^/:]+):/, '$1/');
+  s = s.replace(/\/+$/, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  return s.toLowerCase() || null;
+}
+
+const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
+// The command that moves a registration to `checkout`; Archon's /update-project keeps the project's id.
+// shortcut: Windows PowerShell 5.1 strips the inner double quotes of a native argument, so a name or folder with spaces
+// needs PowerShell 7.3 or later there.
+export function relocationCommand({ bin, home, provider }, name, checkout, platform = process.platform) {
+  const update = `/update-project "${name}" "${checkout}"`;
+  return platform === 'win32'
+    ? `$env:ARCHON_HOME=${quotePs(home)}; $env:DEFAULT_AI_ASSISTANT=${quotePs(provider)}; & ${quotePs(bin)} chat ${quotePs(update)}`
+    : `ARCHON_HOME=${shellArg(home)} DEFAULT_AI_ASSISTANT=${shellArg(provider)} ${shellArg(bin)} chat ${shellArg(update)}`;
+}
+
+const GUIDE_SECTION = 'see "A checkout that replaces a registered clone" in the guide';
+
+// The registration that keeps Archon from running in this checkout: a project with the same remote as `origin` whose
+// folder is elsewhere, while no project is registered at one of `checkouts` (this checkout and, for a linked worktree,
+// its main checkout). One line with the relocation command for a single match, one line naming every folder and no
+// command for several. `relocation()` gives the command's parts and is called only for a single match; its failure
+// gives the line with the reason. `covered` holds the projects a line names, which get no leftover line.
+export function relocationWarnings(projects, { checkouts, origin, exists: present, relocation, platform = process.platform }) {
+  const none = { lines: [], covered: new Set() };
+  const key = remoteKey(origin);
+  if (!key || !checkouts.length) return none;
+  const here = new Set(checkouts.map(folderKey));
+  if (projects.some((p) => typeof p.default_cwd === 'string' && here.has(folderKey(p.default_cwd)))) return none;
+  const matches = projects.filter((p) => remoteKey(p.repository_url) === key);
+  if (!matches.length) return none;
+  const gone = (p) => typeof p.default_cwd !== 'string' || !present(p.default_cwd);
+  const covered = new Set(matches);
+  if (matches.length > 1) {
+    const named = matches.map((p) => `${p.name} at ${p.default_cwd} (${gone(p) ? 'gone' : 'present'})`).join(', ');
+    return { covered, lines: [`Archon projects ${named} are all registered for this checkout's remote, so Archon refuses runs here; choose the one to relocate here and keep the others' runs, ${GUIDE_SECTION}`] };
+  }
+  const [p] = matches;
+  const checkout = path.resolve(checkouts[0]);
+  let how;
+  try { how = `: ${relocationCommand(relocation(), p.name, checkout, platform)}`; }
+  catch (e) { how = ` (the relocation command could not be built: ${String(e?.message ?? e).split('\n')[0].trim()}; ${GUIDE_SECTION})`; }
+  const head = `Archon project ${p.name} for this checkout's remote is registered at ${p.default_cwd}, which ${gone(p) ? 'is gone' : 'still exists'}, so Archon refuses runs here`;
+  const line = gone(p)
+    ? `${head}; relocate it to this checkout, which keeps its id and runs${how}`
+    : `${head}; relocate it only if this checkout replaces that clone${how}; otherwise give this checkout its own ARCHON_HOME, so the clone that stays keeps its registration and runs, or use a git worktree of that clone`;
+  return { covered, lines: [line] };
 }
 
 // One warning per file that lists Archon worktree entries whose folder is gone. hb reports them and never edits the file.
@@ -683,6 +738,14 @@ export function loadWarning({ load15, cores, running }) {
 
 export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date() } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins } = external;
+  // The relocation command's parts: the active release's Archon binary, its engine home and the provider that home holds.
+  const { relocation = () => {
+    const bin = archonBin(project);
+    const home = archonEnv(activeRelease(project)).ARCHON_HOME;
+    const provider = providerReceipts(home)[0]?.id;
+    if (!provider) throw new Error(`the Archon home ${home} holds no provider receipt`);
+    return { bin, home, provider };
+  } } = external;
   const { load = () => ({ load15: os.loadavg()[2], cores: os.cpus().length }), running = () => runsInProgress(project, { fresh: false, listings: external.listings }) } = external;
   probe ??= doctorProbe(project, env, { home, versionOf });
   if (auth || plugins) probe = { ...probe, ...(auth && { auth }), ...(plugins && { plugins }) };
@@ -736,6 +799,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // The pinned tools of the active release, else of the builder's profile, say which platforms hb supports.
   const pinned = manualRelease ? manualRelease.tools ?? {} : builderTools();
   report.platform = { platform: probe.platform ?? hostPlatform(), supported: supportedPlatforms(pinned) };
+  // DH-1551: on Windows, whether runs get core.longpaths=true from hb or keep the one the environment sets.
+  const longpaths = longPathsState(env, report.platform.platform);
+  if (longpaths) report.longpaths = longpaths;
   const refusal = platformRefusal(pinned, report.platform.platform);
   if (refusal) report.warnings.push(refusal);
   const agents = manualRelease?.agents ?? [];
@@ -791,12 +857,26 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];
-    report.warnings.push(...projectWarnings(projects(), { roots: roots.filter(Boolean), exists }));
+    const list = projects();
+    // A registration of this checkout's remote at another folder replaces those projects' leftover lines (DH-1556).
+    const origin = git(project, 'remote', 'get-url', 'origin');
+    const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    const checkouts = [project, ...(common.ok ? [path.dirname(common.stdout.trim())] : [])];
+    const moved = relocationWarnings(list, { checkouts, origin: origin.ok ? origin.stdout.trim() : null, exists, relocation });
+    report.warnings.push(...moved.lines, ...projectWarnings(list, { roots: roots.filter(Boolean), exists, skip: moved.covered }));
   } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
   try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(env)))); }
   catch (e) { report.warnings.push(`the Git settings could not be read for Archon worktree entries: ${e.message.split('\n')[0].trim()}`); }
   try { report.harnessGitConfig = harnessEntries(env); }
   catch (e) { report.harnessGitConfig = { unavailable: e.message.split('\n')[0].trim() }; }
+  // Linked app worktrees behind the default branch (DH-1558): read only, one warning each.
+  try {
+    report.appWorktrees = appWorktrees(project, { route, env });
+    report.warnings.push(...report.appWorktrees.entries.map((e) => `app worktree: ${e.line}`));
+  } catch (e) {
+    report.appWorktrees = { unavailable: e.message.split('\n')[0].trim() };
+    report.warnings.push(`app worktree check unavailable: ${report.appWorktrees.unavailable}`);
+  }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);
@@ -951,6 +1031,8 @@ export function printDoctor(r) {
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
     ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`
     : `runs of ${r.active} get the LFS content; when worktree creation is slow or times out, try "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
+  if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
+    : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);
   if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
   console.log(r.claimReleases.guidance);

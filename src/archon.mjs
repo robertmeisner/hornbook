@@ -28,7 +28,7 @@ import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
-import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
@@ -265,11 +265,13 @@ function savedListing(all, entry, limit, marks) {
 }
 // Saves an unselected home's live answer with the marks read before that read, so a run that starts during the read moves
 // a mark past the saved one. A lost race between two writers only costs a later live read. An entry with the same marks
-// read with a larger limit, whose runs are all finished, is kept: it still answers this limit.
+// read with a larger limit, whose runs are all finished, is kept: it still answers this limit. DH-1579: the file is
+// written only where git ignores it (an older release's ignore file may not), so the save never dirties the checkout.
 function saveListing(project, entry, limit, marks, listing) {
   if (entry.selected || !Array.isArray(listing?.runs)) return;
   try {
     const file = statePath(project, SAVED_LISTINGS);
+    if (!git(project, 'check-ignore', '-q', '--', file).ok) return;
     let all = {};
     try { all = readJson(file, {}); } catch { /* unreadable: replaced */ }
     if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
@@ -3014,8 +3016,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   }
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
-  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
+  // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
+  const runEnv = runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath));
+  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv) : null;
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
     warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
@@ -3272,7 +3276,7 @@ const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 // branch and the release's pinned rtk and LFS setting. Recovery and the decision answer both continue a run this way, so
 // Archon's process runs the rest of the workflow in the environment the run's nodes expect (DH-1175).
 function continuedEnv(project, release, env, route, integration, bin) {
-  return { ...stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix, bin), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) };
+  return runGitEnv(project, release.id, stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix, bin), { rtk: pinnedRtk(release) }));
 }
 
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that

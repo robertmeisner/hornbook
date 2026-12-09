@@ -62,6 +62,8 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
         if (answer instanceof Error) throw answer;
         return answer;
       },
+      // DH-1541: the release retry's pause, injected so no test waits.
+      async pause(ms) { calls.push(`pause ${ms}`); },
     }),
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
@@ -542,6 +544,41 @@ test('a failed release or sync holds landing for the life of the pump with one N
     assert.match(p.needs()[0], /start the pump again/);
     assert.ok(p.calls.includes('start hornbook-task DH-7'), p.calls.join('\n'));
   }
+});
+
+// DH-1541: a release refused only because a launch holds the project launch reservation is tried again every 30 seconds,
+// at most 20 more times; any other refusal stops at once.
+const HELD = () => new Error('upgrade: activation refused, nothing written: a task launch or another activation holds the project launch reservation (delivery lock held by process 7 for task DH-9); retry when it ends');
+const pauses = (p) => p.calls.filter((c) => c.startsWith('pause '));
+const tries = (p) => p.calls.filter((c) => c.startsWith('release ')).length;
+
+test('a release refused once while the launch reservation is held is tried again and reported released, with one wait line', async () => {
+  const p = project({ releaseOn: true, releases: [HELD()] });
+  await p.cycle(true);
+  assert.equal(tries(p), 2, p.calls.join('\n'));
+  assert.deepEqual(pauses(p), ['pause 30000']);
+  assert.equal(p.lines.filter((l) => l.includes('holds the project launch reservation')).length, 1, p.lines.join('\n'));
+  assert.equal(p.lines.filter((l) => l.includes('hornbook-0.0.2 is active')).length, 1, p.lines.join('\n'));
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a release refused with the launch reservation held on every try stops after 21 tries and 20 waits of 30 seconds', async () => {
+  const p = project({ releaseOn: true, releases: Array.from({ length: 21 }, HELD) });
+  await p.cycle(true);
+  assert.equal(tries(p), 21, p.calls.join('\n'));
+  assert.deepEqual(pauses(p), Array(20).fill('pause 30000'));
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.match(p.needs()[0], /holds the project launch reservation.*start the pump again/);
+  assert.equal(p.memo.releaseHold, true);
+});
+
+test('a release refused for any other reason stops at once with its NEEDS COORDINATOR line and no wait', async () => {
+  const p = project({ releaseOn: true, releases: [new Error('upgrade: the build failed')] });
+  await p.cycle(true);
+  assert.equal(tries(p), 1, p.calls.join('\n'));
+  assert.deepEqual(pauses(p), []);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.match(p.needs()[0], /the build failed.*start the pump again/);
 });
 
 test('with pump.release off, absent or not true, or outside a source checkout, a landing calls no release', async () => {

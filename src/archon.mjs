@@ -8,6 +8,7 @@ import path from 'node:path';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { taskRuns } from '../components/backlog/lib/groom.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
@@ -3127,6 +3128,11 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const handlers = {};
   let code;
   const quota = quotaWatcher(project);
+  // A launch that ended before Archon recorded its run leaves no branch hb named for it (DH-1754).
+  const dropBranch = () => {
+    const line = !branch && where[0] === '--branch' ? dropUnrunBranch(project, where[1]) : null;
+    if (line) console.error(line);
+  };
   if (launch) launch.started = true;
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
@@ -3272,6 +3278,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
+    if (!stop.id) dropBranch();
     return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
   }
   // Archon has exited: its fetch is over, so origin's tracking ref goes back whether or not the worktree was cut.
@@ -3281,7 +3288,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (!runId && id) { writeFoundRunLine(id); if (!attempt) named(id); }
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (namedError) throw namedError;
-  if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
+  if (!id) { dropBranch(); throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`); }
   await settle(project, id);
   await quota.done();
   if (launch) {

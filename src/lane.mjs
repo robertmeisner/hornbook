@@ -55,6 +55,8 @@ const outIn = (extra, cwd, ...args) => {
 };
 // A backlog read that is never answered from an earlier fetch.
 const fresh = (project, args) => taskScript(project, args, { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+// A backlog read of the last fetch: the reads of one land attempt after its first, fresh one (DH-1770).
+const fetched = (project, args) => taskScript(project, [...args, '--no-fetch']);
 // The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
 const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
@@ -627,9 +629,10 @@ export function laneLand(project, { actor }) {
       // of the lane, ending at T; a push is of the whole lane, so T is H whenever this call may push.
       const k = tip ? heldOf(project, lane, tip) : 0;
       const pushed = k > 0, steps = pushed ? lane.steps.slice(0, k) : lane.steps, T = steps.at(-1)?.merge ?? H, ids = steps.map((s) => s.task);
-      // The authority rule of hornbook-integrate, read from the ledger now and before anything is written.
-      const read = () => steps.map((s) => {
-        const show = fresh(project, ['show', s.task, '--json']);
+      // The authority rule of hornbook-integrate, read from the ledger now and before anything is written. Each attempt
+      // fetches once, with its first read, and its other reads (show and integration-check) use that fetch (DH-1770).
+      const read = () => steps.map((s, i) => {
+        const show = (i ? fetched : fresh)(project, ['show', s.task, '--json']);
         if (!(show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).includes(actor)) throw new Error(`${actor} is not the coordinator (${show.meta.coordinator || 'none'}) or PO (${show.meta.po || 'none'}) of ${s.task}; nothing is pushed or recorded`);
         return show;
       });
@@ -681,7 +684,7 @@ export function laneLand(project, { actor }) {
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
               : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${d.fastLane.reason}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));
-        const ranges = owed.map(({ s }, i) => (faults[i] ? null : fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json'])));
+        const ranges = owed.map(({ s }, i) => (faults[i] ? null : fetched(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json'])));
         const why = owed.map(({ s }, i) => faults[i] ?? (ranges[i].ok ? null : `${s.task}: ${ranges[i].problems.join('; ')}${ranges[i].problems.some((p) => p.includes('has no recheck'))
           ? `. Its merge commit ${s.merge} needs an independent recheck, recorded by the reviewer: ${recheckRoute(s)}. Material: ${materialOf(project, lane, s.task)}` : ''}`));
         if (!pushed && why.some(Boolean)) throw new Error(`the ledger does not accept the batch, nothing is pushed: ${why.filter(Boolean).join(' | ')}`);

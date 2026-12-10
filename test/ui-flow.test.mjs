@@ -119,6 +119,22 @@ test('flow and time', () => {
   assert.ok(!even.includes('data-compressed') && !even.includes('axis-break'), 'no step over half the wall time, no break');
 });
 
+// DH-1795: the Time bars share one scale; the one long step is shortened to at least twice the longest other step, never
+// past its own time.
+test('time to scale', () => {
+  const chain = renderFlow({ nodes: [
+    step('implement', [], { durationMs: 13.5 * MIN }), step('review', ['implement'], { durationMs: 4 * MIN }), step('fix', ['review'], { durationMs: 2 * MIN }),
+  ] }, 'run');
+  const tw = (html, id) => varOf(timeBarOf(timeOf(html), id), 'tw');
+  assert.ok(Math.abs(tw(chain, 'review') - 2 * tw(chain, 'fix')) <= 1, `review (${tw(chain, 'review')}%) is twice fix (${tw(chain, 'fix')}%)`);
+  const implement = timeBarOf(timeOf(chain), 'implement');
+  assert.match(implement, /class="axis-break"[^>]*>≈</, 'the long step carries the ≈ mark');
+  assert.match(implement, /<span class="dur">13m 30s<\/span>/, 'and its real time');
+  assert.ok(tw(chain, 'implement') >= 2 * tw(chain, 'review') - 0.01, `implement (${tw(chain, 'implement')}%) is at least twice review (${tw(chain, 'review')}%)`);
+  const close = renderFlow({ nodes: [step('ten', [], { durationMs: 10 * MIN }), step('nine', ['ten'], { durationMs: 9 * MIN })] }, 'run');
+  assert.ok(tw(close, 'ten') <= (tw(close, 'nine') * 10) / 9 + 0.01, `the 10m bar (${tw(close, 'ten')}%) is never longer than it ran beside the 9m bar (${tw(close, 'nine')}%)`);
+});
+
 // A cycle with limit 3 that settled in round 2: round 3's steps were skipped and its check completed.
 const cycle = () => ({
   nodes: [step('start'), ...[1, 2, 3].flatMap((r) => [

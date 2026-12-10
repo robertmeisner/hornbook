@@ -105,6 +105,25 @@ test('the summary numbers and the stage counts are drawn in the link colour', ()
   }
 });
 
+// DH-1737 repair: at 390 px the stage labels broke inside a word (IMPLEME/NTING) because tiles were narrower than the label.
+test('a stage tile is never narrower than its longest stage name, and the name never breaks inside the word', () => {
+  const rule = (selector) => [...OVERVIEW_VIEW.style.matchAll(/^([^{@]+)\{([^}]*)\}$/gm)].filter(([, sel]) => sel.split(',').includes(selector)).map((m) => m[2]).join(';');
+  const name = rule('.ov-stage-name');
+  assert.match(name, /white-space:nowrap/, `the stage name keeps its word whole: ${name}`);
+  const px = (decls, prop) => Number((decls.match(new RegExp(`(?:^|;)${prop}:([\\d.]+)px`)) || [])[1]);
+  const tile = Number((rule('.ov-stage-row').match(/minmax\(([\d.]+)px,1fr\)/) || [])[1]);
+  const [padY, padX] = (rule('.ov-stage').match(/padding:([\d.]+)px ([\d.]+)px/) || []).slice(1).map(Number);
+  assert.ok(tile && padY >= 0 && padX >= 0, 'the row has a minimum tile width and the tile a padding');
+  const size = px(name, 'font-size');
+  const spacing = Number((name.match(/letter-spacing:([\d.]+)em/) || [0, 0])[1]);
+  const longest = Math.max(...STAGES.map((s) => s.length));
+  // shortcut: 0.72em per upper-case letter is a conservative sans-serif width at weight 600; measure in a browser if the font changes.
+  const label = longest * size * (0.72 + spacing) + px(rule('.ov-stage-name::before'), 'width') + px(name, 'gap');
+  const needed = label + 2 * padX + 2;
+  assert.ok(tile >= needed, `minimum tile ${tile}px fits the longest stage name (${needed.toFixed(1)}px)`);
+  assert.ok(2 * tile + 8 <= 390 - 2 * 18 - 2 * 18 - 2, 'two tiles still fit side by side on a 390 px phone');
+});
+
 test('Quality and cost is read only on demand: a default request calls no metrics read and draws no placeholder, ?quality=1 reads', async () => {
   const calls = [];
   const metrics = async (p, args) => { calls.push([p.key, args]); return new Promise(() => {}); };

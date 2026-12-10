@@ -127,7 +127,7 @@ test('components: hooks with their outcome, skills and plugins in the tool list 
 test('artifacts: listed with size and time, attached to the naming step, opened in their forms and escaped; a missing file is named', async () => {
   const list = section(f.detail, 'artifacts');
   const row = (rel) => list.match(new RegExp(`<tr data-file="${rel}"[^>]*>([\\s\\S]*?)</tr>`))?.[1] ?? '';
-  for (const rel of ['build.log', 'notes/plan.md', 'review.json', 'run-record.json', 'stray.txt']) assert.match(row(rel), /<td class="num">\d+(\.\d)? (B|KB)<\/td><td><span class="ago" title="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z">(just now|\d+ (min|h|d) ago)<\/span><\/td>/, rel);
+  for (const rel of ['build.log', 'notes/plan.md', 'review.json', 'run-record.json', 'stray.txt']) assert.match(row(rel), /<td class="num">\d+(\.\d)? (B|KB)<\/td><td><time datetime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z" title="Modified \d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d UTC">(just now|\d+ (min|h|d) ago)<\/time><\/td>/, rel);
   assert.ok(row('notes/plan.md').includes('<a href="#step-review">review</a>'), 'attached to the step whose command names it');
   assert.ok(row('stray.txt').includes('unattached'));
   assert.ok(row('missing-report.md').includes('missing') && row('missing-report.md').includes('#step-implement'), 'a named missing file');
@@ -208,7 +208,7 @@ test('outcome: a failed run leads with its failing test and the command to run n
   const box = outcome(body);
   assert.ok(box, 'the page has an outcome block');
   assert.match(box, /class="run-outcome-box stopped"/, 'a stopped run is marked as one');
-  assert.match(box, /Verdict Blocked, started <time datetime="2026-12-01T10:00:00.000Z"[^>]*>2026-12-01 10:00 UTC<\/time>, took 5m 00s/, 'the state, start date and time taken');
+  assert.match(box, /Verdict Blocked, started <time datetime="2026-12-01T10:00:00.000Z"[^>]*>2026-12-01 10:00 UTC<\/time>, took 5 min 00 s/, 'the state, start date and time taken');
   const why = fact(body, 'Why it stopped');
   assert.match(why, /Check test \(npm run test:quick\) failed: 1 failing test/, 'the failed check');
   assert.match(why, /test\/fetch-window\.test\.mjs:31 reads inside the window/, 'the one failing test, its file and line');
@@ -361,8 +361,8 @@ test('live run: a bar of 5 of 28 steps done, the running step pulses, the clock 
   assert.ok(live.slice(live.indexOf('<aside class="step-card" data-card="s06"')).split('</h3>')[0].includes(PULSE), 'and on its step card');
   assert.ok(!barOf('s05').includes('sign-running') && !barOf('s07').includes('sign-running'), 'a done and a pending step do not pulse');
   assert.ok(live.includes('<span class="sign sign-running"><span class="sign-icon" aria-hidden="true">◌</span>Running</span></h1>'), 'the status carries the pulsing running sign');
-  assert.ok(top.includes(`running for <time class="ticking" datetime="${iso(30 * MIN)}">1h 30m</time>`), 'a clock counting from the run\'s start');
-  assert.ok(top.includes('<p class="run-usual over">') && top.includes('usual 30m 00s · <span class="run-over">over usual by 1h 00m</span>'), 'past the usual time it turns amber and says by how much');
+  assert.ok(top.includes(`running for <time class="ticking" datetime="${iso(30 * MIN)}">1 h 30 min</time>`), 'a clock counting from the run\'s start');
+  assert.ok(top.includes('<p class="run-usual over">') && top.includes('usual 30 min 00 s · <span class="run-over">over usual by 1 h 00 min</span>'), 'past the usual time it turns amber and says by how much');
   const still = outcome(settled);
   assert.ok(still.includes('Verdict Passed'), 'the passed run\'s page has its outcome block');
   assert.ok(!/sign-running|ticking|run-steps|run-usual/.test(still), 'a finished run\'s page stays still');

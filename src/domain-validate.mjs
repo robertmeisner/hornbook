@@ -1,11 +1,13 @@
 // hb validate --domain <folder> (DH-1617): checks a domain harness folder before it is tagged, with no consuming project.
 // It runs the domain's own script tests, builds a release in a scratch project that extends the folder, and checks that
-// release. It installs no tools and writes nothing in the folder; the scratch project is removed in every case.
+// release, then compares the folder's version with its newest version tag (DH-1823). It installs no tools, writes nothing in
+// the folder and creates no tag; the scratch project is removed in every case.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildRelease } from './build.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
+import { compareVersions } from './resolve.mjs';
 import { git, readJson, run, writeJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 
@@ -22,6 +24,27 @@ function domainTests(domain, manifest) {
   if (r.ok) return { name: 'domain tests', ok: true, detail: `${files.length} test file(s) passed` };
   const why = r.error?.code === 'ETIMEDOUT' ? `timed out after ${seconds} s` : r.error ? r.error.message : `exited ${r.status}`;
   return { name: 'domain tests', ok: false, detail: `${why}\n${output}` };
+}
+
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+// The tag to make for the manifest version: fails when that version was not raised above an existing stable v-tag.
+function versionTag(domain, manifest) {
+  const name = 'version tag';
+  const { version } = manifest;
+  if (!SEMVER.test(version ?? '')) return { name, ok: false, detail: `version ${JSON.stringify(version)} in hornbook.json is not <major>.<minor>.<patch>; set it before tagging` };
+  const tag = `v${version}`;
+  const versions = git(domain, 'tag', '--list', 'v*').stdout.split('\n').map((t) => t.trim().slice(1)).filter((v) => SEMVER.test(v)).sort(compareVersions);
+  const newest = versions.at(-1);
+  const raise = `raise version in hornbook.json above ${newest} and tag that`;
+  if (versions.includes(version)) {
+    const tagged = git(domain, 'rev-list', '-n', '1', tag).stdout.trim();
+    if (tagged && tagged === git(domain, 'rev-parse', 'HEAD').stdout.trim()) return { name, ok: true, detail: `${tag} already tags the checked commit` };
+    return { name, ok: false, detail: `${tag} already tags another commit (${tagged.slice(0, 12)}); ${raise}` };
+  }
+  if (!newest) return { name, ok: true, detail: `no version tag yet: tag ${tag}` };
+  if (compareVersions(version, newest) > 0) return { name, ok: true, detail: `tag ${tag} (newest version tag v${newest})` };
+  return { name, ok: false, detail: `version ${version} is below the newest version tag v${newest}; ${raise}` };
 }
 
 export async function validateDomain(folder, { checkRelease = validateRelease } = {}) {
@@ -65,5 +88,6 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10 });
   }
+  results.push(versionTag(domain, manifest));
   return { domain, release, ok: results.every((r) => r.ok), results };
 }

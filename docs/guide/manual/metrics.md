@@ -40,7 +40,7 @@ A small line under each tile with its value for each of the last six weeks, and 
 
 ### The rule
 
-When you open the page it reads `hb metrics --json` three more times, one report at a time, for two-week spans ending tomorrow, and each tile plots the same figure for the shown cohort in each week. A week whose read is pending or failed, or in which the cohort has no value, is a gap in the line, never a zero. With fewer than two weeks with a value the finding gives no direction. While a read is pending the page says so and refreshes itself.
+When you open the page it reads `hb metrics --json` three more times, one report at a time, for two-week spans ending tomorrow, and each tile plots the same figure for the shown cohort in each week. A week whose read is pending or failed, or in which the cohort has no value, is a gap in the line, never a zero. With fewer than two weeks with a value the finding gives no direction. While a read is pending the page says so, with a clock counting from the read's start and, once hb ui has finished a read of the project, how long a read usually takes (`usually about 2 min`). The page does not reload: the part fills in where it stands when its read is done, so a fold you opened stays open.
 
 ### How to use it
 

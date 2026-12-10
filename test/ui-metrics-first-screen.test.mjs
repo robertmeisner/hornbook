@@ -59,7 +59,7 @@ async function render(read, tail = '', search = '') {
   const parts = ['p', 'shop', 'metrics', ...(tail ? [tail] : [])];
   for (let i = 0; i < 100; i++) {
     const html = await METRICS_VIEW.route({ project, parts, query: new URLSearchParams(search), ctx: { now: NOW }, metrics: read });
-    if (!html.includes('http-equiv="refresh"')) return html;
+    if (!html.includes(' data-pending>')) return html;
     await new Promise((resolve) => setImmediate(resolve));
   }
   throw new Error(`/p/shop/metrics/${tail} still has a read pending`);

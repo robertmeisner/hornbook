@@ -1,5 +1,7 @@
 # Hornbook guide: hb ui Decisions view
 
+This page describes the read-only Decisions view: what waits for a decision, then each recorded decision in one row.
+
 A Decisions view at `/p/<project>/decisions` opens with **Waiting for a decision**: each task with an open question for its decider, as one line with the task link, the first question's first sentence and who decides. When nothing waits, or while it loads, that part is a single line with no heading. These are the same Decision items the Tasks board shows under Needs you and With agents.
 
 Under **Project decisions** each decision in force is one compact row: its date as 13 Nov 2026 in a quiet colour, its title and its task. The title already says what was decided, so the row repeats none of the Decision text, and a status shows only when it is not accepted. Rows wrap within the screen at every width, and the first 8 show with the rest behind a closed `Show N more` toggle. A click unfolds a row into its full record, and a decision that another one supersedes in whole sits under a closed **Earlier decisions (n)** line, its row naming the decision that replaced it; one partly superseded stays in force.

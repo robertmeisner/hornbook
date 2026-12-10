@@ -1,0 +1,100 @@
+// DH-1766: one run row on the Overview's Running now, the Workflows list and a task page's Workflow runs, with one time
+// form. In-process over a bare project folder holding a run journal and one run record; Archon's run list is a stub
+// function and the page clock is injected. No network, console, browser or real Archon.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { RUN_HEADERS, runCells, settledRow, taskRunsTable } from '../src/ui-run-row.mjs';
+import { duration } from '../src/ui-flow.mjs';
+import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import { WORKFLOWS_VIEW, recordedRow, readJournal, taskRuns } from '../src/ui-workflows.mjs';
+import { runRecordReader } from '../src/runs.mjs';
+
+const MIN = 60000;
+const AT = Date.parse('2026-12-09T04:10:00.000Z');
+const NOW = AT + 9 * MIN + 35000;
+const ACTIVE = '11111111-2222-4333-8444-555566667777';
+const SETTLED = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeffff0000';
+const EXACT = '9 Dec 2026, 04:10 UTC';
+
+// A project whose journal launched ACTIVE for DH-7 (Archon lists it as running, started at AT) and settled SETTLED for
+// DH-7 at AT after 9 min 35 s.
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-run-row-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, '.hornbook'));
+  const artifacts = path.join(dir, 'artifacts', SETTLED);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: SETTLED, workflow: 'hornbook-groom', verdict: 'passed', startedAt: new Date(AT - 575000).toISOString(), completedAt: new Date(AT).toISOString() }));
+  fs.writeFileSync(path.join(dir, '.hornbook', 'runs.jsonl'), [
+    { launch: 'l-1', run: ACTIVE, workflow: 'hornbook-task', task: 'DH-7' },
+    { launch: 'l-2', run: SETTLED, workflow: 'hornbook-groom', task: 'DH-7' },
+    { run: SETTLED, workflow: 'hornbook-groom', verdict: 'passed', at: new Date(AT).toISOString(), artifacts, usd: 0, tokens: 0 },
+  ].map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const project = { key: 'shop', name: 'shop', dir };
+  const running = { id: ACTIVE, status: 'running', workflow_name: 'hornbook-task', started_at: new Date(AT).toISOString(), current_step_name: 'implement' };
+  const ctx = { now: NOW, ownRuns: async () => ({ runs: [running] }) };
+  return { project, ctx };
+}
+
+const pages = async ({ project, ctx }) => ({
+  overview: await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx, projects: [project], read: async () => ({ tasks: [{ id: 'DH-7', title: 'Seven' }] }) }),
+  workflows: await WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(), ctx }),
+  task: taskRuns(project, 'DH-7', ctx),
+});
+// The <td> cells of the first table row that links the run's page; the Overview's Title cell is its own, beside Task.
+const cellsOf = (html, id) => {
+  const at = html.indexOf(`/workflows/run/${id}"`);
+  assert.ok(at > 0, `the page lists run ${id}`);
+  const row = html.slice(html.lastIndexOf('<tr', at), html.indexOf('</tr>', at));
+  return [...row.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)].map((m) => m[0]).filter((c) => !c.startsWith('<td class="ov-title"'));
+};
+const text = (html) => html.replace(/<[^>]+>/g, '');
+
+test('the shared row draws a run as six cells, its run id in the workflow link\'s title', () => {
+  const project = { key: 'shop' };
+  const row = { run: ACTIVE, attempt: 2, task: 'DH-7', workflow: 'hornbook-task', verdict: 'running', status: 'running', active: true, started: AT, at: new Date(AT).toISOString(), step: 'implement' };
+  const cells = runCells(project, row, NOW);
+  assert.deepEqual(RUN_HEADERS, ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed']);
+  assert.equal(cells.length, 6);
+  assert.match(cells[0], /href="\/p\/shop\/task\/DH-7">DH-7<\/a>/, 'Task links the task');
+  assert.ok(cells[1].includes(`href="/p/shop/workflows/run/${ACTIVE}" title="Run ${ACTIVE} attempt 2 · Archon status: running">hornbook-task</a>`), 'Workflow links the run page, the run id and attempt on hover');
+  assert.match(cells[2], /<span class="sign sign-running">.*Running<\/span>/, 'State is the shared sign');
+  assert.match(cells[3], /<span class="live-dot" aria-hidden="true"><\/span>implement<\/td>$/, 'Step names the current step');
+  assert.match(cells[4], /^<td class="when"><time [^>]*>9 min ago<\/time><\/td>$/, 'When is relative');
+  assert.ok(cells[5].includes(`<time class="ticking" datetime="${new Date(AT).toISOString()}">9 min 35 s</time>`), 'Elapsed counts from the start');
+});
+
+test('the Overview, the Workflows list and a task page draw the same run with the same six cells', async (t) => {
+  const got = await pages(fixture(t));
+  const active = cellsOf(got.workflows, ACTIVE);
+  assert.deepEqual(cellsOf(got.overview, ACTIVE), active, 'Running now and the Workflows list draw the running run alike');
+  const settled = cellsOf(got.workflows, SETTLED);
+  assert.deepEqual(cellsOf(got.task, SETTLED).slice(0, 6), settled.slice(0, 6), 'the task page and the Workflows list draw the settled run alike');
+  assert.equal(settled.length, 8, 'the Workflows list adds Tokens and Cost after the six cells');
+  assert.match(got.task, /<table class="runs task-runs"><thead><tr><th>Task<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th><\/tr>/, 'the task page lists its runs as a table');
+  assert.match(got.overview, /<th>Task<\/th><th>Title<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th>/, 'Running now keeps the task title beside Task');
+  // The same run through the task page's own path: the History's runs as settled rows.
+  const project = { key: 'shop' };
+  assert.deepEqual(taskRunsTable(project, [settledRow({ run: SETTLED, workflow: 'hornbook-groom', verdict: 'passed', at: new Date(AT).toISOString() })], NOW).match(/<td class="when">[\s\S]*?<\/td>/)[0], settled[4], 'a History run has the same When');
+});
+
+test('the duration helper reads 45 s, 9 min 35 s and 1 h 05 min', () => {
+  assert.equal(duration(45000), '45 s');
+  assert.equal(duration(575000), '9 min 35 s');
+  assert.equal(duration(3900000), '1 h 05 min');
+});
+
+test('on an injected clock When reads 9 min ago with the exact UTC time on hover, and no row shows a raw date or a short id', async (t) => {
+  const got = await pages(fixture(t));
+  for (const [page, id, word] of [['overview', ACTIVE, 'Started'], ['workflows', ACTIVE, 'Started'], ['workflows', SETTLED, 'Ended'], ['task', SETTLED, 'Ended']]) {
+    const cells = cellsOf(got[page], id);
+    assert.equal(cells[4], `<td class="when"><time datetime="${new Date(AT).toISOString()}" title="${word} ${EXACT}">9 min ago</time></td>`, `${page}: When of ${id}`);
+    const shown = text(cells.join(''));
+    assert.ok(!/\d{4}-\d\d-\d\dT\d\d:\d\d/.test(shown), `${page}: no raw ISO date shows: ${shown}`);
+    assert.ok(!shown.includes(id.slice(0, 8)), `${page}: no 8-character run id shows: ${shown}`);
+    assert.ok(cells[5].includes('9 min 35 s'), `${page}: Elapsed reads 9 min 35 s`);
+  }
+});

@@ -256,3 +256,40 @@ test('the backdrop is drawn without an image address', () => {
   const grain = /\n\.grain\{([^}]*)\}/.exec(style)?.[1] ?? '';
   assert.match(grain, /repeating-(?:radial|conic)-gradient\(/, 'the grain is drawn from gradients');
 });
+
+// DH-1859: Green stays as it was. The value a Green page gets for a selector's property: the last declaration in the
+// base style for that exact selector, or the same selector under :where(:root[data-theme=green]), outside any media
+// block; a rule scoped to Light and Dark does not count.
+function underGreen(selector, prop) {
+  const flat = style.replace(/\/\*[^]*?\*\//g, '').replace(/@(?:media|supports)[^{]*\{(?:[^{}]*\{[^{}]*\})*\}/g, '').replace(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g, '');
+  let value;
+  for (const [selectors, body] of rules(flat)) {
+    if (!selectors.some((s) => s === selector || s === `:where(:root[data-theme=green]) ${selector}`)) continue;
+    const m = new RegExp(`(?:^|;)${prop.replace(/[-[\]]/g, '\\$&')}:([^;]*)`).exec(body);
+    if (m) value = m[1];
+  }
+  return value;
+}
+
+test('Green keeps its earlier shape, buttons, stage dots, titles and focus ring, with no scroll motion', () => {
+  for (const [name, set] of [['Green', green], ['Green dark', greenDark]]) {
+    assert.equal(set['--radius'], '10px', `${name} keeps its 10px radius`);
+    assert.equal(set['--radius-lg'], '14px', `${name} keeps its 14px large radius`);
+  }
+  for (const [selector, prop, value] of [
+    ['button.control', 'background', 'var(--accent)'], ['button.control', 'color', 'var(--panel)'], ['button.control', 'box-shadow', 'none'],
+    ['button.control:hover', 'filter', 'none'],
+    ['[data-stage=IMPLEMENTING]', '--dot', '#2563eb'], ['[data-stage=ACCEPTANCE]', '--dot', '#c2410c'], ['[data-stage=IDEA]', '--dot', '#64748b'],
+    ['[data-stage=READY]', '--dot', '#0d9488'], ['[data-stage=DONE]', '--dot', '#16a34a'],
+    ['h1', 'font-size', '22px'], ['h1', 'font-weight', '650'], ['h1', 'text-shadow', 'none'],
+    ['.section-link.on', 'box-shadow', 'none'], ['.section-link.on', 'color', 'var(--accent)'],
+    ['.needs-list li', 'border-left', '4px solid var(--warn)'], ['.needs-you', 'border-radius', 'var(--radius)'],
+    ['.card', 'border-radius', '12px'], ['.card', 'background', 'var(--panel)'], ['.card::after', 'content', 'none'],
+    ['.main', 'padding', 'clamp(20px,3vw,32px)'],
+  ]) assert.equal(underGreen(selector, prop), value, `under Green ${selector} keeps ${prop}: ${value}`);
+  assert.ok(!/(?:^|\})\s*:focus-visible\{[^}]*box-shadow/.test(style), 'the base focus ring has no halo');
+  assert.match(style, /:where\(:root:not\(\[data-theme=green\]\)\) :focus-visible\{box-shadow:/, 'the halo is Light and Dark only');
+  const guard = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
+  const inside = style.slice(style.indexOf(guard) + guard.length, style.indexOf('}}', style.indexOf('hb-reveal linear both', style.indexOf(guard))) + 1);
+  for (const [selectors] of rules(inside)) for (const s of selectors) assert.ok(s.startsWith(':where(:root:not([data-theme=green])) '), `scroll motion skips Green: ${s}`);
+});

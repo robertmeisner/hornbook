@@ -62,7 +62,9 @@ Each palette has one working colour, and a status colour marks only its status.
   trouble `#ff9db5`.
 - **The Chromatic sidebar** is glass: `--glass` with a `--glass-line` rule and a backdrop blur; the current item is
   `--text` on `--chroma-soft` with a violet edge and an accent icon.
-- **Green** is the green specification, flat: its glass is opaque and the backdrop, photos and scroll motion are off. Deep green (`--accent`, `#00463c`) is the one working colour: the sidebar band
+- **Green** is the green specification, flat, and stays as it was before Chromatic Motion: its glass is opaque, the
+  backdrop, photos, scroll motion and focus halo are off, and a block at the end of the base style gives every shared
+  rule the Chromatic look restyled its earlier Green values back (`:where()` keeps their specificity). Deep green (`--accent`, `#00463c`) is the one working colour: the sidebar band
   (`--band`), links, focus rings, primary actions, the selected item and the first chart series. Ink (`#0d1f1b`) is the
   text on a white ground, with a soft green-grey second panel and hairlines (`#dfe6e3`). Done and running use
   lime-white `#e6f5c8` behind `#2f5d12`. Trouble uses coral: `--trouble` (`#d9452f`) is the mark colour for dots, bars
@@ -118,8 +120,8 @@ A new colour token that carries text joins these pairs in the test.
 
 - **Spacing** is a 4px grid: `--space-1` 4px, `--space-2` 8px, `--space-3` 12px, `--space-4` 16px, `--space-5` 24px,
   `--space-6` 32px. Gaps inside a card use 1 to 3; padding of panels uses 3 to 5; gaps between sections use 5 or 6.
-- **Radius**: `--radius-sm` 6px (chips, code, focus rings), `--radius` 10px (panels, sections), `--radius-lg` 14px
-  (large cards, dialogs), `--radius-pill` 999px (badges, counters).
+- **Radius**: `--radius-sm` 6px (chips, code, focus rings), `--radius` 12px (panels, sections), `--radius-lg` 18px
+  (large cards, dialogs), 10px and 14px under Green, `--radius-pill` 999px (badges, counters).
 - **Elevation** has three steps: `--elev-1` for resting panels and cards, `--elev-2` for a hovered card or a raised
   menu, `--elev-3` for an overlay. `--shadow` and `--lift` are the older names of steps 1 and 2 and keep working.
 
@@ -187,8 +189,8 @@ styles that use it follow the palette without edits.
 | `--space-5` | `24px` | `24px` | `24px` | `24px` | spacing step 5 |
 | `--space-6` | `32px` | `32px` | `32px` | `32px` | spacing step 6 |
 | `--radius-sm` | `6px` | `6px` | `6px` | `6px` | chips, code, focus |
-| `--radius` | `12px` | `12px` | `12px` | `12px` | panels |
-| `--radius-lg` | `18px` | `18px` | `18px` | `18px` | large cards |
+| `--radius` | `12px` | `12px` | `10px` | `10px` | panels |
+| `--radius-lg` | `18px` | `18px` | `14px` | `14px` | large cards |
 | `--radius-pill` | `999px` | `999px` | `999px` | `999px` | badges, counters |
 | `--shadow` | `var(--elev-1)` | `var(--elev-1)` | `var(--elev-1)` | `var(--elev-1)` | older name of elevation step 1 |
 | `--lift` | `var(--elev-2)` | `var(--elev-2)` | `var(--elev-2)` | `var(--elev-2)` | older name of elevation step 2 |

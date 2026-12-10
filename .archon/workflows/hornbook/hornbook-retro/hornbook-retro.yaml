@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.406 9aa35f3a67f2621720fae2b11cc2ebf93550ad6a1319370cad973ff31c7ae252
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro "$ARGUMENTS"
 
   - id: evidence
@@ -53,7 +53,7 @@ nodes:
             additionalProperties: false
       required: [report, proposals]
       additionalProperties: false
-    maxBudgetUsd: 0.42
+    maxBudgetUsd: 9999
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/report.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context. You write a delivery retrospective for the coordinator, who decides what to do with it; you change nothing. Read $ARTIFACTS_DIR/evidence.json. It holds, for the current period and the previous one of the same length, the tasks accepted, rejected, paused and stalled, the failed and repeated runs, the time tasks waited on a person and the runs the coordinator stopped, the recheck receipts, the conflict repairs, the time lost and the cost, with each workflow's runs and cost by day. Its "definitions" say what each count means, "now" lists the tasks paused or stalled today, "sources" says which hb command was read, and each period's "coverage" says whether each hb metrics count is complete, partial or unavailable. A null count means its source could not be read or its "coverage" is unavailable, so say so rather than guessing or reading it as zero. "tasks.paused" counts run pauses, not paused tasks: take the tasks paused today from "now.pausedTasks". "needsCoordinator.decisionWaitMs" counts only the time a person alone holds the deciding role, so 0 is expected where agents hold PO and owner. You may read files in this checkout, the run artifacts of earlier runs, and the hb source, which is the folder above the bin folder of the hb.mjs file the HB_CLI variable names, to explain a cause. Run no command that changes a file, a task or a remote.
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.406 9aa35f3a67f2621720fae2b11cc2ebf93550ad6a1319370cad973ff31c7ae252
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

@@ -29,7 +29,7 @@ export const defaultLookups = {
 // The GitHub repository a lookup of url reaches, or the reason it is not checked.
 // Git may rewrite the URL through its own configuration. Resolve without a network call,
 // validate that destination, then pass the original URL to avoid applying the rewrite twice.
-async function githubTarget(url, lookups) {
+export async function githubTarget(url, lookups) {
   if (!githubRepo({ url })) return { reason: 'not checked: effective URL is not an unambiguous GitHub repository' };
   let effective;
   try { effective = lookups.effective ? await lookups.effective(url) : url; }

@@ -91,7 +91,8 @@ test('surfaces', () => {
   const result = brief(p.project, { fetch: false, archon });
   assert.ok(Array.isArray(result.appWorktrees.entries));
   const text = briefText(result);
-  assert.ok(text.startsWith('app worktrees behind origin/main\n'), text.slice(0, 200));
+  // Five entries here, so the section folds into one line (DH-1771); it still comes first.
+  assert.match(text, /^app worktrees behind origin\/main: 5; /, text.slice(0, 200));
   const own = byPath(appWorktrees(p.wt.clean, { tmpdir: TMP }).entries, p.wt.clean);
   assert.ok(own.current);
   assert.match(own.line, /\(this checkout\)/);

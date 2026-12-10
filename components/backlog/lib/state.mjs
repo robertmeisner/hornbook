@@ -2,7 +2,8 @@
 import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, settleLine, sha256, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems } from './handover.mjs';
-import { git } from './ledger.mjs';
+import { git, gitEnv } from './ledger.mjs';
+import { patchId as computePatchId } from './patch-id.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
 import { workflowRef } from './remotes.mjs';
 import { fileListProblems } from './evidence.mjs';
@@ -1027,6 +1028,7 @@ function integrationSha(model, ask, branch) {
 // time git gives it; a question with another argument, or one git could not answer (a missing object), is asked again.
 const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k), remember: (k, v) => m.set(k, v) }; };
 export function asker(repo, store = memoryStore()) {
+  const causes = new Map();
   const ask = (kind, a, b, query, extra = '') => {
     const key = isId(a) && isId(b) ? `${kind}:${a}:${b}${extra}` : null;
     const known = key ? store.answer(key) : undefined;
@@ -1060,12 +1062,13 @@ export function asker(repo, store = memoryStore()) {
       return { value: res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null, keep: res.ok };
     }),
     patchId: (a, b) => ask('p', a, b, () => {
-      const diff = git(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { allowFail: true });
-      if (!diff.ok) return { value: null, keep: false };
-      if (!diff.out) return { value: 'empty', keep: true };
-      const res = git(repo, ['patch-id', '--stable'], { input: `${diff.out}\n`, allowFail: true });
-      return { value: res.out.split(' ')[0] || 'empty', keep: res.ok };
+      const res = computePatchId(repo, a, b, gitEnv());
+      if (res.cause) causes.set(`${a}..${b}`, res.cause);
+      else causes.delete(`${a}..${b}`);
+      return res;
     }),
+    // git's error text for the last patch of a..b it could not compute, kept in memory only.
+    patchCause: (a, b) => causes.get(`${a}..${b}`),
   };
 }
 
@@ -1126,7 +1129,8 @@ function reachReasons(ctx, target, { integration, integrated, range }) {
 // The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
 // or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
 export function rangeReasons(ctx, { reviewedHead: named, range }) {
-  const { isAncestor, patchId, mergeBase } = ctx.ask();
+  const { isAncestor, patchId, mergeBase, patchCause } = ctx.ask();
+  const cause = (a, b) => { const text = patchCause?.(a, b); return text ? `: ${text}` : ''; };
   const reasons = [];
   let open = [];
   if (!isAncestor(range.base, range.head)) reasons.push('the compared range base is not an ancestor of its head');
@@ -1135,8 +1139,8 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   const integrated = patchId(range.base, range.head);
   if (named !== ctx.reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${ctx.reviewedHead?.slice(0, 12)}, not ${named?.slice(0, 12)}; keep it even after an integration recheck`);
   // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
-  if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${reviewedBase?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}`);
-  if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}`);
+  if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${reviewedBase?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}${cause(reviewedBase, named)}`);
+  if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}${cause(range.base, range.head)}`);
   const samePatch = reviewed !== null && reviewed === integrated;
   if (reviewed !== null && integrated !== null && !samePatch) {
     // A recheck of the integrated head counts only when its material findings are adjudicated.

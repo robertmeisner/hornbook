@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { STATUSES, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
 import { commonDir, historyAnswers, isId } from './cache.mjs';
 import { BRANCH } from './ledger.mjs';
+import { patchId as computePatchId } from './patch-id.mjs';
 import { resolveWorkflowRoute, workflowConfig } from './remotes.mjs';
 import {
   TYPES,
@@ -231,13 +232,7 @@ function offlineAsker(repo, commitIndex, disk) {
       const res = offlineGit(repo, ['rev-list', '--first-parent', '--parents', `${a}..${b}`]);
       return { value: res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null, keep: res.ok };
     }),
-    patchId: (a, b) => ask('p', a, b, () => {
-      const diff = offlineGit(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { raw: true });
-      if (!diff.ok) return { value: null, keep: false };
-      if (!diff.out) return { value: 'empty', keep: true };
-      const res = offlineGit(repo, ['patch-id', '--stable'], { input: `${diff.out}\n` });
-      return { value: res.out.split(' ')[0] || 'empty', keep: res.ok };
-    }),
+    patchId: (a, b) => ask('p', a, b, () => computePatchId(repo, a, b, offlineEnv())),
   };
 }
 

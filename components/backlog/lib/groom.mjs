@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
 import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, versionContinues } from './state.mjs';
-import { SETTINGS_FILES, statePath } from './names.mjs';
+import { SETTINGS_FILES, prospectiveRealpath, statePath, within } from './names.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -239,6 +239,19 @@ export function expectedChildren(t) {
 }
 const splitParent = (id, expected, verb) => `${id} is a split parent that expects the children ${expected.join(', ')}; ${verb} those instead (each child names ${id} in parent_task_id), or empty expected_children when the task is delivered whole`;
 
+// A claimed path is outside the repository when it is outside as text and through its links (DH-1121): it names no
+// repository file, so path-ownership leaves it out of the comparison and the claim check refuses a task with only such paths
+// (DH-1723). Neither the root, below it, nor a folder holding it is outside.
+export function outsideRepository(root, value) {
+  const outside = (p) => !within(p, root) && !within(root, p);
+  // A wildcard entry stands for the folder holding its first wildcard segment, so only the part before it is classified.
+  const parts = value.split(process.platform === 'win32' ? /[\\/]/ : '/'), cut = parts.findIndex((part) => /[*?\[\]]/.test(part));
+  if (cut >= 0) value = parts.slice(0, cut).join('/');
+  if (!outside(path.resolve(root, value))) return false;
+  // Unnormalised on purpose: each link is followed before the '..' after it. An unresolvable path stays checked.
+  try { return outside(prospectiveRealpath(path.isAbsolute(value) ? value : `${root}${path.sep}${value}`)); } catch { return false; }
+}
+
 // The claim rules that need no git, shared by claim, next and next --parallel; the first that fails throws a refusal.
 // A null actor is an agent from the pool. Returns the files shared with holders: [{ path, with }].
 export function claimChecks(model, t, actor, holders, exclusive) {
@@ -261,6 +274,9 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const current = d.claim;
   if (current && current.actor.id !== actor?.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
   if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
+  // A task whose every path lies outside the repository leaves no commit here for any workflow to build (DH-1723).
+  const outside = !current && model.root && t.meta.paths?.length ? t.meta.paths.filter((p) => outsideRepository(model.root, p)) : [];
+  if (outside.length && outside.length === t.meta.paths.length) throw refuse(`${id} changes only paths outside this repository (${outside.join(', ')}): external: deliver it by hand; no workflow can build it`);
   const shared = [], blocked = [], held = [];
   for (const h of holders) {
     if (h.id === id) continue;

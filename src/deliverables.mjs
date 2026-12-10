@@ -143,6 +143,34 @@ export function preserveDeliverables(record, { project = record?.workingPath } =
   }
 }
 
+// The run's declared files whose only copy is its artifacts (DH-1637): [{ run, task, path }], recomputed from the
+// declaration and hb-deliverables/ without trusting a manifest. Reads only. No task, no declaration, a declaration hb
+// rejects and a file that is gone or unsafe hold nothing; a file hb cannot read holds the run, naming it.
+export function deliverablesHeld(artifacts, project) {
+  const run = path.basename(path.resolve(artifacts));
+  const held = (task, p) => [{ run, task, path: p }];
+  let task = null;
+  try {
+    const declaration = path.join(artifacts, DECLARATION);
+    const provenance = path.join(artifacts, 'provenance.json');
+    if (!lstat(declaration) || !lstat(provenance)) return [];
+    try { task = taskIdOf({ provenance: readJson(provenance) }); } catch { return held(null, 'provenance.json'); }
+    if (!task) return [];
+    const entries = lstat(declaration).isFile() ? entriesOf(fs.readFileSync(declaration, 'utf8')) : null;
+    const checkout = mainCheckout(project);
+    const out = [];
+    for (const e of (entries ?? []).filter((x) => x.source === 'artifact' && relative(x.path))) {
+      try {
+        const src = artifactBytes(artifacts, e.path);
+        if (src.status) continue;
+        const dest = path.join(checkout, FOLDER, task, run, 'files', e.path);
+        if (!lstat(dest)?.isFile() || sha256(fs.readFileSync(dest)) !== sha256(src.bytes)) out.push({ run, task, path: e.path });
+      } catch { out.push({ run, task, path: e.path }); }
+    }
+    return out;
+  } catch { return held(task, DECLARATION); }
+}
+
 // A task's protected references (DH-1636): fixed copies of files the task depends on, under
 // hb-deliverables/<task>/references/, each recorded in that folder's manifest.json.
 const REFERENCES = 'references';

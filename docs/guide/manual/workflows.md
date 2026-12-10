@@ -6,7 +6,7 @@ The Workflows view shows the runs of this checkout's workflows: which ran, how t
 
 ### What it shows
 
-One row per run: the task, the workflow with when it started or settled, the round and step, the elapsed time, the verdict, the tokens and the cost. Active runs come first, then the recorded runs, newest first, 25 to a page; the first 8 rows show and the rest fold behind Show N more. A filter form above the table narrows it by task, workflow and verdict.
+One row per run: the task, the workflow with when it started or settled, the round and step, the elapsed time, the verdict, the tokens and the cost. The verdict is a state sign, an icon and the run's own word, the same on every page: done ✓ (passed, completed), running ◌ (its icon pulses), paused ⏸ (paused, or a step waiting for an answer), failed ✕ (failed, blocked), stopped ■ (interrupted, retired, stopped, cancelled), skipped ⊘ and not yet ○ (pending, queued, or any other name). Active runs come first, then the recorded runs, newest first, 25 to a page; the first 8 rows show and the rest fold behind Show N more. A filter form above the table narrows it by task, workflow and verdict.
 
 ### The rule
 
@@ -20,7 +20,7 @@ Filter by task to see every [build](glossary.md#build), [groom](glossary.md#groo
 
 ### What it shows
 
-The panel above a run's graph, headed by the run's task: its workflow, current step, elapsed time, verdict and task, then Step timings, one bar per step that ran, its width proportional to the step's duration. The skipped steps fold into one `N skipped` line.
+The panel above a run's graph, headed by the run's task: its workflow, current step, elapsed time, verdict (as its state sign) and task, then Step timings, one bar per step that ran, its width proportional to the step's duration, each step with its state's icon and its bar in its state's colour. The skipped steps fold into one `N skipped` line.
 
 ### The rule
 
@@ -34,7 +34,7 @@ Read the longest bar first: that step is where the run spent its time. Compare i
 
 ### What it shows
 
-The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with a status icon, its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop, its state in words (`done`, `running now`, `waiting`, `failed`, `stopped`, `skipped` or `not yet`) and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with a result chip such as `1 blocker` or `approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. A run's bookkeeping steps, the quiet script steps that are no gate, keep their place in the flow as small, muted marks in the Gates lane: a mark's sign shows its state, and hovering it gives the step's name and state in words. The Time view leaves them out. A workflow's own page draws them as small diamonds in the Gates lane.
+The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with its state's sign icon and colour (a step waiting for an answer takes the paused sign, never running's), its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop, its state in words (`done`, `running now`, `waiting`, `failed`, `stopped`, `skipped` or `not yet`) and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with its result as a state sign such as `✕ 1 blocker` or `✓ approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. A run's bookkeeping steps, the quiet script steps that are no gate, keep their place in the flow as small, muted marks in the Gates lane: a mark's sign shows its state, and hovering it gives the step's name and state in words. The Time view leaves them out. A workflow's own page draws them as small diamonds in the Gates lane.
 
 ### The rule
 
@@ -48,7 +48,7 @@ Hover a bar for its duration, cost and kind of step, and the reason when it was 
 
 ### What it shows
 
-One run: its workflow and verdict as the title, then its outcome in a box of its own: one line saying what the run is for and where it stands (such as `Build of DH-1308: passed · round 2 · 7 of 10 steps done`), its verdict, start date, time taken, cost and task in plain words, and for a run that stopped, `Why it stopped` and `What next`. A paused run says since when it is paused and what it waits for. A run in progress then shows `Now and next`: the step it is on with its elapsed time against that step's usual time and its round (such as `review-r2 · 6m 00s of usual 10m 00s · round 2 of 3`), one health word, the next two steps, the last activity, and the commands that act on the run, each with a Copy button. The workflow's description, with its usual time and cost, is folded under `About this workflow`. In the run panel the steps that never ran fold into one `N not reached` line, and each tool call in the step detail is one line that opens to its full text. Above the graph a header leads with how the run ended, then the wall time, the model time, the cost and the time its parallel steps saved; Where the time went lists each lane's share of the step time.
+One run: its workflow and verdict as the title, the verdict as its state sign, then its outcome in a box of its own: one line saying what the run is for and where it stands (such as `Build of DH-1308: passed · round 2 · 7 of 10 steps done`), its verdict, start date, time taken, cost and task in plain words, and for a run that stopped, `Why it stopped` and `What next`. A paused run says since when it is paused and what it waits for. A run in progress then shows `Now and next`: the step it is on with its elapsed time against that step's usual time and its round (such as `review-r2 · 6m 00s of usual 10m 00s · round 2 of 3`), one health word, the next two steps, the last activity, and the commands that act on the run, each with a Copy button. The workflow's description, with its usual time and cost, is folded under `About this workflow`. In the run panel the steps that never ran fold into one `N not reached` line, and each tool call in the step detail is one line that opens to its full text. Above the graph a header leads with how the run ended, then the wall time, the model time, the cost and the time its parallel steps saved; Where the time went lists each lane's share of the step time.
 
 ### The rule
 

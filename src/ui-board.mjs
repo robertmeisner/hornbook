@@ -12,18 +12,19 @@ import { badge, byStage, escapeHtml as esc, howLink, problems, taskLink } from '
 import { duration } from './ui-flow.mjs';
 import { runHref } from './ui-workflows.mjs';
 
-// DH-1371: below 760 px one stage at a time: the stage buttons press one button and mark its column `shown`. DH-1480: the
-// board, marked `picked`, opens with its start stage so marked (boardView).
-const PICK = "const b=event.target.closest('button');if(!b)return;for(const t of this.querySelectorAll('button'))t.setAttribute('aria-pressed',t===b);const s=this.nextElementSibling.querySelector('.stage-board');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===b.dataset.stage)";
+// DH-1371: below 760 px one stage at a time: a stage chip marks itself current and its column `shown`, with no jump.
+// DH-1480: the board, marked `picked`, opens with its start stage so marked (boardView). DH-1750: on a wider window a
+// chip is a plain link to its column's id, so the browser brings that column into view.
+const PICK = "const a=event.target.closest('a');if(!a||!matchMedia('(max-width:760px)').matches)return;event.preventDefault();for(const t of this.querySelectorAll('a'))if(t===a)t.setAttribute('aria-current','true');else t.removeAttribute('aria-current');const s=this.nextElementSibling.querySelector('.stage-board');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===a.dataset.stage)";
 
 // The board's own class names, apart from the shared `.card` rules.
 export const BOARD_STYLE = `
-.stage-scroll{min-width:0;overflow-x:auto;padding:8px 10px 10px;border:1px solid var(--line);border-radius:var(--radius)}
-.stage-hint{position:sticky;left:0;margin:0 0 8px;color:var(--muted);font-size:12px}
+.stage-scroll{min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:0 10px 10px;border:1px solid var(--line);border-radius:var(--radius)}
+.stage-hint{position:sticky;left:0;margin:0;padding:8px 0;color:var(--muted);font-size:12px}
 .stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content}
 .stage-board::after{content:"";position:sticky;right:0;flex:0 0 32px;align-self:stretch;margin-left:-12px;background:linear-gradient(90deg,transparent,var(--bg));pointer-events:none}
 .stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
-.stage-col h2{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.stage-col h2{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;margin:-10px -10px 8px;padding:10px;background:var(--panel-2);border-radius:var(--radius) var(--radius) 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
 .stage-col h2 .badge{margin-left:auto;background:var(--panel);color:var(--muted);border:1px solid var(--line)}
 .stage-col[data-stage=needs-you] h2{color:var(--warn)}
 .stage-cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -41,8 +42,10 @@ export const BOARD_STYLE = `
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-col .fold>summary{padding:4px 2px;font-size:12px}
 .stage-all{display:block;padding:4px 2px;font-size:12px}
-.stage-tabs{display:none}
-@media (max-width:760px){.stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.stage-tabs button{min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.stage-tabs [aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-scroll{padding:0;border:0}.stage-hint,.stage-board::after{display:none}.stage-board{width:auto}}
+.stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.stage-tabs a{display:inline-flex;align-items:center;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font-size:13px;text-decoration:none}
+.stage-tabs a:hover{color:var(--text)}
+@media (max-width:760px){.stage-tabs [aria-current=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-col h2{position:static;margin:0 0 8px;padding:0;background:none}.stage-scroll{max-height:none;overflow:visible;padding:0;border:0}.stage-hint,.stage-board::after{display:none}.stage-board{width:auto}}
 `;
 
 // Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The
@@ -117,20 +120,21 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     const on = t.id === selected;
     return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
-  // DH-1480: a narrow window starts on the selected task's stage, else Needs you when it holds a task, else the first
-  // stage that does; With agents repeats tasks of the stages, so it is never the start.
+  // DH-1480, DH-1750: a narrow window starts on the selected task's stage, else on urgent work: Needs you when it holds
+  // an item, else With agents when that does, else VERIFY when it holds a task, else the first stage that does.
   const groups = byStage(tasks);
   const start = tasks.find((t) => t.id === selected)?.stage ?? (!loading && project.needsYou?.length ? 'needs-you'
-    : [...groups].find(([, list]) => list.length)?.[0] ?? 'needs-you');
+    : !loading && project.agentQueue?.length ? 'with-agents' : groups.get('VERIFY')?.length ? 'VERIFY'
+      : [...groups].find(([, list]) => list.length)?.[0] ?? 'needs-you');
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
   const tabs = [];
   const column = (stage, label, items, total = 0) => {
     const on = stage === start;
-    tabs.push(`<button type="button" data-stage="${esc(stage)}" aria-pressed="${on}">${esc(label)} ${total || items.length}</button>`);
+    tabs.push(`<a href="#stage-${esc(stage)}" data-stage="${esc(stage)}"${on ? ' aria-current="true"' : ''}>${esc(label)} ${total || items.length}</a>`);
     const more = total > FOLD_AT ? allDoneLink(allHref, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
-    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
+    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
   const waiting = (n) => {

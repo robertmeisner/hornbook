@@ -50,6 +50,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-list{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .stage-group summary{display:flex;align-items:center;gap:8px;padding:4px 8px;cursor:pointer;list-style:none;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .stage-group summary::-webkit-details-marker{display:none}
+.stage-group[data-stage=needs-you] summary{color:var(--warn)}
 .stage-group summary .badge{margin-left:auto;background:var(--panel-2);color:var(--muted)}
 .task-rows{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
 .task-row{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:7px 10px;border-radius:8px;font-size:13px;line-height:1.35}
@@ -57,7 +58,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-row.selected{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
 .task-row .task-link{font-weight:650;text-decoration:none}
 .task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:8px}
-.row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .row-reason{grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .stage-chip{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:999px;background:var(--panel-2);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
 .stage-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
@@ -320,9 +321,15 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
     const shown = items.filter((t, i) => i < FOLD_AT || t.id === id);
     return `<ul class="task-rows">${shown.map(row).join('')}${allDoneLink(href({ allDone: true }), items.length)}</ul>`;
   };
+  // DH-1750: the list leads with a Needs you and a With agents group, a row per waiting item naming whom it waits on;
+  // like the board's Needs you copy, a waiting row is never marked selected.
+  const titles = new Map(tasks.map((t) => [t.id, t.title]));
+  const waitRow = (n) => `<li class="task-row">${idLink(href, n.id)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc(cut(needsText(n)))}</span></li>`;
+  const waits = loading ? '' : [['needs-you', 'Needs you', needs], ['with-agents', 'With agents', project.agentQueue ?? []]].filter(([, , items]) => items.length)
+    .map(([key, label, items]) => `<details class="stage-group" data-stage="${key}" open><summary>${label} ${badge(items.length)}</summary>${fold(items.map(waitRow), (html) => `<ul class="task-rows">${html}</ul>`)}</details>`).join('');
   // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
-  const list = [...groups].filter(([, items]) => items.length).map(([stage, all]) => {
+  const list = waits + [...groups].filter(([, items]) => items.length).map(([stage, all]) => {
     const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
     return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');

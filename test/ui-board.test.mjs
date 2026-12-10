@@ -94,7 +94,7 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
   for (const page of [board, help].map(withoutBrand)) {
     assert.equal((page.match(/<html/g) ?? []).length, 1);
     assert.ok(!/<link\b|<script\b[^>]*\ssrc=|<img\b|@import|url\(/i.test(page), 'no outside asset');
-    for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
+    for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|#stage-|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
   }
   const css = board.slice(board.indexOf('<style>'), board.indexOf('</style>'));
   assert.match(css, /\.stage-board\{display:flex;flex-wrap:nowrap;/, 'the columns sit in one row');

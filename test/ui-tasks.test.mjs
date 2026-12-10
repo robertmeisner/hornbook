@@ -96,7 +96,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   const tasks = await at('/p/shop/tasks?layout=list');
   const list = listOf(tasks);
   const stages = groups(list);
-  assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['REFINING', 'REFINING', 2], ['READY', 'READY', 1], ['IMPLEMENTING', 'IMPLEMENTING', 1]], 'tasks sit in stage groups, in stage order');
+  assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 2], ['REFINING', 'REFINING', 2], ['READY', 'READY', 1], ['IMPLEMENTING', 'IMPLEMENTING', 1]], 'Needs you leads, then the tasks in stage groups, in stage order (DH-1750)');
   const all = stages.filter((g) => !WAITS.includes(g.stage)).flatMap((g) => rows(g.rows));
   assert.deepEqual(all.map((r) => r.id).sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task has one row in its stage group');
   for (const g of stages) assert.ok(!g.rows.includes('stage-chip'), `${g.stage}: no row repeats the group's stage chip (DH-1480)`);
@@ -126,8 +126,8 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
 
   // /p/shop/task/DH-1?layout=list holds the list and the detail pane together.
   const detail = await at('/p/shop/task/DH-1?layout=list');
-  const detailRows = rows(listOf(detail));
-  assert.equal(detailRows.length, 4, 'the task page holds the whole list');
+  const detailRows = groups(listOf(detail)).filter((g) => !WAITS.includes(g.stage)).flatMap((g) => rows(g.rows));
+  assert.equal(detailRows.length, 4, 'the task page holds the whole list, each task in its stage group');
   assert.deepEqual(detailRows.filter((r) => r.selected).map((r) => r.id), ['DH-1'], "DH-1's row is selected");
   assert.match(detail, /<li class="task-row selected" aria-current="page"><a class="task-link" href="\/p\/shop\/tasks\?task=DH-1&amp;layout=list">/);
   const pane = paneOf(detail);

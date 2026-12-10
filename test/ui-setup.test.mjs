@@ -244,7 +244,7 @@ test('roles case: every role holder and delegation matches the ledger with its r
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at }) => {
     const roles = partOf(main((await settled(at('/p/shop/setup'))).body), 'roles');
-    const holders = (role) => text(rowOf(roles, `<strong>${role}</strong></td><td>`));
+    const holders = (role) => text(rowOf(roles, `<strong>${role}</strong></td>`));
     assert.equal(holders('owner'), 'owner human:robert');
     assert.equal(holders('po'), 'po human:robert');
     assert.equal(holders('coordinator'), 'coordinator claude:coord');
@@ -448,7 +448,7 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     assert.equal(pending.status, 200);
     const body = main(pending.body);
     assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
-    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
+    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td>')), 'owner human:robert');
     for (const id of ['work', 'accounts', 'models', 'profiles', 'release', 'components']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
     assert.ok(body.includes(REFRESH_TAG), 'the pending view refreshes itself');
     assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
@@ -508,7 +508,7 @@ test('failed doctor case: a doctor read that fails is named in each part that us
     assert.ok(!body.includes(REFRESH_TAG), 'a failed doctor read stops the refresh');
     assert.ok(!body.includes('being computed'));
     assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
-    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
+    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td>')), 'owner human:robert');
     assert.match(text(rowOf(partOf(body, 'models'), '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     assert.equal(doctor.calls, 1);
   }, { doctor: doctor.read });
@@ -564,7 +564,7 @@ test('start reads case: the page starts the doctor, start and brief reads when i
     const body = main((await get(at('/p/shop/setup'))).body);
     assert.ok(!body.includes('being computed'), 'nothing is being computed on the first visit');
     assert.ok(!body.includes(REFRESH_TAG), 'the first visit does not refresh itself');
-    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
+    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td>')), 'owner human:robert');
     assert.match(text(partOf(body, 'release')), /Previous release rel-shop-6/);
     assert.deepEqual([state.doctor, state.start, state.brief], [1, 1, 1], 'the visit starts no read again');
   }, readers);

@@ -90,7 +90,10 @@ const QUICK_NAMES = [
   'run-builder', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
-  'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
+  'situation-skills', 'skill-text', 'snapshot',
+  // DH-1647's sparse worktree test makes four small offline repositories and ran in 2.0 s in node --test solo on 2026-12-10.
+  'sparse-inputs',
+  'split-drafts-reach-steps',
   // DH-906's stall-dump test ran in 2.4 to 2.7 s wall (2.1 s in node --test) through npm test, solo, on 2026-11-17.
   'stall-dump',
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.

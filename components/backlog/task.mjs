@@ -1174,8 +1174,12 @@ function briefPlan(model) {
   return { claim: candidates.map((t) => t.id).slice(0, 5), parallel, refine };
 }
 
+// A paused task's READY approval counts for nothing until a person lifts the pause, so it is not asked for (DH-1773).
 function briefDecisions(model, ordered) {
-  return ordered.flatMap((t) => taskDecisions(model, t, model.derived(t.id)));
+  return ordered.flatMap((t) => {
+    const d = model.derived(t.id);
+    return taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && d.condition === 'PAUSED'));
+  });
 }
 
 // Every receipt, in ledger order.

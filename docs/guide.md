@@ -232,6 +232,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Keeping evidence citable](guide/media-storage.md#keeping-evidence-citable)
   - [Sparse run worktrees](guide/media-storage.md#sparse-run-worktrees)
   - [Artifact store](guide/media-storage.md#artifact-store): `hb store put`, `get` and `verify` keep a large file once by its SHA-256 for every worktree of the clone
+  - [Pruning the store](guide/media-storage.md#pruning-the-store): `hb store prune` lists, and with `--yes` removes, stored files that no branch or tag names and that are over 7 days old
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.2, gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits), including provider-route holds and when the Claude API and subscription holds are separate

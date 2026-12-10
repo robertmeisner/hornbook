@@ -1651,15 +1651,18 @@ test('pump start result: the deferral line followed by the delivery-lock "next:"
 // up DH-5 joins too), check and land pass. DH-1365: `conflicts` is the pump's read of the closed lanes, `verify` the tasks
 // at VERIFY and `runs` the runs it starts with. DH-1384: `stages` overrides a task's stage (VERIFY by default), and a
 // recheck run's check answers a passed proposal on code with no finding unless `proposals` gives its fields.
-function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [], stages = {}, proposals = {} } = {}) {
-  const p = fake({ runs, brief: { settings: { pumpConfirm: { value: true, source: 'default' } } } });
+function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [], stages = {}, proposals = {}, builds = 0, build, claims = [] } = {}) {
+  const p = fake({ runs, brief: { settings: { pumpConfirm: { value: true, source: 'default' } }, claims: claims.map(([task, id]) => ({ task, actor: { id } })) } });
   const heads = { 'DH-1': 'h1', 'DH-5': 'h5' };
   Object.assign(p.io, {
     ...(conflicts && { conflicts: () => { p.calls.push('conflicts'); return conflicts(); } }),
     status: (id) => ({ stage: stages[id] ?? 'VERIFY', condition: null, reviewedHead: heads[id] }),
     check(id) {
       p.calls.push(`check ${id}`);
-      if (runs.find((r) => r.id === id)?.workflow !== 'hornbook-recheck') return { verdict: 'passed' };
+      const workflow = runs.find((r) => r.id === id)?.workflow;
+      // DH-1789: `build` is what the recorded result of a repair that committed a merge still failing a check carries.
+      if (build && workflow === 'hornbook-conflict') return { verdict: 'passed', recorded: { task: 'DH-5', delivery: { outcome: 'pushed' }, build } };
+      if (workflow !== 'hornbook-recheck') return { verdict: 'passed' };
       return { verdict: 'passed', proposal: { text: JSON.stringify({ run: id, subject: 'code', selected: [], newFindings: [], ...proposals[id] }), digest: `sha-${id}` } };
     },
     confirm(id, digest) { p.calls.push(`confirm ${id} ${digest}`); },
@@ -1680,7 +1683,7 @@ function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [],
   });
   const memo = { said: new Set(), tried: new Set() };
   const cycle = async () => {
-    const result = await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, land: true, io: p.io, memo, now: NOW, say: (line) => p.lines.push(line) });
+    const result = await pumpCycle({ actor: ACTOR, builds, grooms: 0, land: true, io: p.io, memo, now: NOW, say: (line) => p.lines.push(line) });
     await result.landing;
   };
   const repairs = () => p.calls.filter((c) => c === 'start hornbook-conflict DH-5');
@@ -1779,6 +1782,31 @@ test('repaired: a completed hornbook-conflict run starts one code recheck of the
   assert.equal(rechecks().length, 1, p.lines.join('\n'));
   const started = p.profiles.filter(([workflow]) => workflow === 'hornbook-recheck').map(([workflow, task, profile]) => startArgs(workflow, task, ACTOR, profile));
   assert.deepEqual(started, [['run', 'hornbook-recheck', '--task', 'DH-5', '--as', ACTOR, '--subject', 'code']]);
+});
+
+// DH-1789: a repair that committed a merge still failing a check gets one build of the task, which fixes and reviews it.
+test('repaired for a build: a completed hornbook-conflict run whose check result carries build starts one hornbook-task build and no code recheck', async () => {
+  const build = { check: 'changed', next: `hb run hornbook-task --task DH-5 --as ${ACTOR}` };
+  const { p, runs, cycle, rechecks } = conflictLanes([at(20)], { builds: 1, build, claims: [['DH-5', ACTOR]] });
+  await cycle();
+  finish(runs.find((r) => r.workflow === 'hornbook-conflict'));
+  await cycle();
+  await cycle();
+  assert.deepEqual(p.calls.filter((c) => c === 'start hornbook-task DH-5'), ['start hornbook-task DH-5'], p.lines.join('\n'));
+  assert.equal(rechecks().length, 0, p.lines.join('\n'));
+  const built = runs.find((r) => r.workflow === 'hornbook-task');
+  assert.equal(p.lines.filter((l) => l.includes('DH-5') && l.includes('changed') && l.includes(built.id)).length, 1, p.lines.join('\n'));
+
+  // The claim is another actor's: one line names the build command, and nothing starts.
+  const other = conflictLanes([at(20)], { builds: 1, build, claims: [['DH-5', 'claude:other']] });
+  await other.cycle();
+  finish(other.runs.find((r) => r.workflow === 'hornbook-conflict'));
+  await other.cycle();
+  await other.cycle();
+  assert.equal(other.p.calls.filter((c) => c.startsWith('start hornbook-task')).length, 0, other.p.lines.join('\n'));
+  assert.equal(other.rechecks().length, 0);
+  const named = other.p.needs().filter((l) => l.includes('hb run hornbook-task --task DH-5'));
+  assert.equal(named.length, 1, other.p.lines.join('\n'));
 });
 
 test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {

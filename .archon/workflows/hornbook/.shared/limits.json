@@ -17,6 +17,10 @@
       "resolve": {
         "usd": 9999,
         "samples": 0
+      },
+      "repair": {
+        "usd": 9999,
+        "samples": 0
       }
     },
     "hornbook-groom": {

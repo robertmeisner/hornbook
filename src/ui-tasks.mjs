@@ -9,11 +9,12 @@
 // of the board, from the kept `list --all` read and the Workflows run states.
 import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
+import { badge, byStage, chip, criterionLine, dateTime, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
-import { historyCard } from './ui-history.mjs';
+import { historyCard, historyRuns } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
-import { taskRunStates, taskRuns } from './ui-workflows.mjs';
+import { runRecordReader } from './runs.mjs';
+import { LIMITS, readJournal, recordedRow, runHref, taskRunStates } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
 
@@ -50,7 +51,8 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-text pre{overflow:auto;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}.task-text pre code{background:none;border:0;padding:0}
 .task-pane .doc-unlinked{color:var(--muted)}
 .pane-head{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
-.pane-title{margin:0;font-size:22px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.pane-title{margin:0;font-size:22px;line-height:1.3;overflow-wrap:anywhere}
+.parent-note{margin:0;font-size:13px}
 .pane-chips{display:flex;flex-wrap:wrap;gap:6px}
 .cond-chip{display:inline-flex;align-items:center;padding:0 8px;border-radius:999px;background:var(--accent-soft);font-size:12px;font-weight:600;white-space:nowrap}
 .pane-facts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
@@ -131,11 +133,34 @@ function factsRow(project, show, href) {
     show.owner && fact('Owner', esc(show.owner)),
     show.derived?.claim?.actor?.id && fact('Claimed by', esc(show.derived.claim.actor.id)),
     show.derived?.parent && fact('Parent', link(show.derived.parent)),
-    children.length && `<li>${children.length} ${children.length === 1 ? 'child' : 'children'}</li>`,
+    children.length && fact(`${children.length} ${children.length === 1 ? 'child' : 'children'}`, children.map((c) => `${link(c.id)} ${stageChip(c.stage)}`).join(', ')),
     deps.length && fact('Depends on', deps.map(link).join(', ')),
     waits.length && `<li class="fact-waits">${esc(waits.join('; '))}</li>`,
   ].filter(Boolean);
-  return facts.length ? `<ul class="pane-facts">${facts.join('')}</ul>` : '';
+  // DH-1735: a parent is never worked on itself; its stage is derived from its children's (components/backlog/lib/state.mjs).
+  const note = children.length ? `<p class="muted parent-note">This task's stage follows its children: it shows the earliest stage among them.</p>` : '';
+  return (facts.length ? `<ul class="pane-facts">${facts.join('')}</ul>` : '') + note;
+}
+
+// DH-1735: the Workflow runs card: the runs the journal records for the task (as the Workflows view reads them) and
+// every run its History receipts name, so the two never disagree; newest first. history: the history rows, or null
+// while they are read.
+function runsCard(project, taskId, history, ctx) {
+  const journal = readJournal(project.dir);
+  const readRecord = runRecordReader(project.dir);
+  const { recent, taskRuns: scan } = ctx?.limits ?? LIMITS;
+  const rows = [];
+  for (const v of journal.verdicts.slice(0, scan)) {
+    if (rows.length >= recent) break;
+    const row = recordedRow(v, journal, readRecord);
+    if (row.task === taskId) rows.push(row);
+  }
+  const known = new Set(rows.map((r) => r.run));
+  const all = [...rows, ...historyRuns(history).filter((r) => !known.has(r.run))]
+    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+  const line = (r) => `<li><a class="run-link" href="${runHref(project, r.run)}">${esc(`${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)}</a> ${esc(r.workflow ?? '')}${r.verdict ? ` <span class="verdict v-${esc(r.verdict)}">${esc(r.verdict)}</span>` : ''} ${dateTime(r.at)}</li>`;
+  const list = all.length ? all.map(line).join('') : '<li class="empty">No recorded runs for this task.</li>';
+  return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
 // One task's detail: a header with the id and title, stage and condition chips, a facts row and the Copy link and Links
@@ -158,7 +183,7 @@ function taskPane(project, id, read, ctx, href) {
   const acceptance = show.sections?.acceptance ?? [];
   const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item, itemText(item.text, (t) => unwrap(markdown(key, t)), CRITERION_LEAD))).join('')}</ul>`;
   const criteria = acceptance.length && criteriaList(acceptance.slice(0, 5))
-    + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more criteria`, criteriaList(acceptance.slice(5))) : '');
+    + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more ${acceptance.length === 6 ? 'criterion' : 'criteria'}`, criteriaList(acceptance.slice(5))) : '');
   const how = (anchor) => howLink(key, 'tasks', anchor);
   // DH-1512: a findings or advice list shows its first 3 items and folds the rest, so the section fits a phone screen.
   const folded = (items, cls, [one, many], line) => {
@@ -190,7 +215,7 @@ ${factsRow(project, show, href)}
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
 <section><h2>History</h2>${how('history')}${history ? historyCard(history.history, ctx?.now ?? Date.now()) : '<p class="muted pane-loading">Loading the history; this page reloads itself.</p>'}</section>
-${taskRuns(project, show.id, ctx)}
+${runsCard(project, show.id, history?.history, ctx)}
 </div>`;
 }
 

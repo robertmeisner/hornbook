@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.413`.
-- Lock fingerprint: `2740fde4b25af255ab1c1c78925c40e69a6cbd300881b072bfa1ec7cc32b1b21`.
-- Builder version: `0.12.413`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.414`.
+- Lock fingerprint: `039cb69744071be7d1c5f56ceb95539ec3a3193cb3ead6c4db50ede6c0aac48b`.
+- Builder version: `0.12.414`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,17 +90,17 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-7f227a23c4c1, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-9a794c232a37, enabled.
-- `backlog`: backlog, version local-a767dbbdf6ce, enabled.
-- `delivery`: plugin, version local-52b4a755eaed, enabled.
-- `workflows`: workflows, version local-9da6d1a4f997, enabled.
+- `backlog`: backlog, version local-b4c445aa1f6b, enabled.
+- `delivery`: plugin, version local-f0236275d1d2, enabled.
+- `workflows`: workflows, version local-4127dfe5700c, enabled.
 - `authoring`: skills, version local-2bb4010a4db8, enabled.
 
 ### Workflows
 
 - `hornbook-adjudicate`: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-adjudicate`.
-- `hornbook-conflict`: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
-  Gates: `provenance`, `final-gate`. Run: `hb run hornbook-conflict`.
+- `hornbook-conflict`: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge. The check gate runs these checks first; when the agent's resolution fails only a check, not timed out, the merge stays in progress and one more fresh agent repairs it from that check's output, then the final gate runs them again and hands off a second failure naming the first as earlier, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
+  Gates: `provenance`, `check`, `final-gate`. Run: `hb run hornbook-conflict`.
 - `hornbook-groom`: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
   Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run hornbook-groom`.
 - `hornbook-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.

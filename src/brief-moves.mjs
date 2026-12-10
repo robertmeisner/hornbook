@@ -43,7 +43,7 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
   for (const r of runs) {
     const waited = age(r.since);
     moves.push({ action: `record run ${String(r.run).slice(0, 8)} of ${r.task ?? 'no task'}`,
-      reason: `${plural(runs.length, 'finished run')} wait to be recorded; this ${r.workflow} run ended ${r.status}${waited ? ` ${waited} ago` : ''}`,
+      reason: `${plural(runs.length, 'finished run')} wait${runs.length === 1 ? 's' : ''} to be recorded; this ${r.workflow} run ended ${r.status}${waited ? ` ${waited} ago` : ''}`,
       command: `hb run --check ${r.run} --as ${who}` });
   }
   const approvals = (Array.isArray(backlog?.decisions) ? backlog.decisions : []).filter((d) => d.kind === 'po-approval');

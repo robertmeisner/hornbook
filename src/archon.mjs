@@ -9,6 +9,7 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { taskRuns } from '../components/backlog/lib/groom.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
+import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
@@ -1109,6 +1110,15 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
   }
+  // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
+  // in the runs report. A failed node with no error text is left out.
+  const nodeErrors = Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text));
+  // A provider content-policy refusal leads the problems, so the implement-limit row below no longer reads it as tries run out (DH-1721).
+  const providerRefusal = refusalOf(nodeErrors);
+  if (providerRefusal) {
+    const refusedTask = provenance?.criteriaSnapshot?.id ?? String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
+    problems.unshift(`provider refused content at ${providerRefusal.step}${providerRefusal.iteration === null ? '' : ` (iteration ${providerRefusal.iteration})`}: "${providerRefusal.message}"; ${refusalRoutes({ task: refusedTask, actor, workflow: kind })}`);
+  }
   if (kind === 'hornbook-task' && release && started.problems.length === 0) {
     const file = workflowFile(releasePath(project, started.id), 'hornbook-task');
     let limit = null, attempts = null, diagnostic = null, iterations = null;
@@ -1234,9 +1244,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
       if (groomTools?.steps[n.nodeId]?.provider) Object.assign(entry, groomStepTools(n.nodeId, groomTools));
       return [n.nodeId, entry];
     })),
-    // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
-    // in the runs report. A failed node with no error text is left out.
-    nodeErrors: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text)),
+    nodeErrors,
+    ...(providerRefusal && { providerRefusal }),
   };
   // A credits-exhausted failure, or a limit whose reset is later than the five-minute window, is kept in the project
   // state folder by the check that first records the run: a launch-time read of the journal cannot see either later, and

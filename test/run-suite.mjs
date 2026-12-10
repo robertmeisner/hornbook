@@ -71,6 +71,8 @@ const QUICK_NAMES = [
   'dh-1626-claude-bin-path',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
+  // DH-1819: a node-policy size limit that broke lane 10 (DH-1807); it ran in 0.8 s wall solo at load 2 on 2026-12-10.
+  'dh-776-node-policy',
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto',
   // DH-1810's leak-owner test runs the gate four times in one small fixture repo; it ran in 1.6 s wall (1.2 s in node --test) solo at load 2.5 on 2026-12-10.
   'gate-leak-owner', 'groom-budget',
@@ -102,7 +104,8 @@ const QUICK_NAMES = [
   'suite-warning',
   'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
   'validate',
-  'wordmerge', 'workflow-routing',
+  // DH-1819: the workflow description size limit lane 11 nearly crossed (DH-1789); it ran in 0.14 s wall solo at load 2 on 2026-12-10.
+  'wordmerge', 'workflow-about-shipped', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 

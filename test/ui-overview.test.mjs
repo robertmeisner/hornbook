@@ -187,8 +187,8 @@ test('with no console, the counter and Running now list the runs in progress fro
   const withPaused = await read(p2.url, '/p/shop/overview');
   assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span></a><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
-  assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '1 Dec 11:04', '8m 00s']);
-  assert.match(first[2], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
+  assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task ⏸Paused', 'approve', '1 Dec 11:04', '8m 00s']);
+  assert.ok(first[2].includes('<span class="sign sign-paused"><span class="sign-icon" aria-hidden="true">⏸</span>Paused</span>'), 'the paused run carries the paused sign (DH-1765)');
 });
 
 // DH-1683: a running build shows a pulsing dot before its step, a counting clock and a thin bar of its time against its
@@ -334,7 +334,7 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
   assert.deepEqual(head(landed.slice(at)), ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason']);
   const [blocked, groom, stopped, bare] = failed;
   assert.deepEqual([blocked[0], blocked[1], blocked[3], blocked[5]].map(text), ['DH-1', 'Title DH-1', 'verdict-gate', 'gate verdict-gate is failed'], 'a blocked build: task, title, the step where it stopped and its first problem');
-  assert.ok(blocked[2].includes(`href="/p/shop/workflows/run/${runId(1)}"`) && blocked[2].includes('chip v-blocked'), 'the workflow links the run and names how it ended');
+  assert.ok(blocked[2].includes(`href="/p/shop/workflows/run/${runId(1)}"`) && blocked[2].includes('<span class="sign sign-failed"><span class="sign-icon" aria-hidden="true">✕</span>Blocked</span>'), 'the workflow links the run and names how it ended');
   assert.equal(timeOf(blocked[4]).datetime, iso(-70 * MIN), 'Started is the run start');
   assert.equal(text(groom[2]).startsWith('hornbook-groom'), true);
   const fold = /^<details><summary>([^<]*)<\/summary><div class="ov-reason-full">([\s\S]*)<\/div><\/details>$/.exec(groom[5]);

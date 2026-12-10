@@ -4,7 +4,7 @@
 // steps recorded their timings). DH-1688: a plan (a
 // definition page) is one column of step cards instead (renderPlan). It reads the step model buildGraph returns
 // (src/ui-workflows.mjs) and imports nothing from that file, which imports its helpers from here.
-import { bar as fillBar, chip, escapeHtml as esc, newTab } from './ui-components.mjs';
+import { bar as fillBar, escapeHtml as esc, newTab, sign, signIcon, signOf } from './ui-components.mjs';
 
 export function duration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return null;
@@ -16,14 +16,12 @@ export function duration(ms) {
 export const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
 
 export const SCRIPT = new Set(['exec', 'script', 'bash']);
-// DH-1684: the shared pulsing dot of DH-1682 (src/ui-shell.mjs styles it); a running step's sign is that dot.
-export const LIVE = '<span class="live-dot" aria-hidden="true"></span>';
-const ICON = { completed: '✓', running: LIVE, waiting: '⏸', failed: '✕', stopped: '■', skipped: '⊘', pending: '○' };
 export const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
 // DH-1794: each state in plain words, on a Flow bar, a phone item, the step card and an icon's hover text.
 const WORD = { completed: 'done', running: 'running now', waiting: 'waiting', failed: 'failed', stopped: 'stopped', skipped: 'skipped', pending: 'not yet' };
 export const stateWord = (state) => WORD[state] ?? String(state);
-export const stateIcon = (state) => `<span class="s-icon i-${state}" title="${esc(stateWord(state))}">${ICON[state] ?? '○'}</span>`;
+// DH-1765: a step's icon and its bar's class come from the shared sign (src/ui-components.mjs); waiting is paused's.
+export const stateIcon = (state) => signIcon(state, stateWord(state));
 
 // What kind of step a node is, in plain words, then why it was skipped, failed, stopped or waits (DH-1316).
 const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? 'script'
@@ -212,7 +210,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       // DH-1793: a bookkeeping step is a mark showing its state's sign, its name and state in its hover text.
       const mark = n.bookkeeping && kind === 'flow';
       const title = mark ? `${n.id}, ${stateWord(n.state)} · ${hoverOf(n)}` : hoverOf(n);
-      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${mark ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
+      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${mark ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
       const word = kind === 'flow' ? wordOf(n) : '';
       const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
       // The selected step is marked on its Flow bar only.
@@ -229,7 +227,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     // A round's band covers its drawn steps in this chart; a chart holding none of them draws no band for it.
     const bands = rounds.filter((r) => r.ran && r.steps.some((n) => pos.has(n.id))).map((r) => {
       const c = chips.get(r.round);
-      return `<div class="band pos w" ${data}round="${r.round}" style="${posStyle(span(r.steps.filter((n) => pos.has(n.id)).map((n) => pos.get(n.id))), modes)}"><span class="band-label">Round ${r.round}${c ? ` ${chip(c.text, `chip round-chip v-${c.state}`)}` : ''}</span></div>`;
+      return `<div class="band pos w" ${data}round="${r.round}" style="${posStyle(span(r.steps.filter((n) => pos.has(n.id)).map((n) => pos.get(n.id))), modes)}"><span class="band-label">Round ${r.round}${c ? ` ${sign(c.state, c.text)}` : ''}</span></div>`;
     }).join('');
     // One bracket per cycle: its name (from its round check, else `rounds`), its limit and the last round that ran.
     const brackets = (names.length ? names : ['rounds']).map((name) => {
@@ -254,7 +252,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const byLevel = new Map();
   for (const n of nodes) byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
   const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${wordOf(n)}${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
-  const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
+  const item = (n) => linkTo(n, `class="fl-step sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
   const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}</ol>`;
   const id = (m) => `flow-${key}-${m}`;
   const wall = timeLayout.wall;
@@ -458,16 +456,14 @@ export const FLOW_STYLE = `
 :is(.flow-bar,.time-bar) .name{font-family:var(--font-mono);font-weight:650}
 :is(.flow-bar,.time-bar) .pass{color:var(--accent);font-weight:650}:is(.flow-bar,.time-bar) .dur{margin-left:auto;color:var(--muted)}
 :is(.flow-bar,.time-bar) .gate{display:inline-flex;color:var(--muted)}
-.s-icon{flex:none;width:14px;text-align:center;font-weight:700}
-.i-completed{color:var(--ok)}.i-running,.i-waiting{color:var(--accent)}.i-failed,.i-stopped{color:var(--bad)}
-:is(.flow-bar,.time-bar).st-completed{background:var(--ok-step);border-color:var(--ok-step-line)}
-:is(.flow-bar,.time-bar):is(.st-running,.st-waiting){background:var(--accent-soft);border-color:var(--accent)}
-:is(.flow-bar,.time-bar):is(.st-skipped,.st-pending){color:var(--muted)}
+:is(.flow-bar,.time-bar,.fl-step):is(.sign-done,.sign-running){background:var(--ok-step);border-color:var(--ok-step-line)}
+:is(.flow-bar,.time-bar,.fl-step).sign-paused{background:var(--warn-bg);border-color:var(--warn)}
+:is(.flow-bar,.time-bar):is(.sign-skipped,.sign-not-yet){color:var(--muted)}
 :is(.flow-bar,.time-bar).hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
 .flow-bar.diamond{border:0;background:none;box-shadow:none;padding:0;justify-content:center;overflow:visible}
 .flow-bar.diamond::before{content:"";position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%) rotate(45deg);border:1px solid var(--line);background:var(--panel-2)}
-.flow-bar.diamond.st-completed::before{border-color:var(--ok-step-line)}
-.flow-bar.diamond .s-icon{position:relative;width:auto;font-size:12px;color:var(--muted)}
+.flow-bar.diamond.sign-done::before{border-color:var(--ok-step-line)}
+.flow-bar.diamond .sign-icon{position:relative;width:auto;font-size:12px;color:var(--muted)}
 .axis-break{display:none;color:var(--bad);font-weight:700}.time-chart .axis-break{display:inline}
 .band{top:0;bottom:0;background:color-mix(in srgb,var(--accent) 7%,transparent);border-left:1px dashed var(--line);border-right:1px dashed var(--line)}
 .band-label{position:absolute;top:4px;left:4px;font-size:12px;font-weight:650;white-space:nowrap}
@@ -484,7 +480,7 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .fl-note{display:block;font-size:12px;color:var(--muted)}
 .fl-beside{display:flex;flex-wrap:wrap;gap:6px}
 .fl-step{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:13px;text-decoration:none}
-.fl-step.st-completed{background:var(--ok-step);border-color:var(--ok-step-line)}.fl-step.hot{background:var(--bad-step);border-color:var(--bad)}
+.fl-step.hot{background:var(--bad-step);border-color:var(--bad)}
 .fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted)}
 .fl-step.fl-quiet{padding:1px 6px;font-size:12px;background:none;color:var(--muted)}.fl-quiet .name{font-weight:400}
 @media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}

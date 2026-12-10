@@ -170,7 +170,15 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 @keyframes hb-slide{from{background-position:-100% 0}to{background-position:200% 0}}
 /* DH-1686: a place still reading its data: the bar over one line with its clock and its countdown. */
 .waiting{margin:0 0 12px}.waiting>p{margin:6px 0 0}.waiting time{font-variant-numeric:tabular-nums}
-@media (prefers-reduced-motion: reduce){.is-loading,.live-dot,.attention,.waiting-bar{animation:none}}
+/* DH-1765: one sign per run verdict or step state (src/ui-components.mjs sign); its state class sets --sign and --sign-bg. */
+.sign-done,.sign-running{--sign:var(--done);--sign-bg:var(--done-bg)}
+.sign-paused{--sign:var(--warn);--sign-bg:var(--warn-bg)}
+.sign-failed{--sign:var(--trouble-text);--sign-bg:var(--trouble-bg)}
+.sign-stopped,.sign-skipped,.sign-not-yet{--sign:var(--muted);--sign-bg:var(--panel-2)}
+.sign{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:var(--radius-pill);background:var(--sign-bg);color:var(--sign);font-size:12px;font-weight:650;white-space:nowrap;vertical-align:1px}
+.sign-icon{flex:none;min-width:14px;text-align:center;font-weight:700;color:var(--sign)}
+:is(.sign-running .sign-icon,.sign-icon.sign-running){display:inline-block;animation:hb-pulse 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.is-loading,.live-dot,.attention,.waiting-bar,:is(.sign-running .sign-icon,.sign-icon.sign-running){animation:none}}
 [data-stage=IDEA]{--dot:#64748b}[data-stage=REFINING]{--dot:#d97706}[data-stage=READY]{--dot:#0d9488}[data-stage=IMPLEMENTING]{--dot:#2563eb}[data-stage=REVIEW]{--dot:#7c3aed}[data-stage=VERIFY]{--dot:#0891b2}[data-stage=ACCEPTANCE]{--dot:#c2410c}[data-stage=DONE]{--dot:#16a34a}[data-stage=CLOSED]{--dot:#9ca3af}
 .card-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);transition:box-shadow .15s,border-color .15s}

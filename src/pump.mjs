@@ -287,6 +287,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     refused.delete(r.id);
     const settled = ['passed', 'blocked'].includes(out?.verdict);
     if (settled) recorded.set(r.id, out.verdict);
+    // A repair that committed a merge still failing a check names the build that fixes it (DH-1789).
+    if (r.workflow === CONFLICT_RUN && out?.recorded?.build) (memo.repairBuilds ??= new Map()).set(r.id, out.recorded.build);
     // A build that failed its checks has the gate's classification of each failure (DH-1245); unreadable is recorded as null.
     if (r.workflow === 'hornbook-task' && r.status === 'failed' && out?.failedChecks?.length && io.classification) {
       let found = null;
@@ -797,13 +799,29 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
       const r = last(CONFLICT_RUN, task), key = `repair:${task}:${at}`;
       if (r && r.started >= at) {
         if (r.status === 'failed') need(key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task} --subject code`);
-        else if (r.status === 'completed') await recheckRepaired(task, r);
+        else if (r.status === 'completed') await (memo.repairBuilds?.has(r.id) || last('hornbook-task', task)?.started >= r.ended ? buildRepaired(task, r) : recheckRepaired(task, r));
         continue;
       }
       if (busy(task) || !once(key)) continue;
       const result = await started('conflict repair', CONFLICT_RUN, task);
       if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
     }
+  }
+
+  // A repaired merge that still fails a check (DH-1789) gets one build of the task per repair run in place of the code
+  // recheck: the build runs the checks, fixes them and is reviewed again, and its result is an ordinary build's. A build
+  // of the task started after the repair ended is that build, also for a fresh pump that never read the repair's result.
+  async function buildRepaired(task, r) {
+    const b = last('hornbook-task', task), build = memo.repairBuilds?.get(r.id), key = `repair-build:${r.id}`;
+    if (b && b.started >= r.ended) { if (!b.live) memo.conflicts.delete(task); return; }
+    if (busy(task) || memo.tried.has(key)) return;
+    const failing = `check ${build.check ?? '(unnamed)'} fails on the merge the ${CONFLICT_RUN} run ${r.id} committed`;
+    if (holders.get(task) !== actor) return need(key, `${task}: ${failing}, and its claim is held by ${holders.get(task) ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${build.next}`);
+    if (!mine(task, 'its build after the conflict repair') || live('hornbook-task').length >= builds || held(task, 'build') || heldRoutes('hornbook-task').length) return;
+    once(key);
+    const result = await started(`build (${failing})`, 'hornbook-task', task, undefined, undefined, true);
+    if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+    else if (result !== true) need(key, `the build of ${task} did not start (${failing}): ${String(startError ?? 'no work').slice(0, 300)}; start it with ${build.next}`);
   }
 
   // The repaired head gets one code recheck per repair run, unless a recheck of the task started after the repair ended;

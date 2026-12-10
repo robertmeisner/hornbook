@@ -6,7 +6,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { ADMITTED_ENV, CUSTODY_ENV, loadAverage, processIdentity, withSlotGuard } from './heavy-checks.mjs';
+import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, loadAverage, processIdentity, withSlotGuard, WORKERS_ENV } from './heavy-checks.mjs';
 
 const [lockFile, heldJson, handoff, command] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -71,18 +71,27 @@ delete process.env.BUN_BE_BUN;
 // The check is named admitted while its host still holds the slot (also after a registration that failed and kept it), so
 // its own test command takes no second slot; the custody token is passed only when registration succeeded. With no slot,
 // neither value may leak in from this process's environment.
+// Returns the slot's record while the host keeps it, else null.
 function hostKeepsSlot() {
-  if (!lockFile || !held) return false;
+  if (!lockFile || !held) return null;
   try {
     const meta = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
-    return meta.pid === held.pid && meta.start === held.start && (!held.custody || meta.custody === held.custody);
-  } catch { return false; }
+    return meta.pid === held.pid && meta.start === held.start && (!held.custody || meta.custody === held.custody) ? meta : null;
+  } catch { return null; }
 }
 const env = { ...process.env };
 delete env[CUSTODY_ENV];
 delete env[ADMITTED_ENV];
+delete env[WORKERS_ENV];
 if (!note && held?.custody) env[CUSTODY_ENV] = held.custody;
-if (hostKeepsSlot()) env[ADMITTED_ENV] = '1';
+const slot = hostKeepsSlot();
+if (slot) {
+  env[ADMITTED_ENV] = '1';
+  // Its share of the cores under the limit the slot was taken under (DH-1644): the slot names the project the host
+  // admitted, whose hornbook.json may set its own limit, and this process's folder may be another one.
+  const workers = heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, slot.project).limit });
+  if (workers !== null) env[WORKERS_ENV] = String(workers);
+}
 const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
 let finishing = false;
 

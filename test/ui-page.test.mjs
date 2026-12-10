@@ -140,7 +140,7 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
   // DH-1336: the Backlog board link sits beside the console link, on every page including Help.
   const helpFoot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(await readAt(new URL('/p/shop/help', url).toString()))?.[1] ?? '';
-  for (const footer of [foot, helpFoot]) assert.match(footer, /href="\/p\/shop\/open\/console"[\s\S]*href="\/p\/shop\/open\/board"[^>]*>[\s\S]*Backlog board<\/a>/, footer);
+  for (const footer of [foot, helpFoot]) assert.match(footer, /href="\/p\/shop\/open\/console"[\s\S]*href="\/p\/shop\/open\/board"[^>]*>[\s\S]*Backlog board\b[\s\S]*?<\/a>/, footer);
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);
@@ -1025,7 +1025,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters of 
   assert.ok(bar.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'running counts the active runs of the project in view');
   assert.equal(lists.length, 1, 'the page reads only its project\'s run list');
   const lab = await readAt(new URL('/p/lab/tasks', url).toString());
-  assert.ok(lab.includes(`<span class="counter amber">${labNeeds} need you</span>`), 'the other project counts its own');
+  assert.ok(lab.includes(`<span class="counter${labNeeds > 0 ? ' amber' : ''}">${labNeeds} need you</span>`), 'the other project counts its own, amber only above 0 (DH-1737)');
   assert.ok(lab.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'a queued run counts as running');
   assert.equal(lists.length, 2, 'one run-list read per project');
   const workflows = await readAt(new URL('/p/lab/workflows', url).toString());

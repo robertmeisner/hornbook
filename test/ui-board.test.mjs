@@ -266,6 +266,8 @@ test('on a wide window the stage box has a bounded height and each column header
   assert.match(WIDE_STYLE, /(?:^|\n)\.stage-scroll\{[^}]*max-height:[^;}]+[;}]/, 'the stage box has a max-height');
   assert.match(WIDE_STYLE, /(?:^|\n)\.stage-scroll\{[^}]*overflow-y:auto[;}]/, 'and scrolls inside itself');
   assert.match(WIDE_STYLE, /(?:^|\n)\.stage-col h2\{[^}]*position:sticky;top:0[;}]/, 'each column header is sticky at the top');
+  // The page's sticky top bar shares the headers' z-index; the box's own stacking context keeps the headers under it.
+  assert.match(WIDE_STYLE, /(?:^|\n)\.stage-scroll\{[^}]*isolation:isolate[;}]/, 'the stage box stacks its headers under the top bar');
 });
 
 // DH-1480 and DH-1750 criterion 4: below 760 px the board opens on the selected task's stage, else Needs you, else With

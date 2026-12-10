@@ -385,12 +385,12 @@ export const PANE_SCRIPT = `(() => {
   const swap = (html) => {
     const next = new DOMParser().parseFromString(html, 'text/html');
     const pane = document.querySelector('.task-pane'), fresh = next.querySelector('.task-pane');
-    // Moving the board resets its sideways scroll in a browser, so it is put back.
-    const scroll = document.querySelector('.stage-scroll'), left = scroll ? scroll.scrollLeft : 0;
+    // Moving the board resets its scroll in a browser, so it is put back, sideways and down (DH-1750).
+    const scroll = document.querySelector('.stage-scroll'), left = scroll ? scroll.scrollLeft : 0, top = scroll ? scroll.scrollTop : 0;
     const theirs = items(next), at = theirs.findIndex((li) => li.classList.contains('selected'));
     if (pane && fresh) pane.replaceWith(document.importNode(fresh, true));
     else if (!(fresh ? wrap(next) : next.querySelector('.stage-scroll') && unwrap())) return false;
-    if (scroll) scroll.scrollLeft = left;
+    if (scroll) { scroll.scrollLeft = left; scroll.scrollTop = top; }
     const nav = document.querySelector('.layout-switch'), freshNav = next.querySelector('.layout-switch');
     if (nav && freshNav) nav.replaceWith(document.importNode(freshNav, true));
     const all = next.querySelector('.stage-all');

@@ -19,7 +19,7 @@ const PICK = "const a=event.target.closest('a');if(!a||!matchMedia('(max-width:7
 
 // The board's own class names, apart from the shared `.card` rules.
 export const BOARD_STYLE = `
-.stage-scroll{min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:0 10px 10px;border:1px solid var(--line);border-radius:var(--radius)}
+.stage-scroll{isolation:isolate;min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:0 10px 10px;border:1px solid var(--line);border-radius:var(--radius)}
 .stage-hint{position:sticky;left:0;margin:0;padding:8px 0;color:var(--muted);font-size:12px}
 .stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content}
 .stage-board::after{content:"";position:sticky;right:0;flex:0 0 32px;align-self:stretch;margin-left:-12px;background:linear-gradient(90deg,transparent,var(--bg));pointer-events:none}

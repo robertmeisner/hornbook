@@ -1,0 +1,145 @@
+// DH-1687: a page that shows live work updates itself. The page frame is rendered in-process around a small live part,
+// and its live-update script runs in node:vm against a stub document (test/ui-live-dom.mjs), a stub fetch, a fixed clock
+// and captured timers.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import vm from 'node:vm';
+import { shell } from '../src/ui-shell.mjs';
+import { parse } from './ui-live-dom.mjs';
+
+const project = { key: 'shop', name: 'Shop', needsYou: [{ id: 'DH-1' }] };
+const page = (content, running = 1) => shell([project], project, 'overview', content, { views: [], pagePort: 4000, running });
+const scriptOf = (html) => /<script id="live-update">([\s\S]*?)<\/script>/.exec(html)?.[1];
+const style = /<style>([\s\S]*?)<\/style>/.exec(page('<div data-live="x"></div>'))[1];
+// The stub parses markup only: the page's scripts, styles and comments are dropped first.
+const markup = (html) => parse(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').replace(/<!--[\s\S]*?-->/g, ''));
+
+// The page of `content` with its live script running; `answer` is what the fetch answers (an HTML page), `status` its
+// HTTP status and `fail` makes it reject. Returns the document, the captured timers and calls, and `tick`, which fires
+// the 15-second timer and waits for its update.
+function live(content, { answer = '', status = 200, fail = false, href = 'http://127.0.0.1:4000/p/shop/overview' } = {}) {
+  const html = page(content);
+  const doc = markup(html);
+  const timers = [], calls = { fetched: [], reloads: 0, cleared: [], scrolled: [] };
+  const clock = { now: Date.parse('2026-12-10T10:00:00.000Z') };
+  const win = {
+    document: doc, selection: '', scrollX: 0, scrollY: 120,
+    location: { href, reload: () => { calls.reloads += 1; } },
+    fetch: async (url) => { calls.fetched.push(url); if (fail) throw new TypeError('fetch failed'); return { ok: status < 400, status, text: async () => answer }; },
+    DOMParser: class { parseFromString(h) { return markup(h); } },
+    setInterval: (fn, ms) => timers.push({ fn, ms }),
+    clearInterval: (id) => calls.cleared.push(id),
+    Date: { now: () => clock.now, parse: Date.parse },
+    scrollTo: (x, y) => calls.scrolled.push([x, y]),
+    getSelection: () => ({ toString: () => win.selection }),
+  };
+  vm.runInNewContext(scriptOf(html), win);
+  const every = (ms) => timers.find((t) => t.ms === ms);
+  const tick = () => every(15000).fn();
+  const line = () => doc.getElementById('live-status').textContent;
+  const counters = () => doc.querySelector('.counters').textContent;
+  return { doc, win, timers, calls, clock, every, tick, status: line, counters };
+}
+
+const OVERVIEW = (cards) => `<div data-live="overview"><h1>Overview</h1><ul class="ov-cards">${cards}</ul></div>`;
+const card = (id, text, extra = '') => `<li class="ov-card attention" data-key="need:shop:${id}">${id} ${text}${extra}</li>`;
+// A whole answer page: the frame around `content`, `running` builds counted in its top bar.
+const answer = (content, running) => page(content, running);
+const keyed = (doc, key) => doc.querySelectorAll('[data-key]').find((e) => e.getAttribute('data-key') === key);
+
+test('criterion 1: 15 seconds after load the page asks for its current address, the one the pane pushed included, and shows the answer and its counters', async () => {
+  const p = live(OVERVIEW(card('DH-1', 'Accept result')), { answer: answer(OVERVIEW(card('DH-1', 'Accept result') + card('DH-2', 'Approve READY')), 3) });
+  assert.deepEqual(p.calls.fetched, [], 'nothing is asked at load');
+  assert.deepEqual(p.timers.map((t) => t.ms).filter((ms) => ms > 1000), [15000], 'one update every 15 seconds');
+  assert.match(p.counters(), /1 running/);
+  // The Tasks pane pushed another address after load: the update asks for it.
+  p.win.location.href = 'http://127.0.0.1:4000/p/shop/tasks?task=DH-5';
+  await p.tick();
+  assert.deepEqual(p.calls.fetched, ['http://127.0.0.1:4000/p/shop/tasks?task=DH-5'], 'the address the page shows now is asked for');
+  assert.ok(keyed(p.doc, 'need:shop:DH-2'), "the answer's live part is shown");
+  assert.match(p.counters(), /3 running/, "the answer's top-bar counters are shown");
+  assert.equal(p.status(), 'Updated 0s ago');
+  p.clock.now += 65_000;
+  p.every(1000).fn();
+  assert.equal(p.status(), 'Updated 1m 05s ago', 'the status line counts from the last update');
+});
+
+const BOARD = (shown, fold = '') => `<div class="stage-scroll"><div data-live="board"><div class="stage-board">${['needs-you', 'READY'].map((s) => `<section class="stage-col${s === shown ? ' shown' : ''}" data-stage="${s}" data-key="col:${s}"><ul class="stage-cards"><li class="stage-card" data-key="${s}:DH-1">DH-1</li><li class="stage-more"><details class="fold"${fold}><summary>Show 2 more</summary></details></li></ul></section>`).join('')}</div></div></div>`;
+
+test('criterion 2: an update keeps an open section open and the stage picked on a phone shown', async () => {
+  const p = live(BOARD('needs-you'), { answer: answer(BOARD('needs-you')) });
+  // The person picks READY and opens its column's fold; the answer has both as the server renders them.
+  for (const c of p.doc.querySelectorAll('.stage-col')) c.classList.toggle('shown', c.getAttribute('data-stage') === 'READY');
+  p.doc.querySelector('[data-stage="READY"]').querySelector('details').open = true;
+  await p.tick();
+  const col = (s) => p.doc.querySelector(`[data-stage="${s}"]`);
+  assert.ok(col('READY').classList.contains('shown') && !col('needs-you').classList.contains('shown'), 'the picked stage stays shown');
+  assert.equal(col('READY').querySelector('details').open, true, 'the open fold stays open');
+  assert.equal(col('needs-you').querySelector('details').open, false, 'a closed fold stays closed');
+  assert.deepEqual(p.calls.scrolled, [[0, 120]], 'the window keeps its scroll');
+});
+
+test('criterion 2: an update waits while text is selected or a field in the live part has focus', async () => {
+  const p = live(`<div data-live="runs"><input class="control"></div>`, { answer: answer('<div data-live="runs"></div>') });
+  p.win.selection = 'DH-1';
+  await p.tick();
+  p.win.selection = '';
+  p.doc.activeElement = p.doc.querySelector('input');
+  await p.tick();
+  assert.deepEqual(p.calls.fetched, [], 'nothing is asked while the person selects or types');
+  p.doc.activeElement = null;
+  await p.tick();
+  assert.equal(p.calls.fetched.length, 1, 'the next turn updates');
+});
+
+test('criterion 3: a changed and a new item are highlighted, an unchanged one is not and does not pulse again', async () => {
+  const clockA = (text) => ` <time class="ticking" datetime="2026-12-10T09:00:00.000Z">${text}</time>`;
+  const before = OVERVIEW(card('DH-1', 'Accept result', clockA('1h 00m')) + card('DH-2', 'Approve READY'));
+  const after = OVERVIEW(`${card('DH-1', 'Accept result', clockA('1h 01m'))}${card('DH-2', 'Answer groom question')}${card('DH-3', 'Approve READY')}<script>ran = true</script>`);
+  const p = live(before, { answer: answer(after) });
+  await p.tick();
+  const changed = (id) => keyed(p.doc, `need:shop:${id}`).classList.contains('live-changed');
+  assert.equal(changed('DH-2'), true, 'the item whose text changed is highlighted');
+  assert.equal(changed('DH-3'), true, 'the new item is highlighted');
+  assert.equal(changed('DH-1'), false, 'the unchanged item is not, though its clock moved');
+  assert.ok(p.doc.querySelector('[data-live]').classList.contains('live-updated'), 'the part is marked updated');
+  assert.equal(p.doc.querySelector('[data-live]').querySelector('script'), null, 'no script of the answer is brought in');
+  assert.equal(p.win.ran, undefined, 'and none ran');
+  // The page style: the highlight fades over two seconds, the page-open pulse stops on unchanged items of an updated part,
+  // and reduced motion leaves a static outline.
+  assert.match(style, /\.live-changed\{[^}]*animation:hb-live 2s ease-out 1\}/);
+  assert.match(style, /@keyframes hb-live\{from\{[^}]*\}to\{[^}]*\}\}/);
+  assert.match(style, /\.live-updated \.attention:not\(\.live-changed\),\.live-updated \.stage-card:not\(\.live-changed\)\{animation:none\}/, 'an unchanged Needs you card, on the Overview or the board, does not pulse again');
+  assert.match(style, /@media \(prefers-reduced-motion: reduce\)\{\.live-changed\{animation:none;outline-color:var\(--accent\)\}\}/, 'reduced motion: a static outline');
+});
+
+test('criterion 4: the status line says Paused with nothing asked while hidden, and Not updated after a failed answer, keeping the page', async () => {
+  const p = live(OVERVIEW(card('DH-1', 'Accept result')), { status: 503, answer: 'down' });
+  p.doc.hidden = true;
+  await p.tick();
+  assert.deepEqual(p.calls.fetched, [], 'nothing is asked while the tab is hidden');
+  assert.equal(p.status(), 'Paused');
+  p.doc.hidden = false;
+  await p.tick();
+  assert.equal(p.status(), 'Not updated: 503');
+  assert.ok(keyed(p.doc, 'need:shop:DH-1'), 'the content is kept');
+  const gone = live(OVERVIEW(''), { fail: true });
+  await gone.tick();
+  assert.equal(gone.status(), 'Not updated: no answer');
+});
+
+test('an answer without the live part reloads the page once and stops updating', async () => {
+  const p = live(OVERVIEW(''), { answer: answer('<h1>Something else</h1>') });
+  await p.tick();
+  assert.equal(p.calls.reloads, 1);
+  assert.equal(p.calls.cleared.length, 1, 'the update timer is stopped');
+});
+
+test('only a page holding a live part carries the live script, its style and status line; it ticks clocks too', () => {
+  const plain = page('<p>still</p>');
+  assert.equal(scriptOf(plain), undefined);
+  assert.ok(!plain.includes('id="live-status"') && !plain.includes('hb-live'));
+  const html = page('<div data-live="x"></div>');
+  assert.ok(scriptOf(html) && html.includes('<span class="live-status" id="live-status"></span>'));
+  assert.ok(html.includes('<script id="live-clocks">'), 'clocks an update brings in tick');
+});

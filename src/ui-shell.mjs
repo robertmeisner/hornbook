@@ -5,6 +5,7 @@ import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
+import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { restartScript } from './ui-restart.mjs';
 import { stopScript } from './ui-stop.mjs';
@@ -302,6 +303,8 @@ function runningCounter(running, to) {
 // ({ token, command }) renders the footer's Turn off button, its status line and script.
 export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null, stop = null }) {
   const key = encodeURIComponent(current.key);
+  // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
+  const live = isLive(content);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs. DH-1737: its
   // visible text says so and names the new tab, so it is the link's whole name and needs no aria-label.
@@ -323,7 +326,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
 ${THEME_SCRIPT}
-<style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}</style></head>
+<style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
 <body>
 <div class="app">
 <aside class="sidebar">
@@ -347,9 +350,9 @@ ${stop ? `<button type="button" class="control stop-button" id="stop-button" dat
 </div>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p>${counters}</header>
+<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p>${live ? LIVE_STATUS : ''}${counters}</header>
 ${notice ? releaseBanner(notice, boot) : ''}<main class="main">${content}</main>
 </div>
 </div>
-${TICKING.test(content) ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;
+${TICKING.test(content) || live ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;
 }

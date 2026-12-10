@@ -10,6 +10,8 @@
 // release record, the manifest and hb.json are read; `start`, `brief` and doctor places say they are being computed until
 // they settle. A successful doctor result is kept in the project's state folder and reused after a restart while the
 // release, the lock file and the pinned component versions are unchanged and the result is at most 15 minutes old.
+// DH-1600: the Release part's Updates on GitHub row is read from the update checker's cache file on every render
+// (src/ui-update-check.mjs); a render never starts the check.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -221,7 +223,20 @@ ${sourcesLine(sources)}</section>`;
 
 // ---- The six parts -----------------------------------------------------------------------------------------------
 
-function releasePart(project, { release, doctor }) {
+// DH-1600: the "Updates on GitHub" row from the update checker's status, read from its cache file on each render.
+const checkedAt = (at) => (Number.isFinite(Date.parse(at)) ? ` <span class="from">checked ${esc(new Date(at).toISOString().slice(0, 16).replace('T', ' '))} UTC</span>` : '');
+const external = (href, text) => `<a href="${esc(href)}" rel="noreferrer">${esc(text)}</a>`;
+function updatesRow(status) {
+  if (status.reason) return `<span class="none">not checked: ${esc(status.reason)}</span>`;
+  const { url, entry } = status;
+  const r = entry?.result;
+  if (!r) return '<span class="none">not checked yet; checks after 15 minutes with no runs in progress</span>';
+  if (r.reason) return `${state('unavailable')} ${esc(r.reason)}${checkedAt(entry.checkedAt)}`;
+  const parts = [r.release && `release ${external(`${url}/releases/tag/${r.release.tag}`, r.release.version)}`, r.newerSource && `source ${external(`${url}/commit/${r.head}`, String(r.head).slice(0, 12))}`].filter(Boolean);
+  return `${parts.length ? `${state('newer')} ${parts.join(' and ')}` : state('current')}${checkedAt(entry.checkedAt)}`;
+}
+
+function releasePart(project, { release, doctor, updates }) {
   const r = obj(release.value);
   const v = obj(doctor.value?.versions);
   const rows = [['Active release', esc(project.release)]];
@@ -231,7 +246,8 @@ function releasePart(project, { release, doctor }) {
   }
   if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', shown(v.hb)]);
   else if (doctor.pending) rows.push(['Previous release', computing], ['hb reading it now', computing]);
-  return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: `${facts(rows)}<p class="note">The pinned versions are shown; the update guide says how to look for newer ones.</p>` });
+  if (updates) rows.push(['Updates on GitHub', updatesRow(updates)]);
+  return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: `${facts(rows)}<p class="note">The pinned versions are shown. Updates on GitHub is checked at most once a day, only while no runs are in progress; the update guide says how to take a newer release.</p>` });
 }
 
 // DH-1391: the component's own texts from the release record, each under its label; an older record carries none.
@@ -465,7 +481,8 @@ async function setupView(project, readers, signal) {
   const doctor = doctorSource(project);
   const start = scriptSource(project, 'start', START);
   const brief = scriptSource(project, 'brief', BRIEF);
-  const all = { ...read, doctor, start, brief, env: readers.env ?? {} };
+  const updates = readers.updates ? await readers.updates() : null;
+  const all = { ...read, doctor, start, brief, updates, env: readers.env ?? {} };
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
 <nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 <p class="lead">How the harness is set up for ${esc(project.name)}.</p>
@@ -529,7 +546,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. Under Providers, Workflow authentication lists each profile's routes (an API key or a CLI sign-in), whether each is ready and which profile fresh runs take by default; an API key is named set or not set in the UI process, which does not prove API access. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. The view changes no setting and never shows a key's value.",
+  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. Under Providers, Workflow authentication lists each profile's routes (an API key or a CLI sign-in), whether each is ready and which profile fresh runs take by default; an API key is named set or not set in the UI process, which does not prove API access. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

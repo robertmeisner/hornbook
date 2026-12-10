@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { recentRuns, recentText } from '../src/brief.mjs';
-import { makeReady, setup, task } from './backlog-helpers.mjs';
+import { makeReady, setup, task, tmp } from './backlog-helpers.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 const at = (min) => new Date(Date.UTC(2026, 10, 11, 10, min)).toISOString();
@@ -63,4 +63,21 @@ test('a retired run shows its reason and actor, and owes no check', () => {
   const text = recentText({ rows });
   assert.match(text, /retired by claude:coordinator: its run folder was deleted/);
   assert.ok(!text.includes('record: hb run --check'), 'no check is suggested');
+});
+
+// DH-1631: the backlog is read while Archon's run list is still being read, so the command waits for the slower read only.
+test('the backlog is read before the run list is taken', () => {
+  const log = [];
+  const runs = [row('build-1', 'hornbook-task', 'Backlog task DH-1 Task 1', 'completed', 0, 10)];
+  const archon = { runs: () => { log.push('runs'); return { runs }; }, get: () => ({}) };
+  const read = (args) => { log.push(args.slice(0, 2).join(' ')); return args[0] === 'brief' ? { runs: [], next: [] } : { tasks: [{ id: 'DH-1', title: 'Task 1', stage: 'READY' }] }; };
+  const { rows } = recentRuns(tmp(), { archon, read });
+  assert.deepEqual(log, ['brief --json', 'list --all', 'runs']);
+  assert.deepEqual(rows.map((r) => [r.run, r.task, r.title]), [['build-1', 'DH-1', 'Task 1']]);
+});
+
+test('an unreadable run list fails the command', () => {
+  const archon = { runs: () => { throw new Error("Archon's run list is unreadable"); }, get: () => ({}) };
+  const read = (args) => (args[0] === 'brief' ? { runs: [], next: [] } : { tasks: [] });
+  assert.throws(() => recentRuns(tmp(), { archon, read }), { message: "Archon's run list is unreadable" });
 });

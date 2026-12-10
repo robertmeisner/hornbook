@@ -53,7 +53,7 @@ test('narrow shell: a menu button before the navigation opens the sidebar conten
   assert.match(button[0], /onclick="[^"]*classList\.toggle\('open'\)/, 'pressing it toggles the open sidebar');
   const body = html.indexOf('<div class="side-body" id="side-body">');
   assert.ok(button.index < body && body < html.indexOf('<nav class="sections"'), 'the button comes before the navigation, which it controls');
-  for (const part of ['<label class="project-switcher">', '<div class="menu">', '<footer class="side-foot">']) assert.ok(html.indexOf(part) > body, `${part} is in the folded content`);
+  for (const part of ['<div class="menu">', '<footer class="side-foot">']) assert.ok(html.indexOf(part) > body, `${part} is in the folded content`);
   const css = styleOf(html);
   const small = narrow(css);
   assert.match(small, /(?:^|[}\n])\.side-body\{display:none[;}]/, 'a narrow window hides the sidebar content');
@@ -62,6 +62,19 @@ test('narrow shell: a menu button before the navigation opens the sidebar conten
   const wide = css.replace(/@media \(max-width:760px\)\{[\s\S]*?\}\}/g, '');
   assert.match(wide, /\.menu-button\{display:none[;}]/, 'a wide window hides the button');
   assert.match(wide, /\.side-body\{display:contents\}/, 'and lays the sidebar out as before');
+});
+
+// DH-1604: a phone keeps the project switcher in the sidebar's header row, so changing project takes no Menu tap.
+test('narrow shell: the project switcher sits in the sidebar, outside the folded content, and no narrow rule hides it', () => {
+  const html = page();
+  const aside = html.slice(html.indexOf('<aside class="sidebar">'), html.indexOf('</aside>'));
+  const at = aside.indexOf('<label class="project-switcher">');
+  const body = aside.indexOf('<div class="side-body" id="side-body">');
+  assert.ok(at > 0 && body > 0, 'the sidebar holds the switcher and the folded content');
+  assert.ok(at < body || at > aside.lastIndexOf('</div>'), 'the switcher is outside the folded content');
+  const hides = rules(narrow(styleOf(html))).filter(([sels, decl]) => sels.some((s) => /(?:^|[\s>])(?:\.project-switcher|#project-switcher)$/.test(s))
+    && /(?:^|;)(?:display:none|visibility:hidden)(?:;|$)/.test(decl));
+  assert.deepEqual(hides, [], 'below 760px no rule hides the switcher');
 });
 
 test('narrow board: one stage control per column, in order, and a narrow window shows only the selected column', () => {

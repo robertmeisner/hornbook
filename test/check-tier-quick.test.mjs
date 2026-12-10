@@ -13,6 +13,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, ranWholeSuite, resultsReporters } from './run-suite.mjs';
+import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -499,11 +500,7 @@ test('HB_TEST_RESULTS: one {id, status} per test file, also with the file-times 
 
 test('a copy of the runner without the reporter file runs without results and does not fail', () => {
   const dir = fixture({ 'test/a.test.mjs': true });
-  fs.mkdirSync(path.join(dir, 'src'));
-  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repo, 'src', file), path.join(dir, 'src', file));
-  const lib = path.join(dir, 'components/backlog/lib');
-  fs.mkdirSync(lib, { recursive: true });
-  fs.copyFileSync(path.join(repo, 'components/backlog/lib/process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
+  copyRunnerImports(dir);
   for (const f of ['run-suite', 'test-root', 'process-leaks']) fs.copyFileSync(path.join(here, `${f}.mjs`), path.join(dir, 'test', `${f}.mjs`));
   const results = path.join(dir, 'results.json');
   const r = spawnSync(process.execPath, [path.join(dir, 'test/run-suite.mjs')], { cwd: dir, encoding: 'utf8', windowsHide: true,
@@ -517,11 +514,7 @@ test('a copy of the runner without the reporter file runs without results and do
 // DH-997: the results reporter is there and the durations reporter is not, so the results are written and no durations file is.
 test('a copy of the runner without the durations reporter file runs and writes its results, and no durations file', () => {
   const dir = fixture({ 'test/a.test.mjs': true });
-  fs.mkdirSync(path.join(dir, 'src'));
-  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repo, 'src', file), path.join(dir, 'src', file));
-  const lib = path.join(dir, 'components/backlog/lib');
-  fs.mkdirSync(lib, { recursive: true });
-  fs.copyFileSync(path.join(repo, 'components/backlog/lib/process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
+  copyRunnerImports(dir);
   for (const f of ['run-suite', 'test-root', 'process-leaks', 'test-results-reporter']) fs.copyFileSync(path.join(here, `${f}.mjs`), path.join(dir, 'test', `${f}.mjs`));
   const results = path.join(dir, 'results.json');
   const copy = (HB_TEST_RESULTS) => spawnSync(process.execPath, [path.join(dir, 'test/run-suite.mjs')], { cwd: dir, encoding: 'utf8', windowsHide: true,

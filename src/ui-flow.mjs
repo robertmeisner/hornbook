@@ -302,7 +302,8 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
 }
 
 // DH-1425: how the run ended, first, then its wall time (`wallMs`, the run's recorded elapsed time, else the chart's),
-// the time its AI steps took, its cost and the time its parallel steps saved.
+// the time its AI steps took, its cost and the time its parallel steps saved. A run that took time but whose steps hold no
+// state is not called not started (DH-1739).
 export function renderRunHeader(graph, { wallMs = null } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
@@ -312,7 +313,7 @@ export function renderRunHeader(graph, { wallMs = null } = {}) {
   const waiting = all.find((n) => n.state === 'waiting');
   const round = rounds.filter((r) => r.ran).at(-1)?.round;
   const outcome = stop ? `${stop.state} at ${stop.id}${stop.reason ? `: ${stop.reason}` : ''}` : running.length ? `running ${running.join(', ')}`
-    : waiting ? `waiting for an answer at ${waiting.id}` : all.every((n) => n.state === 'pending') ? 'not started' : round ? `settled in round ${round}` : 'settled';
+    : waiting ? `waiting for an answer at ${waiting.id}` : all.every((n) => n.state === 'pending') ? (wallMs > 0 ? 'no step recorded its state' : 'not started') : round ? `settled in round ${round}` : 'settled';
   const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
   const saved = total(all.map((n) => n.durationMs)) - wall;
   const cost = all.some((n) => typeof n.cost === 'number') ? money(total(all.map((n) => n.cost))) : null;

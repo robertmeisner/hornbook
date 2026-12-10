@@ -8,11 +8,11 @@ The view is read-only: it changes no setting and never shows a key's value. Each
 
 ### What it shows
 
-The active release, its version, the hb version and revision that built it, the previous release and the hb version reading it now.
+The active release, its version, the hb version and revision that built it, the previous release, the hb version reading it now, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked.
 
 ### The rule
 
-The release facts come from the active release's own record and the previous release and current hb from `hb doctor --json`. The versions shown are the pinned ones; nothing here looks for newer releases.
+The release facts come from the active release's own record and the previous release and current hb from `hb doctor --json`. The versions shown are the pinned ones. Updates on GitHub is read from a stored answer on each visit; the page checks GitHub itself at most once a day per repository and only after 15 minutes with no runs in progress in the named projects, with one read-only lookup that sends no credentials.
 
 ### How to use it
 

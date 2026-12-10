@@ -619,7 +619,8 @@ export async function supervise() {
     }
     runId = id;
     if (view) restoreBaseView(project, view, args?.[1]);
-    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(billing && { billing }), ...(quotaDomain !== undefined && { quotaDomain }), ...(deepseek && { deepseek: true }),
+    // DH-1693: the Archon home the run runs under, so hb ui reads its runs from there too; a protected run's is its own.
+    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(!boundary && command.env.ARCHON_HOME && { archonHome: command.env.ARCHON_HOME }), ...(billing && { billing }), ...(quotaDomain !== undefined && { quotaDomain }), ...(deepseek && { deepseek: true }),
       ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }), ...(profile && { profile }), ...(quotaSource && { quotaSource }),
       ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),

@@ -1,11 +1,13 @@
 // Stand-in `claude` and `hb` programs for the bench-replay tests (DH-1448, DH-1449): no network and no model. Not a
-// test file itself; test/bench-replay-run.test.mjs and test/bench-replay-report.test.mjs share it.
+// test file itself; test/bench-replay-run.test.mjs, test/bench-replay-report.test.mjs and test/bench-replay-arms.test.mjs
+// share it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmp } from './backlog-helpers.mjs';
 
 // The stand-ins log every start and write what they see into HB_REPLAY_FIXTURE_OUT. HB_REPLAY_FIXTURE_FIX names, per arm,
-// the files the attempt writes: the accepted fix, or nothing.
+// the files the attempt writes: the accepted fix, or nothing. With HB_REPLAY_FIXTURE_ALPHA set, hb apply installs the
+// hb-alpha skill and records it in the throwaway's install ledger (DH-1657).
 const PRELUDE = `const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -32,6 +34,8 @@ const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const stateFile = path.join(cwd, '.fixture-hb.json');
 const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { runs: 0 };
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
+// The project's own state folder: the fixture project keeps the old name.
+const stateDir = path.join(cwd, fs.existsSync(path.join(cwd, '.harness')) ? '.harness' : '.hornbook');
 const [cmd, sub] = argv;
 if (cmd === 'init') {
   start();
@@ -41,7 +45,15 @@ if (cmd === 'init') {
   git('push', '-q', '-u', 'origin', 'main');
   fs.writeFileSync(path.join(cwd, '.git', 'info', 'exclude'), '.fixture-hb.json\\nbacklog/\\nruns/\\n');
   out({ manifest: 'kept' });
-} else if (cmd === 'apply') out({ setup: { ignored: [], release: null } });
+} else if (cmd === 'apply') {
+  if (process.env.HB_REPLAY_FIXTURE_ALPHA) {
+    const rel = '.claude/skills/hb-alpha/SKILL.md';
+    write({ [rel]: process.env.HB_REPLAY_FIXTURE_ALPHA });
+    const hash = require('node:crypto').createHash('sha256').update(process.env.HB_REPLAY_FIXTURE_ALPHA).digest('hex');
+    write({ [path.join(stateDir, 'ledger.json')]: JSON.stringify({ files: { [rel]: hash }, preexisting: {}, reused: {} }) });
+  }
+  out({ setup: { ignored: [], release: null } });
+}
 else if (cmd === 'task' && sub === 'new') {
   fs.mkdirSync(path.join(cwd, 'backlog', 'tasks'), { recursive: true });
   fs.writeFileSync(path.join(cwd, 'backlog', 'tasks', 'bx-1.md'), '## Description\\n\\n<!-- SECTION:DESCRIPTION:BEGIN -->\\n<!-- SECTION:DESCRIPTION:END -->\\n');
@@ -53,7 +65,11 @@ else if (cmd === 'run') {
   const run = 'run-' + ++state.runs;
   save();
   const record = { run, workflow: sub, costUsd: 0.5, tokens: { nodes: [] } };
-  if (sub === 'hornbook-groom') fs.copyFileSync(path.join(cwd, 'backlog', 'tasks', 'bx-1.md'), path.join(OUT, 'hb-task.md'));
+  if (sub === 'hornbook-groom') {
+    fs.copyFileSync(path.join(cwd, 'backlog', 'tasks', 'bx-1.md'), path.join(OUT, 'hb-task.md'));
+    // What this arm's first run sees, keyed by its folder (<instance>/<arm>), since <prog>-start.json holds the last arm only.
+    fs.writeFileSync(path.join(OUT, 'run-' + path.basename(path.dirname(cwd)) + '-' + path.basename(cwd) + '.json'), JSON.stringify({ files: git('ls-files').split('\\n') }));
+  }
   if (sub === 'hornbook-task') {
     git('checkout', '-q', '-B', 'hb/task/BX-1', 'main');
     const files = fix();
@@ -73,8 +89,6 @@ else if (cmd === 'run') {
   const dir = path.join(cwd, 'runs', run);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'run-record.json'), JSON.stringify(record));
-  // The project's own state folder: the fixture project keeps the old name.
-  const stateDir = path.join(cwd, fs.existsSync(path.join(cwd, '.harness')) ? '.harness' : '.hornbook');
   fs.mkdirSync(stateDir, { recursive: true });
   fs.appendFileSync(path.join(stateDir, 'runs.jsonl'), JSON.stringify({ run, artifacts: dir }) + '\\n');
   out({ run });

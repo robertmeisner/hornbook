@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import { startRunsListing } from './archon.mjs';
 
-const { dir, limit, timeout, out } = JSON.parse(process.argv[2]);
+const { dir, homes, limit, timeout, out } = JSON.parse(process.argv[2]);
 let answer;
-try { answer = { listed: await startRunsListing(dir, { limit, timeout }).wait() }; } catch (e) { answer = { error: String(e?.message ?? e) }; }
+try { answer = { listed: await startRunsListing(dir, { limit, timeout, homes }).wait() }; } catch (e) { answer = { error: String(e?.message ?? e) }; }
 fs.writeFileSync(`${out}.part`, JSON.stringify(answer));
 fs.renameSync(`${out}.part`, out);

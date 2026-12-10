@@ -19,7 +19,7 @@ const barOf = (html, id) => html.slice(html.lastIndexOf('<', html.indexOf(`data-
 const varOf = (bar, name) => Number(bar.match(new RegExp(`--${name}:([\\d.]+)%`))?.[1]);
 const pxOf = (s, name) => Number(s.match(new RegExp(`--${name}:([\\d.]+)px`))?.[1]);
 const trackOf = (html, box = 'flow') => pxOf(html.match(new RegExp(`class="${box}-chart" style="([^"]*)"`))[1], 'track');
-// DH-1584: a run's Flow strips come before its Time chart, when it has one.
+// A run's Flow chart comes before its Time chart, when it has one.
 const flowOf = (html) => (html.includes('<div class="time-chart"') ? html.slice(0, html.indexOf('<div class="time-chart"')) : html);
 
 const timeBarOf = (html, id) => html.slice(html.lastIndexOf('<', html.indexOf(`data-time-node="${id}"`))).split(/<\/(?:a|div)>/)[0];
@@ -42,13 +42,14 @@ const groom = () => ({
 test('lanes', () => {
   const html = flowOf(renderFlow(groom(), 'run'));
   const lanes = [...html.matchAll(/<div class="lane" data-lane="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(lanes, ['Prepare', 'Drafter', 'Structure reviewer', 'Risk reviewer', 'Synthesizer'], 'one lane per name, in first-appearance order, and no Gates lane');
-  const shown = groom().nodes.filter((n) => !n.bookkeeping);
+  assert.deepEqual(lanes, ['Gates', 'Prepare', 'Drafter', 'Structure reviewer', 'Risk reviewer', 'Synthesizer'], 'one lane per name, in first-appearance order, the bookkeeping steps in Gates (DH-1793)');
+  const shown = groom().nodes;
+  const lane = (n) => (n.bookkeeping ? 'Gates' : n.lane);
   const drawn = bars(html);
-  assert.deepEqual(drawn.map((b) => b.id).sort(), shown.map((n) => n.id).sort(), 'one bar per step that is no bookkeeping step');
+  assert.deepEqual(drawn.map((b) => b.id).sort(), shown.map((n) => n.id).sort(), 'one bar or mark per step');
   for (const n of shown) {
-    assert.equal(drawn.find((b) => b.id === n.id).lane, n.lane, `${n.id} is marked with its lane`);
-    const section = html.slice(html.indexOf(`<div class="lane" data-lane="${n.lane}"`)).split('<div class="lane" ')[1];
+    assert.equal(drawn.find((b) => b.id === n.id).lane, lane(n), `${n.id} is marked with its lane`);
+    const section = html.slice(html.indexOf(`<div class="lane" data-lane="${lane(n)}"`)).split('<div class="lane" ')[1];
     assert.ok(section.includes(`data-node="${n.id}"`), `${n.id} sits in its lane`);
   }
   const edges = [...html.matchAll(/<g class="edge" data-from="([^"]+)" data-to="([^"]+)">/g)].map((m) => `${m[1]}>${m[2]}`);
@@ -60,24 +61,29 @@ test('lanes', () => {
   assert.equal(renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run').match(/data-lane="([^"]+)"/)[1], 'Steps', 'a step with no lane is in Steps');
 });
 
-// DH-1584: a run's bookkeeping steps are not drawn; one closed disclosure under the chart lists them, each linking its card.
-const folded = (html) => html.match(/<details class="flow-folded"( open)?><summary>([^<]*)<\/summary>([\s\S]*?)<\/details>/);
-test('bookkeeping disclosure', () => {
-  const stepHref = (id) => `?step=${id}`;
-  const html = renderFlow(groom(), 'run', { stepHref });
-  const fold = folded(html);
-  assert.ok(fold, 'one disclosure');
-  assert.equal(html.match(/class="flow-folded"/g).length, 1);
-  assert.ok(html.indexOf('class="flow-folded"') > html.indexOf('<ol class="flow-list">'), 'under the chart and the phone list');
-  assert.equal(fold[1], undefined, 'closed');
-  assert.equal(fold[2], '2 bookkeeping steps');
-  const entries = [...fold[3].matchAll(/<li><a [^>]*href="([^"]+)"[^>]*>(<span class="s-icon i-(\w+)"[^>]*>[^<]*<\/span>)<span class="name">([^<]+)<\/span>/g)].map((m) => [m[4], m[3], m[1]]);
-  assert.deepEqual(entries, [['provenance', 'completed', '?step=provenance'], ['loop-check-r1', 'completed', '?step=loop-check-r1']], 'each with its state and a link to its card');
-  for (const id of ['provenance', 'loop-check-r1']) assert.ok(!html.includes(`data-node="${id}"`), `${id} has no bar`);
-  const chosen = folded(renderFlow(groom(), 'run', { stepHref, current: 'provenance' }));
-  assert.equal(chosen[1], ' open', 'a selected folded step opens the disclosure');
-  assert.match(chosen[3], /href="\?step=provenance" aria-current="step"/, 'and marks its entry');
-  assert.equal(folded(renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run')), null, 'no bookkeeping step, no disclosure');
+// DH-1793: a bookkeeping step is a small mark at its level in the Gates lane, named in its hover text, and an item at
+// its level in the phone list; no disclosure lists them.
+test('bookkeeping in place', () => {
+  const html = renderFlow(groom(), 'run', { stepHref: (id) => `?step=${id}` });
+  const chart = html.slice(0, html.indexOf('<ol class="flow-list">'));
+  const phone = html.match(/<ol class="flow-list">([\s\S]*?)<\/ol>/)[1];
+  for (const [id, level] of [['provenance', 0], ['loop-check-r1', 5]]) {
+    assert.ok(chart.includes(`data-node="${id}"`), `${id} is in the Flow chart`);
+    const mark = barOf(chart, id);
+    assert.match(mark.split('>')[0], /class="flow-bar [^"]*\bdiamond\b/, `${id} is a mark`);
+    assert.match(mark, /data-lane="Gates"/, `${id} sits in the Gates lane`);
+    assert.match(mark, new RegExp(`data-level="${level}"`), `${id} sits at its level ${level}`);
+    assert.ok(!mark.includes('class="name"'), `${id}'s mark shows no name`);
+    assert.match(mark, /class="s-icon i-completed"/, `${id}'s mark shows its state by its sign`);
+    assert.match(mark, new RegExp(`title="${id}, done`), `${id}'s hover text names it and its state in words (DH-1794)`);
+    const at = phone.match(new RegExp(`<li class="fl-level[^"]*" data-level="${level}">((?:(?!</li>)[\\s\\S])*)</li>`))?.[1] ?? '';
+    assert.ok(at.includes(`data-phone="${id}"`), `${id} is an item at level ${level} of the phone list`);
+  }
+  assert.ok(!html.includes('flow-folded') && !/bookkeeping steps?</.test(html), 'no bookkeeping disclosure');
+  assert.match(barOf(html, 'provenance'), /^<a [^>]* aria-label="provenance, done" href="\?step=provenance"/, 'a mark opens its card and is named for a screen reader');
+  const chosen = renderFlow(groom(), 'run', { stepHref: (id) => `?step=${id}`, current: 'provenance' });
+  assert.match(barOf(chosen, 'provenance'), /aria-current="step"/, 'a selected bookkeeping step is marked');
+  assert.ok(!timeOf(html).includes('data-time-node="provenance"'), 'the Time chart still leaves it out');
 });
 
 test('flow and time', () => {
@@ -139,16 +145,17 @@ test('rounds', () => {
 
 test('diamonds and theme', () => {
   const html = flowOf(renderFlow(cycle(), 'run'));
-  // DH-1584: a run's round checks are bookkeeping, so they are folded; the bands and the bracket span the drawn steps.
+  // DH-1793: a run's round checks are bookkeeping, so they are marks in place; the bands and the bracket span them too.
   const books = cycle().nodes.filter((n) => n.bookkeeping && n.round < 3).map((n) => n.id);
-  for (const id of books) assert.ok(!html.includes(`data-node="${id}"`) && !html.includes('diamond'), `${id} is folded, not a diamond`);
-  assert.deepEqual(bars(html).map((b) => b.id).sort(), cycle().nodes.filter((n) => n.round !== 3 && !n.bookkeeping).map((n) => n.id).sort(), 'the not-needed round 3 and the checks are not drawn');
+  for (const id of books) assert.match(barOf(html, id).split('>')[0], /\bdiamond\b/, `${id} is a mark`);
+  assert.deepEqual(bars(html).map((b) => b.id).sort(), cycle().nodes.filter((n) => n.round !== 3).map((n) => n.id).sort(), 'the not-needed round 3 is not drawn');
   const box = (re) => html.match(re)?.slice(1).map(Number);
-  const [w1x, w1w] = [varOf(barOf(html, 'work-r1'), 'fx'), varOf(barOf(html, 'work-r1'), 'fw')];
-  assert.deepEqual(box(/data-round="1" style="--fx:([\d.]+)%;--fw:([\d.]+)%"/), [w1x, w1w], 'round 1\'s band spans its drawn step');
-  const w2 = barOf(html, 'work-r2');
+  const [w1x, c1] = [varOf(barOf(html, 'work-r1'), 'fx'), barOf(html, 'refine-cycle-check-r1')];
+  const [bx, bw] = box(/data-round="1" style="--fx:([\d.]+)%;--fw:([\d.]+)%"/);
+  assert.ok(bx === w1x && Math.abs(bx + bw - varOf(c1, 'fx') - varOf(c1, 'fw')) < 0.02, 'round 1\'s band spans its step and its check');
+  const c2 = barOf(html, 'refine-cycle-check-r2');
   const [cx, cw] = box(/data-cycle="refine-cycle" style="--fx:([\d.]+)%;--fw:([\d.]+)%"/);
-  assert.ok(cx === w1x && Math.abs(cx + cw - varOf(w2, 'fx') - varOf(w2, 'fw')) < 0.02, 'the bracket spans the drawn steps of the rounds that ran');
+  assert.ok(cx === w1x && Math.abs(cx + cw - varOf(c2, 'fx') - varOf(c2, 'fw')) < 0.02, 'the bracket spans the drawn steps of the rounds that ran');
   assert.ok(!html.includes('Show all steps'));
   // The style uses the shell's tokens only: no colour literal outside a var(--...) reference.
   const bare = FLOW_STYLE.replace(/var\(--[\w-]+\)/g, '');
@@ -202,7 +209,7 @@ test('not-needed round', () => {
   const skipped = [...html.matchAll(/<p class="muted round-skip" data-round="(\d+)">([^<]*)<\/p>/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(skipped, [['2', 'Round 2 skipped, not needed (3 steps not drawn)'], ['3', 'Round 3 skipped, not needed (3 steps not drawn)']]);
   const into = [...html.matchAll(/<g class="edge" data-from="([^"]+)" data-to="final-gate">/g)].map((m) => m[1]);
-  assert.deepEqual(into, ['grill-r1'], 'the edge into the final gate runs from the last drawn round-1 step, its folded check not drawn');
+  assert.deepEqual(into, ['refine-cycle-check-r1'], "the edge into the final gate runs from the last drawn round-1 step, its check's mark");
   assert.match(html, /refine-cycle · limit 3 · settled in round 1</, 'the bracket still counts every round');
   const one = renderFlow({ nodes: [step('a'), step('fix-r1', ['a']), step('fix-r2', ['fix-r1'], { state: 'skipped', durationMs: null })] }, 'run');
   assert.match(one, />Round 2 skipped, not needed \(1 step not drawn\)</, 'one step is `1 step`');
@@ -213,12 +220,13 @@ test('names in full', () => {
   const charts = [renderFlow(groom(), 'run'), renderFlow(cycle(), 'run'), renderFlow(odd, 'run')];
   assert.deepEqual(charts.map((html) => html.includes('<div class="time-chart"')), [true, true, false], 'odd recorded no duration for a finished step, so it has no Time chart');
   for (const html of charts) {
-    // Flow widths against each strip's track, Time widths against the Time chart's.
-    for (const strip of flowOf(html).split('<div class="flow-chart"').slice(1).map((x) => `<div class="flow-chart"${x}`)) {
-      const track = trackOf(strip);
-      for (const { id } of bars(strip)) {
-        const bar = barOf(strip, id), min = pxOf(bar, 'min');
-        assert.ok(min >= id.length * CHAR_WIDTH, `${id}: --min ${min} holds its name`);
+    // Flow widths against the Flow chart's track, Time widths against the Time chart's.
+    for (const flow of flowOf(html).split('<div class="flow-chart"').slice(1).map((x) => `<div class="flow-chart"${x}`)) {
+      const track = trackOf(flow);
+      for (const { id } of bars(flow)) {
+        const bar = barOf(flow, id), min = pxOf(bar, 'min');
+        // DH-1793: a bookkeeping step's mark shows no name.
+        if (!/\bdiamond\b/.test(bar.split('>')[0])) assert.ok(min >= id.length * CHAR_WIDTH, `${id}: --min ${min} holds its name`);
         assert.ok((varOf(bar, 'fw') * track) / 100 >= min, `${id}: its Flow width is at least --min`);
       }
     }
@@ -251,10 +259,37 @@ test('step card', () => {
   assert.ok(html.includes('<a href="?step=write-r1">write-r1</a>'), 'a listed step opens its own card');
   assert.match(html, /href="http:\/\/127\.0\.0\.1:9\/console\/r\/run-1\?node=risk-r1" target="_blank"/, 'the transcript link');
   assert.ok(html.includes('href="#step-risk-r1"'), 'the link to the step on the run detail');
+  // DH-1794: the State fact says the state in words.
+  const states = groom();
+  Object.assign(states.nodes.find((n) => n.id === 'risk-r1'), { state: 'running' });
+  Object.assign(states.nodes.find((n) => n.id === 'merge-r1'), { state: 'pending' });
+  const stateOf = (card) => text(card.match(/<dt>State<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '');
+  assert.equal(stateOf(renderStepCard(states, 'risk-r1')), 'running now', 'a running step says running now');
+  assert.equal(stateOf(renderStepCard(states, 'merge-r1')), 'not yet', 'a pending step says not yet');
   const plain = text(renderStepCard(groom(), 'load'));
   assert.ok(plain.includes('load: no description'), 'a step with no description shows its id and no description');
   assert.ok(plain.includes('script'), 'a script step runs as script');
   assert.match(renderStepCard(groom(), 'nope'), /No step named nope/, 'an unknown step is named');
+});
+
+// DH-1794: each step says its state in words on its Flow bar and its phone item; a bookkeeping mark in its hover text.
+test('states in words', () => {
+  const words = { completed: 'done', running: 'running now', waiting: 'waiting', failed: 'failed', stopped: 'stopped', skipped: 'skipped', pending: 'not yet' };
+  const ids = Object.keys(words).map((_, i) => `s${i + 1}`);
+  const nodes = [...Object.keys(words).map((state, i) => step(ids[i], i ? [ids[i - 1]] : [], { state })),
+    step('tidy', [ids.at(-1)], { kind: 'exec', bookkeeping: true, state: 'pending', durationMs: null })];
+  const html = renderFlow({ nodes }, 'run');
+  const phone = html.match(/<ol class="flow-list">([\s\S]*?)<\/ol>/)[1];
+  const phoneOf = (id) => phone.slice(phone.lastIndexOf('<', phone.indexOf(`data-phone="${id}"`))).split(/<\/(?:a|div)>/)[0];
+  Object.values(words).forEach((word, i) => {
+    assert.match(text(barOf(flowOf(html), ids[i])), new RegExp(`\\b${word}\\b`), `${ids[i]}'s Flow bar says ${word}`);
+    assert.match(text(phoneOf(ids[i])), new RegExp(`\\b${word}\\b`), `${ids[i]}'s phone item says ${word}`);
+  });
+  const mark = barOf(flowOf(html), 'tidy');
+  assert.match(mark, /title="tidy, not yet/, 'a bookkeeping mark carries its word in its hover text');
+  assert.ok(!text(mark).includes('not yet'), 'and shows only its sign');
+  assert.match(text(phoneOf('tidy')), /\bnot yet\b/, 'its phone item says its word');
+  assert.match(html, /<span class="s-icon i-running" title="running now">/, "an icon's hover text is its word");
 });
 
 // Settled in round 2 (round 3 not needed), two steps side by side in each round.
@@ -309,8 +344,8 @@ test('phone', () => {
   const pair = levels.find((m) => m[2].includes('data-phone="structure-r1"'));
   assert.ok(pair && pair[2].includes('data-phone="risk-r1"') && pair[1].includes('fl-bracket'), 'the two parallel steps sit under one bracket');
   assert.equal(levels.filter((m) => m[1].includes('fl-bracket')).length, 1, 'only that level is bracketed');
-  assert.ok(!list.includes('fl-gates'), 'a run counts no gates line: its bookkeeping steps are in the disclosure');
-  assert.ok(!list.includes('data-phone="provenance"'), 'a bookkeeping step has no item of its own');
+  assert.ok(!list.includes('fl-gates'), 'a run counts no gates line');
+  assert.match(list, /class="fl-step st-completed fl-quiet" data-phone="provenance"/, 'a bookkeeping step is a small item of its own (DH-1793)');
   assert.match(FLOW_STYLE, /(^|[}\n])\.flow-list\{display:none/, 'the list is hidden on a wide screen');
   const phone = FLOW_STYLE.slice(FLOW_STYLE.indexOf('@media (max-width:760px){'));
   assert.ok(phone.length > 30, 'a phone rule');
@@ -318,11 +353,13 @@ test('phone', () => {
   assert.match(phone, /\.flow-list\{display:block\}/, 'and shows the list');
 });
 
-// DH-1487: a long run's Flow wraps onto stacked strips; with no step timing it offers no Time.
+// DH-1793: a long run's Flow is one chart, wider than its box, which scrolls sideways; with no step timing it offers no Time.
 test('long run', () => {
   const ids = Array.from({ length: 28 }, (_, i) => `step-${String(i + 1).padStart(2, '0')}-review`);
   const run = renderFlow({ nodes: ids.map((id, i) => step(id, i ? [ids[i - 1]] : [], { state: 'pending', durationMs: null, model: 'claude-opus-5-5', effort: 'xhigh' })) }, 'run');
-  assert.ok([...run.matchAll(/class="flow-chart"/g)].length > 1, 'a run of that chain is drawn as more than one Flow strip');
+  assert.equal([...run.matchAll(/class="flow-chart"/g)].length, 1, 'a run of that chain is drawn as one Flow chart');
+  assert.ok(trackOf(run) + 120 > 1098 && !run.includes('continued below'), `wider than its 1,098 px box (${trackOf(run) + 120} px), not cut`);
+  assert.match(FLOW_STYLE, /(^|[}\n])\.flow-scroll\{overflow-x:auto/, 'its box scrolls sideways');
   assert.ok(!run.includes('fm-time'), 'with no Time radio, since no step ran');
 });
 

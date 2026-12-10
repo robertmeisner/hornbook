@@ -8,6 +8,7 @@ import { install } from '../src/project.mjs';
 import { writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GATE = '.archon/workflows/hornbook/.shared/gate.mjs';
@@ -22,7 +23,7 @@ test.before(async () => {
     const standIns = skillsComponent(path.join(dir, 'skill-stand-ins'), ['ponytail']);
     writeJson(path.join(dir, 'harness.json'), {
       name: 'fixture', version: '1.0.0', extends: 'hb:default',
-      components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'skill-stand-ins': standIns, ...extra },
+      components: { ...OFFLINE_COMPONENTS, workflows: { shared: {} }, 'skill-stand-ins': standIns, ...extra },
     });
     const release = await buildRelease(dir, { outDir: path.join(dir, 'out') });
     const project = path.join(TEST_TMP, name);

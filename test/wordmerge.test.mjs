@@ -104,3 +104,11 @@ test('a word merge whose result still holds a conflict marker is left, and the f
   assert.deepEqual(wordMergeFile(dir, 'doc.md'), { merged: 0, left: 1, note: 'a conflict marker is left after the word merge, so the file stays as git left it' });
   assert.equal(fs.readFileSync(path.join(dir, 'doc.md'), 'utf8'), `<<<<<<< ours\n${main}||||||| base\n${base}=======\n${task}>>>>>>> theirs\n`);
 });
+
+// DH-1785: the lane and the hornbook-conflict prepare gate run one word merge; a gate cannot import src and hb's host
+// files cannot import a workflow component, so the module ships as two copies.
+test('the two word merge module copies are byte-identical', () => {
+  const root = path.join(import.meta.dirname, '..');
+  const copy = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+  assert.equal(copy('components/workflows/.shared/wordmerge.mjs'), copy('components/backlog/lib/wordmerge.mjs'));
+});

@@ -810,7 +810,7 @@ table.metrics.compare{min-width:0;table-layout:auto}
 .trend-line{display:block;width:100%;height:auto}
 .trend-series{fill:none;stroke:var(--accent);stroke-width:2}
 .trend-point{fill:var(--accent)}
-.trend-release{stroke:var(--warn);stroke-dasharray:2 2}
+.trend-release{stroke:var(--warn);stroke-width:2}
 .trend-finding{font-size:12px;color:var(--muted)}
 .trend-note{margin:0 0 14px;font-size:13px;color:var(--muted)}
 `;

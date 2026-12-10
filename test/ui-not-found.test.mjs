@@ -5,6 +5,8 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
+import { statePath } from '../src/names.mjs';
+import { writeFile } from '../src/util.mjs';
 
 const shopFixture = () => snapshot('ui-not-found-shop', () => setup(1));
 
@@ -12,6 +14,8 @@ const shopFixture = () => snapshot('ui-not-found-shop', () => setup(1));
 async function start(t) {
   const out = output();
   const dir = install(shopFixture(), { name: 'shop' });
+  // The run journal holds another run, so old-run is a run the journal does not list.
+  writeFile(statePath(dir, 'runs.jsonl'), `${JSON.stringify({ run: 'new-run', workflow: 'hornbook-task' })}\n`);
   startUi(t, [dir], optionsFor(boxFor('not-found'), out, { signals: new EventEmitter() }));
   const url = await pageUrl(out);
   return async (address) => {

@@ -1147,7 +1147,7 @@ test('DH-1399: a task newer than the page\'s ledger revision answers a notice th
   const url = await pageUrl(out);
   const same = await fetch(new URL('/p/shop/task/DH-2', url));
   assert.equal(same.status, 404, 'with the tip at the pinned revision a missing task stays 404');
-  assert.match(await same.text(), /no task/);
+  assert.match(await same.text(), /hb ui cannot find task DH-2\./);
   task(dir, ['new', 'Newer-Task-Marker'], { as: 'claude:coord' });
   tipNow = localTip(dir);
   assert.notEqual(tipNow, pinned, 'the new task moved the local ledger tip');

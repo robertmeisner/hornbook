@@ -6,11 +6,14 @@ import path from 'node:path';
 import { badge, details, escapeHtml as escape, howLink } from './ui-components.mjs';
 
 // The bounds: the page never indexes or reads more than this, and says so when it leaves documents out.
-export const LIMITS = { documents: 1000, blobBytes: 256 * 1024, totalBytes: 32 * 1024 * 1024, results: 50, query: 200, paragraph: 20000, depth: 16 };
+export const LIMITS = { documents: 1000, blobBytes: 256 * 1024, totalBytes: 32 * 1024 * 1024, results: 50, query: 200, paragraph: 20000, depth: 16, imageBytes: 4 * 1024 * 1024, contentsWords: 3000 };
 
-// Root Markdown files and Markdown anywhere under docs/. A path with a hidden or generated folder is never a document.
-const IN_SCOPE = (p) => /\.md$/i.test(p) && (!p.includes('/') || p.startsWith('docs/'))
-  && !p.split('/').some((part) => part.startsWith('.') || part === 'node_modules');
+// Root files and files anywhere under docs/. A path with a hidden or generated folder is never read.
+const IN_TREE = (p) => (!p.includes('/') || p.startsWith('docs/')) && !p.split('/').some((part) => part.startsWith('.') || part === 'node_modules');
+const IN_SCOPE = (p) => /\.md$/i.test(p) && IN_TREE(p);
+// DH-1736: the project's own images in the same tree, which a document shows and the view serves by their address.
+const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
+const imageType = (p) => IMAGE_TYPES[/\.(\w+)$/.exec(p)?.[1].toLowerCase()];
 
 // Git is started in the project folder with its repository fixed by that folder, never by the caller's environment.
 function git(dir, args, input) {
@@ -30,17 +33,23 @@ export function loadDocuments(dir) {
   try {
     const commit = git(dir, ['rev-parse', '--verify', 'HEAD^{commit}']).toString().trim();
     const files = new Map();
+    const images = new Map();
     let omitted = 0;
     let total = 0;
     for (const entry of git(dir, ['ls-tree', '-r', '-l', '-z', commit]).toString('utf8').split('\0')) {
       const m = /^(\d{6}) (\w+) ([0-9a-f]+) +(\d+|-)\t([\s\S]*)$/.exec(entry);
-      if (!m || m[2] !== 'blob' || (m[1] !== '100644' && m[1] !== '100755') || !IN_SCOPE(m[5])) continue;
+      if (!m || m[2] !== 'blob' || (m[1] !== '100644' && m[1] !== '100755')) continue;
       const size = Number(m[4]);
+      if (imageType(m[5]) && IN_TREE(m[5])) {
+        if (size <= LIMITS.imageBytes && images.size < LIMITS.documents) images.set(m[5], { sha: m[3], size });
+        continue;
+      }
+      if (!IN_SCOPE(m[5])) continue;
       if (size > LIMITS.blobBytes || files.size >= LIMITS.documents || total + size > LIMITS.totalBytes) { omitted += 1; continue; }
       total += size;
       files.set(m[5], { sha: m[3], size });
     }
-    return { dir, commit, files, omitted };
+    return { dir, commit, files, images, omitted };
   } catch (e) {
     return { dir, error: e.message };
   }
@@ -68,8 +77,9 @@ export const addressOf = (key, file) => `/p/${encodeURIComponent(key)}/docs/${fi
 
 export const slug = (text) => text.toLowerCase().replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/ +/g, '-');
 
-// A link target resolved against the indexed tree: a path inside it, or null (external, outside, or not indexed).
-function resolveTarget(target, ctx) {
+// A link target resolved against the indexed tree (`index`: documents, or images): a path inside it, or null (external,
+// outside, or not indexed).
+function resolveTarget(target, ctx, index = ctx.docs.files) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('//')) return null;
   let [file, fragment = ''] = target.split('#');
   file = file.split('?')[0];
@@ -77,7 +87,7 @@ function resolveTarget(target, ctx) {
   if (!file) return null;
   const joined = file.startsWith('/') ? file.slice(1) : path.posix.join(path.posix.dirname(ctx.file), file);
   const resolved = path.posix.normalize(joined);
-  if (resolved.startsWith('../') || resolved === '..' || !ctx.docs.files.has(resolved)) return null;
+  if (resolved.startsWith('../') || resolved === '..' || !index?.has(resolved)) return null;
   return { file: resolved, fragment };
 }
 
@@ -86,6 +96,18 @@ function resolveTarget(target, ctx) {
 const LABEL = String.raw`(?:[^[\]\\]|\\.)*`;
 const IMAGE = String.raw`!\[${LABEL}\]\(\s*(?:<[^>]*>|[^\s)]*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`;
 const LINK = new RegExp(String.raw`!?\[(${LABEL}|${IMAGE})\]\(\s*(<[^>]*>|[^\s)]*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`, 'y');
+// An HTML image tag and one attribute's value from its attributes.
+const IMG_TAG = /<img\s((?:[^<>"']|"[^"]*"|'[^']*')*)\/?>/iy;
+const attr = (attrs, name) => (new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(attrs) ?? []).slice(1).find((v) => v !== undefined);
+
+// A committed image of the indexed tree as an image element served from its own address; '' for any other address,
+// which is never fetched.
+function picture(target, alt, ctx, width) {
+  const found = resolveTarget(target, ctx, ctx.docs.images);
+  return found ? `<img class="doc-picture" src="${escape(addressOf(ctx.key, found.file))}" alt="${escape(alt)}"${/^\d{1,4}$/.test(width ?? '') ? ` width="${width}"` : ''}>` : '';
+}
+// An HTML image tag's element when its source is a committed image, else ''.
+const pictureTag = (tag, ctx) => { const a = /^<img\s([\s\S]*?)\/?>$/i.exec(tag)?.[1] ?? ''; return picture(attr(a, 'src') ?? '', attr(a, 'alt') ?? '', ctx, attr(a, 'width')); };
 
 function inline(src, ctx) {
   if (src.length > LIMITS.paragraph) return escape(src);
@@ -96,14 +118,18 @@ function inline(src, ctx) {
     const c = src[i];
     let m;
     if (c === '\\' && /[!-/:-@[-`{-~]/.test(src[i + 1] ?? '')) { out += escape(src[i + 1]); i += 2; continue; }
+    if (c === '<' && (m = at(IMG_TAG))) {
+      const shown = pictureTag(m[0], ctx);
+      if (shown) { out += shown; i += m[0].length; continue; }
+    }
     if (c === '`' && (m = at(/(`+)([\s\S]*?[^`])\1(?!`)/y))) { out += `<code>${escape(m[2].trim())}</code>`; i += m[0].length; continue; }
     if ((c === '[' || (c === '!' && src[i + 1] === '['))
       && (m = at(LINK))) {
       const label = inline(m[1], ctx);
       const target = m[2].replace(/^<|>$/g, '');
       i += m[0].length;
-      // An image is never fetched: it shows as its description, or nothing without one.
-      if (m[0].startsWith('!')) { out += label && `<span class="doc-image">${label}</span>`; continue; }
+      // An image of the project's own tree shows; any other is never fetched: it shows as its description, or nothing.
+      if (m[0].startsWith('!')) { out += picture(target, m[1].replace(/\\(.)/g, '$1'), ctx) || (label && `<span class="doc-image">${label}</span>`); continue; }
       if (target.startsWith('#')) { out += `<a href="#${escape(encodeURIComponent(target.slice(1)))}">${label}</a>`; continue; }
       const found = resolveTarget(target, ctx);
       // An address that is not an indexed document stays inert text: the reader still sees it, nothing can open it.
@@ -173,6 +199,13 @@ function blocks(lines, ctx, depth = 0) {
     if (/^ {0,3}>/.test(line)) {
       const quote = [];
       while (i < lines.length && /^ {0,3}>/.test(lines[i])) quote.push(lines[i++].replace(/^ {0,3}> ?/, ''));
+      // DH-1736: a GitHub alert (`> [!NOTE]` and its kin) is a note box titled by its kind.
+      const alert = /^\[!(note|tip|important|warning|caution)\]\s*$/i.exec(quote[0]);
+      if (alert) {
+        const kind = alert[1].toLowerCase();
+        out += `<div class="doc-note doc-note-${kind}" role="note"><p class="doc-note-title">${kind[0].toUpperCase()}${kind.slice(1)}</p>${blocks(quote.slice(1), ctx, depth + 1)}</div>\n`;
+        continue;
+      }
       out += `<blockquote>${blocks(quote, ctx, depth + 1)}</blockquote>\n`;
       continue;
     }
@@ -217,8 +250,9 @@ function blocks(lines, ctx, depth = 0) {
       if (i > start && /^ {0,3}=+\s*$/.test(lines[i])) { level = 1; i += 1; break; }
       if (i > start && /^ {0,3}-+\s*$/.test(lines[i])) { level = 2; i += 1; break; }
       if (i > start && startsBlock(lines[i], lines[i + 1])) break;
-      // A line led by a presentational tag loses those tags and keeps its text; any other tag stays escaped text.
-      const kept = PRESENTATIONAL_LEAD.test(lines[i].trim()) ? lines[i].replace(PRESENTATIONAL, '').trim() : lines[i].trim();
+      // A line led by a presentational tag loses those tags, but an image of a committed file, and keeps its text; any
+      // other tag stays escaped text.
+      const kept = PRESENTATIONAL_LEAD.test(lines[i].trim()) ? lines[i].replace(PRESENTATIONAL, (tag) => (/^<img\s/i.test(tag) && pictureTag(tag, ctx) ? tag : '')).trim() : lines[i].trim();
       if (kept) para.push(kept);
     }
     const text = para.join('\n');
@@ -341,11 +375,63 @@ export const firstSentence = (text, cap) => outline(text, cap).summary;
 
 // Each listed document's title and summary, read once per page from the pinned blobs and kept on its index.
 function outlines(docs, files) {
-  if (!docs.outlines) {
-    const texts = readBlobs(docs, files.map((f) => docs.files.get(f).sha));
-    docs.outlines = new Map(files.map((f, n) => [f, outline(texts[n])]));
+  docs.outlines ??= new Map();
+  const missing = files.filter((f) => !docs.outlines.has(f));
+  if (missing.length) {
+    const texts = readBlobs(docs, missing.map((f) => docs.files.get(f).sha));
+    missing.forEach((f, n) => docs.outlines.set(f, outline(texts[n])));
   }
   return docs.outlines;
+}
+
+// ---- Sections, for search and contents (DH-1736) ------------------------------------------------------------------
+
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+const unescapeHtml = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
+// Rendered HTML as the words a reader sees: block tags part words, inline tags do not.
+const textOf = (html) => unescapeHtml(html.replace(/<\/?(?:p|h[1-6]|li|ul|ol|pre|blockquote|div|table|thead|tbody|tr|td|th|hr|br|details|summary)\b[^>]*>/g, ' ')
+  .replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+
+// A rendered document cut at its headings: each section's heading id, heading text and words; the text before the
+// first heading has id ''.
+const sectionsOf = (html) => html.split(/(?=<h[1-6] id=")/).map((part) => {
+  const head = /^<h([1-6]) id="([^"]*)">([\s\S]*?)<\/h\1>/.exec(part);
+  return { id: head ? head[2] : '', title: head ? textOf(head[3]) : '', text: textOf(part) };
+});
+
+// A document's sections, rendered once per page from the pinned blob and kept on its index.
+function sections(docs, file, text) {
+  docs.sections ??= new Map();
+  if (!docs.sections.has(file)) docs.sections.set(file, sectionsOf(renderMarkdown(text, { docs, key: '', file })));
+  return docs.sections.get(file);
+}
+
+// About 70 characters before a match and 90 after it, widened or narrowed to whole words, with an ellipsis where cut.
+function snippet(text, hit) {
+  const end = hit.index + hit[0].length;
+  let from = Math.max(0, hit.index - 70);
+  let to = Math.min(text.length, end + 90);
+  if (from > 0 && text[from - 1] !== ' ') {
+    const space = text.indexOf(' ', from);
+    from = space >= 0 && space < hit.index ? space + 1 : text.lastIndexOf(' ', hit.index - 1) + 1;
+  }
+  if (to < text.length && text[to] !== ' ') {
+    const space = text.lastIndexOf(' ', to);
+    const after = text.indexOf(' ', end);
+    to = space >= end ? space : after < 0 ? text.length : after;
+  }
+  return `${from > 0 ? '…' : ''}${escape(text.slice(from, hit.index))}<mark>${escape(hit[0])}</mark>${escape(text.slice(end, to))}${to < text.length ? '…' : ''}`;
+}
+
+// The contents of a long document: its second- and third-level headings, after its title when it opens with one.
+function withContents(html) {
+  if (textOf(html).split(' ').length <= LIMITS.contentsWords) return html;
+  const items = [...html.matchAll(/<h([23]) id="([^"]*)">([\s\S]*?)<\/h\1>/g)]
+    .map((m) => `<li class="doc-toc-${m[1]}"><a href="#${escape(encodeURIComponent(unescapeHtml(m[2])))}">${escape(textOf(m[3]))}</a></li>`);
+  if (!items.length) return html;
+  const toc = `<details class="doc-toc" open><summary>Contents</summary><ol>${items.join('')}</ol></details>\n`;
+  const title = /^<h1 id="[^"]*">[\s\S]*?<\/h1>\n/.exec(html);
+  return title ? `${title[0]}${toc}${html.slice(title[0].length)}` : `${toc}${html}`;
 }
 
 // ---- Views -------------------------------------------------------------------------------------------------------
@@ -370,11 +456,14 @@ export const DOCS_STYLE = `
 .docs-hit{margin:0 0 10px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .docs-hit a{font-weight:600;text-decoration:none}
 .docs-hit p{margin:4px 0 0;color:var(--muted);font-size:13px}
+.docs-hit-section{color:var(--muted);font-weight:500}
 .docs-hit mark{background:var(--warn-bg);color:var(--text);border-radius:3px;padding:0 2px}
 .reader{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);gap:20px;align-items:start}
 .reader>.doc-nav{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding:10px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);font-size:13px}
-@media (max-width:900px){.reader{grid-template-columns:minmax(0,1fr)}.reader>.doc-nav{position:static;max-height:none}}
-.doc-nav h2{margin:10px 8px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+@media (max-width:900px){.reader{grid-template-columns:minmax(0,1fr);gap:12px}.reader>.doc-nav{position:static;max-height:none;padding:4px 8px}}
+.doc-nav-fold>summary{cursor:pointer;margin:6px 8px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.doc-nav-fold[open]>summary{margin-bottom:8px}
+@media (min-width:901px){.doc-nav-fold::details-content{content-visibility:visible}.doc-nav-fold>summary{pointer-events:none;list-style:none}.doc-nav-fold>summary::-webkit-details-marker{display:none}}
 .doc-nav ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
 .doc-nav a{display:block;padding:5px 8px;border-radius:8px;color:var(--muted);text-decoration:none;word-break:break-word}
 .doc-nav a:hover{background:var(--panel-2);color:var(--text)}
@@ -395,6 +484,16 @@ export const DOCS_STYLE = `
 .doc th{background:var(--panel-2);font-weight:600}
 .doc hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 .doc-unlinked{color:var(--muted)}
+.doc-picture{max-width:100%;height:auto;vertical-align:middle}
+.doc-toc{margin:0 0 18px;padding:10px 16px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;font-size:14px}
+.doc-toc>summary{cursor:pointer;font-weight:600;color:var(--muted)}
+.doc .doc-toc ol{margin:6px 0 0;padding-left:20px}
+.doc-toc .doc-toc-3{margin-left:16px;list-style:circle}
+.doc-note{margin:0 0 14px;padding:10px 16px;background:var(--panel-2);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px}
+.doc .doc-note-title{margin:0 0 6px;font-weight:600;color:var(--accent)}
+.doc .doc-note>:last-child{margin-bottom:0}
+.doc-note-tip{border-left-color:var(--ok)}.doc .doc-note-tip .doc-note-title{color:var(--ok)}
+.doc-note-warning,.doc-note-caution{border-left-color:var(--warn)}.doc .doc-note-warning .doc-note-title,.doc .doc-note-caution .doc-note-title{color:var(--warn)}
 .doc-image{display:inline-block;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel-2);color:var(--muted);font-size:12px;line-height:1.6}
 `;
 
@@ -431,17 +530,16 @@ function hits(project, docs, query) {
   const texts = readBlobs(docs, files.map((f) => docs.files.get(f).sha));
   const found = [];
   files.forEach((file, n) => {
-    const name = re.test(file);
-    const body = re.exec(texts[n]);
-    if (!name && !body) return;
-    let snippet = '';
-    if (body) {
-      const from = Math.max(0, body.index - 70);
-      const clip = texts[n].slice(from, body.index + body[0].length + 90).replace(/\s+/g, ' ');
-      const hit = re.exec(clip);
-      snippet = hit ? `${escape(clip.slice(0, hit.index))}<mark>${escape(hit[0])}</mark>${escape(clip.slice(hit.index + hit[0].length))}` : escape(clip);
-    }
-    found.push(`<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}">${escape(file)}</a>${snippet ? `<p>${snippet}</p>` : ''}</li>`);
+    const body = re.test(texts[n]);
+    if (!body && !re.test(file)) return;
+    // The first section whose rendered words match, read as plain text and opened at its heading; a match only in
+    // the Markdown source (an address, a comment) or in the name opens the document's top.
+    let shown = null;
+    let hit = null;
+    if (body) shown = sections(docs, file, texts[n]).find((part) => (hit = re.exec(part.text)));
+    const at = shown?.id ? `#${escape(encodeURIComponent(unescapeHtml(shown.id)))}` : '';
+    const section = shown?.title ? ` <span class="docs-hit-section">› ${escape(shown.title)}</span>` : '';
+    found.push(`<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(file)}${section}</a>${shown ? `<p>${snippet(shown.text, hit)}</p>` : ''}</li>`);
   });
   return found;
 }
@@ -484,13 +582,18 @@ export function documentView(project, file) {
   const crumb = `<p class="crumb"><a href="/p/${key}/docs">Documents</a> / ${escape(file)}${howLink(project.key, 'documents', 'a-document')}</p>`;
   let text;
   try { [text] = readBlobs(docs, [entry.sha]); } catch (e) { return `${crumb}${unavailable(project, { error: e.message })}`; }
-  // The reader lists only the open document's group, so the page does not grow with the whole index.
+  // The reader lists only the open document's group, so the page does not grow with the whole index. DH-1736: the list
+  // is folded so a phone shows the document first; a wide window unfolds it (DOCS_STYLE). Rows show titles.
   const group = groupOf(file);
-  const nav = `<nav class="doc-nav" aria-label="Documents"><a class="doc-nav-all" href="/p/${key}/docs">All documents</a><h2>${GROUPS[group][0]}</h2><ul>${inGroup(docs, group).map((f) => `<li><a href="${escape(addressOf(project.key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(f)}</a></li>`).join('')}</ul></nav>`;
+  const listed = inGroup(docs, group);
+  let known = new Map();
+  try { known = outlines(docs, listed); } catch {}
+  const rows = listed.map((f) => `<li><a href="${escape(addressOf(project.key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(known.get(f)?.title || path.posix.basename(f))}</a></li>`).join('');
+  const nav = `<nav class="doc-nav" aria-label="Documents"><details class="doc-nav-fold"><summary>${GROUPS[group][0]} ${badge(listed.length)}</summary><a class="doc-nav-all" href="/p/${key}/docs">All documents</a><ul>${rows}</ul></details></nav>`;
   return `${crumb}
 ${details('Link and commit', `<p class="stable">Stable link: <a class="stable-link" href="${escape(addressOf(project.key, file))}">${escape(addressOf(project.key, file))}</a> &middot; committed at ${escape(docs.commit.slice(0, 12))}</p>`)}
 <div class="reader">${nav}
-<article class="doc">${renderMarkdown(text, { docs, key: project.key, file })}</article></div>`;
+<article class="doc">${withContents(renderMarkdown(text, { docs, key: project.key, file }))}</article></div>`;
 }
 
 // DH-1256: the Documents view's descriptor, which src/ui-views.mjs registers.
@@ -507,6 +610,11 @@ export const DOCUMENTS_VIEW = {
   route({ project, parts, query }) {
     if (parts[2] !== 'docs') return null;
     if (parts.length === 3) return documentsView(project, query.get('q') ?? '');
-    return parts.slice(3).some((p) => p.includes('/') || p.includes('\0')) ? null : documentView(project, parts.slice(3).join('/'));
+    if (parts.slice(3).some((p) => p.includes('/') || p.includes('\0'))) return null;
+    const file = parts.slice(3).join('/');
+    // DH-1736: a committed image of the document tree answers as its own bytes, from the pinned commit.
+    const image = project.docs?.images?.get(file);
+    if (image) return { type: imageType(file), bytes: git(project.docs.dir, ['cat-file', 'blob', image.sha]) };
+    return documentView(project, file);
   },
 };

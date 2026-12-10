@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { archiveRecords, recordsPlan } from '../src/records-archive.mjs';
+import { archiveRecords, recordsPlan, tarArchive } from '../src/records-archive.mjs';
 import { HARNESS_GITIGNORE } from '../src/util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '..', 'bin', 'hb.mjs');
@@ -60,7 +60,7 @@ function fixture({ gitRepo = false } = {}) {
   if (gitRepo) {
     fs.writeFileSync(path.join(state, '.gitignore'), HARNESS_GITIGNORE);
     fs.writeFileSync(path.join(project, 'README.md'), 'x\n');
-    const git = (...a) => execFileSync('git', a, { cwd: project, encoding: 'utf8' });
+    const git = (...a) => execFileSync('git', a, { cwd: project, encoding: 'utf8', windowsHide: true });
     git('init', '-q');
     git('add', '-A');
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init');
@@ -111,7 +111,7 @@ test('--yes archives each eligible run, indexes it and removes only its original
     // Restoring gives the removed files back byte for byte.
     const out = path.join(TEST_TMP, `restore-${run}`);
     fs.mkdirSync(out);
-    execFileSync('tar', ['-xzf', path.join(dir, `${run}.tar.gz`)], { cwd: out });
+    execFileSync('tar', ['-xzf', path.join(dir, `${run}.tar.gz`)], { cwd: out, windowsHide: true });
     const restored = snapshot(out);
     const expected = Object.fromEntries(gone(run).map((p) => [p.startsWith(f.ws) ? path.join(out, path.relative(f.ws, p)) : path.join(out, path.basename(p)), before[p]]));
     assert.deepEqual(restored, expected);
@@ -124,7 +124,7 @@ test('--yes archives each eligible run, indexes it and removes only its original
 
 test('the archive stays out of git status in a project with the generated ignore file', () => {
   const f = fixture({ gitRepo: true });
-  const status = () => execFileSync('git', ['status', '--porcelain'], { cwd: f.project, encoding: 'utf8' });
+  const status = () => execFileSync('git', ['status', '--porcelain'], { cwd: f.project, encoding: 'utf8', windowsHide: true });
   assert.equal(status(), '');
   const r = archiveRecords(f.project, opts(f));
   assert.equal(r.archived.length, 2);
@@ -133,7 +133,7 @@ test('the archive stays out of git status in a project with the generated ignore
 
 test('a failed archive write keeps the run and names it; an unreadable run list or ledger writes nothing', () => {
   const f = fixture();
-  const r = archiveRecords(f.project, opts(f, { archiver: (file, parts) => { if (file.includes(R.delivery)) throw new Error('disk full'); return execFileSync('tar', ['-czf', file, ...parts.flatMap((p) => ['-C', p.cwd, p.name])]); } }));
+  const r = archiveRecords(f.project, opts(f, { archiver: (file, parts) => { if (file.includes(R.delivery)) throw new Error('disk full'); return tarArchive(file, parts); } }));
   assert.deepEqual(r.failed, [{ run: R.delivery, error: 'disk full' }]);
   assert.deepEqual(r.archived.map((a) => a.run), [R.older]);
   assert.ok(fs.existsSync(path.join(f.ws, 'artifacts', 'runs', R.delivery, 'a.json')));
@@ -151,7 +151,7 @@ test('a failed archive write keeps the run and names it; an unreadable run list 
 
 test('hb clean --records refuses without a positive whole number of days', () => {
   for (const args of [['--records'], ['--records', '--older-than', '0'], ['--records', '--older-than', '2.5'], ['--older-than', '3']]) {
-    const r = spawnSync(process.execPath, [HB, 'clean', ...args], { cwd: TEST_TMP, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [HB, 'clean', ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
     assert.notEqual(r.status, 0, args.join(' '));
     assert.match(r.stderr, /older-than/, args.join(' '));
   }

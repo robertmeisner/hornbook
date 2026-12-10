@@ -1,12 +1,4 @@
-> [!NOTE]
-> **For AI agents:** read [AGENTS.md](AGENTS.md), the [operating reference](docs/readme-reference.md), the [guide](docs/guide.md) and the [hb-guide skill source](docs/agent-guide.md) before you act. Those documents carry the exact commands and rules; this page is written for people.
-
-<p align="center">
-  <img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="96">
-  <br>
-  <img src="docs/assets/hero.png" alt="The Hornbook monogram and wordmark above one brass ribbon that joins six stations in order: groom, build, review, integrate, verify and accept" width="740">
-</p>
-<p align="center"><em>The full route a task takes, from grooming to the owner's acceptance. “Integrate” means preparing the candidate; it lands only after verification.</em></p>
+<img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="96" align="right">
 
 # Hornbook
 
@@ -17,6 +9,11 @@
 
 Hornbook lets a team hand work to AI coding agents and land only the changes that a reviewer, the team's own checks and a person have approved.
 
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme-how-it-works-narrow.svg">
+  <img src="docs/assets/readme-how-it-works.svg" alt="How it works, four steps from left to right: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result">
+</picture>
+
 ## Why a team uses it
 
 - **Work you can trust.** A reviewer that did not build the change checks it, and your project's own checks decide whether it lands. source: `components/workflows/hornbook-task/hornbook-task.yaml`, 2026-12-04
@@ -24,19 +21,29 @@ Hornbook lets a team hand work to AI coding agents and land only the changes tha
 - **Everything stays in your own Git.** Every task, approval, review and acceptance is recorded on the `hb/backlog` branch of your repository. source: `components/backlog/lib/ledger.mjs`, 2026-12-04
 - **Used on itself.** Hornbook is built with Hornbook: 1,003 of its own tasks have been accepted and closed as DONE. source: `hb task list --all`, 2026-12-04
 
-## How it works
+> [!NOTE]
+> **For AI agents:** read [AGENTS.md](AGENTS.md), the [operating reference](docs/readme-reference.md), the [guide](docs/guide.md) and the [hb-guide skill source](docs/agent-guide.md) before you act. Those documents carry the exact commands and rules; this page is written for people.
 
-![Four steps from left to right: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result](docs/assets/readme-how-it-works.svg)
+<p align="center">
+  <img src="docs/assets/hero.png" alt="The Hornbook monogram and wordmark above one brass ribbon that joins six stations in order: groom, build, review, integrate, verify and accept" width="740">
+</p>
+<p align="center"><em>The full route a task takes, from grooming to the owner's acceptance. “Integrate” means preparing the candidate; it lands only after verification.</em></p>
 
 A person's approval comes before the build and after the checks; the [task stages](docs/guide/features.md#how-work-moves) show the whole route.
 
 ## Before and after
 
-![A comparison table: with a coding agent alone you describe a change in a chat, read the diff yourself and keep only the chat; through Hornbook the change is an approved task, is reviewed and checked, accepted by a person and recorded in Git](docs/assets/readme-before-after.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme-before-after-narrow.svg">
+  <img src="docs/assets/readme-before-after.svg" alt="A comparison table: with a coding agent alone you describe a change in a chat, read the diff yourself and keep only the chat; through Hornbook the change is an approved task, is reviewed and checked, accepted by a person and recorded in Git">
+</picture>
 
 ## See the work in hb ui
 
-![A drawn schematic of the hb ui Tasks view: a sidebar of views, a top bar with the Board, List and Links switch, and task cards in a column for each stage](docs/assets/readme-hb-ui.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme-hb-ui-narrow.svg">
+  <img src="docs/assets/readme-hb-ui.svg" alt="A drawn schematic of the hb ui Tasks view: a sidebar of views, a top bar with the Board, List and Links switch, and task cards in a column for each stage">
+</picture>
 
 `hb ui` opens one read-only page for your projects: what needs you, what agents are doing, every task by stage, runs, costs and decisions.
 

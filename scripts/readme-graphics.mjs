@@ -5,14 +5,19 @@ import { writeFileSync } from 'node:fs';
 // The DH-117 brand palette (docs/assets/prompts.md): ink navy, ivory, antique brass and bronze. The opaque ivory
 // panel keeps every label and connector legible on light and dark pages alike.
 const NAVY = '#1b2a41', IVORY = '#f8f1e1', PAPER = '#efe3c6', BRASS = '#b08d57', BRONZE = '#7a4e22';
-const W = 740;
 const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-const text = (x, y, lines, attrs = '') => `<text x="${x}" y="${y}"${attrs}>${lines
-  .map((line, i) => `<tspan x="${x}" dy="${i ? 15 : 0}">${esc(line)}</tspan>`).join('')}</text>`;
+const text = (x, y, lines, attrs = '', lead = 15) => `<text x="${x}" y="${y}"${attrs}>${lines
+  .map((line, i) => `<tspan x="${x}" dy="${i ? lead : 0}">${esc(line)}</tspan>`).join('')}</text>`;
+// Rewraps lines into lines of at most `max` characters, for the narrow drawings (DH-1652).
+const wrap = (lines, max) => lines.join(' ').split(' ').reduce((out, word) => {
+  if (out.length && `${out.at(-1)} ${word}`.length <= max) out[out.length - 1] += ` ${word}`;
+  else out.push(word);
+  return out;
+}, []);
 const box = (x, y, w, h, cls) => `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>`;
 const arrow = (x1, y1, x2, y2) => `<path class="link" d="M${x1} ${y1}L${x2} ${y2}" marker-end="url(#head)"/>`;
 
-function svg(name, height, title, body, style = '') {
+function svg(name, height, title, body, style = '', W = 740) {
   writeFileSync(new URL(`../docs/assets/readme-${name}.svg`, import.meta.url), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${height}" width="${W}" height="${height}" role="img" aria-labelledby="title">
   <title id="title">${esc(title)}</title>
   <style>
@@ -101,7 +106,10 @@ const parts = [
     + 'and the workflows read task and receipt records from the hb/backlog Git ledger.', body);
 }
 
-// DH-1536: how a task goes from an idea to an accepted change, in four plain steps side by side.
+// DH-1536: how a task goes from an idea to an accepted change, in four plain steps side by side. It is kept short (no
+// heading or footer of its own) so the README's first screen shows it with the promise and the value points.
+const HOW_TITLE = 'How Hornbook works in four steps: an idea becomes a small task with acceptance criteria, an AI agent '
+  + 'builds it, an independent reviewer and your own checks test it, and a person accepts the result.';
 const steps = [
   { title: '1. Plan', about: ['An idea becomes a', 'small task with clear', 'acceptance criteria.'] },
   { title: '2. Build', about: ['An AI agent builds', 'the change on its', 'own branch.'] },
@@ -109,21 +117,22 @@ const steps = [
   { title: '4. Accept', about: ['A person accepts the', 'result, or sends it', 'back.'] },
 ];
 {
-  const X = 18, BOX_W = 158, GAP = 24, TOP = 54, HEAD = 34, BODY = 68;
-  const body = [text(X, 34, ['How it works'], ' class="heading"')];
+  const X = 18, BOX_W = 158, GAP = 24, TOP = 14, HEAD = 32, BODY = 60;
+  const body = [];
   steps.forEach((step, i) => {
     const x = X + i * (BOX_W + GAP);
     body.push(box(x, TOP, BOX_W, HEAD + BODY, 'shared'), box(x, TOP, BOX_W, HEAD, 'node'));
-    body.push(text(x + BOX_W / 2, TOP + HEAD / 2 + 5, [step.title], ' class="node-label"'), text(x + 12, TOP + HEAD + 22, step.about));
+    body.push(text(x + BOX_W / 2, TOP + HEAD / 2 + 5, [step.title], ' class="node-label"'), text(x + 12, TOP + HEAD + 18, step.about));
     if (i < steps.length - 1) body.push(arrow(x + BOX_W + 3, TOP + HEAD + BODY / 2, x + BOX_W + GAP - 3, TOP + HEAD + BODY / 2));
   });
-  body.push(text(X, TOP + HEAD + BODY + 30, ['Each step is recorded on the hb/backlog branch of your own Git repository.'], ' class="gate"'));
-  svg('how-it-works', TOP + HEAD + BODY + 50, 'How Hornbook works in four steps: an idea becomes a small task with acceptance criteria, an AI agent '
-    + 'builds it, an independent reviewer and your own checks test it, and a person accepts the result. Each step is recorded '
-    + 'in your Git repository.', body);
+  svg('how-it-works', TOP + HEAD + BODY + TOP, HOW_TITLE, body);
 }
 
 // DH-1536: the same coding agent used alone and through Hornbook, one row per part of the work.
+const COMPARE_TITLE = 'Before and after: with a coding agent alone you describe a change in a chat, read its diff yourself, '
+  + 'merge when you choose and keep only the chat. Through Hornbook the change starts as an approved task with acceptance '
+  + 'criteria, an independent reviewer and your checks test it, a person accepts it, every decision is kept in your Git, and '
+  + 'time, tokens and cost are counted per task within spend limits.';
 const compare = [
   { part: 'The work', alone: ['You describe a change in a chat,', 'and the agent starts.'],
     hornbook: ['A small task with acceptance criteria,', 'approved by a person before it is built.'] },
@@ -151,14 +160,22 @@ const compare = [
     body.push(box(COL + COL_W + GAP, y, COL_W, h, 'full'), text(COL + COL_W + GAP + 12, y + 22, row.hornbook));
     y += h + GAP;
   }
-  svg('before-after', y + 14, 'Before and after: with a coding agent alone you describe a change in a chat, read its diff yourself, '
-    + 'merge when you choose and keep only the chat. Through Hornbook the change starts as an approved task with acceptance '
-    + 'criteria, an independent reviewer and your checks test it, a person accepts it, every decision is kept in your Git, and '
-    + 'time, tokens and cost are counted per task within spend limits.', body);
+  svg('before-after', y + 14, COMPARE_TITLE, body);
 }
 
 // DH-1536: a drawn schematic of the hb ui Tasks view: its sidebar, its top bar and the first columns of the board, with
 // generic card shapes and no task data.
+const uiStyle = (label) => `
+    .frame { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1.5 }
+    .side { fill: ${NAVY} }
+    .side-on { fill: ${BRASS} }
+    .side-title, .side-label { fill: ${IVORY} }
+    .side-title { font-size: 14px; font-weight: 700 }
+    .on { fill: ${NAVY}; font-weight: 700 }
+    .bar, .column { fill: ${PAPER} }
+    .col-label { font-size: ${label}px; font-weight: 700; fill: ${NAVY} }
+    .card { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1 }
+    .line { fill: ${PAPER} }`;
 const views = ['Overview', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'];
 const columns = [['Needs you', 2], ['With agents', 1], ['READY', 3], ['IMPLEMENTING', 2], ['REVIEW', 1]];
 {
@@ -191,15 +208,83 @@ const columns = [['Needs you', 2], ['With agents', 1], ['READY', 3], ['IMPLEMENT
   body.push(text(X, TOP + FRAME_H + 24, ['More stage columns follow to the right: VERIFY, ACCEPTANCE and DONE.'], ' class="gate"'));
   svg('hb-ui', TOP + FRAME_H + 40, 'A drawn schematic of the hb ui Tasks view: a sidebar of views with Tasks selected, a top bar with the '
     + 'Board, List and Links switch, and the board, where each task is a card in a column for its stage after the Needs you and '
-    + 'With agents columns.', body, `
-    .frame { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1.5 }
-    .side { fill: ${NAVY} }
-    .side-on { fill: ${BRASS} }
-    .side-title, .side-label { fill: ${IVORY} }
-    .side-title { font-size: 14px; font-weight: 700 }
-    .on { fill: ${NAVY}; font-weight: 700 }
-    .bar, .column { fill: ${PAPER} }
-    .col-label { font-size: 11px; font-weight: 700; fill: ${NAVY} }
-    .card { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1 }
-    .line { fill: ${PAPER} }`);
+    + 'With agents columns.', body, uiStyle(11));
+}
+
+// DH-1652: narrow drawings of the three README pictures for a phone column of about 341 px, where GitHub would shrink a
+// 740 px drawing and its 12 px text to under half size. The README shows them through <picture> on a window up to 700 px.
+const NW = 340, NX = 14, NBOX = NW - 2 * NX, LEAD = 21;
+{
+  const LABEL_W = 96, GAP = 22;
+  const body = [];
+  let y = NX;
+  steps.forEach((step, i) => {
+    const h = 20 + 15 * step.about.length;
+    body.push(box(NX, y, NBOX, h, 'shared'), box(NX, y, LABEL_W, h, 'node'));
+    body.push(text(NX + LABEL_W / 2, y + h / 2 + 5, [step.title], ' class="node-label"'), text(NX + LABEL_W + 14, y + 22, step.about));
+    y += h;
+    if (i < steps.length - 1) body.push(arrow(NX + LABEL_W / 2, y + 2, NX + LABEL_W / 2, y + GAP - 2));
+    if (i < steps.length - 1) y += GAP;
+  });
+  svg('how-it-works-narrow', y + NX, HOW_TITLE, body, '', NW);
+}
+{
+  const MAX = 40, BAR = 26, GAP = 6;
+  const body = [text(NX, 32, ['Before and after:', 'one coding agent, alone and', 'through Hornbook'], ' class="heading"', LEAD)];
+  let y = 32 + 2 * LEAD + 30;
+  // The column headings of the wide drawing become a legend: a dashed box is the agent alone, a solid one Hornbook.
+  [['fast', 'A coding agent alone'], ['full', 'The same agent through Hornbook']].forEach(([cls, label]) => {
+    body.push(box(NX, y - 12, 26, 16, cls).replace('rx="8"', 'rx="4"'), text(NX + 36, y + 1, [label], ' class="tag"'));
+    y += 22;
+  });
+  y += 4;
+  for (const row of compare) {
+    body.push(box(NX, y, NBOX, BAR, 'stage'), text(NW / 2, y + BAR / 2 + 4.5, [row.part], ' class="stage-label"'));
+    y += BAR + GAP;
+    for (const [cls, lines] of [['fast', wrap(row.alone, MAX)], ['full', wrap(row.hornbook, MAX)]]) {
+      const h = 20 + 15 * lines.length;
+      body.push(box(NX, y, NBOX, h, cls), text(NX + 12, y + 22, lines));
+      y += h + GAP;
+    }
+    y += 10;
+  }
+  svg('before-after-narrow', y + NX - 16, COMPARE_TITLE, body, '', NW);
+}
+{
+  // The phone layout of the Tasks view (docs/guide/features.md): a menu button opens the sidebar, stage tabs pick the
+  // one stage column shown, here Needs you.
+  const TOP = 32 + LEAD + 18, BAR_H = 40, CARD_H = 44, PAD = 10;
+  const tabs = [...columns.map(([name]) => name), 'VERIFY', 'ACCEPTANCE', 'DONE'];
+  const body = [text(NX, 32, ['hb ui, the Tasks view', '(a drawing, not a screenshot)'], ' class="heading"', LEAD)];
+  const inner = [];
+  inner.push(`<rect class="bar" x="${NX}" y="${TOP}" width="${NBOX}" height="${BAR_H}" rx="8"/>`,
+    `<rect class="side" x="${NX + PAD}" y="${TOP + 8}" width="30" height="24" rx="5"/>`,
+    ...[0, 1, 2].map((k) => `<rect class="side-on" x="${NX + PAD + 8}" y="${TOP + 13 + 6 * k}" width="14" height="2"/>`),
+    text(NX + PAD + 42, TOP + 25, ['project / Tasks'], ' class="tag"'),
+    ...[['Board', 150], ['List', 96], ['Links', 58]].map(([name, end]) => text(NX + NBOX - end, TOP + 25, [name], ' class="gate"')));
+  let x = NX + PAD, y = TOP + BAR_H + 12;
+  tabs.forEach((name, i) => {
+    const w = 18 + 7.2 * name.length;
+    if (x + w > NX + NBOX - PAD) { x = NX + PAD; y += 30; }
+    inner.push(`<rect class="${i ? 'tab' : 'tab tab-on'}" x="${x}" y="${y}" width="${w}" height="24" rx="12"/>`,
+      text(x + w / 2, y + 16.5, [name], ` class="${i ? 'tab-label' : 'tab-label on'}"`));
+    x += w + 6;
+  });
+  y += 24 + 12;
+  const [name, cards] = columns[0];
+  const colH = 32 + cards * (CARD_H + 8) + 4;
+  inner.push(`<rect class="column" x="${NX + PAD}" y="${y}" width="${NBOX - 2 * PAD}" height="${colH}" rx="6"/>`,
+    text(NX + PAD + 10, y + 21, [name], ' class="col-label"'));
+  for (let c = 0; c < cards; c++) {
+    const cy = y + 32 + c * (CARD_H + 8), cx = NX + PAD + 8, cw = NBOX - 2 * PAD - 16;
+    inner.push(`<rect class="card" x="${cx}" y="${cy}" width="${cw}" height="${CARD_H}" rx="5"/>`,
+      text(cx + 10, cy + 18, ['Task card']), `<rect class="line" x="${cx + 10}" y="${cy + 27}" width="${cw - 60}" height="6" rx="3"/>`);
+  }
+  const frameH = y + colH + PAD - TOP;
+  body.push(`<rect class="frame" x="${NX}" y="${TOP}" width="${NBOX}" height="${frameH}" rx="8"/>`, ...inner);
+  svg('hb-ui-narrow', TOP + frameH + 16, 'A drawn schematic of the hb ui Tasks view on a phone: a menu button that opens the sidebar of views, '
+    + 'the Board, List and Links switch, a tab for each stage with Needs you selected, and the cards of that one stage.', body, `${uiStyle(12)}
+    .tab { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1 }
+    .tab-on { fill: ${PAPER}; stroke: ${BRONZE} }
+    .tab-label { text-anchor: middle }`, NW);
 }

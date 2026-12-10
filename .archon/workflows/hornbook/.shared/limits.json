@@ -5,6 +5,7 @@
   "dayUsd": 9999,
   "dayTokens": 1000000000000,
   "countEstimates": false,
+  "deriveStepCaps": false,
   "stepCaps": {
     "hornbook-adjudicate": {
       "propose": {
@@ -14,8 +15,8 @@
     },
     "hornbook-conflict": {
       "resolve": {
-        "usd": 0.36,
-        "samples": 15
+        "usd": 9999,
+        "samples": 0
       }
     },
     "hornbook-groom": {
@@ -95,14 +96,14 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.36,
-        "samples": 20
+        "usd": 9999,
+        "samples": 0
       }
     },
     "hornbook-retro": {
       "report": {
-        "usd": 0.42,
-        "samples": 7
+        "usd": 9999,
+        "samples": 0
       }
     },
     "hornbook-selftest": {},
@@ -112,8 +113,8 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 1.91,
-        "samples": 20
+        "usd": 9999,
+        "samples": 0
       },
       "fix-r1": {
         "usd": 9999,

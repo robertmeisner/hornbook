@@ -1,0 +1,94 @@
+// DH-1718 (issue #183): a hornbook-task run stopped from outside before its implement step wrote anything leaves
+// nothing to continue, so delivery starts a new build in its place; every other missing stop evidence still refuses.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { deliver } from '../src/deliver.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const version = 'a'.repeat(64), run = 'interrupted-run';
+const claim = { actor: { id: 'codex:worker' }, receipt: 'claim-2.json', baseline: 'b'.repeat(40) };
+
+// After fixture() in test/continuation.test.mjs: the run record and journal of a run interrupted 55 s after its start,
+// launched under an earlier claim, with the artifacts the issue lists and no implement-diagnostic.json or implement-stop.json.
+function fixture() {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'interrupted-')), artifacts = path.join(project, 'artifacts');
+  fs.mkdirSync(path.join(project, '.git'));
+  fs.mkdirSync(path.join(project, '.harness'));
+  fs.mkdirSync(artifacts);
+  const write = (file, value) => fs.writeFileSync(path.join(project, file), JSON.stringify(value));
+  const proof = { task: 'DH-1', version, actor: claim.actor.id, claimReceipt: 'claim-1.json', claimBaseline: claim.baseline, baseline: claim.baseline, release: 'test', branch: 'task-run' };
+  const provenance = { ...proof, run, workflow: 'hornbook-task', task: `Backlog task DH-1 (version ${version.slice(0, 12)}): task`, criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } };
+  const record = { run, workflow: 'hornbook-task', status: 'failed', verdict: 'interrupted', cause: 'SIGTERM', provenance };
+  const rows = [{ run, workflow: 'hornbook-task', artifacts, deliveryLaunch: proof }, { run, workflow: 'hornbook-task', artifacts },
+    { run, workflow: 'hornbook-task', verdict: 'interrupted', release: 'test', cause: 'SIGTERM', by: 'codex:worker', artifacts }];
+  const journal = () => fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  journal();
+  write('.harness/active.json', { release: 'test' });
+  write('artifacts/run-record.json', record);
+  write('artifacts/provenance.json', provenance);
+  for (const file of ['implement-status.json', 'message.md', 'progress.md', 'run-input.json', 'task-context.json']) write(`artifacts/${file}`, {});
+  const select = () => stoppedContinuation(project, { id: 'DH-1', version, claim, decisions: [] });
+  return { project, artifacts, record, rows, journal, write, select };
+}
+
+test('interrupted source with no implement output', () => {
+  assert.equal(fixture().select(), null);
+  // The journal line alone also marks the run interrupted: recordInterrupted keeps an earlier record verdict.
+  const f = fixture();
+  f.record.verdict = 'failed';
+  f.write('artifacts/run-record.json', f.record);
+  assert.equal(f.select(), null);
+});
+
+test('other missing evidence still refuses', () => {
+  const refuses = (f, why) => {
+    const continuation = f.select();
+    assert.equal(continuation?.action, 'blocked', why);
+    assert.equal(continuation.run, run, why);
+    assert.doesNotMatch(continuation.nextAction, /hornbook-task|--resume/, why);
+  };
+  const notInterrupted = fixture();
+  notInterrupted.record.verdict = 'blocked';
+  notInterrupted.write('artifacts/run-record.json', notInterrupted.record);
+  notInterrupted.rows.pop();
+  notInterrupted.journal();
+  refuses(notInterrupted, 'verdict not interrupted');
+  assert.equal(notInterrupted.select().reason, 'the source stop evidence is unavailable');
+  const stopped = fixture();
+  stopped.write('artifacts/implement-stop.json', { remaining: ['coordinator: decide'], coordinatorItems: ['coordinator: decide'] });
+  refuses(stopped, 'implement-stop.json present without implement-diagnostic.json');
+});
+
+// deliver() with injected dependencies, after fixture() in test/delivery-entry.test.mjs: a claimed IMPLEMENTING task
+// claimed again after its only source run, the run of the cases above.
+test('deliver starts a new build', async () => {
+  const f = fixture();
+  const calls = [], resumed = [];
+  let stage = 'IMPLEMENTING';
+  const deps = {
+    admission: 'coordinator confirmed the project instruction and capacity', recordAdmission: () => {}, sayAdmission: () => {},
+    now: () => '2026-01-01T00:00:00.000Z', refreshRefs: () => ({ ok: true }), active: () => ({ release: 'test' }),
+    task: (_project, args) => {
+      if (args[0] === 'show') return { ledger: 'l', version, meta: { coordinator: 'codex:worker', po: 'human:po', owner: 'human:owner' }, sections: { acceptance: 'criteria' } };
+      if (args[0] === 'history') return { ledger: 'l', history: [] };
+      return { ledger: 'l', version, stage, fastLane: null, claim, open: { task: [], code: [] }, children: [] };
+    },
+    runs: () => ({ runs: [], total: 0 }),
+    readJournals: () => [],
+    readReceipt: () => { throw new Error('no receipt'); },
+    resume: async (_project, id) => { resumed.push(id); throw new Error('the interrupted run is not resumed'); },
+    recover: () => { throw new Error('no run matches the launch message'); },
+    launch: async (_project, workflow) => {
+      calls.push(workflow);
+      stage = 'VERIFY';
+      return { verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } };
+    },
+  };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', deps);
+  assert.deepEqual(calls, ['hornbook-task'], JSON.stringify(result));
+  assert.deepEqual(resumed, []);
+  assert.equal(result.outcome, 'admission-required', result.reason);
+});

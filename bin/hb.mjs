@@ -1608,13 +1608,13 @@ const commands = {
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
-    if (opts.check) checkTiming = { record: 0, costRecord: 0, retire: 0 };
+    if (opts.check) checkTiming = { record: 0, verify: 0, receipt: 0, filing: 0, costRecord: 0, taskSizes: 0, retire: 0 };
     const recordStart = performance.now();
     const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
-      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery }));
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery, timing: checkTiming }));
     if (checkTiming) checkTiming.record = performance.now() - recordStart;
     if (r.operatorStop) return showOperatorStop(r);
-    const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify)) : null;
+    const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify, undefined, undefined, { timing: checkTiming })) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
@@ -1658,7 +1658,7 @@ const commands = {
       if (r.verdict !== 'running' && r.tokens && !r.stepBoundary) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
-        const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project));
+        const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { timing: checkTiming }));
         if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
         else if (c.error) console.error(`cost record not updated: ${c.error}`);
       }
@@ -1705,7 +1705,7 @@ const commands = {
       if (caps) console.error(caps);
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
-      const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project));
+      const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { timing: checkTiming }));
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);
     };

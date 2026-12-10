@@ -507,7 +507,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let slot = null;
   let admitted = false;
   if (admission) {
-    try { limit = admission.heavyCheckSettings(process.env).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
+    try { limit = admission.heavyCheckSettings(process.env, process.cwd()).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
     admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
     if (!admitted && limit > 0) {
       try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env }); }

@@ -22,21 +22,21 @@ Choose a cohort to read its figures; name it when you raise a figure with the co
 
 ### What it shows
 
-Six tiles lead the page, before the Period and Cohort pickers: Median lead time, First-pass build rate, Median review rounds, Cost per task, Spend and Suite time. Three answer a question above the figure (Are builds faster? Do more pass first time? Are they cheaper?) with a finding under it: the current and previous value, the word lower, higher or same, and better (green) or worse (red). Spend shows the same finding without a question. Each tile names its sample size.
+Six tiles lead the page, before the Period and Cohort pickers: Median lead time, First-pass build rate, Median review rounds, Cost per task, Spend and Suite time. Each shows its name, its figure and its six-week line. Median lead time, First-pass build rate, Cost per task and Spend add one line under the figure with the previous figure and better (green), worse (red) or same, such as `was 4.7 h · worse`. Hover a tile for its details: its question (Are builds faster? Do more pass first time? Are they cheaper?), the current and previous value with the word lower, higher or same, its sample size and its six-week caption.
 
 ### The rule
 
-Each tile reads one figure of the report for the shown cohort: lead time and cost per task from the report's headline, first-pass rate, review rounds and Spend from the cohort's whole-cohort row; Spend is the cohort's own total for the period, never summed across cohorts. Lower is better for every tile but the first-pass rate, where higher is better; same is neither. Suite time is the project's own full-suite time and belongs to no cohort. A value the report leaves empty reads missing and is never shown as zero; a previous period with no figure reads `no earlier data` and gives no word.
+Each tile reads one figure of the report for the shown cohort: lead time and cost per task from the report's headline, first-pass rate, review rounds and Spend from the cohort's whole-cohort row; Spend is the cohort's own total for the period, never summed across cohorts. Lower is better for every tile but the first-pass rate, where higher is better; same is neither. Suite time is the project's own full-suite time and belongs to no cohort. A value the report leaves empty reads missing and is never shown as zero, and its line names only the previous figure; a previous period with no figure reads `no earlier data` and gives no word.
 
 ### How to use it
 
-Read the three questions and Spend first. A worse word is a reason to look at the step chart and the measure tables for the step behind it. Judge a change by its sample size: a figure from two runs says little.
+Read the four `was` lines first. A worse word is a reason to look at the step chart and the measure tables for the step behind it. Judge a change by its sample size, in the tile's hover text: a figure from two runs says little.
 
 ## The six-week trend and release ticks
 
 ### What it shows
 
-A small line under each tile with its value for each of the last six weeks, and one finding under the line: the change from the first to the last week with a value, as lower, higher or same with its percent of the first value and better or worse, and how many of the six weeks had a value. A thin vertical tick marks each week a release was activated in; hover it for the release and day.
+A line as wide as each tile with a round point for its value in each of the last six weeks; hover a point for its week and value. The tile's hover text gives the line's finding: the change from the first to the last week with a value, as lower, higher or same with its percent of the first value and better or worse, and how many of the six weeks had a value. A short tick at the foot of the line, under its points, marks each week a release was activated in; hover it for the release and day.
 
 ### The rule
 

@@ -205,7 +205,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]  keep build and groom places full;
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
     the lane rechecks of --land included;
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
@@ -214,6 +214,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
     release or hb change; docs/guide/pump-continuous.md
+    --total N starts, claims and hands off nothing while N places are taken by the project's runs and launches,
+    whoever started them; not with --land; docs/guide/pump-total.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
@@ -545,7 +547,7 @@ const HELP = {
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
@@ -639,7 +641,7 @@ try {
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, park: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
-    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
+    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
@@ -1498,7 +1500,8 @@ const commands = {
       if (!/^\d+$/.test(opts[flag]) || Number(opts[flag]) < least) throw new Error(`--${flag} needs a whole number${least ? ` of at least ${least}` : ''}, not "${opts[flag]}"`);
       return Number(opts[flag]);
     };
-    const limits = { builds: count('builds', 0), grooms: count('grooms', 0), cycles: count('cycles', 1), once: opts.once };
+    const limits = { builds: count('builds', 0), grooms: count('grooms', 0), total: count('total', 1), cycles: count('cycles', 1), once: opts.once };
+    if (limits.total !== undefined && opts.land) throw new Error("--total cannot go with --land: a lane's rechecks start runs the pump does not count");
     for (const flag of ['cycles', 'once']) if (opts.continuous && opts[flag] !== undefined) throw new Error(`--continuous cannot go with --${flag}: a continuous pump has no cycle limit`);
     // DH-1725: --lane sets the landing batch size for this pump, over pump.lane in hornbook.json.
     const lane = opts.lane === undefined ? undefined : /^\d+$/.test(opts.lane) ? Number(opts.lane) : NaN;
@@ -1512,7 +1515,7 @@ const commands = {
       // The chain's first pump carries its own agent session; a successor carries the one it was given (DH-1606).
       const own = opts['carry-session'] === undefined && agentSession();
       const carried = opts['carry-session'] !== undefined ? parseSession(opts['carry-session']) : own?.pid || own?.pseudo ? own : null;
-      await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true, lane,
+      await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, profile: opts.profile, land: opts.land === true, lane,
         carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
     }
     else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane });

@@ -154,6 +154,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
   - [Hand-over](guide/pump-continuous.md#hand-over)
+- [`guide/pump-total.md`](guide/pump-total.md): `hb pump --total N`, one limit on all the workflows the pump starts: what takes a place, held answers, and why `--land` refuses it.
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
 - [`guide/groom-hold.md`](guide/groom-hold.md): `hb task groom-hold`, holding a REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
   - [The command](guide/groom-hold.md#the-command)

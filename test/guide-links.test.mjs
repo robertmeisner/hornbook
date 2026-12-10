@@ -18,8 +18,8 @@ before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the tes
 // DH-1561: the local remote page, after getting-started.md where hb init --local-remote is set up.
 // DH-1548: the page on evidence behind a decision follows tasks.md.
 const TOPIC_FILES = ['overview', 'features', 'getting-started', 'local-remote', 'checks', 'tasks', 'decision-evidence', 'landing', 'findings', 'runs',
-  // DH-1433: one page per hb ui view, linked in this order after runs.md; DH-1462 adds the manual's page, DH-1682 the signs'.
-  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'manual', 'signs'].map((v) => `ui-${v}`),
+  // DH-1433: one page per hb ui view, linked in this order after runs.md; DH-1462 adds the manual's page, DH-1682 the signs', DH-1775 the pipeline's.
+  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'pipeline', 'manual', 'signs'].map((v) => `ui-${v}`),
   // DH-1595: the project event feed, next to the other watch-and-run pages; DH-1605: the continuous pump after it;
   // DH-1558: app worktrees behind the default after that; DH-1627: the groom hold after those;
   // DH-1621: rehearsing an upgrade follows updating.md; DH-1646: storing media follows customising.md.

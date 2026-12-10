@@ -1,0 +1,100 @@
+name: hornbook-maintain
+# hb:about Finds what fills the disk and what upkeep is overdue, so people can free space and clear stale items before they stop work. It proposes a fix for each leftover, keeps only the proposals whose proofs pass, and leads its report with free disk, hours until full and the bytes the kept fixes would free. Started by hand with hb run hornbook-maintain and no task; it writes evidence.json, draft-proposals.json, proposals.json and maintenance-report.md in the run's artifacts and changes nothing else.
+description: Maintenance review. Reads the disk, leftover folders, old releases, run records, stray processes, idle claims, overdue optimisation entries and overlapping tasks with read-only reads, a fresh-context node proposes a fix for each and source-fix tasks for the top writers, maintain-guard keeps only the proposals whose proofs pass, and maintenance-report.md lists them by tier. It needs no task and no message; it applies nothing and writes nothing outside its artifacts.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: provenance # hb:gate
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
+    # hb:lane Prepare
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-maintain "$ARGUMENTS"
+
+  - id: evidence
+    # hb:about Measures the disk and lists each kind of leftover and overdue upkeep item with read-only reads of the file system, git, /proc and the ledger. It writes evidence.json.
+    # hb:lane Prepare
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/maintain-evidence.mjs gather "$ARTIFACTS_DIR"
+
+  - id: report
+    # hb:about An AI model reads the evidence and proposes a fix for each item and a source-fix task for each top writer; it edits nothing.
+    # hb:lane Report
+    depends_on: [evidence]
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
+    output_format:
+      type: object
+      properties:
+        proposals:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string }
+              target: { type: string }
+              apply: { type: string }
+              reason: { type: string }
+            required: [kind, target, apply, reason]
+            additionalProperties: false
+        sourceFixes:
+          type: array
+          items:
+            type: object
+            properties:
+              title: { type: string }
+              writer: { type: string }
+              description: { type: string }
+            required: [title, writer, description]
+            additionalProperties: false
+      required: [proposals, sourceFixes]
+      additionalProperties: false
+    prompt: |
+      You have no earlier context. You propose maintenance for the coordinator, who decides what to apply; you change nothing. Read $ARTIFACTS_DIR/evidence.json as leads. It holds "disk" (free bytes, bytes lost per hour since the last maintenance run, hours until full, crisis), "topWriters" (the folders whose files grew most in the last 24 hours), "gitLoose" (loose git objects), and one list per kind: "worktrees", "checkTemp", "agentTemp", "gitTemp", "releases" and "runRecords" (paths with bytes and newest change), "processes" (left-over processes with pid and startTime), "claims" (claims idle over 72 hours), "optimisation" (optimisation log entries overdue for a re-test or archive) and "overlaps" (open tasks that share paths). A kind given as { "unavailable": <reason> } could not be read: propose nothing for it. You may read files in this checkout to understand an item. Run no command that changes a file, a task, a process, a branch or a remote.
+
+      Return "proposals": one entry per item you would fix, and none for an item that is in use or that you cannot explain. "kind" is the evidence kind of the item: worktrees, checkTemp, agentTemp, gitTemp, releases, runRecords, or process for a processes entry, claim for a claims entry, optimisation and overlap for those lists. "target" is the item's absolute path, its pid, or its id exactly as evidence.json gives it (an overlap's id is "<a>+<b>"). "apply" is the one command the coordinator would run to fix it: removing the path (git worktree remove for a worktree), ending the pid, or, for a ledger kind, said in words: release the idle claim, re-test or archive the optimisation entry, or merge or order the overlapping tasks with hb's own command for it, naming the read that shows the item first (hb task status <id> for a claim or an overlap, the optimisation log's list for an entry). "reason" says in one sentence why it is no longer needed, citing the bytes, age or idle hours. A guard measures every proposal again after you and drops it unless the proofs of its kind pass: a path must belong to this project, be untouched for a day (an hour for git temp files), held open by no process, lose no unpushed or untracked git work and lie under no .hb-keep file; a process must still run with the recorded start time; a ledger item must still be in evidence.json. The guard sets each tier from the kind: lossless (gitTemp), regenerable (checkTemp, releases), orphan (agentTemp, worktrees) and judgment (runRecords, process, claim, optimisation, overlap and any other kind).
+
+      Return "sourceFixes": for each of the largest topWriters whose growth a change to hb or to this project would stop (a log that is never rotated, a temporary folder that is never removed), one task proposal: "title" names the outcome, "writer" is the folder from topWriters, and "description" says what writes there, the bytes a day the evidence shows, and what done looks like. Give none when no writer calls for one. Keep every text short: the report quotes it as is.
+
+  - id: save
+    # hb:about Saves the proposals with the run's records. Writes draft-proposals.json in the run's artifacts.
+    # hb:lane Report
+    depends_on: [report]
+    bash: |
+      set -euo pipefail
+      p=$report.output
+      printf '%s' "$p" | node .archon/workflows/hornbook/.shared/maintain-report.mjs save "$ARTIFACTS_DIR"
+
+  - id: guard
+    # hb:about Measures every proposal again and keeps only those whose proofs pass, with the tier its kind sets. Writes proposals.json; it applies nothing.
+    # hb:lane Gates
+    depends_on: [save]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/maintain-guard.mjs guard "$ARTIFACTS_DIR"
+
+  - id: render
+    # hb:about Writes the report people read from the kept proposals: free disk, hours until full and the bytes they would free first, then each kind by tier, the source-fix tasks and the dropped proposals. Writes maintenance-report.md.
+    # hb:lane Report
+    depends_on: [guard]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/maintain-report.mjs render "$ARTIFACTS_DIR"
+
+  - id: final-gate # hb:gate
+    # hb:about A last safety check that runs even after a failure, so nothing is left in a bad state. Checks harness files, unchanged backlog/, well-formed proposals and a clean worktree.
+    # hb:lane Gates
+    depends_on: [render]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/maintain-guard.mjs check "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

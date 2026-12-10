@@ -22,7 +22,7 @@ nodes:
       case "$message" in
         *FAIL*) echo "deliberate failure requested" >&2; exit 7 ;;
       esac
-      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" required-check
 
   - id: structured
     # hb:about Gives a stand-in reviewer's verdict without an AI model: reject when asked, approve otherwise. It rejects when the message holds REJECT.

@@ -5,18 +5,32 @@ import { parseGitRef } from './manifest.mjs';
 import { baseManifestPath, lockName, manifestName, stateName } from './names.mjs';
 
 // hb extract --into (DH-1614): the route that moves selected parts of a project's own hornbook.json into the domain
-// harness folder the project already extends by git:<path>@<range>. Like hb extract <folder> it reads only.
+// harness the project already extends: a folder named by git:<path>@<range>, or a local clone of the repository named by
+// git:<url>@<range> (DH-1659), whose step 8 then pushes the new tag. Like hb extract <folder> it reads only.
 export const MOVABLE_KEYS = ['checks', 'checkSetup', 'limits', 'testBudget', 'archon'];
 const AGAIN = 'then run hb extract again';
 
-// The project's reference to the domain folder, or a cause: only git:<absolute path>@<range> with no // subpath names one.
-function domainRef(ref, target, manifest) {
+// Drops one trailing / and then one trailing .git, so a remote and a reference to one repository compare equal.
+const sameUrl = (u) => u.replace(/\/$/, '').replace(/\.git$/, '');
+
+// The project's reference to the domain, or a cause: git:<absolute path>@<range> names the folder itself, git:<url>@<range>
+// a repository the target folder must be a clone of, on a branch; then { remote, branch } names where step 8 pushes.
+function domainRef(ref, target, manifest, lock) {
   if (typeof ref !== 'string' || !ref.startsWith('git:')) return { cause: `${manifest}: extends is not a git: reference; hb extract --into moves into the domain folder a project extends by git:<path>@<range>` };
   let parsed;
   try { parsed = parseGitRef(ref.slice(4), manifest); } catch (e) { return { cause: e.message.split('\n')[0] }; }
-  if (!path.isAbsolute(parsed.url) || parsed.path !== null || parsed.constraint === null) return { cause: `${manifest}: extends is not git:<folder>@<range> of a local folder; hb extract --into moves only into such a domain` };
-  if (realOf(parsed.url) !== realOf(target)) return { cause: `${target} is not the domain this project extends (${ref}); name that folder` };
-  return {};
+  if (parsed.path !== null || parsed.constraint === null) return { cause: `${manifest}: extends is not git:<folder>@<range> of a local folder or git:<url>@<range> of a published domain; hb extract --into moves only into such a domain` };
+  if (path.isAbsolute(parsed.url)) {
+    if (realOf(parsed.url) !== realOf(target)) return { cause: `${target} is not the domain this project extends (${ref}); name that folder` };
+    return {};
+  }
+  const urls = git(target, ['config', '--get-regexp', '^remote\\..*\\.url$']).stdout?.split('\n').filter(Boolean)
+    .map((l) => /^remote\.(.+)\.url (.*)$/.exec(l)).filter(Boolean) ?? [];
+  const remote = urls.find(([, , u]) => sameUrl(u) === sameUrl(parsed.url))?.[1];
+  if (!remote) return { cause: `no remote of ${target} has the URL ${parsed.url} that this project extends (its remote URLs: ${urls.map(([, , u]) => u).join(', ') || 'none'}); name a clone of that repository` };
+  const branch = git(target, ['symbolic-ref', '-q', '--short', 'HEAD']);
+  if (!branch.ok || !branch.stdout.trim()) return { cause: `the HEAD of ${target} is detached; check out a branch at the commit ${lock} pins, ${AGAIN}` };
+  return { remote, branch: branch.stdout.trim() };
 }
 
 // Returns { causes } when the route is refused, else { text }: numbered shell steps run from the project root.
@@ -41,7 +55,7 @@ export function extractIntoRoute(projectDir, folder, selection = {}, cwd = proce
   if (!/^\d+\.\d+\.\d+$/.test(own.version ?? '')) causes.push(`${manifest}: version must be x.y.z`);
 
   // The domain side: the folder the reference names, clean, at the commit the lock pins, with a readable manifest.
-  const ref = domainRef(own.extends, target, manifest);
+  const ref = domainRef(own.extends, target, manifest, lock);
   let domain = null;
   let domainFile = null;
   if (ref.cause) causes.push(ref.cause);
@@ -97,6 +111,7 @@ export function extractIntoRoute(projectDir, folder, selection = {}, cwd = proce
   const second = `${own.name}-${bump(bump(own.version))}`;
   const build = (id) => quote(`${stateName(project)}/build/${id}`);
   const t = quote(slash(target));
+  const word = (v) => (/^[\w./-]+$/.test(v) ? v : quote(v));
   const to = (p) => quote(`${slash(target)}/${p}`);
   const rewrite = (ext, drop = false) => `node -e ${quote(`const fs=require("fs"),f=${JSON.stringify(manifest)},m=JSON.parse(fs.readFileSync(f,"utf8"));${drop
     ? `for(const id of ${JSON.stringify(ids)})delete m.components[id];for(const k of ${JSON.stringify(keys)})delete m[k];${policy ? 'delete m.policy.append;if(!Object.keys(m.policy).length)delete m.policy;' : ''}`
@@ -130,10 +145,13 @@ export function extractIntoRoute(projectDir, folder, selection = {}, cwd = proce
     `# 7. Remove the moved files from the project, then save the setup. Undo before the commit: ${undoProject}${files.length ? ` ${files.map(quote).join(' ')}` : ''}`,
     ...(files.length ? [`git rm -q -- ${files.map(quote).join(' ')}`] : []),
     `# Save the setup: ${save}, the removed files and the files hb install named in step 6, in one commit.`,
-    `# 8. Commit the domain and tag it v${version}; it stays local: no push. Undo: git -C ${t} tag -d v${version}; git -C ${t} reset --keep HEAD~1`,
+    ref.remote
+      ? `# 8. Commit the domain, tag it v${version} and push both to ${ref.remote}: the push publishes the domain. Undo before the push: git -C ${t} tag -d v${version}; git -C ${t} reset --keep HEAD~1; after the push the undo is a new domain commit and tag, never a deleted tag.`
+      : `# 8. Commit the domain and tag it v${version}; it stays local: no push. Undo: git -C ${t} tag -d v${version}; git -C ${t} reset --keep HEAD~1`,
     `git -C ${t} add -- ${[domainName, ...files].map(quote).join(' ')}`,
     `git -C ${t} commit -q -m ${quote(`Domain harness ${version}`)}`,
     `git -C ${t} tag v${version}`,
+    ...(ref.remote ? [`git -C ${t} push --atomic ${word(ref.remote)} ${word(ref.branch)} v${version}`] : []),
     `# 9. Extend the domain by its git reference again, build release ${second} (it takes the newest matching tag, v${version}, and every other pin stays) and compare it with release ${first}.`,
     rewrite(own.extends),
     'hb build --bump patch',

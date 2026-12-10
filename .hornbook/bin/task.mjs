@@ -201,6 +201,21 @@ export function delivered(project, base, head) {
   const res = git(project, ['diff', '--numstat', '-z', base, head], { allowFail: true });
   return res.ok ? numstatCounts(res.out) : null;
 }
+// The kept counts of `sizes --counts`, by `<base>..<head>`: an unreadable or malformed file is an empty one, and an
+// entry that is not whole counts is read as absent. The file is written whole through a renamed temporary file, and a
+// failed write keeps nothing, as the counts are only a saving.
+const wholeCount = (n) => Number.isInteger(n) && n >= 0;
+function readCounts(file) {
+  try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+function keptCounts(entry) {
+  const l = entry?.lines;
+  return wholeCount(entry?.files) && wholeCount(l?.code) && wholeCount(l?.tests) && wholeCount(l?.docs) ? { files: entry.files, lines: { code: l.code, tests: l.tests, docs: l.docs } } : null;
+}
+function writeCounts(file, counts) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try { fs.writeFileSync(tmp, `${JSON.stringify(counts)}\n`); fs.renameSync(tmp, file); } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* nothing kept */ } }
+}
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 export function ownershipOverlap(a, b, exclusive, platform = process.platform) {
@@ -3717,21 +3732,35 @@ const commands = {
     print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
-  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
+  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds. With
+  // --counts <file> the delivered counts of each range are kept in that file, so a later call diffs only new ranges
+  // (DH-1791): the diff of two fixed commits never changes. The printed result is the same either way.
   sizes(opts) {
     const model = loadLocal(opts);
     runBudget(model.hb);
+    const counts = opts.counts ? readCounts(opts.counts) : null;
+    let learned = false;
+    const deliveredOf = (base, head) => {
+      if (!counts) return delivered(call.project, base, head);
+      const key = `${base}..${head}`;
+      const kept = keptCounts(counts[key]);
+      if (kept) return kept;
+      const diff = delivered(call.project, base, head);
+      if (diff) { counts[key] = diff; learned = true; }
+      return diff;
+    };
     const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
       const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
       const finding = taskCheckFinding(model.tasks.get(id), model.hb);
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
-      const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
+      const diff = verify ? deliveredOf(verify.range.base, verify.range.head) : null;
       const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
       const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
       return { id, chars, class: cls, criteria, checks: finding.checks, finding: finding.message, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
         groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
     });
+    if (learned) writeCounts(opts.counts, counts);
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
   },
 
@@ -4512,6 +4541,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
+                                       --counts <file> keeps the delivered counts of each verified range in <file> and diffs
+                                       only the ranges not kept there; it writes that file and nothing else
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   reads [--json] [--no-fetch] -- <read> [-- <read>]...
@@ -4688,7 +4719,7 @@ function prepare(args, sync) {
   const opts = parseTaskArgs(args);
   // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
-  for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
+  for (const k of ['file', 'out', 'proposal', 'artifacts', 'counts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
   call.sub = opts._[0];
   // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.

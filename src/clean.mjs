@@ -341,16 +341,21 @@ function receiptRefs(list) {
 // Stages, each task file's baseline and integration, and the branches its receipts name, all at one ledger commit;
 // null when there is no backlog. L is origin/hb/backlog's commit as the fetch left it, from the same ref listing as
 // the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known.
-function backlog(project, L) {
+function backlog(project, L, { cachedTasks = false } = {}) {
   if (!L) return null;
   const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) throw new Error(`hb/backlog is fetched but ${stateRel(project, 'bin/task.mjs')} is missing: refusing to clean without the task script`);
-  // The task script keeps its disk cache in <project>/.git; pointing HB_PROJECT at a folder without .git (and git at
-  // the repository through GIT_DIR) keeps that cache in memory, so this read writes no file.
-  const gitDir = must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim();
-  const bin = path.dirname(script);
-  const env = { ...process.env, HB_PROJECT: bin, GIT_DIR: gitDir };
-  const r = run(process.execPath, [script, 'list', '--json', '--ref', L], { cwd: bin, env, ...startEnv(env), allowFail: true });
+  // The task script keeps its disk cache in the repository's common git dir; pointing HB_PROJECT at a folder without
+  // .git (and git at the repository through GIT_DIR) keeps that cache in memory, so the listing writes no file. A
+  // retire (cachedTasks) reads through the project's own cache instead (DH-1801): at a fixed ledger commit it answers the same.
+  let cwd = path.resolve(project);
+  const env = { ...process.env, HB_PROJECT: cwd };
+  if (cachedTasks) delete env.GIT_DIR;
+  else {
+    cwd = path.dirname(script);
+    Object.assign(env, { HB_PROJECT: cwd, GIT_DIR: must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim() });
+  }
+  const r = run(process.execPath, [script, 'list', '--json', '--ref', L], { cwd, env, ...startEnv(env), allowFail: true });
   if (!r.ok) throw new Error(`task list failed: ${tail(r)}`);
   let list;
   try { list = JSON.parse(r.stdout); } catch { throw new Error('task list did not print JSON'); }
@@ -403,7 +408,7 @@ export function cleanPlan(project, opts) {
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
 // re-read) and the ledger commit the plan read.
 // progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612).
-function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {} } = {}) {
+function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, cachedTasks = false } = {}) {
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
@@ -419,7 +424,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   }))];
   const checked = verdicts(project);
   const ledger = origin.get('hb/backlog');
-  const tasks = backlog(project, ledger);
+  const tasks = backlog(project, ledger, { cachedTasks });
   phase('backlog');
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline, integration or receipt reason.
@@ -864,7 +869,8 @@ function archiveWorktree(project, item, tips, now) {
 // and a timed remove line at the end.
 export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
-  const plan = completePlan(project, { cwd, archive, now, progress });
+  // only is retireRun's call, which reads the task list through the project's task cache; hb clean, --yes or not, never does.
+  const plan = completePlan(project, { cwd, archive, now, progress, cachedTasks: !!only });
   const phase = timer(progress);
   const { remote } = plan;
   // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.

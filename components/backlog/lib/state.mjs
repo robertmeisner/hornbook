@@ -1080,9 +1080,23 @@ export function asker(repo, store = memoryStore()) {
       else causes.delete(`${a}..${b}`);
       return res;
     }),
+    // The id with git's context in every file, as before DH-1781; samePatch accepts a match of either id.
+    contextPatchId: (a, b) => ask('q', a, b, () => computePatchId(repo, a, b, gitEnv(), true)),
     // git's error text for the last patch of a..b it could not compute, kept in memory only.
     patchCause: (a, b) => causes.get(`${a}..${b}`),
   };
+}
+
+// Whether a..b and c..d are the same patch: their ids match, or their context-full ids do. Under -U0 git trims the
+// common tail of a file before diffing, so a Markdown blank line can land elsewhere on each side, and no match the
+// context-full comparison found may be lost (DH-636). A patch git cannot compute never matches.
+function samePatch(ask, [a, b], [c, d]) {
+  const x = ask.patchId(a, b);
+  const y = ask.patchId(c, d);
+  if (x === null || y === null) return false;
+  if (x === y) return true;
+  const cx = ask.contextPatchId(a, b);
+  return cx !== null && cx === ask.contextPatchId(c, d);
 }
 
 // The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
@@ -1100,8 +1114,7 @@ export function refreshCover(ask, { reviewed, head, integrationTip, batchBaselin
   }
   if (next !== reviewed) return null;
   const merged = line[0][2];
-  const before = ask.patchId(ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed);
-  return before !== null && before === ask.patchId(merged, head) ? line.map(([commit]) => commit) : null;
+  return samePatch(ask, [ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed], [merged, head]) ? line.map(([commit]) => commit) : null;
 }
 
 // The first claim since the last release wins; a later claim by another actor is superseded. The holder's own later
@@ -1142,7 +1155,8 @@ function reachReasons(ctx, target, { integration, integrated, range }) {
 // The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
 // or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
 export function rangeReasons(ctx, { reviewedHead: named, range }) {
-  const { isAncestor, patchId, mergeBase, patchCause } = ctx.ask();
+  const ask = ctx.ask();
+  const { isAncestor, patchId, mergeBase, patchCause } = ask;
   const cause = (a, b) => { const text = patchCause?.(a, b); return text ? `: ${text}` : ''; };
   const reasons = [];
   let open = [];
@@ -1154,8 +1168,8 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
   if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${reviewedBase?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}${cause(reviewedBase, named)}`);
   if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}${cause(range.base, range.head)}`);
-  const samePatch = reviewed !== null && reviewed === integrated;
-  if (reviewed !== null && integrated !== null && !samePatch) {
+  const same = samePatch(ask, [reviewedBase, named], [range.base, range.head]);
+  if (reviewed !== null && integrated !== null && !same) {
     // A recheck of the integrated head counts only when its material findings are adjudicated.
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
     if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
@@ -1164,7 +1178,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
       if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run hornbook-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
-  return { reasons, open, samePatch };
+  return { reasons, open, samePatch: same };
 }
 
 // Returns { stage, condition, gates, claim, released, inputs } for one task.

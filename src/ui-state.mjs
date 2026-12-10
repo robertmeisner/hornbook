@@ -19,7 +19,7 @@ export function uiStateText(state) {
 // The record a running `hb ui` keeps in each named project's state folder; the console's own record is ui.json.
 export const pageRecordPath = (project) => statePath(project, 'ui-page.json');
 
-// live: the recorded page process is alive and the recorded port answers; dead: a record is present but its process is
+// live: the recorded page process is alive and the recorded port gives any HTTP answer; dead: a record is present but its process is
 // gone or does not answer; none: no usable record. At most one page read, and only for a live process.
 export async function uiState(project, { fetchImpl = globalThis.fetch, timeout = 800 } = {}) {
   const command = uiStartCommand(project);
@@ -33,8 +33,9 @@ export async function uiState(project, { fetchImpl = globalThis.fetch, timeout =
   if (!pid || !port || gone(pid)) return { state: 'dead', ...shown, command, proposal };
   let answers = false;
   try {
-    const res = await fetchImpl(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(timeout) });
-    answers = Boolean(res?.ok);
+    // The redirect is not followed: a page that is slow to render is still a running page (DH-1762).
+    const res = await fetchImpl(`http://127.0.0.1:${port}/`, { redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+    answers = Boolean(res);
   } catch { /* no answer is a dead record */ }
   return answers ? { state: 'live', ...shown } : { state: 'dead', ...shown, command, proposal };
 }

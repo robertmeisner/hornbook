@@ -50,7 +50,7 @@ export const details = (summary, html) => `<details class="more"><summary>${esc(
 // The first `limit` rendered items, the rest behind "Show N more"; the caller supplies the container.
 export const fold = (items, render, limit = 8) => items.slice(0, limit).map(render).join('') + (items.length > limit ? details(`Show ${items.length - limit} more`, items.slice(limit).map(render).join('')) : '');
 // DH-1735: an ISO time as a person reads it, in UTC: `9 Dec 2026, 04:10`; an unreadable one stays as written.
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function dateText(iso) {
   const d = new Date(Date.parse(iso));
   if (!iso || Number.isNaN(d.getTime())) return String(iso ?? '');

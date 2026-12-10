@@ -313,7 +313,7 @@ function runCheck(name, command, env, seconds, options = {}) {
   // command inside it takes no second slot, and its worker budget (DH-1644) sizes its test workers; with no slot none of
   // the three may leak in from the gate's own environment. The budget follows the limit the slot was taken under.
   const held = options.slot?.slot != null;
-  const workers = held ? heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env).limit }) : null;
+  const workers = held ? heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, process.cwd()).limit }) : null;
   env = { ...env };
   delete env[CUSTODY_ENV];
   delete env[ADMITTED_ENV];

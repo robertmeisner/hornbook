@@ -1535,6 +1535,16 @@ test('every check the gate runs takes a slot and runs admitted: the implement qu
   const off = runGate(p.repo, p.out, { ...env, HB_HEAVY_CHECKS: '0', [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' }, 'implement');
   assert.equal(off.status, 0, off.stdout + off.stderr);
   assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: null, custody: false, workers: null }]);
+  // The budget follows the limit the slot was taken under: the project's hornbook.json heavyChecks 3 over machine.json 1.
+  fs.rmSync(p.log);
+  fs.mkdirSync(path.join(home, '.hornbook'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.hornbook/machine.json'), JSON.stringify({ heavyChecks: 1 }));
+  fs.writeFileSync(path.join(p.repo, 'hornbook.json'), JSON.stringify({ heavyChecks: 3 }));
+  fs.appendFileSync(path.join(p.repo, '.git/info/exclude'), 'hornbook.json\n');
+  const { HB_HEAVY_CHECKS: _, ...projectEnv } = env;
+  const own = runGate(p.repo, p.out, projectEnv, 'implement');
+  assert.equal(own.status, 0, own.stdout + own.stderr);
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(3) }]);
 });
 
 test('the groom baseline checks run admitted, with and without check tiers', () => {
@@ -1560,7 +1570,7 @@ test('a host check is named admitted while its host still holds the slot, and ca
   const p = gateProject('host-marker');
   const log = path.join(p.dir, 'host.log');
   fs.writeFileSync(path.join(p.repo, 'probe.cjs'), `require('fs').appendFileSync(${JSON.stringify(log)}, ${slotEnv("'host'")} + '\\n');`);
-  const command = `"${process.execPath}" probe.cjs`;
+  const command = `"${process.execPath}" "${path.join(p.repo, 'probe.cjs')}"`;
   const dir = lockDir(home);
   fs.mkdirSync(dir, { recursive: true });
   const lockFile = path.join(dir, slotName(1));
@@ -1570,9 +1580,9 @@ test('a host check is named admitted while its host still holds the slot, and ca
   const runner = path.join(root, 'components/backlog/lib/heavy-check-run.mjs');
   const outer = { ...process.env, [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' };
   const workers = budget(heavyCheckSettings(outer).limit);
-  const run = (held) => {
+  const run = (held, env = outer, cwd = p.repo) => {
     fs.rmSync(log, { force: true });
-    const res = spawnSync(process.execPath, [runner, lockFile, held ? JSON.stringify(held) : '', path.join(p.dir, 'handoff.json'), command], { cwd: p.repo, encoding: 'utf8', env: outer, windowsHide: true });
+    const res = spawnSync(process.execPath, [runner, lockFile, held ? JSON.stringify(held) : '', path.join(p.dir, 'handoff.json'), command], { cwd, encoding: 'utf8', env, windowsHide: true });
     assert.equal(res.status, 0, res.stderr);
     return probed(log).map((r) => [r.admitted, r.custody, r.workers]);
   };
@@ -1594,6 +1604,14 @@ test('a host check is named admitted while its host still holds the slot, and ca
   assert.deepEqual(run({ ...held, custody }), [[null, false, null]]);
   lock({ custody: 'c'.repeat(32) });
   assert.deepEqual(run({ ...held, custody }), [[null, false, null]]);
+  // The budget follows the limit the slot was taken under: the slot's project's hornbook.json heavyChecks 3 over
+  // machine.json 1, also when the runner starts in another folder.
+  fs.mkdirSync(path.join(home, '.hornbook'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.hornbook/machine.json'), JSON.stringify({ heavyChecks: 1 }));
+  fs.writeFileSync(path.join(p.repo, 'hornbook.json'), JSON.stringify({ heavyChecks: 3 }));
+  const { HB_HEAVY_CHECKS: _, ...machineOnly } = outer;
+  lock({ custody });
+  assert.deepEqual(run({ ...held, custody }, { ...machineOnly, HB_HOME: home }, p.dir), [['1', true, budget(3)]]);
 });
 
 test('a waiter keeps waiting while a live holder occupies the slot, however long, and takes it once it is free', async () => {

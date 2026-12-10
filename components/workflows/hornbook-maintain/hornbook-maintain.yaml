@@ -14,7 +14,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-maintain "$ARGUMENTS"
 
   - id: evidence
-    # hb:about Measures the disk and lists each kind of leftover and overdue upkeep item with read-only reads of the file system, git, /proc and the ledger. It writes evidence.json.
+    # hb:about Measures the disk and lists each kind of leftover and overdue upkeep item with read-only reads of the file system, git, the system's process list and the ledger. It writes evidence.json.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |

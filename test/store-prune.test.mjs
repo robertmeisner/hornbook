@@ -39,10 +39,10 @@ let n = 0;
 function commit(files) {
   const env = { ...process.env, GIT_INDEX_FILE: path.join(TEST_TMP, `index-${n++}`) };
   for (const [file, content] of Object.entries(files)) {
-    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, env, input: content, encoding: 'utf8' }).trim();
-    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`], { cwd: repo, env });
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, env, input: content, encoding: 'utf8', windowsHide: true }).trim();
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`], { cwd: repo, env, windowsHide: true });
   }
-  const tree = execFileSync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8' }).trim();
+  const tree = execFileSync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8', windowsHide: true }).trim();
   return git('commit-tree', tree, '-m', `commit ${n}`);
 }
 // The uncited object's hash sits in a binary file (a NUL byte), which, as for git grep -I, cites nothing.

@@ -11,6 +11,7 @@ import { buildRelease, lockProject } from '../src/build.mjs';
 import { checkSourceUrl, repoUrl, resolveComponent, snapshotDir } from '../src/resolve.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -170,7 +171,7 @@ test('AC2: the shipped profile and a git-base profile reach their local componen
   writeJson(path.join(shipped, 'harness.json'), {
     name: 'fixture', version: '1.0.0', extends: 'hb:default',
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null,
+      ...OFFLINE_COMPONENTS,
       workflows: { shared: {} }, 'skill-stand-ins': skillsComponent(path.join(shipped, 'skills')),
     },
   });

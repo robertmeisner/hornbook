@@ -123,7 +123,7 @@ The earlier automatic doctor-line and acceptance-batch update rule is superseded
 
 ## Documentation
 
-A change people can see updates `docs/guide.md` (and `docs/guide/features.md` where it lists the feature) in the same change; the README changes only when its value summary, its pictures or its Quickstart change. The shipped documentation duty is project-neutral. Tracked by DH-624 and DH-1536.
+A change people can see updates its own topic page under `docs/guide/` (and `docs/guide/features.md` where it lists the feature) in the same change, never the topic list in `docs/guide.md`, which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change. The shipped documentation duty is project-neutral. Tracked by DH-624, DH-1536 and DH-1783.
 
 ## Test files and shipped workflows
 

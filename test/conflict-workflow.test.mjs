@@ -535,6 +535,88 @@ test('prepare refuses a task branch that already holds origin/main', () => {
   assert.match(prep.stderr, /already holds origin\/main; nothing to merge/);
 });
 
+// DH-1785: origin where main changes two words of doc.md's one-line paragraph and a.txt, while hb/task/DH-6 changes
+// another word of it, hb/task/DH-7 does that and changes a.txt too, and hb/task/DH-8 changes the word main changed.
+function buildDocs() {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-docs-'));
+  const seed = path.join(dir, 'seed');
+  fs.mkdirSync(seed);
+  const write = (f, t) => fs.writeFileSync(path.join(seed, f), t);
+  const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); };
+  const doc = (first, middle, last) => `# Doc\n\nThe ${first} word and the ${middle} word and the ${last} word of one paragraph.\n`;
+  gitIn(seed, 'init', '-q', '-b', 'main');
+  write('doc.md', doc('first', 'middle', 'last'));
+  write('a.txt', 'a one\n');
+  fs.mkdirSync(path.join(seed, '.hornbook'));
+  write('.hornbook/ledger.json', ledgerText('rel-B'));
+  commit('base');
+  for (const [task, d, a] of [['DH-6', doc('FIRST', 'middle', 'last')], ['DH-7', doc('FIRST', 'middle', 'last'), 'a task\n'], ['DH-8', doc('first', 'TASK', 'last')]]) {
+    gitIn(seed, 'checkout', '-q', '-b', `hb/task/${task}`, 'main');
+    write('doc.md', d);
+    if (a) write('a.txt', a);
+    commit(`${task} work`);
+  }
+  gitIn(seed, 'checkout', '-q', 'main');
+  write('doc.md', doc('first', 'MAIN', 'LAST'));
+  write('a.txt', 'a main\n');
+  commit('main work');
+  const origin = path.join(dir, 'origin.git');
+  gitIn(dir, 'clone', '-q', '--bare', seed, origin);
+  return { origin, merged: doc('FIRST', 'MAIN', 'LAST') };
+}
+
+const docsTemplate = buildDocs();
+const conflictOf = (r) => JSON.parse(fs.readFileSync(path.join(r.out, 'conflict.json'), 'utf8'));
+const docText = (r) => fs.readFileSync(path.join(r.repo, 'doc.md'), 'utf8');
+
+test('docs only: a documentation conflict of different words is merged word by word and committed with no agent', () => {
+  const r = run('DH-6', docsTemplate.origin);
+  const prep = r.prepare();
+  assert.equal(prep.status, 0, prep.stderr);
+  assert.equal(prep.stdout.trim(), 'clean', 'nothing is left for the resolve step');
+  assert.match(prep.stderr, /merged word by word: doc\.md/);
+  const c = conflictOf(r);
+  assert.deepEqual(c.wordMerged, ['doc.md']);
+  assert.deepEqual(c.conflicted, ['doc.md'], 'the finish gate still allows the file git left conflicted');
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  const merged = r.git('show', 'HEAD:doc.md');
+  assert.equal(`${merged}\n`, docsTemplate.merged, 'both sides\' words are kept');
+  assert.doesNotMatch(merged, MARKER);
+  assert.equal(r.git('status', '--porcelain'), '');
+});
+
+test('docs and code: the documentation conflict is word-merged and only the code file is left for the agent', () => {
+  const r = run('DH-7', docsTemplate.origin);
+  const prep = r.prepare();
+  assert.equal(prep.status, 0, prep.stderr);
+  assert.equal(prep.stdout.trim(), 'conflict');
+  assert.doesNotMatch(docText(r), MARKER);
+  const c = conflictOf(r);
+  assert.deepEqual(c.wordMerged, ['doc.md']);
+  assert.deepEqual(c.conflicted, ['a.txt', 'doc.md']);
+  assert.match(fs.readFileSync(path.join(r.repo, 'a.txt'), 'utf8'), MARKER, 'a.txt is left for the agent');
+  // The fake agent resolves a.txt only.
+  r.write('a.txt', 'a task\na main\n');
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  assert.equal(`${r.git('show', 'HEAD:doc.md')}\n`, docsTemplate.merged);
+  assert.equal(r.git('show', 'HEAD:a.txt'), 'a task\na main');
+});
+
+test('docs, same words: a documentation block both sides changed in the same words is left to the agent', () => {
+  const r = run('DH-8', docsTemplate.origin);
+  const prep = r.prepare();
+  assert.equal(prep.status, 0, prep.stderr);
+  assert.equal(prep.stdout.trim(), 'conflict');
+  assert.match(docText(r), MARKER);
+  const c = conflictOf(r);
+  assert.deepEqual(c.conflicted, ['doc.md']);
+  assert.ok(!(c.wordMerged ?? []).includes('doc.md'));
+});
+
 // A passed run reaches hb/task/<id> only with the host launch proof `hb run` recorded for this task, run branch and route,
 // as a build's delivery does; a run started outside hb run has none, so nothing is pushed (DH-1360 review B1).
 test('delivery of a passed run refuses a missing, mismatched or rerouted host launch proof', async () => {

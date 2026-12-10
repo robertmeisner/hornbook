@@ -5,6 +5,7 @@
 // DH-1239: only the tests that import it directly, and the two-thirds cap counts the whole union including the quick tier.
 // DH-1455: --changed writes HB_CHANGED_WHOLE_SUITE when it runs the whole suite, as ranWholeSuite decides.
 // DH-1782: a set HB_CHANGED_WHOLE_SUITE (only a lane check sets it) makes --changed run the whole suite and write that file.
+// DH-1784: every *.test.mjs file directly in test/scan/ joins the quick tier, and so the changed tier, with no list entry.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +14,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
-import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, ranWholeSuite, resultsReporters } from './run-suite.mjs';
+import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, quickFiles, ranWholeSuite, resultsReporters } from './run-suite.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -88,6 +89,20 @@ test('--quick runs only the QUICK files', () => {
   assert.deepEqual(r.ran, [path.basename(QUICK[0])]);
 });
 
+test('--quick runs every test file in test/scan/ that QUICK does not name', () => {
+  // A file in a subfolder of test/scan/ is not one of them.
+  const dir = fixture({ [QUICK[0]]: true, 'test/scan/extra.test.mjs': true, 'test/scan/sub/deep.test.mjs': false });
+  const r = run(dir, {}, '--quick');
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.ran, [path.basename(QUICK[0]), 'extra.test.mjs'].sort());
+});
+
+test('the quick tier takes test/scan/state-folder-literal.test.mjs from the folder, not from QUICK', () => {
+  const file = 'test/scan/state-folder-literal.test.mjs';
+  assert.ok(quickFiles(repo).includes(file));
+  assert.ok(!QUICK.includes(file) && !QUICK.includes('test/state-folder-literal.test.mjs'));
+});
+
 // A git folder like fixture(): the base commit holds the first files, the next commit changes some and adds others.
 const git = (dir, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 function changedFixture() {
@@ -141,6 +156,23 @@ test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a co
     assert.equal(r.status, 1, r.out);
     assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());
   }
+});
+
+test('--changed runs every test file in test/scan/ with the quick tier', () => {
+  const dir = fixture({ [QUICK_ONLY]: true, 'test/scan/extra.test.mjs': true, 'test/unrelated.test.mjs': true, 'test/unrelated2.test.mjs': true, 'test/unrelated3.test.mjs': true });
+  git(dir, 'init', '-q');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'base');
+  const base = git(dir, 'rev-parse', 'HEAD');
+  fs.appendFileSync(path.join(dir, 'test/unrelated.test.mjs'), '// changed\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'change');
+  const r = run(dir, { HB_FULL_PASS_HEAD: base }, '--changed');
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.ran, ['extra.test.mjs', 'unrelated.test.mjs', path.basename(QUICK_ONLY)].sort());
+  // A proven quick pass on this tree drops the scan files with the rest of the quick tier.
+  fs.rmSync(path.join(dir, 'ran.txt'));
+  const skipped = run(dir, { HB_FULL_PASS_HEAD: base, HB_QUICK_PASS_TREE: git(dir, 'rev-parse', 'HEAD^{tree}') }, '--changed');
+  assert.equal(skipped.status, 0, skipped.out);
+  assert.deepEqual(skipped.ran, ['unrelated.test.mjs']);
 });
 
 // A lane check asks the changed tier for the whole suite, so the lane does not run the suite a second time (DH-1782).

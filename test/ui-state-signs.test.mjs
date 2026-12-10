@@ -47,7 +47,7 @@ test('each of the 14 names maps to its sign, an unknown name to not yet, and the
   assert.equal(components.sign('blocked'), SIGN('failed', 'Blocked'), "the sign shows the icon and the run's own word");
 });
 
-test('a paused run shows the paused sign and a running run the running sign in the run list, the run title and the task page; the Overview marks paused', async (t) => {
+test('a paused run shows the paused sign and a running run the running sign in the run list, the run title and the task page', async (t) => {
   const s = await start(t);
   const one = definition('hornbook-task', [['a']]);
   s.add(runObject({ id: ID(1), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 2 * MIN, nodeIds: ['a'] }), eventsFor({ a: { state: 'running' } }), one);

@@ -80,8 +80,8 @@ test(`the lock's Archon ${PIN} reads the config.yaml hb wrote and keeps run file
   await provision(p);
   assert.equal(fs.readFileSync(config(home), 'utf8'), OFF);
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'retention-project-'));
-  spawnSync('git', ['init', '-q'], { cwd: project });
-  const archon = (args) => spawnSync(BIN, args, { cwd: project, encoding: 'utf8', env: { ...process.env, ARCHON_HOME: home }, timeout: 60_000 });
+  spawnSync('git', ['init', '-q'], { cwd: project, windowsHide: true });
+  const archon = (args) => spawnSync(BIN, args, { cwd: project, encoding: 'utf8', env: { ...process.env, ARCHON_HOME: home }, timeout: 60_000, windowsHide: true });
   const list = archon(['workflow', 'list', '--json']);
   assert.equal(list.status, 0, `${list.stdout}\n${list.stderr}`);
   assert.doesNotMatch(`${list.stdout}${list.stderr}`, /Invalid retention config/);

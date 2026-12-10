@@ -152,6 +152,17 @@ describe('backlog authority and pauses', () => {
     assert.equal(regrill(), null);
   });
 
+  test('a PO decline of the current version puts its time on the list row until a later approval', () => {
+    const { project } = fixtures.ready();
+    const declined = () => list(project).tasks.find((t) => t.id === 'DH-1').declined ?? null;
+    const decision = () => git(project, 'ls-tree', '--name-only', 'origin/hb/backlog', 'receipts/DH-1/').split('\n').filter((f) => f.includes('-po-decision-')).at(-1);
+    assert.equal(declined(), null);
+    task(project, ['ready', 'DH-1', '--decline', '--channel', 'chat: redraft it'], { as: 'human:robert' });
+    assert.equal(declined(), JSON.parse(git(project, 'show', `origin/hb/backlog:${decision()}`)).at);
+    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+    assert.equal(declined(), null);
+  });
+
   // A process: the read-only guard and the script-differs check are the program's own, on its .harness/bin copy.
   test('writes are refused under HB_READONLY and when the script differs from the active release', () => viaProgram(() => {
     const { project } = fixtures.tasks(1);

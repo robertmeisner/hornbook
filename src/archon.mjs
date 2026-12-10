@@ -2262,7 +2262,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       ACCEPTANCE: `${task} is at ACCEPTANCE, so its work is integrated and waits for the owner's decision: hb task accept ${task} --as <owner> --channel "<where and when the owner said it>", or hb task reject ${task} --to REVIEW --reason <reason> --as <owner> --channel "<where and when the owner said it>".`,
       DONE: `${task} is DONE; its work is accepted, so there is nothing to build.`,
     }[status?.stage];
-    if (stageRoute && !(status.stage === 'VERIFY' && (status.open?.owed ?? []).length)) throw new Error(stageRoute);
+    if (stageRoute && !(status.stage === 'VERIFY' && ((status.open?.owed ?? []).length || repairBuildOwed(project, task)))) throw new Error(stageRoute);
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     // A task naming the retired branch is built on the project's integration branch (DH-1301).
@@ -5570,6 +5570,20 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   const committed = git(wt, 'commit', '-q', '-m', `${CHECKPOINT} uncommitted work of run ${runId}\n\nThe run ended without passing and left these edits uncommitted. They are unfinished and unreviewed; the next run continues from them.${leftNote}`);
   if (!committed.ok) return failed('git commit', committed);
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
+}
+
+// DH-1862: a VERIFY task is built again while the newest finished passed hornbook-conflict run of it left
+// conflict-build.json (its delivered merge still fails a check) and no hornbook-task run of it has passed since. A run's
+// task is the one its launch line names.
+export function repairBuildOwed(project, task) {
+  const rows = journalLines(project);
+  const taskOf = new Map();
+  for (const r of rows) if (typeof r.run === 'string' && (r.deliveryLaunch?.task ?? r.task)) taskOf.set(r.run, r.deliveryLaunch?.task ?? r.task);
+  const passed = (r, workflow) => r.verdict === 'passed' && currentWorkflow(r.workflow) === workflow && taskOf.get(r.run) === task;
+  const finished = (r) => { try { return !readJson(path.join(r.artifacts, 'run-record.json'), null)?.unfinished; } catch { return false; } };
+  const at = rows.findLastIndex((r) => passed(r, CONFLICT) && typeof r.artifacts === 'string' && finished(r));
+  return at >= 0 && exists(path.join(rows[at].artifacts, 'conflict-build.json'))
+    && !rows.slice(at + 1).some((r) => passed(r, 'hornbook-task'));
 }
 
 // A passed hornbook-conflict run hands its merge to hb/task/<id> as a build's delivery does: fast-forward only, on the run's

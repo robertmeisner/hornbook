@@ -60,7 +60,8 @@
     "runUsd": 9999,
     "dayUsd": 9999,
     "runTokens": 100000000000,
-    "dayTokens": 1000000000000
+    "dayTokens": 1000000000000,
+    "deriveStepCaps": false
   },
   "implementMaxTries": 15,
   "pump": {

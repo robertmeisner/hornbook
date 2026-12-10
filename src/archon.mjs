@@ -1206,7 +1206,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(quotaStops.length && { quotaStops }),
     ...(quotaDomain && { quotaDomain }),
     startedAt: detail.started_at, completedAt: detail.completed_at,
-    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
+    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing,
+    // A profiled run's caps are its profile's, so its record and its caps: line name the caps it really had (DH-1645).
+    limits: limits && runProfile ? { ...limits, stepCaps: runProfile.stepCaps } : limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
     weighedTokens: weighedRunTokens(filled),
     // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
@@ -2631,8 +2633,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const limits = releaseLimits(releasePath(project, release.id));
   const gap = spendGapLine(steps, limits);
   if (gap) lines.push(gap);
-  // The caps the release was built with (DH-1051); a release built before derived caps has no record and prints no line.
-  const caps = capsLine(workflow, limits.stepCaps);
+  // The caps the release was built with (DH-1051), a profiled run's from its profile (DH-1645); a release built before
+  // derived caps has no record and prints no line.
+  const caps = capsLine(workflow, selection ? selection.profile.stepCaps : limits.stepCaps);
   if (caps) lines.push(caps);
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
@@ -3080,8 +3083,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (deliveryLaunch && !guardedTaskLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
   // Printed here, so every launcher shows the warning before the run it starts.
   for (const warning of prep.warnings) console.error(warning);
-  // The step caps this run starts with (DH-1051); a release built before derived caps has no record and prints no line.
-  const caps = capsLine(workflow, limits.stepCaps);
+  // The step caps this run starts with (DH-1051), a profiled run's from its profile (DH-1645); a release built before
+  // derived caps has no record and prints no line.
+  const caps = capsLine(workflow, selection ? selection.profile.stepCaps : limits.stepCaps);
   if (caps) console.error(caps);
   if (effort) console.error(effortLine(effort));
   return prep;

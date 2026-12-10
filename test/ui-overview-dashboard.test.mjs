@@ -15,10 +15,10 @@ const project = (key, { needsYou = [], done = [] } = {}) => ({ key, name: key, l
 const titled = (projects) => async (p) => ({ tasks: [...p.needsYou, ...p.done].map((t) => ({ id: t.id, title: `Title ${t.id} of ${p.key}` })) });
 
 // Renders `/overview` over `projects` (or one project's page with `one`); `runs` maps a project key to its run list.
-function render(projects, { runs = {}, metrics = async () => { throw new Error('no metrics read expected'); }, query = '', one = false } = {}) {
+function render(projects, { runs = {}, metrics = async () => { throw new Error('no metrics read expected'); }, query = '', one = false, read = titled(projects) } = {}) {
   const ctx = { now: T0, ownRuns: async (p) => ({ runs: runs[p.key] ?? [] }) };
   const p = projects[0];
-  return OVERVIEW_VIEW.route({ project: p, parts: one ? ['p', p.key, 'overview'] : ['overview'], query: new URLSearchParams(query), ctx, projects, read: titled(projects), metrics });
+  return OVERVIEW_VIEW.route({ project: p, parts: one ? ['p', p.key, 'overview'] : ['overview'], query: new URLSearchParams(query), ctx, projects, read, metrics });
 }
 
 const text = (html) => html.replace(/<[^>]+>/g, '').trim();
@@ -64,14 +64,45 @@ test('one aligned summary table: a row per project with Waiting on you, Running,
   assert.deepEqual([waiting, running, paused, done], ['/p/laboratory-of-long-names/tasks', '/p/laboratory-of-long-names/workflows', '/p/laboratory-of-long-names/workflows', '#done']);
   assert.ok(!body.includes('ov-figures'), 'no figures row');
   assert.match(body, /<section class="ov-panel ov-done" id="done">/, '#done names the list');
-  assert.equal(summary(await render([shop()], { one: true })).rows.length, 1, 'a project page has one row');
 });
 
 test('a paused run is counted apart: Running 1 and Paused 1, and Running now still lists it marked Paused', async () => {
-  const body = await render([shop()], { one: true, runs: { shop: [run('run-1', 'running'), run('run-2', 'paused')] } });
+  const body = await render([shop()], { runs: { shop: [run('run-1', 'running'), run('run-2', 'paused')] } });
   const [row] = summary(body).rows;
   assert.deepEqual(row.map(text).slice(1, 4), ['2', '1', '1'], 'Running 1 and Paused 1');
   assert.match(body, /<span class="chip v-paused">Paused<\/span>/, 'the paused row keeps its chip');
+});
+
+// DH-1737: a project's own Overview counts its tasks per open stage, each count linking Tasks, in place of the summary.
+const STAGES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
+const stageRow = (body) => [...body.matchAll(/<a class="ov-stage" href="([^"]*)"><span class="ov-stage-count">(\d+)<\/span><span class="ov-stage-name">(\w+)<\/span><\/a>/g)].map((m) => [m[3], m[2], m[1]]);
+
+test('a project Overview shows a count per open stage, each linking its Tasks board, and no summary table; All projects keeps the summary', async () => {
+  const tasks = [{ id: 'DH-10', title: 'Ten', stage: 'READY' }, { id: 'DH-11', title: 'Eleven', stage: 'VERIFY' }, { id: 'DH-12', title: 'Twelve', stage: 'DONE' }];
+  const body = await render([shop()], { one: true, read: async () => ({ tasks }) });
+  assert.deepEqual(stageRow(body), STAGES.map((s) => [s, s === 'READY' || s === 'VERIFY' ? '1' : '0', '/p/shop/tasks']), 'the seven open stages in order, READY 1 and VERIFY 1');
+  assert.ok(!body.includes('ov-summary'), 'no summary table on a project page');
+  const all = await render([shop(), laboratory()]);
+  assert.equal(summary(all).rows.length, 2, 'All projects keeps the summary table');
+  assert.deepEqual(stageRow(all), [], 'and draws no stage row');
+});
+
+test('a project whose task list cannot be read says so in place of the stage row and still draws Needs you and Running now', async () => {
+  const body = await render([shop()], { one: true, read: async () => { throw new Error('list-failure-marker'); } });
+  assert.deepEqual(stageRow(body), [], 'no counts, never zeros');
+  assert.match(body, /<section class="ov-panel ov-stages"[^>]*>[\s\S]*?missing[\s\S]*?list-failure-marker[\s\S]*?<\/section>/, 'the row names the failed read');
+  assert.match(body, /<section class="ov-panel ov-needs" id="needs-you">/, 'Needs you is drawn');
+  assert.match(body, /<section class="ov-panel ov-running" id="running-now">/, 'Running now is drawn');
+});
+
+test('the summary numbers and the stage counts are drawn in the link colour', () => {
+  const rule = (selector) => [...OVERVIEW_VIEW.style.matchAll(/^([^{@]+)\{([^}]*)\}$/gm)].filter(([, sel]) => sel.split(',').includes(selector)).map((m) => m[2]);
+  for (const selector of ['table.ov-table td.ov-num a', '.ov-stage-count']) {
+    const decls = rule(selector);
+    assert.ok(decls.length, `${selector} has a rule`);
+    assert.ok(decls.some((d) => d.includes('color:var(--accent)')), `${selector} takes the link colour: ${decls}`);
+    assert.ok(!decls.some((d) => d.includes('color:inherit')), `${selector} does not inherit the text colour: ${decls}`);
+  }
 });
 
 test('Quality and cost is read only on demand: a default request calls no metrics read and draws no placeholder, ?quality=1 reads', async () => {

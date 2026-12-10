@@ -20,6 +20,7 @@ import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { chip, details, escapeHtml as esc, howLink, problems, table } from './ui-components.mjs';
 import { waitingFor } from './ui-shell.mjs';
+import { NOUN } from './ui-workflows.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
@@ -188,9 +189,16 @@ function cohortLabel(key, entry) {
   if (key === 'unknown') return { title: 'Unknown setup', note: 'Runs whose release no longer records the model setup. Kept apart; it is not a total.' };
   if (key === 'mixed') return { title: 'Mixed setups', note: 'Tasks built under more than one model setup. Kept apart; it is not a total.' };
   const steps = (entry?.steps ?? []).map((s) => `<li><code>${esc(entry.workflow ?? '')}.${esc(s.step)}</code> ${esc(s.provider)}/${esc(s.model)} ${chip(s.class)} ${chip(`effort ${s.effort ?? 'unset'}`)}</li>`).join('');
-  const setups = [...new Set((entry?.steps ?? []).map((s) => `${s.provider}/${s.model} · effort ${s.effort ?? 'unset'}`))];
-  return { title: setups.join(' + ') || key, key, steps };
+  // DH-1851: the work it ran (the Workflows view's noun, plural) and each distinct setup once; the hover lists every step.
+  const setups = [...new Set((entry?.steps ?? []).map((s) => (s.effort ? `${s.model} ${s.effort}` : s.model)))];
+  const work = entry?.workflow ? (NOUN[entry.workflow] ? `${NOUN[entry.workflow]}s` : entry.workflow) : null;
+  const hover = (entry?.steps ?? []).map((s) => `${entry.workflow ?? ''}.${s.step} ${s.provider}/${s.model} effort ${s.effort ?? 'unset'}`).join('\n');
+  return { title: setups.length ? [work, setups.join(' + ')].filter(Boolean).join(' · ') : key, hover, key, steps };
 }
+// The hover attribute of a cohort's name: its steps' setups, none for a group with no steps.
+const hoverOf = (label) => (label.hover ? ` title="${esc(label.hover)}"` : '');
+// A cohort's name with its hover.
+const nameOf = (key, entry) => { const label = cohortLabel(key, entry); return `<span${hoverOf(label)}>${esc(label.title)}</span>`; };
 
 const COLUMNS = '<colgroup><col style="width:26%"><col style="width:13%"><col style="width:22%"><col style="width:22%"><col style="width:17%"></colgroup>';
 
@@ -217,7 +225,7 @@ function cohortSection(report, project, key, full, group) {
     }).join('');
     return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>${more}`;
   }).join('');
-  return `<section class="cohort" data-cohort="${esc(key)}"><h2>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
+  return `<section class="cohort" data-cohort="${esc(key)}"><h2${hoverOf(label)}>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
 }
 
 const sourcesLine = (coverage) => {
@@ -240,8 +248,8 @@ function defaultView(project, report, params, only, dashboard = () => '', asked 
   const shown = SPECIAL.includes(asked) && keys.includes(asked) ? asked : dashCohort(p, asked);
   const change = p.cohortChange ?? {};
   const list = (items) => (items?.length ? items.map((k) => `<code>${esc(k)}</code>`).join(', ') : 'none');
-  const title = shown ? cohortLabel(shown, p.cohorts?.find((c) => c.key === shown)).title : null;
-  return `${dashboard(p)}<h2 class="all-measures">Measures</h2>${howLink(project.key, 'metrics', 'the-measure-tables')}<details class="measures-fold"><summary>${title ? `Measure tables for ${esc(title)}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
+  const title = shown ? nameOf(shown, p.cohorts?.find((c) => c.key === shown)) : null;
+  return `${dashboard(p)}<h2 class="all-measures">Measures</h2>${howLink(project.key, 'metrics', 'the-measure-tables')}<details class="measures-fold"><summary>${title ? `Measure tables for ${title}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
 <p class="stable">Cohorts only in the current period: ${list(change.onlyCurrent)}. Only in the previous period: ${list(change.onlyPrevious)}.</p>
 ${sourcesLine(p.coverage)}
 ${shown ? cohortSection(report, p, shown, full) : '<p class="empty">No cohort ran in this period.</p>'}</details>
@@ -577,14 +585,6 @@ function barChart(p, key, how = '') {
   return panel('bars', 'Median wall time per workflow step', `${question}${longest}<ol class="bar-chart" aria-label="Median wall time per workflow step">${bars}</ol>`, how);
 }
 
-// A cohort's name in two short lines: its models, then each setup's provider and effort (one pair per setup, joined by
-// " + "); a cohort with no steps is its key over "no model recorded".
-function cohortLines(entry, key) {
-  const setups = [...new Map((entry?.steps ?? []).map((s) => [`${s.provider}/${s.model}/${s.effort}`, s])).values()];
-  if (!setups.length) return [key, 'no model recorded'];
-  return [setups.map((s) => s.model).join(' + '), setups.map((s) => `${s.provider} · effort ${s.effort ?? 'unset'}`).join(' + ')];
-}
-
 const BARS = 8;
 const runsText = (runs) => (runs === null ? 'no run count' : `${runs} run${runs === 1 ? '' : 's'}`);
 // One bar per cohort that ran, each its own run count, for the BARS busiest; the rest are named with their run counts in
@@ -592,16 +592,16 @@ const runsText = (runs) => (runs === null ? 'no run count' : `${runs} run${runs 
 function cohortChart(p, how = '') {
   const ran = ranCohorts(p);
   const entryOf = (key) => p.cohorts?.find((c) => c.key === key);
-  const name = (key) => cohortLabel(key, entryOf(key)).title;
+  const name = (key) => nameOf(key, entryOf(key));
   const drawn = ran.slice(0, BARS), rest = ran.slice(BARS);
   const max = Math.max(1, ...drawn.map((c) => c.runs ?? 0));
   const bars = drawn.map((c) => {
-    const [model, setup] = cohortLines(entryOf(c.key), c.key);
-    return `<li><span class="cohort-model">${esc(model)}</span><span class="cohort-setup muted">${esc(setup)}</span>${barRow('cohort-bar', (c.runs ?? 0) / max, c.runs === null ? 'missing' : esc(c.runs))}</li>`;
+    const label = cohortLabel(c.key, entryOf(c.key));
+    return `<li><span class="cohort-model"${hoverOf(label)}>${esc(label.title)}</span>${barRow('cohort-bar', (c.runs ?? 0) / max, c.runs === null ? 'missing' : esc(c.runs))}</li>`;
   }).join('');
   const top = ran[0];
-  const line = known(top?.runs) ? `<p class="finding">Most runs: ${esc(name(top.key))} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
-  const fold = rest.length ? `<details class="cohort-fold"><summary>${rest.length} more cohorts</summary><ul class="cohort-rest">${rest.map((c) => `<li>${esc(name(c.key))} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul></details>` : '';
+  const line = known(top?.runs) ? `<p class="finding">Most runs: ${name(top.key)} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
+  const fold = rest.length ? `<details class="cohort-fold"><summary>${rest.length} more cohorts</summary><ul class="cohort-rest">${rest.map((c) => `<li>${name(c.key)} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul></details>` : '';
   return panel('cohorts', 'Which cohort did the work?', `${line}<ol class="cohort-chart" aria-label="Runs per cohort">${bars}</ol>${fold}`, how);
 }
 
@@ -655,7 +655,7 @@ function dashboard(project, p, when, asked, compare, trend, picker) {
   const key = dashCohort(p, asked);
   if (!key) return `${picker}<p class="empty">No model cohort ran in this period</p>${compare}`;
   // The cohort shown is named; the other real cohorts the address can pick, and the raw key, wait behind a closed toggle.
-  const link = (c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`;
+  const link = (c) => { const label = cohortLabel(c.key, c); return `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}${hoverOf(label)}>${esc(label.title)}</a>`; };
   const others = ranCohorts(p).filter((c) => c.key !== key).map((c) => p.cohorts?.find((e) => e.key === c.key) ?? { key: c.key });
   const keyLine = `<p class="cohort-key"><code>${esc(key)}</code></p>`;
   const more = others.length
@@ -781,7 +781,6 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .finding .better,.trend-finding .better{color:var(--ok);font-weight:650}
 .finding .worse,.trend-finding .worse{color:var(--bad);font-weight:650}
 .cohort-chart .cohort-model{font-size:14px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
-.cohort-chart .cohort-setup{font-size:12px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .cohort-fold summary{cursor:pointer;font-size:13px;color:var(--muted)}
 .cohort-rest{margin:6px 0 0;padding:0 0 0 18px;font-size:13px}
 table.metrics.compare{min-width:0;table-layout:auto}

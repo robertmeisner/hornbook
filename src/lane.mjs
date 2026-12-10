@@ -181,14 +181,18 @@ function addStep(project, lane, { task, base, reviewedHead, how, files }, lines,
 // sides of each conflicted file since the merge base, the lane commits (so the tasks) behind the other side, and the
 // hornbook-conflict run that merges the integration branch into the task branch (DH-1360), then the recheck.
 // `empty`: no task joined the lane, so nothing lands and the conflict is with the integration branch itself (DH-1619).
-function handOff(project, lane, { task, base, reviewedHead: rh, files, empty = false }) {
+// `withIntegration`: the conflicted files are the same at the lane's start as at `base`, so the conflict is with the
+// integration branch itself and its repair need not wait for the landing (DH-1849).
+function handOff(project, lane, { task, base, reviewedHead: rh, files, empty = false, withIntegration = false }) {
   const g = (...a) => git(project, ...a).stdout.trimEnd();
   const mb = g('merge-base', base, rh);
   const branch = `hb/task/${task}`, r = remoteOf(lane);
   const file = path.join(folder(project, lane), `conflict-${task}.md`);
   const who = empty
     ? `Who acts: nothing lands, since no task joined this lane: the conflict is with ${on(lane)} itself, at ${base}. Drop the empty lane with hb lane drop; this file stays in the lane's record at ${file}. Then the claimant of ${task}, under its own --as, starts this run against the unchanged ${lane.integration}; hb pump --land drops the lane and starts it itself.`
-    : `Who acts: the claimant of ${task}, under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed); hb pump --land starts this run itself once the lane has landed.`;
+    : withIntegration
+      ? `Who acts: the claimant of ${task}, under its own --as: the repair can start now, without waiting for this lane to land, since the conflicted files are the same at ${short(lane.base)}, where the lane started, as at ${short(base)}: the conflict is with ${on(lane)} itself; hb pump starts this run itself.`
+      : `Who acts: the claimant of ${task}, under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed); hb pump starts this run itself once the lane has landed.`;
   fs.writeFileSync(file, `${[
     `# ${task}: integration conflict in ${files.join(', ')}`, '',
     `The lane for ${lane.integration} could not merge the reviewed head ${rh} of ${task} onto the lane at ${base} (merge base ${mb}): these files conflict and are not prose the lane merges word by word. The lane left ${task} out and went on with the other tasks; nothing of ${task} was pushed or recorded.`, '',
@@ -272,11 +276,14 @@ function addTask(project, lane, task, lines, earlier = []) {
     if (left.length) {
       outIn(lfs, wt, 'merge', '--abort');
       clearAbortedMerge(lane, task);
-      const record = handOff(project, lane, { task, base, reviewedHead: rh, files });
+      const withIntegration = git(project, 'diff', '--quiet', lane.base, base, '--', ...files).ok;
+      const record = handOff(project, lane, { task, base, reviewedHead: rh, files, withIntegration });
       // `at` is the pump's retry key: one hornbook-conflict run per recorded conflict (DH-1361).
-      lane.conflicts = [...(lane.conflicts ?? []).filter((c) => c.task !== task), { task, files, record, at: now() }];
+      lane.conflicts = [...(lane.conflicts ?? []).filter((c) => c.task !== task), { task, files, record, at: now(), ...(withIntegration && { withIntegration }) }];
       save(project, lane);
-      lines.push(`${leftOut(task, left)}. After this lane lands, hb run hornbook-conflict --task ${task} resolves it (hb pump --land starts it), as ${record} says`);
+      lines.push(withIntegration
+        ? `${leftOut(task, left)}, in files the lane has not changed since it started, so the conflict is with ${on(lane)} itself: hb run hornbook-conflict --task ${task} resolves it and can start now, without waiting for this lane to land (hb pump starts it), as ${record} says`
+        : `${leftOut(task, left)}. After this lane lands, hb run hornbook-conflict --task ${task} resolves it (hb pump starts it), as ${record} says`);
       // prepare gives this line and the hand-off the empty-lane wording when no task joins the lane.
       return { task, base, reviewedHead: rh, files, left, record, line: lines.length - 1 };
     }
@@ -920,7 +927,7 @@ function laneLanded(project, state) {
   }));
 }
 
-// The conflicts a restarted hb pump --land repairs (DH-1365): [{ task, at }], the newest per task no older than windowMs,
+// The conflicts hb pump repairs, read in every cycle (DH-1365, DH-1849): [{ task, at }], the newest per task no older than windowMs,
 // from the closed lanes whose conflicts the live pump acts on: landed ones, and dropped ones no task joined.
 export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 60 * 1000 } = {}) {
   const newest = new Map();
@@ -932,6 +939,15 @@ export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 *
     }
   }
   return [...newest].map(([task, at]) => ({ task, at }));
+}
+
+// The open lane's conflicts the pump repairs at once when marked withIntegration (DH-1849): [{ task, at, withIntegration }].
+// An unreadable state counts as none.
+export function openLaneConflicts(project) {
+  let open = null;
+  try { open = readJson(stateFile(project), null); } catch { /* an unreadable state counts as none */ }
+  return (Array.isArray(open?.conflicts) ? open.conflicts : []).filter((c) => typeof c?.task === 'string')
+    .map((c) => ({ task: c.task, at: c.at ?? null, withIntegration: c.withIntegration === true }));
 }
 
 // DH-1775: the recorded conflicts hb ui's Pipeline view groups: [{ task, files, at }], newest per task, from the open

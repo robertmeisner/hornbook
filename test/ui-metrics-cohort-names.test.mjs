@@ -1,0 +1,70 @@
+// DH-1851: a cohort's name on the Metrics page is the work it ran and its models (`Builds · claude-opus-5-5 high`), so two
+// cohorts on the same setups but different workflows read apart; hovering the name lists each step's setup. The view's route
+// is called in-process with a fixture report (no hb metrics child, no server, no network).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { METRICS_VIEW } from '../src/ui-metrics.mjs';
+
+const NOW = Date.parse('2026-12-09T15:00:00Z');
+const MEASURES = { 'runs.count': { name: 'Runs', definition: 'd', unit: 'runs', source: 's' } };
+const step = (name, effort = 'high', model = 'claude-opus-5-5') => ({ step: name, provider: 'claude', model, class: 'frontier', effort });
+const COHORTS = [
+  { key: 'task', workflow: 'hornbook-task', steps: [step('implement'), step('review')], runs: 9 },
+  { key: 'groom', workflow: 'hornbook-groom', steps: [step('draft')], runs: 5 },
+  { key: 'own', workflow: 'my-flow', steps: [step('write', null, 'claude-sonnet-5-5')], runs: 2 },
+];
+const windowOf = (since, until) => ({ since, until, rows: COHORTS.map((c) => ({ measureId: 'runs.count', cohort: c.key, dimensions: {}, value: c.runs, sampleSize: c.runs, eligibleCount: c.runs, sourceCoverage: 'complete' })) });
+const report = {
+  schemaVersion: 2, measures: MEASURES,
+  projects: [{
+    project: '/p', coverage: {}, cohortChange: { onlyCurrent: [], onlyPrevious: [] },
+    cohorts: COHORTS.map(({ key, workflow, steps }) => ({ key, workflow, steps })),
+    current: windowOf('2026-12-02T00:00:00.000Z', '2026-12-09T00:00:00.000Z'),
+    previous: windowOf('2026-11-25T00:00:00.000Z', '2026-12-02T00:00:00.000Z'),
+  }],
+};
+const read = async (project, args) => (args.includes('--view')
+  ? { schemaVersion: 2, projects: [{ project: '/p', coverage: {}, since: '2026-12-02T00:00:00.000Z', until: '2026-12-09T00:00:00.000Z', columns: [] }] }
+  : report);
+
+async function render() {
+  const project = { key: 'shop', dir: '/nowhere' };
+  for (let i = 0; i < 100; i++) {
+    const html = await METRICS_VIEW.route({ project, parts: ['p', 'shop', 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: read });
+    if (!html.includes(' data-pending>')) return html;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error('/p/shop/metrics still has a read pending');
+}
+const between = (html, start, end) => {
+  const at = html.indexOf(start);
+  assert.ok(at >= 0, `the page has ${start}`);
+  return html.slice(at, html.indexOf(end, at));
+};
+
+test('cohorts that differ only in their workflow get different names in the picker, the other cohorts and the chart', async () => {
+  const html = await render();
+  const picker = between(html, '<span class="picker-name">Cohort</span>', '<details class="cohort-more">');
+  const others = between(html, '<div class="cohort-links">', '</div>');
+  const chart = between(html, '<ol class="cohort-chart"', '</ol>');
+  assert.match(picker, />Builds · claude-opus-5-5 high<\/a>/, 'the picker names the busiest cohort by its work and setup');
+  assert.match(others, />Grooms · claude-opus-5-5 high<\/a>/, 'the other cohorts name the groom cohort apart');
+  assert.match(others, />my-flow · claude-sonnet-5-5<\/a>/, 'another workflow keeps its own name; an unset effort leaves the model alone');
+  for (const name of ['Builds · claude-opus-5-5 high', 'Grooms · claude-opus-5-5 high', 'my-flow · claude-sonnet-5-5']) {
+    assert.ok(chart.includes(`>${name}</span>`), `the chart names a bar ${name}`);
+  }
+  assert.ok(!chart.includes('cohort-setup'), 'each bar has one name line');
+  assert.match(html, /Most runs: <span title="[^"]*">Builds · claude-opus-5-5 high<\/span> \(9\)/);
+  assert.ok(!html.includes('claude/claude-opus-5-5 · effort high'), 'the old setup name is gone');
+});
+
+test('hovering a cohort name lists each step as workflow.step provider/model effort', async () => {
+  const html = await render();
+  const picker = between(html, '<span class="picker-name">Cohort</span>', '<details class="cohort-more">');
+  const title = picker.match(/<a [^>]*title="([^"]*)"[^>]*>Builds/)?.[1];
+  assert.ok(title, 'the picker name has a title');
+  assert.ok(title.includes('hornbook-task.implement claude/claude-opus-5-5 effort high'));
+  assert.ok(title.includes('hornbook-task.review claude/claude-opus-5-5 effort high'));
+  assert.match(between(html, '<div class="cohort-links">', '</div>'), /title="my-flow\.write claude\/claude-sonnet-5-5 effort unset"[^>]*>my-flow/);
+  assert.match(between(html, '<ol class="cohort-chart"', '</ol>'), /title="hornbook-groom\.draft claude\/claude-opus-5-5 effort high"[^>]*>Grooms/);
+});

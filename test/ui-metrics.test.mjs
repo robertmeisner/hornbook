@@ -193,10 +193,10 @@ test('ladder case: the effort, class and provider views are separate and labelle
       assert.deepEqual(reader.calls.at(-1), call, `${tail} reads its own view with the default selection`);
       assert.match(body, /<th colspan="4">Quality<\/th><th colspan="4">Cost<\/th><th>Time<\/th>/, 'quality sits beside cost and time');
       for (const head of ['First-pass build rate', 'Median review rounds', 'Blocker findings', 'Rework', 'Step USD', 'Run USD', 'Step tokens', 'Run tokens', 'Median run wall time']) assert.ok(body.includes(`<th>${head}</th>`), `${tail} shows ${head}`);
-      assert.match(body, /<strong>0\.5<\/strong> <span class="unit">rate<\/span>/);
-      assert.match(body, /<strong>1\.75<\/strong> <span class="unit">USD<\/span>/, 'step USD is as the report gives it');
-      assert.match(body, /input <strong>1000<\/strong> <span class="unit"><\/span> <span class="meta">sample 5<\/span>/);
-      assert.match(body, /<strong>120500<\/strong> <span class="unit">ms<\/span>/);
+      assert.match(body, /<strong>50 %<\/strong> <span class="meta">/);
+      assert.match(body, /<strong>\$1\.75<\/strong> <span class="meta">/, 'step USD reads as dollars with cents (DH-1808)');
+      assert.match(body, /input <strong>1,000<\/strong> <span class="meta">sample 5<\/span>/);
+      assert.match(body, /<strong>2\.0 min<\/strong> <span class="meta">/);
       assert.match(body, /<span class="gap">missing<\/span> <span class="meta">sample 2<\/span>/, 'a value the report leaves null is named missing');
       assert.match(body, /1 unknown run, 0 unknown tasks, 3 mixed tasks and 2 runs outside the selection/);
       assert.match(body, /from runs\.jsonl, each run-record\.json and the pinned ledger/);

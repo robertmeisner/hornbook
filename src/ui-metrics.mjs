@@ -277,16 +277,17 @@ const utcDay = (ms) => (Number.isFinite(ms) ? dayLabel(utcDate(ms)) : 'unknown')
 const ladderPeriod = (p) => `<div class="period" title="${esc(p.since)} to ${esc(p.until)}"><span class="period-name">Period</span><span class="period-range">${esc(utcDay(Date.parse(p.since)))} to ${esc(utcDay(Date.parse(p.until) - 1))}</span><span class="period-note">UTC days, from the start up to the end</span></div>`;
 const counted = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-const stat = ({ value, sampleSize } = {}, unit) => (value === null || value === undefined
+// DH-1808: a known value in the dashboard's form (FORMATS), with the unit word only where the form does not carry it.
+const stat = ({ value, sampleSize } = {}, format, unit = '') => (value === null || value === undefined
   ? `<span class="gap">missing</span> <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`
-  : `<strong>${esc(value)}</strong> <span class="unit">${esc(unit)}</span> <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`);
-const tokens = (t = {}) => ['input', 'cacheRead', 'output'].map((f) => `<span class="tok">${f} ${stat(t[f], '')}</span>`).join('');
+  : `<strong>${esc(format && known(value) ? FORMATS[format](value) : value)}</strong>${unit ? ` <span class="unit">${esc(unit)}</span>` : ''} <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`);
+const tokens = (t = {}) => ['input', 'cacheRead', 'output'].map((f) => `<span class="tok">${f} ${stat(t[f], 'tokens')}</span>`).join('');
 
 function ladderTable(p) {
   const rows = p.columns.map((c) => `<tr><th scope="row">${esc(c.column)}<span class="meta">${c.cohorts.map(esc).join(' / ')}; ${esc(counted(c.runs, 'run'))}, ${esc(counted(c.tasks.length, 'task'))}</span></th>
-<td>${stat(c.firstPass, 'rate')}</td><td>${stat(c.reviewRounds, 'rounds')}</td><td>${stat(c.blockerFindings, 'findings')}</td><td>${stat(c.rework, 'tasks')}</td>
-<td>${stat(c.usd.step, 'USD')}</td><td>${stat(c.usd.run, 'USD')}</td><td>${tokens(c.tokens.step)}</td><td>${tokens(c.tokens.run)}</td>
-<td>${stat(c.wallMs, 'ms')}</td></tr>`).join('');
+<td>${stat(c.firstPass, 'rate')}</td><td>${stat(c.reviewRounds, 'rounds', 'rounds')}</td><td>${stat(c.blockerFindings, null, 'findings')}</td><td>${stat(c.rework, null, 'tasks')}</td>
+<td>${stat(c.usd.step, 'usd')}</td><td>${stat(c.usd.run, 'usd')}</td><td>${tokens(c.tokens.step)}</td><td>${tokens(c.tokens.run)}</td>
+<td>${stat(c.wallMs, 'duration')}</td></tr>`).join('');
   const x = p.excluded ?? {};
   // DH-1786: the comparison comes first, then what it leaves out and its sources.
   return `<div class="periods">${ladderPeriod(p)}</div>

@@ -57,6 +57,8 @@ const outIn = (extra, cwd, ...args) => {
 };
 // A backlog read that is never answered from an earlier fetch.
 const fresh = (project, args) => taskScript(project, args, { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+// A backlog read of the last fetch: the reads of one land attempt after its first, fresh one (DH-1770).
+const fetched = (project, args) => taskScript(project, [...args, '--no-fetch']);
 // The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
 const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
@@ -633,9 +635,11 @@ export function laneLand(project, { actor }) {
       // of the lane, ending at T; a push is of the whole lane, so T is H whenever this call may push.
       const k = tip ? heldOf(project, lane, tip) : 0;
       const pushed = k > 0, steps = pushed ? lane.steps.slice(0, k) : lane.steps, T = steps.at(-1)?.merge ?? H, ids = steps.map((s) => s.task);
-      // The ledger commit the latest read saw: reads run one after another, so it is the newest any of them saw.
-      let newest = null;
-      const readLedgerOf = (args) => { const r = fresh(project, args); newest = r.ledger; return r; };
+      // The ledger commit the latest read saw: reads run one after another, so it is the newest any of them saw. Each
+      // validation round fetches once, with its first read, and its other reads (show and integration-check) use that
+      // fetch (DH-1770).
+      let newest = null, fetchNext = true;
+      const readLedgerOf = (args) => { const r = (fetchNext ? fresh : fetched)(project, args); fetchNext = false; newest = r.ledger; return r; };
       // The authority rule of hornbook-integrate, read from the ledger now and before anything is written.
       const readShow = (s) => {
         const show = readLedgerOf(['show', s.task, '--json']);
@@ -713,6 +717,7 @@ export function laneLand(project, { actor }) {
         if (again.length) {
           if (++round >= 5) throw new Error(`the ledger kept changing the records of ${again.map((i) => steps[i].task).join(' ')} during validation, last by ${last}; nothing is pushed or recorded; run hb lane land again`);
           pause(raceWait(round - 1));
+          fetchNext = true;
           for (const i of again) shows[i] = readShow(steps[i]);
           continue;
         }

@@ -447,6 +447,24 @@ test('DH-1698 bare board: the first click on a board with no task open wraps the
   assert.deepEqual(calls.assigned, [], 'without navigation');
 });
 
+// DH-1749: the route's bare board under the switch and Find bar, with the results of `?find=title` above the board.
+test('DH-1749 bare board: the first click wraps the board and the Find results beside the pane, and the Find bar stays above them', async () => {
+  const to = tasksHref('shop', { task: 'DH-6' });
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('find=title'), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
+  const page = live(body, '/p/shop/tasks?find=title', { [to]: boardPage('DH-6') });
+  const bar = page.doc.querySelector('.tasks-bar'), results = page.doc.querySelector('.find-results'), box = bar.parentNode;
+  assert.ok(results, 'the page lists the Find results');
+  fire(page.cardLink('DH-6'), 'click');
+  await settle();
+  assert.deepEqual(page.calls.assigned, [], 'no navigation');
+  assert.equal(page.paneTitle(), 'DH-6 Title of DH-6');
+  const view = page.doc.querySelector('.tasks-view');
+  assert.equal(bar.parentNode, box, 'the bar stays where it was');
+  assert.equal(box.children.indexOf(view), box.children.indexOf(bar) + 1, 'the tasks view follows it');
+  assert.equal(results.parentNode, view.querySelector('.board-col'), 'the results sit above the board in its column');
+  assert.ok(bar.querySelector('.task-find'), 'the Find form stays in the bar');
+});
+
 test('DH-1698 list: the route carries the script; a row click swaps the pane and the layout switch, and a pane above the window is scrolled to', async () => {
   const to = tasksHref('shop', { task: 'DH-6', list: true });
   const page = live(await listPage('DH-5'), to.replace('DH-6', 'DH-5'), { [to]: await listPage('DH-6') }, { paneTop: -300 });

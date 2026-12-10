@@ -8,7 +8,7 @@ The page is read-only and computes no measure: every figure is what `hb metrics 
 
 ### What it shows
 
-The Cohort line names the cohort the dashboard shows: its models, providers and efforts. The other cohorts that ran, and the shown cohort's key, sit behind a closed Other cohorts toggle. Which cohort did the work? draws one bar per cohort that ran, with its run count, for the eight busiest.
+The Cohort line names the cohort the dashboard shows by the work it ran and its models, such as Builds · claude-opus-5-5 high or Grooms · claude-opus-5-5 high: the work is the plural of the workflow's name in the Workflows view, or the workflow's own name, and each distinct model and effort follows once, joined by + when the steps differ. Hover a name to read every step with its provider, model and effort. The other cohorts that ran, and the shown cohort's key, sit behind a closed Other cohorts toggle. Which cohort did the work? draws one bar per cohort that ran, with its run count, for the eight busiest.
 
 ### The rule
 

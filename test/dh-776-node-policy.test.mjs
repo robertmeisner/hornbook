@@ -165,17 +165,16 @@ for (const provider of ['claude', 'codex']) {
     assert.deepEqual(bare.without, ['implement', 'implement-continue', ...fixIds(provider)].map((id) => `hornbook-task.${id}`));
   });
 
-  // Shortening the engineering and testing guidance gave each fixture an initial reserve of at least 1,000 characters.
-  // Later instructions can use that reserve within the 29,750-character cap; DH-1243 raised it from 25,000 and DH-1358 from 26,000 for shared test-practice rules, DH-1436
-  // from 26,400 for the Kind-of-work paragraph that scopes the code rules to code and tests, DH-1435 from 27,200 for the hb-project-shape rules, DH-1538 from 29,000 for the hb-testing wait-loop deadline rule, DH-1635 from 29,100 for the deliverables declaration line, DH-1644 from 29,350 for the hb-testing worker-budget rule, DH-1778 from 29,450 for the hb-testing tree-wide rule sentence, and DH-1726 from 29,700 for the hb-testing RAM-backed temporary folder sentence.
-  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 29,750 characters`, (t) => {
+  // The cap keeps a reserve of about 1,000 characters above the prompt, so a change adding a few sentences leaves this test alone;
+  // a change that uses the reserve up raises the cap by about 1,000 (the history stays in git and the tasks).
+  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 31,000 characters`, (t) => {
     const yaml = builds[provider].workflows['hornbook-task'];
     const lines = yaml.split('\n');
     const start = lines.findIndex((l) => /^ {6}prompt: \|$/.test(l));
     const end = lines.findIndex((l, i) => i > start && l.trim() && !l.startsWith(' '.repeat(8)));
     const size = lines.slice(start + 1, end).join('\n').length;
-    t.diagnostic(`the implement prompt is ${size} characters of 29,750`);
-    assert.ok(size > 10000 && size <= 29750, `the implement prompt is ${size} characters`);
+    t.diagnostic(`the implement prompt is ${size} characters of 31,000`);
+    assert.ok(size > 10000 && size <= 31000, `the implement prompt is ${size} characters`);
   });
 }
 

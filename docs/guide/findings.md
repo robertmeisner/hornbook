@@ -1,5 +1,7 @@
 # Hornbook guide: findings
 
+This page covers weighing, rechecking, recording coverage and answering review findings.
+
 ### Interrupted post-fix checks
 
 Continue through the existing authorized workflow-node retry route. A deferred `save-review` node reuses its identical saved review before retrying checks; a last-round `fix-check` node reuses its identical fix receipt. Both require the same valid round, review and fix, a clean current committed tree, and the same check, release and execution contract. An already failed setup may be corrected before its fresh retry; the prior setup failure and output remain retained. Reentry does not rewrite the original review or fix receipt or grant another actor authority.

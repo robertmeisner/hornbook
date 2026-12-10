@@ -208,7 +208,7 @@ const plain = (html) => html.replace(/<[^>]*>/g, '').replace(/&[#\w]+;/g, "'").t
 const MOVED = {
   workflows: ['read when you load the page; reload to refresh', "A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon.",
     'A value that was never recorded is a dash; hover it for the reason.', 'Open a run for its steps, tools, log and artifacts; for controls open it in Archon.'],
-  setup: ['kept until it restarts', 'a recent hb doctor result is reused across a restart', "changes no setting and never shows a key's value", 'Workflow authentication'],
+  setup: ['kept until it restarts', 'a recent hb doctor result is reused across a restart', "changes no setting and never shows a key's value", 'How your work runs'],
   improvements: ['Everything here is recorded text shown as data; this view changes nothing and runs nothing.'],
   decisions: ["approvals and acceptances are on each task's page"],
 };
@@ -236,4 +236,12 @@ test('the text moved out of each lead is in that view\'s Help sentence, after th
   const page = await start(t, []);
   const help = (await page.get('/p/shop/help')).body;
   for (const [id, texts] of Object.entries(MOVED)) for (const text of texts) assert.ok(help.includes(text), `the Help page shows the ${id} text "${text}"`);
+});
+
+// DH-1752: the Setup card defines the words the page is written in, each in a sentence of its own.
+test('the Setup Help card defines provider, model, effort, account or key, profile and job', () => {
+  const help = REGISTERED.find((v) => v.id === 'setup').help;
+  for (const word of ['provider', 'model', 'effort', 'account or key', 'profile', 'job']) {
+    assert.match(help, new RegExp(`<dfn>${word}</dfn> is [^.<]{12,}\\.`), `the Setup card defines "${word}"`);
+  }
 });

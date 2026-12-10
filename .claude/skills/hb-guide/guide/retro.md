@@ -1,5 +1,7 @@
 # Hornbook guide: Delivery retrospective
 
+The read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, writes a delivery retrospective and a list of proposals; `hb pump` also starts it at the `deliveryRetro` cadence in `hornbook.json`.
+
 The `hornbook-retro` workflow looks back over the delivery of the last seven UTC days, today included, against the seven days before them. It writes a short report and a list of proposals for the coordinator, who decides what to do with each. It only reads: it changes no file, task or remote, and it never contacts GitHub or publishes anything. [Workflows explained](../workflows.md#hornbook-retro-write-a-delivery-retrospective) shows its steps.
 
 ## Running it

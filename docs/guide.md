@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.414.
+Applies to builder 0.12.415.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -27,7 +27,7 @@ Use `git remote get-url --push --all origin` to confirm every expected push dest
 
 When setting up a project, `hb init` warns if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. Check who can access its push destinations before `hb apply` or ledger setup, including when you run `hb apply` directly. See [Install and initialise](guide/getting-started.md#install-and-initialise). To keep the ledger and task branches off a public `origin`, set up [a private workflow remote](guide/getting-started.md#a-private-workflow-remote) before `hb apply`; then `hb init` names each remote's role instead.
 
-`--profile <id>` on `hb run`, `hb deliver` and `hb pump` selects an approved provider profile for fresh runs (omitted: the first allowed); give it on each invocation that needs a non-default one. See [provider profiles](guide/models.md#provider-profiles).
+`--profile <id>` on `hb run`, `hb deliver`, `hb pump` and `hb lane recheck` selects an approved provider profile for fresh runs (omitted: the first allowed); give it on each invocation that needs a non-default one. See [provider profiles](guide/models.md#provider-profiles).
 
 For task, integrate, adjudicate, recheck and conflict workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
@@ -190,6 +190,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)
   - [Restoring a missing rollback payload](guide/updating.md#restoring-a-missing-rollback-payload)
   - [Behaviour probes](guide/updating.md#behaviour-probes)
+- [`guide/rehearse-upgrade.md`](guide/rehearse-upgrade.md): rehearse an upgrade in a scratch clone with its own Archon home and user store.
 - [`guide/uninstall.md`](guide/uninstall.md): taking it out again and removing it.
   - [Taking it out again](guide/uninstall.md#taking-it-out-again)
     - [Legacy uninstall transcript](guide/uninstall.md#legacy-uninstall-transcript)
@@ -203,8 +204,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
       - [A checkout that replaces a registered clone](guide/customising.md#a-checkout-that-replaces-a-registered-clone): the `hb doctor` relocation line and how to move a registration without losing its runs
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
     - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+      - [Codex hooks from a plugin](guide/customising.md#codex-hooks-from-a-plugin): a plugin's `codexHooks` file merged into `.codex/hooks.json`
     - [Where each setting comes from](guide/customising.md#where-each-setting-comes-from)
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
+    - [Moving more components into an existing domain harness](guide/customising.md#moving-more-components-into-an-existing-domain-harness), with `hb extract --into`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.2, gets its own provider and run store

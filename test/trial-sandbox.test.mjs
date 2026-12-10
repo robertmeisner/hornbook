@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
+import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
 import { statePath } from '../src/names.mjs';
 
@@ -15,7 +16,7 @@ async function offlineProject(dir, { checks, version = '1.0.0', manifestName = '
   await fs.writeFile(path.join(dir, manifestName), JSON.stringify({
     extends: 'hb:default', name: 'shop', version, agents: ['claude', 'codex'], ...(checks && { checks }),
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: null,
+      ...OFFLINE_COMPONENTS, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: null,
       policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },
@@ -414,7 +415,7 @@ test('setup rebuilds a candidate whose local component is an absolute path insid
     extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
+      ...OFFLINE_COMPONENTS, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
       policy: { kind: 'policy', source: { type: 'local', path: path.resolve('components/policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: path.resolve('components/backlog') } },
     },
@@ -440,7 +441,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
+      ...OFFLINE_COMPONENTS, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
       policy: { kind: 'policy', source: { type: 'local', path: path.join(project, 'policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },

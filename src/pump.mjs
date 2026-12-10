@@ -145,8 +145,8 @@ export function launchOutcomes(project) {
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
 //   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
-//   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub) -> a promise
-//   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
+//   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
+//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
@@ -578,6 +578,19 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
         once(`idle:${n.id}`);
       }
     }
+    // A claim of the pump's actor that owes only repair evidence for accepted findings gets its repair build, once per
+    // pump, within the build limit and only when no build of it started since its last adjudication (DH-1705). A repair
+    // build that ended keeps the last-build line below, the existing failure handling.
+    if (n.stage === 'REVIEW' && n.action?.startsWith('repair:') && holders.get(n.id) === actor) {
+      const build = last('hornbook-task', n.id), weighed = last('hornbook-adjudicate', n.id);
+      if ((!build || weighed?.started > build.started) && live('hornbook-task').length < builds && mine(n.id, 'its repair build')
+        && !held(n.id, 'build') && !heldRoutes('hornbook-task').length && once(`repair:${n.id}`)) {
+        const result = await started('repair build', 'hornbook-task', n.id);
+        if (result === true) continue;
+        // A paced, deferred or waiting start is tried again in a later cycle; a refused one has said its line.
+        if (result !== false) { memo.tried.delete(`repair:${n.id}`); continue; }
+      }
+    }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
     if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)
@@ -590,7 +603,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
       if (result === WAITING) memo.tried.delete(`idle:${n.id}`);
       if (result !== false) continue;
     }
-    const build = n.stage === 'IMPLEMENTING' ? last('hornbook-task', n.id) : null;
+    const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
     if (build && await retryClassified(n, build)) continue;
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
@@ -838,7 +851,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     // waits for both. Its lines say each task's recheck run; the rechecks' answer (null when none ran) goes back with the check.
     const checkWithRecheck = async (result) => {
       const recheck = (result.steps ?? []).some((s) => s.samePatch === false)
-        ? io.laneAsync('recheck').catch((e) => ({ ok: false, lines: [`hb lane recheck was refused: ${quote(e)}`] })) : null;
+        ? io.laneAsync('recheck', profile).catch((e) => ({ ok: false, lines: [`hb lane recheck was refused: ${quote(e)}`] })) : null;
       let check, error = null;
       try { check = await io.lane('check'); } catch (e) { error = e; }
       const rechecked = await recheck;
@@ -1168,8 +1181,8 @@ export function projectIo(project, actor) {
       const r = await runAsync(process.execPath, [HB, 'lane', sub, ...tasks, '--json', ...(sub === 'land' ? ['--as', actor] : []), '--project', project], { cwd: project, ...startEnv(process.env) });
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
-    async laneAsync(sub) {
-      const r = await runAsync(process.execPath, [HB, 'lane', sub, '--as', actor, '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
+    async laneAsync(sub, profile) {
+      const r = await runAsync(process.execPath, [HB, 'lane', sub, '--as', actor, ...(profile === undefined ? [] : ['--profile', profile]), '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.

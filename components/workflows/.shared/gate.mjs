@@ -9,6 +9,7 @@ import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSett
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
+import { PROSE, wordMergeFile } from './wordmerge.mjs';
 import writes from './test-writes.cjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -3251,7 +3252,9 @@ const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'h
 
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
 // conflicted in conflict.json, with the files the integration side renamed or copied a conflicted file's lines into as
-// `carried` (DH-1494) and the files the task branch changed since the merge base as `taskChanged` (DH-1508). stdout is exactly `clean` or `conflict`, which the resolve step's `when:` compares.
+// `carried` (DH-1494) and the files the task branch changed since the merge base as `taskChanged` (DH-1508). Conflicted
+// Markdown and YAML files it merged word by word, as the lane does, are staged and listed as `wordMerged` (DH-1785).
+// stdout is exactly `clean` (no conflicted file is left) or `conflict`, which the resolve step's `when:` compares.
 async function conflictPrepare(outDir, message) {
   if (!outDir) die('usage: conflict-prepare <run artifacts folder> <message>');
   const task = fullMessage(message).trim().split(/\s+/)[0];
@@ -3277,12 +3280,16 @@ async function conflictPrepare(outDir, message) {
     git('merge', '--abort');
     die(`merging ${ref} failed with no conflicted file: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
   }
-  const state = conflicted.length ? 'conflict' : 'clean';
+  // DH-1785: the documentation files the lane would word-merge are merged word by word first, as the lane does; a file
+  // with no block left is staged, and the agent runs only when a conflicted file is left.
+  const wordMerged = conflicted.filter((f) => PROSE.test(f) && wordMergeFile(process.cwd(), f).left === 0 && git('add', '--', f).status === 0);
+  const state = conflicted.length > wordMerged.length ? 'conflict' : 'clean';
   const base = conflicted.length ? gitOut('merge-base', head, theirs) : null;
   const carried = base ? carriedFiles(base, theirs, conflicted) : [];
   const taskChanged = base ? (gitOut('diff', '--name-only', '--no-renames', base, head) ?? '').split('\n').filter(Boolean).sort() : [];
-  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted, carried, taskChanged });
-  console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}` : 'no conflict'}`);
+  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted, wordMerged, carried, taskChanged });
+  const merged = wordMerged.length ? `; merged word by word: ${wordMerged.join(', ')}` : '';
+  console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}${merged}` : 'no conflict'}`);
   console.log(state);
 }
 

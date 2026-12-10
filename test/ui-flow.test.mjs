@@ -191,7 +191,7 @@ test('packed rows', () => {
     step('long', ['x'], { lane: 'Pack' }),
     step('p', ['x'], { lane: 'Pack', durationMs: 1000 }),
     step('q', ['p'], { lane: 'Pack', durationMs: 1000 }),
-    step('r', ['q'], { lane: 'Pack', durationMs: 1000 }),
+    step('r', ['p'], { lane: 'Pack', durationMs: 1000 }), // DH-1795: beside q, as a Time bar never overlaps one it waits for
   ];
   const html = renderFlow({ nodes }, 'run');
   const flow = html.slice(0, html.indexOf('<div class="time-chart"')), time = timeOf(html);

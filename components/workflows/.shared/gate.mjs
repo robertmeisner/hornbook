@@ -10,6 +10,7 @@ import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
 import writes from './test-writes.cjs';
+import { LEAK_GUARD, leakOwners } from './leak-owners.mjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
@@ -1132,11 +1133,27 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   fs.mkdirSync(own, { recursive: true });
   const evidence = [];
   const failures = [];
+  // Unknown leak-guard items: run nowhere, yet they count among their check's items when recovery is decided.
+  const unblamed = [];
+  const logs = new Map();
+  const logOf = (check) => { if (!logs.has(check.name)) { try { logs.set(check.name, fs.readFileSync(check.log, 'utf8')); } catch { logs.set(check.name, null); } } return logs.get(check.name); };
   for (const check of results.filter((x) => x.exitCode !== 0)) {
     const list = check.timedOut || check.exitCode === null ? null : testResults(check.testResults);
-    const ids = list?.filter((x) => x.status === 'failed') ?? [];
-    if (!ids.length) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
-    for (const x of ids) failures.push({ check, id: x.id });
+    let ids = list?.filter((x) => x.status === 'failed').map((x) => x.id) ?? [];
+    // DH-1810: a failed leak guard is no test to run; it is replaced by the test files its hooks name, as hb lane check does.
+    if (ids.includes(LEAK_GUARD)) {
+      const blame = leakOwners(logOf(check), process.cwd(), list);
+      ids = [...new Set(ids.flatMap((id) => id === LEAK_GUARD ? blame.owners : [id]))].filter((id) => !blame.rejected.has(id));
+      if (!blame.complete) {
+        const item = { check: check.name, id: LEAK_GUARD, classification: 'unknown', baseline: null, isolated: null,
+          reason: blame.descendant ? 'an after-suite descendant leak names no test, so leak attribution is impossible; the guard is not run at the baseline or alone'
+            : 'leak attribution is incomplete: a guard hook names no listed test file inside the checkout; the guard is not run at the baseline or alone',
+          guidance: 'Read the leak guard\'s failure in the full check log: it keeps this check failed until the test that left the process is found and fixed.' };
+        evidence.push(item); unblamed.push(item);
+      }
+    }
+    if (!ids.length && !unblamed.some((x) => x.check === check.name)) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
+    for (const id of ids) failures.push({ check, id });
   }
   failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   // The fingerprint of each failure, the record once, and the claim baseline the touch evidence and a new entry are judged against.
@@ -1144,8 +1161,6 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   try { provenance = readJson(path.join(root, 'provenance.json')); } catch {}
   const claim = provenance.claimBaseline ?? null;
   const project = failures.length ? projectCheckout() : null;
-  const logs = new Map();
-  const logOf = (check) => { if (!logs.has(check.name)) { try { logs.set(check.name, fs.readFileSync(check.log, 'utf8')); } catch { logs.set(check.name, null); } } return logs.get(check.name); };
   for (const x of failures) x.fingerprint = fingerprintOf(x.check.name, x.id, failureLine(logOf(x.check), x.id));
   let entries = [];
   if (project && failures.some((x) => x.fingerprint)) { try { entries = readRecord(project, (why) => console.log(`fingerprint record unreadable, classifying as before: ${why}`)); } catch (e) { console.log(`fingerprint record unreadable, classifying as before: ${oneLine(e.message)}`); } }
@@ -1162,7 +1177,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   const asked = rerun.slice(0, 20).filter((x) => !outsideCheckout(x.id));
   const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
-  const items = [];
+  const items = [...unblamed];
   const now = new Date().toISOString();
   const written = [];
   for (const x of failures) {

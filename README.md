@@ -9,7 +9,10 @@
 
 Hornbook lets a team hand work to AI coding agents and land only the changes that a reviewer, the team's own checks and a person have approved.
 
-![How it works, four steps from left to right: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result](docs/assets/readme-how-it-works.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme-how-it-works-narrow.svg">
+  <img src="docs/assets/readme-how-it-works.svg" alt="How it works, four steps from left to right: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result">
+</picture>
 
 ## Why a team uses it
 
@@ -30,11 +33,17 @@ A person's approval comes before the build and after the checks; the [task stage
 
 ## Before and after
 
-![A comparison table: with a coding agent alone you describe a change in a chat, read the diff yourself and keep only the chat; through Hornbook the change is an approved task, is reviewed and checked, accepted by a person and recorded in Git](docs/assets/readme-before-after.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme-before-after-narrow.svg">
+  <img src="docs/assets/readme-before-after.svg" alt="A comparison table: with a coding agent alone you describe a change in a chat, read the diff yourself and keep only the chat; through Hornbook the change is an approved task, is reviewed and checked, accepted by a person and recorded in Git">
+</picture>
 
 ## See the work in hb ui
 
-![A drawn schematic of the hb ui Tasks view: a sidebar of views, a top bar with the Board, List and Links switch, and task cards in a column for each stage](docs/assets/readme-hb-ui.svg)
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/assets/readme-hb-ui-narrow.svg">
+  <img src="docs/assets/readme-hb-ui.svg" alt="A drawn schematic of the hb ui Tasks view: a sidebar of views, a top bar with the Board, List and Links switch, and task cards in a column for each stage">
+</picture>
 
 `hb ui` opens one read-only page for your projects: what needs you, what agents are doing, every task by stage, runs, costs and decisions.
 

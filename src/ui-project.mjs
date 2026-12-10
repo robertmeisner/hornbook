@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runRoute } from './archon.mjs';
-import { fetchLedger, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
+import { fetchLedger, git, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { dropLessons } from './ui-improvements.mjs';
@@ -60,31 +60,71 @@ export function resolveProjects(named, cwd) {
   });
 }
 
-// A project key is the manifest name made URL-safe and made unique when two projects share a name.
+// A project key is the manifest name made URL-safe and made unique when two projects share a name. DH-1653: the shown
+// `name` of a manifest name two projects share (case-insensitive, trimmed) adds the folder's basename, or its full path
+// when the basenames clash too; `manifestName` keeps the manifest's name.
 export function assignKeys(projects) {
+  const fold = (text) => text.trim().toLowerCase();
+  const clashes = (p, by) => projects.filter((q) => fold(q.name) === fold(p.name) && (!by || by(q) === by(p))).length > 1;
+  const labels = projects.map((p) => (!clashes(p) ? p.name : `${p.name.trim()} (${clashes(p, (q) => path.basename(q.dir)) ? p.dir : path.basename(p.dir)})`));
   const used = new Set();
-  for (const project of projects) {
+  for (const [i, project] of projects.entries()) {
     const base = project.name.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
     let key = base;
     let n = 2;
     while (used.has(key.toLowerCase())) key = `${base}-${n++}`;
     used.add(key.toLowerCase());
     project.key = key;
+    Object.assign(project, { manifestName: project.name, name: labels[i] });
   }
 }
 
-// Refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views read that
-// revision through the same verified script (src/ui-reads.mjs). `now` (the page clock, ISO) sets the report's 24-hour window, whose
-// accepted tasks are the Overview's Landed today. The first project's engine and home still choose the console.
-// `fetched` (DH-1324) gets the fetched ledger tip before the report read, so the page's reader builds its model meanwhile.
-export function loadProject(project, now, fetched) {
+// DH-1653: the identity of the backlog a checkout reads: the root commits of its ledger tip and the URL of the remote its
+// route reads, so clones of one remote share it and another remote differs. Empty when either cannot be read. It stays in
+// memory and is never shown, since a URL can carry credentials.
+export function backlogIdentity(dir) {
+  try {
+    const route = runRoute(dir);
+    const at = tip(dir, route);
+    const roots = at ? git(dir, ['rev-list', '--max-parents=0', at], { allowFail: true }) : null;
+    const url = git(dir, ['remote', 'get-url', route.alias], { allowFail: true });
+    return roots?.ok && roots.out && url.ok && url.out ? `${roots.out.split('\n').sort().join(' ')} ${url.out}` : '';
+  } catch { return ''; }
+}
+
+// The native read: refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views
+// read that revision through the same verified script (src/ui-reads.mjs). `now` (the page clock, ISO) sets the report's
+// 24-hour window, whose accepted tasks are the Overview's Landed today.
+export function loadProject(project, now) {
   verifyScript(project);
-  fetched?.(fetchLedger(project.dir, runRoute(project.dir)));
+  fetchLedger(project.dir, runRoute(project.dir));
   const report = readSync(project, ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   project.ledger = report.ledger;
+  project.backlog = backlogIdentity(project.dir);
   Object.assign(project, splitWaiting(report.needsYou ?? []));
   project.done = report.done ?? [];
+}
+
+// DH-1578: the page's start: verifies the script, fetches the ledger and pins the fetched tip, so the page listens and
+// Tasks reads its list before the start report (startReport) answers. The report's data stays empty until then.
+export function pinProject(project) {
+  verifyScript(project);
+  const ledger = fetchLedger(project.dir, runRoute(project.dir));
+  if (!ledger) throw new Error('its ledger has no revision to read');
+  Object.assign(project, { ledger, backlog: backlogIdentity(project.dir), needsYou: [], agentQueue: [], done: [] });
+  return ledger;
+}
+
+// DH-1578: the page's start report, read by `read` (a child process of its own, never the project's worker, so the Tasks
+// list read never queues behind it). On the pinned revision the project takes its waiting items and done list; on another
+// revision it moves there as a refresh does (moveTo). Returns the project's revision; a failure throws.
+export async function startReport(project, { read, now, warm, idle }) {
+  const report = await read(project, ['report', ...(now ? ['--now', now] : [])]);
+  if (!report?.ledger) throw new Error('its report named no ledger revision');
+  if (report.ledger !== project.ledger) return moveTo(project, report, { warm, idle });
+  Object.assign(project, splitWaiting(report.needsYou ?? []), { done: report.done ?? [] });
+  return project.ledger;
 }
 
 // DH-1318: the report's waiting items, split once for every view: `needsYou` holds what waits on a person (an item with
@@ -111,6 +151,12 @@ export async function refreshProject(project, { tipOf, read, now, warm, idle }) 
   const report = await read(aside(project), ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   if (report.ledger === project.ledger) return null;
+  return moveTo(project, report, { warm, idle });
+}
+
+// Warms the views on a copy of the project that carries the report's revision and shares the kept reads, then, once no
+// request is in flight, moves the project to that revision in one step and drops the old revision's reads.
+async function moveTo(project, report, { warm, idle }) {
   project.reads ??= new Map();
   const next = aside(project, { ledger: report.ledger, ...splitWaiting(report.needsYou ?? []), done: report.done ?? [], decisionData: null });
   await warm(next);

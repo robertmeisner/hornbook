@@ -7,13 +7,14 @@
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399). DH-1442: `?links=1` draws the tasks with their links (src/ui-connections.mjs) in place
 // of the board, from the kept `list --all` read and the Workflows run states.
-import { BOARD_STYLE, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
+import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, readCreated } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
+import { badge, byStage, chip, criterionLine, dateTime, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
-import { historyCard } from './ui-history.mjs';
+import { historyCard, historyRuns } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
-import { taskRunStates, taskRuns } from './ui-workflows.mjs';
+import { runRecordReader } from './runs.mjs';
+import { LIMITS, readJournal, recordedRow, runHref, taskRunStates } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
 
@@ -50,7 +51,8 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-text pre{overflow:auto;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}.task-text pre code{background:none;border:0;padding:0}
 .task-pane .doc-unlinked{color:var(--muted)}
 .pane-head{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
-.pane-title{margin:0;font-size:22px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.pane-title{margin:0;font-size:22px;line-height:1.3;overflow-wrap:anywhere}
+.parent-note{margin:0;font-size:13px}
 .pane-chips{display:flex;flex-wrap:wrap;gap:6px}
 .cond-chip{display:inline-flex;align-items:center;padding:0 8px;border-radius:999px;background:var(--accent-soft);font-size:12px;font-weight:600;white-space:nowrap}
 .pane-facts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
@@ -131,11 +133,34 @@ function factsRow(project, show, href) {
     show.owner && fact('Owner', esc(show.owner)),
     show.derived?.claim?.actor?.id && fact('Claimed by', esc(show.derived.claim.actor.id)),
     show.derived?.parent && fact('Parent', link(show.derived.parent)),
-    children.length && `<li>${children.length} ${children.length === 1 ? 'child' : 'children'}</li>`,
+    children.length && fact(`${children.length} ${children.length === 1 ? 'child' : 'children'}`, children.map((c) => `${link(c.id)} ${stageChip(c.stage)}`).join(', ')),
     deps.length && fact('Depends on', deps.map(link).join(', ')),
     waits.length && `<li class="fact-waits">${esc(waits.join('; '))}</li>`,
   ].filter(Boolean);
-  return facts.length ? `<ul class="pane-facts">${facts.join('')}</ul>` : '';
+  // DH-1735: a parent is never worked on itself; its stage is derived from its children's (components/backlog/lib/state.mjs).
+  const note = children.length ? `<p class="muted parent-note">This task's stage follows its children: it shows the earliest stage among them.</p>` : '';
+  return (facts.length ? `<ul class="pane-facts">${facts.join('')}</ul>` : '') + note;
+}
+
+// DH-1735: the Workflow runs card: the runs the journal records for the task (as the Workflows view reads them) and
+// every run its History receipts name, so the two never disagree; newest first. history: the history rows, or null
+// while they are read.
+function runsCard(project, taskId, history, ctx) {
+  const journal = readJournal(project.dir);
+  const readRecord = runRecordReader(project.dir);
+  const { recent, taskRuns: scan } = ctx?.limits ?? LIMITS;
+  const rows = [];
+  for (const v of journal.verdicts.slice(0, scan)) {
+    if (rows.length >= recent) break;
+    const row = recordedRow(v, journal, readRecord);
+    if (row.task === taskId) rows.push(row);
+  }
+  const known = new Set(rows.map((r) => r.run));
+  const all = [...rows, ...historyRuns(history).filter((r) => !known.has(r.run))]
+    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+  const line = (r) => `<li><a class="run-link" href="${runHref(project, r.run)}">${esc(`${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)}</a> ${esc(r.workflow ?? '')}${r.verdict ? ` <span class="verdict v-${esc(r.verdict)}">${esc(r.verdict)}</span>` : ''} ${dateTime(r.at)}</li>`;
+  const list = all.length ? all.map(line).join('') : '<li class="empty">No recorded runs for this task.</li>';
+  return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
 // One task's detail: a header with the id and title, stage and condition chips, a facts row and the Copy link and Links
@@ -158,7 +183,7 @@ function taskPane(project, id, read, ctx, href) {
   const acceptance = show.sections?.acceptance ?? [];
   const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item, itemText(item.text, (t) => unwrap(markdown(key, t)), CRITERION_LEAD))).join('')}</ul>`;
   const criteria = acceptance.length && criteriaList(acceptance.slice(0, 5))
-    + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more criteria`, criteriaList(acceptance.slice(5))) : '');
+    + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more ${acceptance.length === 6 ? 'criterion' : 'criteria'}`, criteriaList(acceptance.slice(5))) : '');
   const how = (anchor) => howLink(key, 'tasks', anchor);
   // DH-1512: a findings or advice list shows its first 3 items and folds the rest, so the section fits a phone screen.
   const folded = (items, cls, [one, many], line) => {
@@ -190,7 +215,7 @@ ${factsRow(project, show, href)}
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
 <section><h2>History</h2>${how('history')}${history ? historyCard(history.history, ctx?.now ?? Date.now()) : '<p class="muted pane-loading">Loading the history; this page reloads itself.</p>'}</section>
-${taskRuns(project, show.id, ctx)}
+${runsCard(project, show.id, history?.history, ctx)}
 </div>`;
 }
 
@@ -230,12 +255,13 @@ ${ledgerToggle(project)}</div>`;
 // project: { key, name, ledger, needsYou, agentQueue }; read: the list and pane reads, from memory; selected: a task id or
 // null (the first task that needs a person, never an agent's); ctx: the page context the workflow-runs card reads;
 // allDone: every finished row (`?done=all`); href: the page's address with some values replaced (tasksHref);
-// newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail.
-export function tasksView(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { list: true, allDone, ...over }), newer = false }) {
+// newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail;
+// loading: the page's start report still runs, so no task is selected by default (DH-1578).
+export function tasksView(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { list: true, allDone, ...over }), newer = false, loading = false }) {
   const needs = project.needsYou ?? [];
   const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(listArgs(project)).tasks ?? [];
-  const id = selected ?? needs[0]?.id ?? null;
+  const id = selected ?? (loading ? null : needs[0]?.id ?? null);
   const groups = byStage(tasks);
   const row = (t) => {
     const on = t.id === id;
@@ -255,7 +281,8 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
     return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
   const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href)
-    : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
+    : loading ? `<h1>Tasks</h1><p class="empty">${LOADING_WAITING}</p>`
+      : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">
 <nav class="task-list" aria-label="Tasks of ${esc(project.name)}">${list || '<p class="empty">No tasks on the ledger.</p>'}</nav>
 <article class="task-pane">${pane}</article>
@@ -265,9 +292,9 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
 // DH-1440: the default layout: the stage board with the selected task's stage-column card marked, and the task's detail
 // pane beside it in one tasks view (DH-1441); with nothing selected, the board alone. dates: the board's creation-date
 // read; href: as for tasksView; runs: the Workflows run states, which draw the Links layout in place of the board.
-export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { allDone, ...over }), newer = false, runs = null }) {
+export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { allDone, ...over }), newer = false, runs = null, loading = false }) {
   const board = runs ? linksView(project, { read, selected, runs, allDone, href })
-    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }) });
+    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
 <article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href)}</article>
@@ -283,7 +310,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', manual: 'tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a wide window the stages scroll sideways in their own box; on a narrow screen it shows one stage at a time, opening on the chosen task's stage, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions; under it the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts; a history or code-review advice still being read after a second shows a loading line and the page reloads itself; the pane sits beside the board on a window wider than 1100 pixels and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom; Fit sizes the diagram to its box but keeps card text at 11 px or more, panning for the rest, and with a task selected frames its path, at that size too, centred on the task when the path is wider; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. On a wide window the stages scroll sideways in their own box; on a narrow screen it shows one stage at a time, opening on the chosen task's stage, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts. A history or code-review advice still being read after a second shows a loading line and the page reloads itself. The pane sits beside the board on a window wider than 1100 pixels and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. Fit sizes the diagram to its box but keeps card text at 11 px or more, panning for the rest, and with a task selected frames its path, at that size too, centred on the task when the path is wider. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; coming back in the same tab shows the view you left; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null
@@ -296,8 +323,10 @@ export const TASKS_VIEW = {
     // DH-1442: `links=1` draws the links in place of the board; the list has no links, so it gives way.
     const links = query?.get('links') === '1';
     const list = !links && query?.get('layout') === 'list';
-    // The list with no id selects the first task that needs a person; the board selects nothing.
-    const shown = list ? id ?? project.needsYou?.[0]?.id ?? null : id;
+    // The list with no id selects the first task that needs a person; the board selects nothing. DH-1578: while the
+    // page's start report runs, nothing is known to need a person, and the page reloads itself.
+    const loading = Boolean(ctx?.loading);
+    const shown = list && !loading ? id ?? project.needsYou?.[0]?.id ?? null : id;
     // DH-1567: the pane needs its `show` read; its code findings and history are waited for at most paneWaitMs.
     const [show, ...optional] = shown ? paneArgs(project, shown) : [];
     const reads = [links ? allArgs(project) : listArgs(project), ...(show ? [show] : [])];
@@ -308,8 +337,8 @@ export const TASKS_VIEW = {
     let runs = null;
     if (links) try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
     const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });
-    const options = { read: memory, selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project) };
-    const render = (more) => `${layoutSwitch(href, list, links)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
+    const options = { read: memory, selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project), loading };
+    const render = (more) => `${loading ? RELOAD : ''}${layoutSwitch(href, list, links)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}`;
     try {
       return render();
     } catch (e) {

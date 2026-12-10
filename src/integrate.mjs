@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
@@ -19,7 +19,7 @@ import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, shared
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
-import { withLongPaths } from './git-longpaths.mjs';
+import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -165,6 +165,11 @@ export function mergeSuffix(project, commit) {
   if (!shown.ok) return { ok: true, suffix: '' };
   let value;
   try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }
+  return checkMergeSuffix(value);
+}
+
+// The rules of integration.mergeMessageSuffix for a value from any source: absent, null or empty means none.
+export function checkMergeSuffix(value) {
   if (value === undefined || value === null || value === '') return { ok: true, suffix: '' };
   const bad = (reason) => ({ ok: false, reason });
   if (typeof value !== 'string') return bad('integration.mergeMessageSuffix is not a string');
@@ -224,7 +229,15 @@ export const lfsEnv = (project, release) => {
 };
 // The environment of a run's Archon process and of host checks and their worktrees: `base` with the release's lfs
 // variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
-export const runGitEnv = (project, release, base = process.env, platform = process.platform) => ({ ...withLongPaths(base, platform), ...lfsEnv(project, release) });
+// A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
+// the base or a Git config the project reads already sets is kept, and no Git config file is written.
+export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
+  const lfs = lfsEnv(project, release);
+  const env = { ...withLongPaths(base, platform), ...lfs };
+  if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
+  if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
+  return withConfigEntry(env, 'checkout.workers', '0');
+};
 export const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
@@ -423,8 +436,9 @@ const hook = (point, cwd) => {
 
 // A host-verified source run can supply checks only for the reviewed tree and the same execution contract. A completed
 // final gate proves a full-tier pass either by the key-and-log chain of a result it reused, or by the bare key it printed
-// for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks.
-export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
+// for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks. Under a pinned checkSetup every
+// record must carry one identical successful proof of that setup whose retained log still hashes to it (DH-1576).
+export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, checkSetup = null, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } }, digest = (file) => { try { return sha256(fs.readFileSync(file)); } catch { return null; } } }) {
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
@@ -434,7 +448,13 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   const fresh = !chain && lines.some((line) => line === `checks key ${key}`);
   if (!fresh && !chain) return null;
   if (!record.checks.every((c, i) => c.name === list[i][0] && c.wholeSuiteOwed !== true && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === chain && (!fresh || c.step === 'final-gate') && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
-  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
+  const proof = record.checks[0].setup;
+  if (checkSetup && (!proof || JSON.stringify(proof.command) !== JSON.stringify(checkSetup) || proof.exitCode !== 0 || proof.timedOut !== false
+    || typeof proof.log !== 'string' || typeof proof.outputSha256 !== 'string' || !record.checks.every((c) => JSON.stringify(c.setup) === JSON.stringify(proof))
+    || digest(proof.log) !== proof.outputSha256)) return null;
+  // Named sourceSetup, not setup, so keptPass and keptSetup never take it for a host setup record.
+  const sourceSetup = checkSetup ? { sourceSetup: { command: proof.command, outputSha256: proof.outputSha256, log: proof.log } } : {};
+  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key, ...sourceSetup }));
 }
 
 // The `node` that runs the workflow gate and the project's checks. Under Node that is this runtime; under Bun (a compiled
@@ -478,8 +498,6 @@ export const hostCheckRecord = (fields) => ({
 // host checks. The review, task and release pins below hold a fast-lane task to the same evidence.
 function sourceChecks(project, j, candidate) {
   try {
-    // Source-run records have no retained host setup proof; run fresh when one is required.
-    if (j.checkSetup) return null;
     const release = releasePath(project, j.release);
     const shared = sharedWorkflowFile(release, '');
     const tiersFile = path.join(shared, 'check-tiers.json');
@@ -499,7 +517,8 @@ function sourceChecks(project, j, candidate) {
       if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
       const execution = checkExecution(project, j.release);
       if (!execution) return null;
-      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution });
+      // Under checkSetup only records carrying the run's intact successful setup proof are reused (DH-1576).
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution, checkSetup: j.checkSetup ?? null });
     }
   } catch { /* No trusted matching evidence: run the candidate checks. */ }
   return null;
@@ -517,7 +536,18 @@ const HEAVY_RUN = path.join(builderRoot, 'components/backlog/lib/heavy-check-run
 const admissionOf = (holder) => holder.slot !== null ? { state: 'measured', ms: holder.waitedMs }
   : !holder.fallback ? null : holder.waitedMs > 0 ? { state: 'timed-out', ms: holder.waitedMs } : { state: 'unmeasured', ms: null };
 
-export function runHostCheck(command, { cwd, project, run, env = process.env }) {
+// True while the slot file still names this holder, as the supervisor's own test reads it.
+function holds(holder) {
+  try {
+    const meta = JSON.parse(fs.readFileSync(holder.file, 'utf8'));
+    return meta.pid === holder.pid && meta.start === holder.start && (meta.custody ?? null) === holder.custody;
+  } catch { return false; }
+}
+
+// DH-1666: `then(result, admitted)`, when given, runs before the slot is given back, so a settle step's reruns and bisect
+// run under the slot the check held: `admitted` is the environment that names them admitted (and, where the check's
+// custody registered, carries its custody token), or {} when no slot is held.
+export function runHostCheck(command, { cwd, project, run, env = process.env, then = (result) => result }) {
   const holder = acquireHeavyCheckSync({ project, run, env });
   const wait = admissionOf(holder);
   const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);
@@ -554,10 +584,14 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   } catch { /* no sample: null, as when the platform reports none */ }
   fs.rmSync(file, { force: true });
   fs.rmSync(handoff, { force: true });
-  // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
-  if (!note || !holder.custody) holder.releaseSync();
   if (note) console.error(`heavy checks: ${note}`);
-  return { exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
+  const admitted = holds(holder) ? { [ADMITTED_ENV]: '1', ...(!note && holder.custody && { [CUSTODY_ENV]: holder.custody }) } : {};
+  try {
+    return then({ exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);
+  } finally {
+    // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
+    if (!note || !holder.custody) holder.releaseSync();
+  }
 }
 
 // The existing bounded setup supervisor, also used by lane checks. Raw output travels with the check records.
@@ -610,16 +644,18 @@ export function singleTestOf(project, release) {
 
 // One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>. `settle`, when
 // given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
+// It runs under the slot the check held, with the environment that names its own runs admitted (DH-1666).
 // DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
 // of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` (DH-1455).
 export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null }) {
-  const { exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run, env });
-  const { folder, id, output } = keepOutput(project, run, outputBytes);
-  const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
-  let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup, timing });
-  if (exitCode !== 0 && settle) record = settle(record);
-  fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
-  return record;
+  return runHostCheck(command, { cwd, project, run, env, then: ({ exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
+    const { folder, id, output } = keepOutput(project, run, outputBytes);
+    const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
+    let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup, timing });
+    if (exitCode !== 0 && settle) record = settle(record, admitted);
+    fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+    return record;
+  } });
 }
 
 // Whether kept host-check records are a complete pass of `checks` at `candidate` under `execution` that can stand for a
@@ -667,7 +703,7 @@ function hostChecks(project, at, candidate) {
     const singleTest = singleTestOf(project, j.release), folder = path.resolve(dir(project), 'host-checks', j.run);
     // DH-1420: the file that still fails alone runs once alone at the pinned target, in a worktree made on first need. A
     // file the target lacks, a target that cannot run it or a pass there leaves the record as it is; the verdict never reads it.
-    const atTarget = (rec, results) => {
+    const atTarget = (rec, results, admitted) => {
       const id = rec.failedAlone;
       if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return rec;
       if (target.wt === undefined) {
@@ -683,17 +719,17 @@ function hostChecks(project, at, candidate) {
         } else target.ready = !!target.wt;
       }
       if (!target.ready) return rec;
-      const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env });
+      const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env: { ...env, ...admitted } });
       return r.passed || r.timedOut ? rec : { ...rec, targetFailure: { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 } };
     };
     return Object.entries(j.checks).map(([name, command]) => {
       fs.mkdirSync(folder, { recursive: true });
       const results = path.join(folder, `results-${randomBytes(8).toString('hex')}.json`);
-      const settle = (rec) => {
+      const settle = (rec, admitted) => {
         let log;
         try { log = fs.readFileSync(path.join(project, rec.output), 'utf8'); } catch { return rec; }
-        const out = rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env });
-        return out.exitCode !== 0 && out.failedAlone ? atTarget(out, results) : out;
+        const out = rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env: { ...env, ...admitted } });
+        return out.exitCode !== 0 && out.failedAlone ? atTarget(out, results, admitted) : out;
       };
       return keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env: { ...env, HB_TEST_RESULTS: results }, release: j.release, results, settle });
     });

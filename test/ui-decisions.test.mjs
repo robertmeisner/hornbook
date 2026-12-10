@@ -131,11 +131,11 @@ test('project decisions show their stored text escaped, link their task and pred
     assert.ok(!list.includes('<b>choice</b>'));
     assert.ok(list.includes('href="/p/shop/decision/decision-1"') && list.includes('href="/p/shop/decision/decision-2"'));
     const first = await read('/p/shop/decision/decision-1');
-    assert.match(first, /<span class="type">Status<\/span>superseded/, 'the predecessor shows its stored superseded status');
+    assert.ok(first.includes('<span class="stage-tag">superseded</span>'), 'the predecessor shows its stored superseded status');
     assert.ok(hrefs(first).includes('/p/shop/task/DH-1'), 'the recorded task is linked');
     assert.ok(hrefs(first).includes('/p/shop/decision/decision-2'), 'the decision that superseded it is linked');
     const second = await read('/p/shop/decision/decision-2');
-    assert.match(second, /<span class="type">Status<\/span>accepted/);
+    assert.ok(second.includes('<span class="stage-tag">accepted</span>'));
     assert.ok(second.includes('<h1>alpha second &lt;b&gt;choice&lt;/b&gt; &amp; more</h1>'), 'the title is escaped');
     assert.ok(second.includes('Second context line one.\nSecond context line two &lt;u&gt;kept&lt;/u&gt;.'), 'the section text stays intact and escaped');
     assert.ok(second.includes('<h2>Consequences</h2><p>Fewer &lt;i&gt;retries&lt;/i&gt;.</p>'));
@@ -159,7 +159,7 @@ test('DH-1395: the Decisions list shows the project decisions only, with a task 
     for (const words of ['alpha approve', 'alpha accepted, thank you', 'alpha not like this', 'alpha not yet', 'alpha which option?', 'alpha nothing more to do', 'paged-']) {
       assert.ok(!html.includes(words), `no receipt text: ${words}`);
     }
-    assert.equal(html.split('<li class="card decision-card"').length - 1, 2, 'both decision cards still show');
+    assert.equal(html.split('<li class="decision-row"').length - 1, 2, 'both decision rows still show');
     assert.ok(html.includes('alpha first &lt;b&gt;choice&lt;/b&gt;') && html.includes('alpha second &lt;b&gt;choice&lt;/b&gt;'));
     assert.deepEqual(hrefs(html).filter((h) => h.startsWith('/p/shop/task/')), ['/p/shop/task/DH-1'], 'only decision-1 names a task; the taskless decision-2 links none');
   });
@@ -211,12 +211,13 @@ const many = () => ({
   unavailable: [], taskIds: new Set(['DH-1']),
 });
 // A route over preloaded data: a folder with no state reads no task script and verifies no drift.
-const route = (data, parts) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', ...parts] });
-const decisionsView = (data) => route(data, ['decisions']);
+// `project` adds fields to the project, such as its waiting items; `ctx` is the request context.
+const route = (data, parts, project = {}, ctx = {}) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data, ...project }, parts: ['p', 'shop', ...parts], ctx });
+const decisionsView = (data, project, ctx) => route(data, ['decisions'], project, ctx);
 
 test('fold: of 30 decisions 8 show, the rest in a closed Show 22 more toggle', async () => {
   const html = await decisionsView(many());
-  const row = '<li class="card decision-card"';
+  const row = '<li class="decision-row"';
   const part = section(html, 'Project decisions');
   assert.equal(outsideDetails(part).split(row).length - 1, 8, 'at most 8 decisions outside a details element');
   const fold = /<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>$/.exec(part);
@@ -225,13 +226,15 @@ test('fold: of 30 decisions 8 show, the rest in a closed Show 22 more toggle', a
   assert.ok(!html.includes('<details class="fold" open'), 'the toggle is closed');
 });
 
-test('lead: one plain line with no read-when-started text, and the ledger revision only inside a details element', async () => {
+// DH-1728 replaced the Ledger toggle: the page shows no ledger revision, and Help states the revision rule.
+test('lead: one plain line with no read-when-started text, no ledger revision on the page, and the revision rule in Help', async () => {
   const html = await decisionsView(many());
   const lead = /<p class="lead">([^<]*)<\/p>/.exec(html);
   assert.ok(lead, 'the lead is one plain line');
   assert.ok(!html.includes('read when this page started'), 'no read-when-started text');
-  assert.ok(!outsideDetails(html).includes('abc123def456'), 'no ledger hash outside a details element');
-  assert.ok(html.includes('abc123def456'), 'the ledger revision stays inside the toggle');
+  assert.ok(!html.includes('abc123def456') && !html.includes('ledger-more'), 'no ledger revision or Ledger toggle on the page');
+  assert.match(DECISIONS_VIEW.help, /reads one ledger revision and checks for a newer one every minute/, 'Help names the revision rule');
+  assert.equal(html.split('class="how-link"').length - 1, 1, 'one How this works link');
 });
 
 test('DH-1377: the list fills the content width while the single decision keeps the capped .detail', async () => {
@@ -242,30 +245,98 @@ test('DH-1377: the list fills the content width while the single decision keeps 
   assert.ok(one.includes('<div class="detail">') && !one.includes('detail full'), 'the single decision keeps the shared .detail');
 });
 
-// DH-1477: a card reads date, status, title (the link to the decision) and the first sentence of what was decided; the
-// id is small muted text and no longer the card's lead link.
-test('DH-1477: a decision card shows its date, status, title link and decision summary, with the id as small text', async () => {
-  const data = {
-    decisions: [
-      { id: 'decision-7', fields: { title: 'Pin the <b>ledger</b> & read', status: 'accepted', date: '2026-11-27T10:00:00.000Z' }, sections: { context: 'Context first.', decision: 'Keep the **pinned** ledger <i>read</i>. Then more follows.' } },
-      { id: 'decision-8', fields: { title: 'Undated', status: 'proposed' }, sections: {} },
-    ],
-    unavailable: [], taskIds: new Set(),
-  };
-  const html = await decisionsView(data);
-  const cards = [...html.matchAll(/<li class="card decision-card">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
-  assert.equal(cards.length, 2);
-  const [dated, bare] = cards;
-  const parts = ['<time class="decision-date" datetime="2026-11-27T10:00:00.000Z">2026-11-27</time>', '<span class="stage-tag">accepted</span>',
-    '<a class="decision-title" href="/p/shop/decision/decision-7">Pin the &lt;b&gt;ledger&lt;/b&gt; &amp; read</a>',
-    '<p class="decision-summary">Keep the pinned ledger &lt;i&gt;read&lt;/i&gt;.</p>', '<span class="decision-id">decision-7</span>'];
-  const at = parts.map((part) => dated.indexOf(part));
-  assert.ok(at.every((n) => n >= 0), `the card holds date, status, title, summary and id: ${dated}`);
-  assert.deepEqual([...at].sort((a, b) => a - b), at, 'they read in that order');
-  assert.ok(!dated.startsWith('<a'), 'the id is no longer the lead link');
-  assert.ok(!dated.includes('Context first') && !dated.includes('Then more'), 'only the first sentence of the decision text shows');
-  assert.ok(!bare.includes('<time') && !bare.includes('decision-summary'), 'a missing date or decision text is left out');
-  assert.ok(bare.includes('<a class="decision-title" href="/p/shop/decision/decision-8">Undated</a>'));
-  assert.match(DECISIONS_VIEW.style, /\.decision-id\{[^}]*font-size:1[0-2]px[^}]*\}/, 'the id is small text');
-  assert.match(DECISIONS_VIEW.style, /\.decision-id\{[^}]*color:var\(--muted\)/, 'the id is muted');
+
+// DH-1728 fixtures, in-process. A waiting item is the report's: an open material question is a Decision item naming the
+// role holder it waits on; text after ' — write the decision' is the report's instruction for agents.
+const settle = (id) => ` — write the decision on the question's line in the task file and run hb task save ${id}`;
+const waitingProject = {
+  needsYou: [
+    { id: 'DH-4', outcome: 'Decision', result: `Which <b>route</b> ships? Recommended: the first.${settle('DH-4')}`, waitsOn: 'human:ann', person: true },
+    { id: 'DH-4', outcome: 'Decision', result: `A second question. More.${settle('DH-4')}`, waitsOn: 'human:ann', person: true },
+    { id: 'DH-5', outcome: 'PO approval', result: 'Task 5', waitsOn: 'human:ann', person: true },
+  ],
+  agentQueue: [{ id: 'DH-6', outcome: 'Decision', result: `Who sets the config? Recommended: the script.${settle('DH-6')}`, waitsOn: 'claude:coord', person: false }],
+};
+const rowsOf = (html) => [...html.matchAll(/<li class="decision-row">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+const summaryOf = (row) => /<summary>([\s\S]*?)<\/summary>/.exec(row)[1];
+const visibleText = (html) => html.replace(/<[^>]*>/g, ' ');
+const dated = (n, fields = {}, sections = {}) => ({
+  id: `decision-${n}`,
+  fields: { title: `Choice ${n} <b>bold</b>`, status: 'accepted', date: '2026-11-13T22:57:15.648Z', task: 'DH-1', ...fields },
+  sections: { context: `Context ${n} opens with background. And more.`, decision: `Use way ${n} for everything. Then a second sentence.`, consequences: `Consequence ${n}.`, ...sections },
+});
+const three = () => ({ decisions: [dated(1), dated(2), dated(3)], unavailable: [], taskIds: new Set(['DH-1']) });
+
+test('DH-1728 #1: the page opens with what waits for a decision, one line per task, or one line when nothing waits', async () => {
+  const html = await decisionsView(three(), waitingProject);
+  const h2 = [...html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
+  assert.equal(h2[0], 'Waiting for a decision', 'the first section');
+  const waiting = section(html, 'Waiting for a decision');
+  const lines = [...waiting.matchAll(/<li class="waiting">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  assert.equal(lines.length, 2, 'the two tasks with an open question, one line each; a PO approval is not a question');
+  assert.ok(lines[0].includes('href="/p/shop/task/DH-4"') && lines[0].includes('Which &lt;b&gt;route&lt;/b&gt; ships?') && lines[0].includes('human:ann decides'), lines[0]);
+  assert.ok(!lines[0].includes('Recommended') && !lines[0].includes('second question') && !lines[0].includes('hb task save'), 'only the first question\'s first sentence');
+  assert.ok(lines[1].includes('href="/p/shop/task/DH-6"') && lines[1].includes('Who sets the config?') && lines[1].includes('claude:coord decides'), lines[1]);
+  const none = section(await decisionsView(three(), { needsYou: [], agentQueue: [] }), 'Waiting for a decision');
+  assert.equal(visibleText(none).replace(/\s+/g, ' ').trim(), 'Waiting for a decision Nothing waits for a decision.', 'one line when none waits');
+  const loading = section(await decisionsView(three(), {}, { loading: true }), 'Waiting for a decision');
+  assert.ok(loading.includes('Loading what waits for a decision') && !loading.includes('Nothing waits'), 'while the start report runs it says so');
+});
+
+test('DH-1728 #2: three accepted decisions show as three compact rows with a readable date, title, decision sentence, status and task', async () => {
+  const html = await decisionsView(three());
+  const rows = rowsOf(section(html, 'Project decisions'));
+  assert.equal(rows.length, 3);
+  rows.forEach((row, i) => {
+    const summary = summaryOf(row);
+    const parts = ['<time class="decision-date" datetime="2026-11-13T22:57:15.648Z">13 Nov 2026</time>', `Choice ${i + 1} &lt;b&gt;bold&lt;/b&gt;`,
+      '<span class="stage-tag">accepted</span>', 'href="/p/shop/task/DH-1"', `<span class="decision-summary">Use way ${i + 1} for everything.</span>`];
+    for (const part of parts) assert.ok(summary.includes(part), `row ${i + 1} holds ${part}: ${summary}`);
+    assert.ok(!summary.includes('Context') && !summary.includes('second sentence'), 'one sentence of the Decision section, not Context');
+    assert.doesNotMatch(visibleText(row), /decision-\d/, 'no decision-N text on a row');
+  });
+  assert.ok(!html.includes('Earlier decisions'), 'no Earlier decisions line when none is superseded');
+});
+
+test('DH-1728 #3: a superseded decision shows only under a closed Earlier decisions (1), naming its replacement', async () => {
+  const data = { decisions: [dated(1, { status: 'superseded', superseded_by: 'decision-2' }), dated(2, { supersedes: 'decision-1' }), dated(3, { partly_superseded_by: 'decision-2' })], unavailable: [], taskIds: new Set(['DH-1']) };
+  const part = section(await decisionsView(data), 'Project decisions');
+  const earlier = /<details class="fold earlier"><summary>Earlier decisions \(1\)<\/summary>([\s\S]*)<\/details>/.exec(part);
+  assert.ok(earlier, 'one closed Earlier decisions (1) fold');
+  const inside = rowsOf(earlier[1]);
+  assert.equal(inside.length, 1);
+  assert.ok(inside[0].includes('Choice 1 '), 'the superseded decision is the folded one');
+  assert.ok(summaryOf(inside[0]).includes('Replaced by <a class="decision-link" href="/p/shop/decision/decision-2">Choice 2 &lt;b&gt;bold&lt;/b&gt;</a>'), 'its row names its replacement');
+  const current = rowsOf(part.slice(0, part.indexOf('<details class="fold earlier">')));
+  assert.deepEqual(current.map((r) => /Choice (\d)/.exec(summaryOf(r))[1]), ['2', '3'], 'the superseded one is not among the current rows; a partly superseded one stays');
+});
+
+test('DH-1728 #4: an unfolded row and the decision\'s own page read Decision, then Consequences, with Context folded and a readable date', async () => {
+  const row = rowsOf(await decisionsView(three()))[0];
+  const page = await route(three(), ['decision', 'decision-1']);
+  for (const [html, h] of [[row.slice(row.indexOf('</summary>')), 'h3'], [page, 'h2']]) {
+    const at = [`<${h}>Decision</${h}><p>Use way 1 for everything. Then a second sentence.</p>`, `<${h}>Consequences</${h}><p>Consequence 1.</p>`, '<summary>Context</summary><p>Context 1 opens with background. And more.</p>'].map((x) => html.indexOf(x));
+    assert.ok(at.every((n) => n >= 0) && at[0] < at[1] && at[1] < at[2], `Decision, Consequences, then Context: ${html}`);
+    assert.match(html, /<details class="more record-context"><summary>Context<\/summary>/, 'Context sits in a closed fold');
+  }
+  assert.ok(page.includes('>13 Nov 2026</time>') && !visibleText(page).includes('2026-11-13T'), 'the page shows the date as 13 Nov 2026');
+  assert.ok(page.indexOf('<h2>Decision</h2>') < page.indexOf('Stable link'), 'the Decision comes before the stable link');
+  assert.ok(row.includes('href="/p/shop/decision/decision-1"'), 'the unfolded row links the decision\'s own page');
+});
+
+test('DH-1728 #5: a quotation never shows on a row, and rows wrap within a narrow screen', async () => {
+  const data = { decisions: [
+    dated(1, {}, { decision: 'The open backlog is consolidated to 41 tasks of decision-1, after the owner said on 2026-11-14: "we have too many". Later.' }),
+    dated(2, {}, { decision: 'The owner said “do it now”. Later.' }),
+    dated(3, {}, { decision: "Keep the owner's pin as it is. Later." }),
+  ], unavailable: [], taskIds: new Set(['DH-1']) };
+  const [comma, bare, apostrophe] = rowsOf(await decisionsView(data)).map(summaryOf);
+  assert.ok(comma.includes('<span class="decision-summary">The open backlog is consolidated to 41 tasks of decision-1.</span>'), `cut back to the comma before the quotation: ${comma}`);
+  assert.ok(!bare.includes('decision-summary') && !bare.includes('do it') && bare.includes('Choice 2 '), `no comma: the title stands in: ${bare}`);
+  assert.ok(apostrophe.includes('Keep the owner&#39;s pin as it is.'), 'an apostrophe is not a quotation');
+  const style = DECISIONS_VIEW.style;
+  assert.ok(!/nowrap|text-overflow/.test(style), 'no row text is kept on one line');
+  assert.match(style, /\.decision-rows\{[^}]*grid-template-columns:minmax\(0,1fr\)/, 'the row list never grows past its column');
+  assert.match(style, /\.decision-rows>li\{[^}]*min-width:0[^}]*overflow-wrap:anywhere/, 'a row wraps long words');
+  assert.match(style, /\.decision-row>details>summary[^{]*\{[^}]*flex-wrap:wrap/, 'a row\'s parts wrap');
 });

@@ -481,3 +481,43 @@ test('direct leaves out groom findings a later round settled and refuses on the 
   assert.equal(settled.status, 0, settled.stderr);
   assert.equal(read(p, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
 });
+
+// DH-1550 (issue #145): direct fetches origin's integration branch, so a checkout whose own origin/main and main are
+// older than origin's still records a range origin holds, and judges its stage on that same fetched tip.
+test('direct records a range another clone pushed while this checkout\'s origin/main and main stay stale', () => {
+  const p = project(1);
+  const other = path.join(tmp(), 'other');
+  git(p.dir, 'clone', '-q', '-b', 'main', p.remote, other);
+  fs.writeFileSync(path.join(other, 'pushed.txt'), 'pushed elsewhere\n');
+  git(other, 'add', 'pushed.txt');
+  git(other, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'pushed elsewhere');
+  git(other, 'push', '-q', 'origin', 'HEAD:main');
+  const head = git(other, 'rev-parse', 'HEAD');
+  // The review names the commits, so their objects come in under a ref outside origin's and the local branches; a fetch
+  // by URL, not by the remote's name, leaves origin/main where it was.
+  git(p.project, 'fetch', '-q', p.remote, '+refs/heads/main:refs/hb-test/pushed');
+  const stale = [git(p.project, 'rev-parse', 'refs/remotes/origin/main'), git(p.project, 'rev-parse', 'refs/heads/main')];
+  for (const sha of stale) assert.notEqual(git(p.project, 'rev-list', '--count', `${sha}..${head}`), '0', `${sha} already holds ${head}`);
+  task(p.project, ['record', 'DH-1', 'review', '--file', p.json('stale-review.json', { base: p.commits[1], head, verdict: 'approve', findings: [] })], { as: REVIEWER });
+  p.checks = p.json('stale-checks.json', { commit: head, checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] });
+  const result = direct(p, ['DH-1', '--range', `${p.commits[1]}..${head}`, '--implementer', BUILDER]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read(p, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
+  assert.equal(git(p.project, 'rev-parse', 'refs/heads/main'), stale[1]);
+});
+
+test('direct refuses a range whose head was committed only in this checkout and never pushed', () => {
+  const p = project(1);
+  fs.writeFileSync(path.join(p.project, 'local.txt'), 'local only\n');
+  git(p.project, 'add', 'local.txt');
+  git(p.project, 'commit', '-qm', 'local only');
+  const head = git(p.project, 'rev-parse', 'HEAD');
+  task(p.project, ['record', 'DH-1', 'review', '--file', p.json('local-review.json', { base: p.commits[1], head, verdict: 'approve', findings: [] })], { as: REVIEWER });
+  p.checks = p.json('local-checks.json', { commit: head, checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] });
+  const before = ledgerCommits(p);
+  const result = direct(p, ['DH-1', '--range', `${p.commits[1]}..${head}`, '--implementer', BUILDER]);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, new RegExp(`DH-1: its head ${head.slice(0, 12)} is not on origin/main, its integration branch`));
+  assert.equal(ledgerCommits(p), before);
+  assert.equal(stageOf(p.project, 'DH-1'), 'REFINING');
+});

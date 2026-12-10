@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
@@ -4643,6 +4643,7 @@ function helpOf(sub) {
 function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live, keepModel } = {}) {
   call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live, keepModel };
   setGitEnv(env);
+  setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
 }
 
@@ -4699,6 +4700,7 @@ function end() {
   const { stdout, stderr, status, store } = call;
   call = null;
   setGitEnv();
+  setRefNotice();
   clearRefs();
   store?.flush();
   return { stdout: stdout.join(''), stderr: stderr.join(''), status };

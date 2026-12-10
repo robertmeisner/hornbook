@@ -6,6 +6,7 @@ import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask } from './format.mjs';
 import { originRoute, pushWorkflowRefs } from './remotes.mjs';
 import { connectionLost, fetchFailure, isLockRace, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
+import { sweepRunRefs } from './run-refs.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
@@ -16,6 +17,10 @@ export const REMOTE_REF = `refs/remotes/origin/${BRANCH}`;
 let callEnv = process.env;
 export const setGitEnv = (env = process.env) => { callEnv = env; };
 export const gitEnv = () => callEnv;
+// Where the line naming a run branch ref removed before a fetch goes (DH-1754); task.mjs sets it per call.
+const toStderr = (line) => { process.stderr.write(`${line}\n`); };
+let refNotice = toStderr;
+export const setRefNotice = (fn = toStderr) => { refNotice = fn; };
 
 // One policy for every git start in this file (DH-17). A start the computer refused for lack of resources (EAGAIN or
 // ENOMEM, as on a busy machine) is tried again up to four times, 25, 50, 100 and 200 ms apart; when it is still refused
@@ -55,6 +60,8 @@ export function configEnv(env, config) {
 }
 
 export function git(cwd, args, { input, env, allowFail = false, raw = false, bytes = false, config } = {}) {
+  // An empty run branch ref left by an interrupted start makes every fetch fail with "bad object" (DH-1754).
+  if (args[0] === 'fetch') for (const line of sweepRunRefs(cwd)) refNotice(line);
   const effective = configEnv({ ...callEnv, ...env }, config);
   const res = spawnGit(args, { cwd, input, encoding: bytes ? 'buffer' : 'utf8', maxBuffer: 1 << 28, env: effective, windowsHide: true }, { allowFail });
   if (res.status !== 0 && !allowFail) {

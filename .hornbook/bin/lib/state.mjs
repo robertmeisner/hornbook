@@ -967,8 +967,20 @@ function codeRepairs(sources, adjudications, evidence, implementers, same) {
   }));
 }
 
-// Names the way out for an accepted finding whose repair is evidence, not code: weigh it again and reject it with evidence.
-const REPAIR_ROUTE = (id) => `; if the repair is not code, run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
+// Names the ways out for an accepted finding: the repair build first, which fixes it and is reviewed again (DH-1705); for a
+// repair that is evidence, not code, weigh it again and reject it with evidence.
+// An integration finding keeps only the second: its repair is not a build of the task branch.
+const NOT_CODE_ROUTE = (id) => `; if the repair is not code, run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
+const REPAIR_ROUTE = (id) => `; repair them with hb run hornbook-task --task ${id} --as <claimant>, whose independent review gives the evidence${NOT_CODE_ROUTE(id)}`;
+export const OWED_REPAIR = 'accepted findings need independent repair evidence';
+
+// A REVIEW task whose only VERIFY gap is owed repair evidence, with no finding left to weigh: its next step is the repair
+// build, a hornbook-task run on its branch (DH-1705). `status` is the derived task status (hb task status --json).
+export const repairDue = (status) => {
+  const reasons = status?.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [];
+  return status?.stage === 'REVIEW' && !status.open?.task?.length && !status.open?.code?.length
+    && reasons.length > 0 && reasons.every((r) => r.startsWith(`${OWED_REPAIR}: `));
+};
 
 const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
 
@@ -994,7 +1006,7 @@ export function directGaps(task, valid, implementers = new Set(), range, settled
     : materialUnresolved([r], adjudications).filter((e) => e.deferred || coverageResult(r, e.finding, evidence, implementers)?.result !== 'resolved'));
   if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or resolve code findings with no disposition through independent exact-range coverage`);
   const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
-  if (owed.length) gaps.push(`accepted findings need independent repair evidence: ${openText(owed)}${REPAIR_ROUTE(task.id)}`);
+  if (owed.length) gaps.push(`${OWED_REPAIR}: ${openText(owed)}${REPAIR_ROUTE(task.id)}`);
   return gaps;
 }
 
@@ -1068,9 +1080,23 @@ export function asker(repo, store = memoryStore()) {
       else causes.delete(`${a}..${b}`);
       return res;
     }),
+    // The id with git's context in every file, as before DH-1781; samePatch accepts a match of either id.
+    contextPatchId: (a, b) => ask('q', a, b, () => computePatchId(repo, a, b, gitEnv(), true)),
     // git's error text for the last patch of a..b it could not compute, kept in memory only.
     patchCause: (a, b) => causes.get(`${a}..${b}`),
   };
+}
+
+// Whether a..b and c..d are the same patch: their ids match, or their context-full ids do. Under -U0 git trims the
+// common tail of a file before diffing, so a Markdown blank line can land elsewhere on each side, and no match the
+// context-full comparison found may be lost (DH-636). A patch git cannot compute never matches.
+function samePatch(ask, [a, b], [c, d]) {
+  const x = ask.patchId(a, b);
+  const y = ask.patchId(c, d);
+  if (x === null || y === null) return false;
+  if (x === y) return true;
+  const cx = ask.contextPatchId(a, b);
+  return cx !== null && cx === ask.contextPatchId(c, d);
 }
 
 // The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
@@ -1088,8 +1114,7 @@ export function refreshCover(ask, { reviewed, head, integrationTip, batchBaselin
   }
   if (next !== reviewed) return null;
   const merged = line[0][2];
-  const before = ask.patchId(ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed);
-  return before !== null && before === ask.patchId(merged, head) ? line.map(([commit]) => commit) : null;
+  return samePatch(ask, [ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed], [merged, head]) ? line.map(([commit]) => commit) : null;
 }
 
 // The first claim since the last release wins; a later claim by another actor is superseded. The holder's own later
@@ -1130,7 +1155,8 @@ function reachReasons(ctx, target, { integration, integrated, range }) {
 // The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
 // or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
 export function rangeReasons(ctx, { reviewedHead: named, range }) {
-  const { isAncestor, patchId, mergeBase, patchCause } = ctx.ask();
+  const ask = ctx.ask();
+  const { isAncestor, patchId, mergeBase, patchCause } = ask;
   const cause = (a, b) => { const text = patchCause?.(a, b); return text ? `: ${text}` : ''; };
   const reasons = [];
   let open = [];
@@ -1142,8 +1168,8 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
   if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${reviewedBase?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}${cause(reviewedBase, named)}`);
   if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}${cause(range.base, range.head)}`);
-  const samePatch = reviewed !== null && reviewed === integrated;
-  if (reviewed !== null && integrated !== null && !samePatch) {
+  const same = samePatch(ask, [reviewedBase, named], [range.base, range.head]);
+  if (reviewed !== null && integrated !== null && !same) {
     // A recheck of the integrated head counts only when its material findings are adjudicated.
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
     if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
@@ -1152,7 +1178,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
       if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run hornbook-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
-  return { reasons, open, samePatch };
+  return { reasons, open, samePatch: same };
 }
 
 // Returns { stage, condition, gates, claim, released, inputs } for one task.
@@ -1473,7 +1499,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         if (unresolved.length || outstanding.length) reasons.push(`unassigned recheck findings need adjudication or repair: ${openText([...unresolved, ...outstanding])}`);
       }
       const outstanding = branchRepairs.filter((r) => !r.repair);
-      if (outstanding.length) reasons.push(`accepted findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
+      if (outstanding.length) reasons.push(`${OWED_REPAIR}: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
       if (!ledgerOnly && taskHead && !headReviewed) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
     }
     ok = gate('VERIFY', reasons);
@@ -1496,7 +1522,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
     open.code.push(...unresolved.filter((e) => !knownOpen.has(`${e.receipt}#${e.finding}`)));
     const outstanding = integrationRepairs.filter((r) => !r.repair);
-    if (outstanding.length) reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
+    if (outstanding.length) reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${NOT_CODE_ROUTE(id)}`);
     if (!verify) reasons.push('no verify receipt');
     else {
       for (const r of [...branchRepairs, ...integrationRepairs].filter((x) => x.repair)) if (verify.order <= r.repair.order) reasons.push(`verify must follow repair evidence ${r.repair.receipt}`);
@@ -1552,7 +1578,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`);
       const relevant = repairs.filter((r) => [...sources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
       const outstanding = relevant.filter((r) => !r.repair);
-      if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
+      if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${NOT_CODE_ROUTE(id)}`);
       for (const r of relevant.filter((x) => x.repair)) if (r.repair.head !== probe.head && !ask().isAncestor(r.repair.head, probe.head)) range.reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
       probeResult = { ok: !range.reasons.length, problems: range.reasons, samePatch: range.samePatch };
     }

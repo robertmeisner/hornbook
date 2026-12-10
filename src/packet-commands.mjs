@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CLAUDE_STRIPPED } from './claude-config.mjs';
 import { checkExecution, keptHostSetup, runGitEnv, setupOf } from './integrate.mjs';
 import { git, markTempOwner, run } from './util.mjs';
 
@@ -83,8 +84,10 @@ export function packetResults(project, { criteria, release, integrated, singleTe
   });
   const due = entries.filter((e) => e.argv);
   const skip = (reason) => due.forEach((e) => { e.reason = reason; });
-  // The command runs as a top-level test run, not as a child of a test runner this process may be under.
-  const { NODE_TEST_CONTEXT: _, ...base } = process.env;
+  // The command runs as a top-level test run, not as a child of a test runner this process may be under, and without
+  // the coordinator's provider routing and keys, as the test suite runs (DH-1811).
+  const base = { ...process.env };
+  for (const k of ['NODE_TEST_CONTEXT', ...CLAUDE_STRIPPED, 'OPENAI_API_KEY', 'GEMINI_API_KEY']) delete base[k];
   const env = release ? runGitEnv(project, release, base) : base;
   let setup = null;
   try { setup = release ? setupOf(project, release) : null; } catch { setup = false; }

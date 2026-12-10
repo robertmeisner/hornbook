@@ -12,6 +12,7 @@ const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 test('hb validate and hb install without a release folder print their usage line and exit 2', () => {
   const cases = [
     ['validate', [], 'hb validate <release-dir>'],
+    ['validate', ['--domain'], 'hb validate --domain <folder>'],
     ['install', [], 'hb install <release-dir> [--no-activate]'],
     ['install', ['--no-activate'], 'hb install <release-dir> [--no-activate]'],
   ];

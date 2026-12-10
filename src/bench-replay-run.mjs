@@ -1,23 +1,53 @@
 // hb bench-replay run (DH-1448): each replay instance is attempted twice from its baseline commit with the same text,
 // once through the harness (a throwaway task delivered by hb run, keeping the project's own checks) and once by one plain
-// Claude Code session, on one model and effort. Each attempt is graded by DH-1447 and saved as a card per arm.
+// Claude Code session, on one model and effort. Each attempt is graded by DH-1447 and saved as a card per arm. --arms
+// (DH-1657) names 2 to 4 arms instead, each a harness or direct kind with an optional overlay of files.
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { chooseModel, deliverThrowaway, directSession, harnessStep, insideCheckout, manifestCap, projectRelease, runRecords, withBatchClaim } from './bench.mjs';
+import { BENCH_LIMITS, applyOverlay, chooseModel, deliverThrowaway, directSession, harnessStep, insideCheckout, manifestCap, projectRelease, readOverlay, runRecords, withBatchClaim } from './bench.mjs';
 import { gradeAttempt, graderOf, readReplaySet } from './bench-replay-grade.mjs';
 import { reads } from './bench-replay-select.mjs';
 import { EFFORTS } from './models.mjs';
 import { exists, readJson, run, writeJsonAtomic } from './util.mjs';
 
-const ARMS = ['harness', 'direct'];
-// More instances than this in one set are a paid heavy run, which the owner reserves (DH-1412).
-const MAX_UNAPPROVED = 2;
+// Without --arms: the harness arm, then the direct arm, which the report takes as the reference (DH-1448).
+const DEFAULT_ARMS = [{ name: 'harness', kind: 'harness' }, { name: 'direct', kind: 'direct' }];
+const KINDS = ['harness', 'direct'];
+const ARM_NAME = /^[a-z][a-z0-9-]{0,30}$/;
+// More attempts (instances times arms) than this in one set are a paid heavy run, which the owner reserves (DH-1412,
+// DH-1657): today's 2 instances of 2 arms.
+const MAX_UNAPPROVED_ATTEMPTS = 4;
 const SETTINGS_FILE = 'batch.json';
 const APPROVAL_FILE = 'approved.txt';
 const RESERVED = new Set(['cards', 'archon-home']);
 
 const fail = (message) => { throw new Error(message); };
+
+// The arms file: { "arms": [{ "name", "kind", "overlay"? }] }, 2 to 4 arms; a relative overlay resolves against the
+// file's folder and is saved absolute, so a resume from another folder compares and uses the same overlays.
+export function readArms(file) {
+  const where = `bench-replay run --arms ${file}`;
+  let parsed;
+  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`${where}: cannot read the arms file: ${e.message}`); }
+  const arms = parsed?.arms;
+  if (!Array.isArray(arms) || arms.length < 2 || arms.length > 4) fail(`${where}: "arms" must list 2 to 4 arms`);
+  const names = new Set();
+  return arms.map((a) => {
+    const { name, kind, overlay } = a ?? {};
+    if (typeof name !== 'string' || !ARM_NAME.test(name) || name.endsWith('-head') || RESERVED.has(name)) {
+      fail(`${where}: the arm name ${JSON.stringify(name)} must match ${ARM_NAME.source}, not end in -head and not be cards or archon-home`);
+    }
+    if (names.has(name)) fail(`${where}: the arm name ${name} is declared twice`);
+    names.add(name);
+    if (!KINDS.includes(kind)) fail(`${where}: the arm ${name} has kind ${JSON.stringify(kind)}; it must be harness or direct`);
+    if (overlay === undefined) return { name, kind };
+    if (typeof overlay !== 'string' || !overlay) fail(`${where}: the arm ${name} needs its overlay as a folder path`);
+    const dir = path.resolve(path.dirname(file), overlay);
+    try { readOverlay(dir); } catch (e) { fail(`${where}: the arm ${name}: ${e.message}`); }
+    return { name, kind, overlay: dir };
+  });
+}
 
 // The one text both arms get: the task's Description, Scope and Acceptance Criteria as the ledger holds them.
 export function replayText(task) {
@@ -37,15 +67,15 @@ const checkoutAt = (project, baseline, dir) => () => {
 const aside = (file) => { if (exists(file)) fs.renameSync(file, `${file}.interrupted-${randomUUID()}`); };
 const seconds = (started) => Math.round((Date.now() - started) / 100) / 10;
 
-function attemptHarness({ project, dir, instance, text, env, choice, effort }) {
-  const armDir = path.join(dir, 'harness');
-  const headDir = path.join(dir, 'harness-head');
+function attemptHarness({ project, dir, arm: { name, overlay }, instance, text, env, choice, effort }) {
+  const armDir = path.join(dir, name);
+  const headDir = path.join(dir, `${name}-head`);
   aside(armDir);
   aside(headDir);
   const started = Date.now();
   const { arm, runIds, head } = deliverThrowaway({
     dir: armDir, checkout: checkoutAt(project, instance.baseline, armDir), label: instance.id, title: `${instance.id}: ${instance.title ?? ''}`.slice(0, 140),
-    description: text, hb: 'hb', env, choice, harnessEffort: effort, keepChecks: true,
+    description: text, hb: 'hb', env, choice, harnessEffort: effort, keepChecks: true, overlay,
   });
   const wallSeconds = seconds(started);
   if (arm.ok) run('git', ['worktree', 'add', '--quiet', '--detach', headDir, head], { cwd: armDir });
@@ -55,14 +85,23 @@ function attemptHarness({ project, dir, instance, text, env, choice, effort }) {
   return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? headDir : null, wallSeconds, costUsd: arm.usd, reviewRounds };
 }
 
-function attemptDirect({ project, dir, instance, text, env, choice, effort }) {
-  const armDir = path.join(dir, 'direct');
+// A direct-kind arm takes its cap and release environment from the first harness-kind arm's throwaway, whose runUsd is
+// the benchmark limit; with no harness-kind arm, that same limit and the run's model mapping.
+function attemptDirect({ project, dir, arm: { name, overlay }, harnessArm, instance, text, env, choice, effort }) {
+  const armDir = path.join(dir, name);
   aside(armDir);
-  const harnessDir = path.join(dir, 'harness');
+  const harnessDir = harnessArm ? path.join(dir, harnessArm.name) : null;
+  const checkout = () => {
+    checkoutAt(project, instance.baseline, armDir)();
+    if (!overlay) return;
+    applyOverlay(overlay, armDir);
+    run('git', ['add', '-A'], { cwd: armDir });
+    run('git', ['commit', '--quiet', '--allow-empty', '-m', `bench overlay: ${name}`], { cwd: armDir });
+  };
   const started = Date.now();
   const arm = directSession({
-    dir: armDir, checkout: checkoutAt(project, instance.baseline, armDir), base: instance.baseline, prompt: text,
-    streamFile: path.join(dir, 'direct-stream.jsonl'), harnessDir, env, choice, effort, harnessEffort: effort, cap: manifestCap(harnessDir),
+    dir: armDir, checkout, base: instance.baseline, prompt: text, streamFile: path.join(dir, `${name}-stream.jsonl`), harnessDir,
+    env, choice, effort, harnessEffort: effort, cap: harnessDir ? manifestCap(harnessDir) : BENCH_LIMITS.runUsd,
   });
   return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? armDir : null, wallSeconds: seconds(started), costUsd: arm.usd, reviewRounds: 0 };
 }
@@ -74,8 +113,12 @@ function savedSettings(work, opts, given) {
     return null;
   }
   if (saved?.schema !== 1) fail(`bench-replay run --resume needs saved settings in ${path.join(work, SETTINGS_FILE)}`);
+  const savedArms = saved.arms ?? DEFAULT_ARMS;
+  if (given.arms !== undefined && JSON.stringify(given.arms) !== JSON.stringify(savedArms)) {
+    fail(`bench-replay run --resume: --arms differs from the arms saved in ${path.join(work, SETTINGS_FILE)}: ${JSON.stringify(savedArms)}`);
+  }
   for (const [key, value] of Object.entries(given)) {
-    if (value !== undefined && value !== saved[key]) fail(`bench-replay run --resume: --${key} was saved as ${JSON.stringify(saved[key])}, given ${JSON.stringify(value)}`);
+    if (key !== 'arms' && value !== undefined && value !== saved[key]) fail(`bench-replay run --resume: --${key} was saved as ${JSON.stringify(saved[key])}, given ${JSON.stringify(value)}`);
   }
   return saved;
 }
@@ -87,7 +130,8 @@ export function replayRun(project, opts = {}) {
   const work = path.resolve(opts.work);
   const tree = insideCheckout(work);
   if (tree) fail(`bench-replay run: the work folder ${work} is inside the git work tree ${tree}; --work must be outside every checkout`);
-  const saved = savedSettings(work, opts, { set: opts.set === undefined ? undefined : path.resolve(opts.set), model: opts.model, effort: opts.effort });
+  const givenArms = opts.arms === undefined ? undefined : readArms(path.resolve(opts.arms));
+  const saved = savedSettings(work, opts, { set: opts.set === undefined ? undefined : path.resolve(opts.set), model: opts.model, effort: opts.effort, arms: givenArms });
   const setFile = saved?.set ?? path.resolve(opts.set ?? fail('bench-replay run needs --set <replay-set.json>'));
   const instances = readReplaySet(setFile).tasks;
   const ids = instances.map((t) => t.id);
@@ -101,22 +145,28 @@ export function replayRun(project, opts = {}) {
     const release = projectRelease(project);
     const choice = chooseModel(opts.model, release);
     settings = { schema: 1, set: setFile, model: `${choice.provider}/${choice.model}`, effort: opts.effort ?? release?.archon?.effort ?? 'high' };
+    if (givenArms) settings.arms = givenArms;
   }
+  const arms = settings.arms ?? DEFAULT_ARMS;
+  // Harness-kind arms run first within an instance, so a direct-kind arm finds the first one's throwaway (DH-1657).
+  const order = [...arms.filter((a) => a.kind === 'harness'), ...arms.filter((a) => a.kind === 'direct')];
+  const harnessArm = order.find((a) => a.kind === 'harness');
   const choice = chooseModel(settings.model);
   if (!EFFORTS.includes(settings.effort)) fail(`bench-replay run --effort must be one of ${EFFORTS.join(', ')}`);
   // Read before any arm starts, so a malformed bench.grader stops the call before it spends; every card names it (DH-1656).
   const grader = graderOf(project) ?? 'tests';
   const approvalFile = path.join(work, APPROVAL_FILE);
   const approved = opts.approved ?? (saved && exists(approvalFile) ? fs.readFileSync(approvalFile, 'utf8').trim() : undefined);
-  if (ids.length > MAX_UNAPPROVED && !approved) {
-    fail(`bench-replay run: the set holds ${ids.length} instances; a run of more than ${MAX_UNAPPROVED} needs --approved "<the owner's recorded approval>", since paid heavy runs are the owner's decision`);
+  const maxInstances = Math.floor(MAX_UNAPPROVED_ATTEMPTS / arms.length);
+  if (ids.length > maxInstances && !approved) {
+    fail(`bench-replay run: the set holds ${ids.length} instances; a run of more than ${maxInstances} needs --approved "<the owner's recorded approval>", since paid heavy runs are the owner's decision (${ids.length} instances of ${arms.length} arms are ${ids.length * arms.length} attempts, over ${MAX_UNAPPROVED_ATTEMPTS} without approval)`);
   }
 
   return withBatchClaim(work, () => {
     if (!saved) writeJsonAtomic(path.join(work, SETTINGS_FILE), settings);
     if (opts.approved !== undefined) fs.writeFileSync(approvalFile, `${String(opts.approved).trim()}\n`);
     const cardFile = (id, arm) => path.join(work, 'cards', `${id}-${arm}.json`);
-    const pending = instances.filter((t) => ARMS.some((arm) => !exists(cardFile(t.id, arm))))
+    const pending = instances.filter((t) => arms.some((arm) => !exists(cardFile(t.id, arm.name))))
       .slice(0, opts.batch === undefined ? instances.length : Number(opts.batch));
     // Every pending task's text is read before any arm starts, so a missing task stops the call before it spends.
     const texts = pending.length ? reads(project, pending.map((t) => ['show', t.id])).map(replayText) : [];
@@ -125,10 +175,12 @@ export function replayRun(project, opts = {}) {
     fs.mkdirSync(path.join(work, 'cards'), { recursive: true });
     pending.forEach((instance, i) => {
       const dir = path.join(work, instance.id);
-      for (const arm of ARMS) {
+      for (const { name: arm, ...spec } of order) {
         if (exists(cardFile(instance.id, arm))) continue;
         opts.print?.(`bench-replay: ${instance.id}: ${arm} arm`);
-        const attempt = (arm === 'harness' ? attemptHarness : attemptDirect)({ project, dir, instance, text: texts[i], env, choice, effort: settings.effort });
+        const attempt = (spec.kind === 'harness' ? attemptHarness : attemptDirect)({
+          project, dir, arm: { name: arm, ...spec }, harnessArm, instance, text: texts[i], env, choice, effort: settings.effort,
+        });
         let grade = { solved: false, regressed: null };
         if (!attempt.ok) opts.print?.(`bench-replay: ${instance.id}: ${arm} arm unresolved: ${attempt.reason}`);
         else {
@@ -144,12 +196,12 @@ export function replayRun(project, opts = {}) {
         });
       }
     });
-    const cards = ids.flatMap((id) => ARMS.filter((arm) => exists(cardFile(id, arm))).map((arm) => readJson(cardFile(id, arm))));
-    return { work, instances: ids.length, cards };
+    const cards = ids.flatMap((id) => arms.filter((arm) => exists(cardFile(id, arm.name))).map((arm) => readJson(cardFile(id, arm.name))));
+    return { work, instances: ids.length, arms: arms.map((a) => a.name), cards };
   });
 }
 
 export const replayRunText = (r) => [
   ...r.cards.map((c) => `${c.task} ${c.arm} solved ${c.solved} regressed ${c.regressed} ${c.wallSeconds}s $${c.costUsd ?? 'n/a'} review rounds ${c.reviewRounds}`),
-  `${new Set(r.cards.filter((c) => r.cards.filter((d) => d.task === c.task).length === ARMS.length).map((c) => c.task)).size} of ${r.instances} instances finished; cards in ${path.join(r.work, 'cards')}`,
+  `${new Set(r.cards.filter((c) => r.cards.filter((d) => d.task === c.task).length === r.arms.length).map((c) => c.task)).size} of ${r.instances} instances finished; cards in ${path.join(r.work, 'cards')}`,
 ].join('\n');

@@ -233,6 +233,7 @@ function offlineAsker(repo, commitIndex, disk) {
       return { value: res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null, keep: res.ok };
     }),
     patchId: (a, b) => ask('p', a, b, () => computePatchId(repo, a, b, offlineEnv())),
+    contextPatchId: (a, b) => ask('q', a, b, () => computePatchId(repo, a, b, offlineEnv(), true)),
   };
 }
 

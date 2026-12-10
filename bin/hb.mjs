@@ -1643,7 +1643,13 @@ const commands = {
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery, timing: checkTiming }));
     if (checkTiming) checkTiming.record = performance.now() - recordStart;
     if (r.operatorStop) return showOperatorStop(r);
-    const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify, undefined, undefined, { timing: checkTiming })) : null;
+    // DH-1820: the page is built from every known home's list, as an ordinary check builds it, never from the run's own
+    // home alone; the bound reader's verify still stops the write when the run's recorded evidence changed.
+    const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, undefined, undefined, recovery.verify, undefined, undefined, { timing: checkTiming })) : null;
+    const costLine = (c) => {
+      if (c?.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
+      else if (c?.error) console.error(`cost record not updated: ${c.error}`);
+    };
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
@@ -1683,13 +1689,13 @@ const commands = {
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
       const caps = capsLine(r.workflow, r.limits?.stepCaps);
       if (caps) console.error(caps);
-      if (r.readOnly) return console.error(STORED_VERDICT(r.run));
+      // A recovery check updates the page even when it shows a stored verdict, so it says how that went.
+      if (r.readOnly) { costLine(recoveryCosts); return console.error(STORED_VERDICT(r.run)); }
       if (r.verdict !== 'running' && r.tokens && !r.stepBoundary) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
         const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { timing: checkTiming }));
-        if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
-        else if (c.error) console.error(`cost record not updated: ${c.error}`);
+        costLine(c);
       }
       timed('retire', () => retire(r));
       if (r.recorded?.refused || delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
@@ -1735,8 +1741,7 @@ const commands = {
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { timing: checkTiming }));
-      if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
-      else if (c.error) console.error(`cost record not updated: ${c.error}`);
+      costLine(c);
     };
     if (r.proposal) {
       // stdout carries exactly the proposal bytes that were hashed; everything else goes to stderr.
@@ -1752,7 +1757,7 @@ const commands = {
     taskRecordFailure(r);
     deliverablesNote(r);
     if (stopNotice(r)) console.error(stopNotice(r));
-    if (r.readOnly) { console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
+    if (r.readOnly) { costLine(recoveryCosts); console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();

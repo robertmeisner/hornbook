@@ -26,7 +26,7 @@ import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
-import { ownCheckout } from './source-release.mjs';
+import { ownCheckout, sourceCheckout } from './source-release.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
@@ -965,7 +965,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
 export const pumpLaneSetting = (project) => readProjectManifest(project)?.pump?.lane;
 
 // True when the pump releases after each landing: hb's own source checkout whose manifest sets pump.release to true.
-export const pumpReleaseOn = (project, own = ownCheckout) => own(project) && readProjectManifest(project)?.pump?.release === true;
+// In hb's own source checkout or a downstream project (DH-1710); another source checkout needs its own hb, as hb release says.
+export const pumpReleaseOn = (project, own = ownCheckout) => (own(project) || !sourceCheckout(project)) && readProjectManifest(project)?.pump?.release === true;
 
 // Brings the checkout's integration branch up to origin's, fast-forward only, as hb release requires; a HEAD on another
 // branch is left for the release's own preflight to refuse. Throws git's output.

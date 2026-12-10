@@ -107,7 +107,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
     update pins, build, validate, replay recent runs, activate; one step; a replay difference stops it unless its fingerprint is accepted with a reason
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
-    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
+    in a Hornbook source checkout with its own hb or a downstream project: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -557,7 +557,7 @@ const EXAMPLE = {
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
-  release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
+  release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout with its own hb, or a downstream project, on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
   diff: 'hb diff <release-a> <release-b> (release ids under {state}/releases, or release directory paths)',
   validate: 'hb validate {state}/build/<release-id>',

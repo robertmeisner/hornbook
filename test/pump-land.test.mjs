@@ -583,7 +583,7 @@ test('a release refused for any other reason stops at once with its NEEDS COORDI
   assert.match(p.needs()[0], /the build failed.*start the pump again/);
 });
 
-test('with pump.release off, absent or not true, or outside a source checkout, a landing calls no release', async () => {
+test('with pump.release off, absent or not true, or in a source checkout that is not hb\'s own, a landing calls no release', async () => {
   for (const releaseOn of [false, undefined]) {
     const p = project({ releaseOn });
     await p.cycle(true);
@@ -591,7 +591,7 @@ test('with pump.release off, absent or not true, or outside a source checkout, a
     assert.deepEqual(p.calls.filter((c) => c.startsWith('release ')), []);
     assert.deepEqual(p.needs(), []);
   }
-  // The real setting: only the value true in hornbook.json, and only in hb's own source checkout.
+  // The real setting: only the value true in hornbook.json, in hb's own source checkout or a downstream project (DH-1710).
   assert.equal(typeof pumpModule.pumpReleaseOn, 'function', 'src/pump.mjs exports pumpReleaseOn');
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'release-on-'));
   const own = () => true;
@@ -601,8 +601,11 @@ test('with pump.release off, absent or not true, or outside a source checkout, a
   assert.equal(pumpModule.pumpReleaseOn(dir, own), false, 'no pump.release');
   write({ release: true });
   assert.equal(pumpModule.pumpReleaseOn(dir, own), true);
-  assert.equal(pumpModule.pumpReleaseOn(dir), false, 'a folder that is not hb\'s own source checkout');
-  assert.equal(pumpModule.projectIo(dir, PO).releaseOn(), false);
+  assert.equal(pumpModule.pumpReleaseOn(dir), true, 'a downstream project: a folder that is not a source checkout');
+  assert.equal(pumpModule.projectIo(dir, PO).releaseOn(), true);
+  // Another Hornbook source checkout run with this hb stays off, as hb release refuses it.
+  for (const f of ['.git/HEAD', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs']) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), ''); }
+  assert.equal(pumpModule.pumpReleaseOn(dir), false, 'a source checkout that is not hb\'s own');
 });
 
 test('syncIntegration fast-forwards a clone whose origin is ahead, and throws on a diverged clone', () => {

@@ -148,6 +148,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/ui-pipeline.md`](guide/ui-pipeline.md): the Pipeline view at `/p/<project>/pipeline`: tasks per stage and where work piles up, the open lane's tasks on one track, and the reviewed tasks waiting at VERIFY, ready or in conflict groups.
 - [`guide/ui-manual.md`](guide/ui-manual.md): the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
 - [`guide/ui-signs.md`](guide/ui-signs.md): the signs every hb ui view can use to show work happening now (a pulsing dot, counting clocks, an attention highlight and a waiting bar), and how reduced motion stops their animation.
+- [`guide/ui-not-found.md`](guide/ui-not-found.md): what a stale link to a missing run, task, decision, workflow, project or page shows: a 404 inside the frame that names what is missing and links back to its view.
 - [`guide/monitor.md`](guide/monitor.md): the project event feed, which each chat reads and waits on from its own bookmark with `hb events read` and `hb events wait`, and `hb monitor`, which watches the pump and writes its state changes to that feed.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)

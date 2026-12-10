@@ -557,11 +557,13 @@ function pager(project, list, total) {
   return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
 }
 
+// DH-1692: where a workflow comes from, as a person says it.
+const SOURCE = { shipped: 'Hornbook', project: 'This project' };
 const defHref = (project, name) => `/p/${encodeURIComponent(project.key)}/workflows/def/${encodeURIComponent(name)}`;
-// DH-1426: every installed workflow, shipped and the project's own, with no task or run needed.
+// DH-1426: every installed workflow, Hornbook's and the project's own, with no task or run needed.
 function catalogue(project, defs, figures) {
   const row = (d) => `<tr data-workflow="${esc(d.name)}"><td><a class="wf-link" href="${defHref(project, d.name)}">${esc(d.name)}</a></td>
-<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${word(d.source)}</td>
+<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${SOURCE[d.source]}</td>
 <td class="num">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td>${esc(usualText(figures.get(d.name)))}</td></tr>`;
   const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
     : '<p class="empty">No workflows are installed in this project.</p>';
@@ -599,7 +601,7 @@ function definitionView(project, ctx, name) {
   if (!found) return null;
   const figures = usualFigures(readJournal(project.dir), runRecordReader(project.dir), [name], ctx).get(name);
   const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(name)}</p>
-<h1>${esc(name)} ${badge(word(found.source))}</h1>`;
+<h1>${esc(name)} ${badge(SOURCE[found.source])}</h1>`;
   if (!found.definition) return `${head}<p class="unavailable">Workflow definition is unavailable: ${esc(found.error)}.</p>`;
   const byId = new Map(found.definition.nodes.map((n) => [n.id, n]));
   const graph = buildGraph({ definition: found.definition, events: [], run: null, record: null, now: ctx.now });

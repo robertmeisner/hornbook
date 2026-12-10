@@ -30,10 +30,10 @@ test('fast-lane-to-full leaves the re-claimed task at REVIEW', () => {
 });
 
 // Injected delivery parts over a task at `stage`; a claim moves an unclaimed READY task to the re-claimed REVIEW state.
-function deps({ stage = 'REVIEW', admission = 'the coordinator confirmed the instruction and the capacity', listing = [] } = {}) {
+function deps({ stage = 'REVIEW', admission = 'the coordinator confirmed the instruction and the capacity', listing = [], gates = GATES } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-repair-'));
   fs.mkdirSync(path.join(project, '.git'));
-  const at = { stage, claim: stage === 'READY' ? null : { actor: { id: AT } }, gates: stage === 'READY' ? [] : GATES };
+  const at = { stage, claim: stage === 'READY' ? null : { actor: { id: AT } }, gates: stage === 'READY' ? [] : gates };
   const calls = [];
   return {
     project, calls, listing,
@@ -78,4 +78,21 @@ test('no admission, no launch', async () => {
   assert.deepEqual(f.calls, []);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /needs --admission/);
+});
+
+// An accepted finding owed repair evidence: the VERIFY gate's one reason, as lib/state.mjs derives it (DH-1705).
+const OWED = [{ into: 'VERIFY', ok: false, reasons: ['accepted findings need independent repair evidence: receipts/DH-1/review/01.json#F1; repair them with hb run hornbook-task --task DH-1 --as <claimant>, whose independent review gives the evidence; if the repair is not code, run hb run hornbook-adjudicate --task DH-1 --subject code --as <coordinator>'] }];
+
+test('an accepted finding owed repair evidence gets its repair build', async () => {
+  const f = deps({ gates: OWED });
+  const result = await deliver(f.project, 'DH-1', AT, f.deps);
+  assert.deepEqual(f.calls, ['hornbook-task']);
+  assert.doesNotMatch(result.reason, /task needs a different action before delivery/);
+});
+
+test('owed repair evidence beside another VERIFY gap starts nothing', async () => {
+  const f = deps({ gates: [{ ...OWED[0], reasons: [...OWED[0].reasons, 'task branch head abcdef012345 is not covered by a review or recheck'] }] });
+  const result = await deliver(f.project, 'DH-1', AT, f.deps);
+  assert.deepEqual(f.calls, []);
+  assert.match(result.reason, /task needs a different action before delivery/);
 });

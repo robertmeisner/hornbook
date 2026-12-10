@@ -436,22 +436,24 @@ test('a resolution that passes at once is committed by the check step, with the 
   assert.equal(fs.existsSync(path.join(r.out, 'conflict-check-repair.json')), false);
 });
 
-test('a clean merge whose check fails is handed off by the check step, and the final gate repeats the reason', () => {
+// DH-1853: a clean merge has no repair step; its failed check (an exit code in time) is kept for a build at the check step.
+test('a clean merge whose check fails is committed for a build by the check step, and the final gate accepts it', () => {
   const r = run('DH-2');
   assert.equal(r.prepare().stdout.trim(), 'clean');
   failInSuite(r, false);
   const check = r.first();
-  assert.equal(check.status, 1, check.stdout);
-  assert.equal(check.stdout, '');
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(check.stdout, 'merged\n');
   assert.equal(fs.existsSync(path.join(r.out, 'conflict-check-repair.json')), false);
-  const text = fs.readFileSync(path.join(r.out, 'conflict-handoff.json'), 'utf8');
-  const { reason } = JSON.parse(text);
-  assert.match(reason, /check changed failed/);
+  assert.equal(fs.existsSync(path.join(r.out, 'conflict-handoff.json')), false);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  const build = buildOf(r);
+  assert.match(build.reason, /check changed failed/);
+  assert.deepEqual(build.tests, [ALONE]);
+  assert.equal(build.earlier, undefined);
   const fin = r.finish();
-  assert.equal(fin.status, 1, fin.stdout);
-  assert.ok(fin.stderr.includes(`coordinator: ${reason}`), fin.stderr);
-  assert.equal(fs.readFileSync(path.join(r.out, 'conflict-handoff.json'), 'utf8'), text, 'the hand-off is unchanged');
-  assert.equal(r.git('rev-parse', 'HEAD'), r.head);
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
 });
 
 // DH-1494 (issue #120): the integration side moved the conflicted block into moved.txt; the resolver carries the task's

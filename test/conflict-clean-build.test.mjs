@@ -125,12 +125,15 @@ for (const [name, setup, reason] of [
     assert.equal(check.status, 1, check.stdout);
     assert.equal(check.stdout, '');
     assert.equal(r.git('rev-parse', 'HEAD'), r.head, 'nothing was committed');
-    assert.match(r.json('conflict-handoff.json').reason, reason);
+    const handoff = r.json('conflict-handoff.json');
+    assert.match(handoff.reason, reason);
+    assert.match(handoff.next, /coordinator/);
     assert.deepEqual(r.json('conflict-first.json'), { outcome: 'refused' });
     assert.equal(r.has('conflict-build.json'), false);
     const fin = r.finish();
     assert.equal(fin.status, 1, fin.stdout);
-    assert.match(fin.stderr, /coordinator: /);
+    assert.ok(fin.stderr.includes(`coordinator: ${handoff.reason}`), fin.stderr);
+    assert.deepEqual(r.json('conflict-handoff.json'), handoff, 'the final gate leaves the hand-off unchanged');
     assert.equal(r.git('rev-parse', 'HEAD'), r.head);
   });
 }

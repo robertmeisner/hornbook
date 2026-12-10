@@ -1,0 +1,52 @@
+// DH-1687: which pages update themselves. One started hb ui page over a real harness project with a run in progress (a
+// journal launch row and Archon's run list, here a stand-in) serves each page; no model call, no real Archon and not the
+// person's Archon home.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { refine, setup, snapshot } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { openUi } from '../src/ui.mjs';
+import { EventEmitter, MIN, T0, box, install, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+
+process.env.HB_HOME = path.join(TEST_TMP, 'home');
+const shop = () => snapshot('ui-wf-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
+const ID = '00000001-0000-4000-8000-000000000001';
+
+const parts = (body) => [...body.matchAll(/\sdata-live="([^"]+)"/g)].map((m) => m[1]);
+const script = (body) => body.includes('<script id="live-update">');
+
+test('both Overviews, the Workflows list and the Tasks board and list are live; a run page and Links are not', async (t) => {
+  const b = box('live-pages');
+  const dir = install(shop());
+  const checkout = fs.realpathSync(dir);
+  writeJournal(dir, b, [{ run: ID, task: 'DH-1' }]);
+  const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
+  t.after(() => stub.close());
+  const run = { ...runObject({ id: ID, status: 'running', origin: checkout, codebase: stub.codebases[0], startedAt: 0 }), current_step_name: 'implement' };
+  const out = output();
+  const signals = new EventEmitter();
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(T0 + 12 * MIN), runList: async () => ({ runs: [run] }) } }));
+  promise.catch(() => {});
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  const url = await pageUrl(out);
+  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs']],
+    ['/p/shop/tasks', ['board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
+    const body = await page(url, address);
+    assert.deepEqual(parts(body), want, `${address} has its live part`);
+    assert.ok(script(body), `${address} carries the live script`);
+    assert.ok(body.includes('id="live-status"'), `${address} has the top-bar status line`);
+  }
+  const listed = await page(url, '/p/shop/workflows');
+  assert.match(listed, /<tr data-run="[^"]+" data-key="run:[^"]+"/, 'each run row is keyed');
+  assert.ok(listed.indexOf('class="run-filter"') < listed.indexOf('data-live="runs"') && listed.indexOf('class="run-filter"') > listed.indexOf('data-live="today"'), 'the filter form sits outside the live parts');
+  const board = await page(url, '/p/shop/tasks');
+  assert.match(board, /<div class="stage-scroll"[^>]*><div data-live="board">/, 'the board updates inside its scroll box');
+  assert.ok(board.indexOf('class="tasks-bar"') < board.indexOf('data-live="board"') && board.indexOf('class="stage-tabs"') < board.indexOf('data-live="board"'), 'the Find bar and stage buttons stay outside');
+  for (const address of [`/p/shop/workflows/run/${ID}`, '/p/shop/tasks?links=1']) {
+    const body = await page(url, address);
+    assert.deepEqual(parts(body), [], `${address} has no live part`);
+    assert.ok(!script(body) && !body.includes('id="live-status"'), `${address} carries no live script or status line`);
+  }
+});

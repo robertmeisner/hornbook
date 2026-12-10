@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, makeReady, setup, sharedSnapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { EventEmitter, MIN, T0, box, definition, eventsFor, install, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, definition, eventsFor, install, iso, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { noMetrics, noRuns, outsideDetails } from './ui-page-helpers.mjs';
@@ -63,7 +63,7 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
 
 const read = async (url, rel) => { const res = await fetch(new URL(rel, url)); assert.equal(res.status, 200, rel); return res.text(); };
 const section = (body, cls) => { const m = new RegExp(`<section class="ov-panel ${cls}"[^>]*>([\\s\\S]*?)</section>`).exec(body); assert.ok(m, `the ${cls} section`); return m[1]; };
-const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card attention">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
 const rows = (html) => [...html.matchAll(/<tr>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
 const text = (html) => html.replace(/<[^>]+>/g, '');
 const head = (html) => [...html.matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
@@ -107,6 +107,8 @@ test('Needs you holds one compact card per waiting item: project tag, task link,
   }
   assert.deepEqual(action, { 'DH-1': 'Answer groom question', 'DH-2': 'Accept result', 'DH-3': 'Approve READY' });
   assert.ok(!body.includes('Question-Text-Marker'), 'the question text is not shown');
+  // DH-1683: every card waiting for a person carries the shared attention highlight (DH-1682).
+  assert.equal((section(body, 'ov-needs').match(/<li class="[^"]*"/g) ?? []).filter((c) => c !== '<li class="ov-card attention"').length, 0, 'every card has the attention class');
   // DH-1603: a card names its task's title, and nothing else of the task.
   assert.ok(found.find((c) => c.includes('/task/DH-2"')).includes('<span class="ov-title">Task 2</span>'), 'the title is shown');
   const two = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }]);
@@ -187,6 +189,43 @@ test('with no console, the counter and Running now list the runs in progress fro
   const first = rows(section(withPaused, 'ov-running'))[0];
   assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '1 Dec 11:04', '8m 00s']);
   assert.match(first[2], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
+});
+
+// DH-1683: a running build shows a pulsing dot before its step, a counting clock and a thin bar of its time against its
+// workflow's usual time: the median of its passed runs, as the Workflows page's Available workflows table reads it.
+test('Running now: a pulsing dot, a counting clock and a bar against the usual time, amber and by how much past it, none without a usual time', async (t) => {
+  const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ui-overview-usual-'));
+  const b = box('usual');
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(b.root, { recursive: true, force: true }); });
+  // Three passed hornbook-task runs of 60 minutes each, the day before: hornbook-task usually takes 1h 00m.
+  writeJournal(dir, b, [7, 8, 9].map((n) => ({ run: ID(n), verdict: 'passed', startedAt: iso(-DAY - n * 2 * 60 * MIN), completedAt: iso(-DAY - n * 2 * 60 * MIN + 60 * MIN), at: iso(-DAY) })));
+  const listed = (step, o) => ({ ...runObject({ codebase: { id: 'cb1' }, ...o }), current_step_name: step });
+  const runs = [
+    listed('implement', { id: ID(1), workflow: 'hornbook-task', status: 'running', startedAt: 0, message: 'Backlog task DH-1 (version x): Task 1' }),
+    listed('review', { id: ID(2), workflow: 'hornbook-task', status: 'running', startedAt: -60 * MIN, message: 'Backlog task DH-2 (version x): Task 2' }),
+    listed('grill-risk', { id: ID(3), workflow: 'hornbook-groom', status: 'running', startedAt: 0, message: 'Backlog task DH-3 (version x): Task 3' }),
+    listed('approve', { id: ID(4), workflow: 'hornbook-task', status: 'paused', startedAt: 10 * MIN, message: 'Backlog task DH-4 (version x): Task 4' }),
+  ];
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+  const ctx = { now: T0 + 30 * MIN, ownRuns: async () => ({ runs }) };
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx, projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const byTask = Object.fromEntries(rows(section(body, 'ov-running')).map((r) => [text(r[0]), r]));
+  const dot = '<span class="live-dot" aria-hidden="true"></span>';
+  const clock = (start, shown) => `<time class="ticking" datetime="${iso(start)}">${shown}</time>`;
+  // Started 30 minutes ago, usually 60: the dot, the clock and a half-full bar naming the usual time.
+  assert.equal(byTask['DH-1'][3], `${dot}implement`, 'a pulsing dot before the step');
+  assert.equal(byTask['DH-1'][5], `${clock(0, '30m 00s')}<span class="ov-usual" title="usual 1h 00m"><span class="ov-bar" role="img" aria-label="usual 1h 00m"><span style="width:50.0%"></span></span></span>`, 'a counting clock and a half-full bar');
+  // Started 90 minutes ago: a full amber bar that says by how much.
+  assert.equal(byTask['DH-2'][5], `${clock(-60 * MIN, '1h 30m')}<span class="ov-usual over" title="usual 1h 00m, over usual by 30m 00s"><span class="ov-bar" role="img" aria-label="usual 1h 00m"><span style="width:100.0%"></span></span><span class="ov-over">over usual by 30m 00s</span></span>`, 'a full bar, over usual by 30m');
+  assert.match(text(byTask['DH-2'][5]), /over usual by 30m/);
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-usual\.over \.ov-bar>span\{(?:[^}]*;)?background:var\(--warn\)[;}]/m, 'past the usual time the bar is amber');
+  // A workflow with no usual time: the dot and the clock, no bar.
+  assert.equal(byTask['DH-3'][3], `${dot}grill-risk`);
+  assert.equal(byTask['DH-3'][5], clock(0, '30m 00s'), 'no bar without a usual time');
+  // A paused build is not moving: no dot, its clock and bar stay.
+  assert.equal(byTask['DH-4'][3], 'approve', 'no dot on a paused build');
+  assert.match(byTask['DH-4'][5], /^<time class="ticking"[^>]*>20m 00s<\/time><span class="ov-usual" [^>]*>.*width:33\.3%/);
 });
 
 test('Done, last 24 hours lists the tasks accepted in the report window in the Running now columns, with a count badge', async (t) => {

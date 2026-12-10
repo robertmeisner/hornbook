@@ -14,12 +14,15 @@ const lockFiles = (project, ref) => {
   const dir = path.resolve(project, git(project, 'rev-parse', '--git-common-dir'));
   return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
 };
+// Removes the lock files older than 60 seconds (STALE_LOCK_MS in src/archon.mjs): a killed process left them. True when
+// one was removed.
+const removeStale = (files) => files.filter((f) => { try { if (Date.now() - fs.statSync(f).mtimeMs <= 60000) return false; fs.rmSync(f); return true; } catch { return false; } }).length > 0;
 const commandOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' '); } catch { return null; } };
 
 // Waits until no record ref is held. A ref whose holder on this machine has ended is deleted at once, as the product's own
 // next locker would; a ref still held after waitMs fails with its run, holder pid, host and, where /proc has it, command.
-// A ref whose delete fails counts as still held, so a git lock file in its way fails the wait at waitMs, named, instead of
-// looping forever.
+// A git lock file older than 60 seconds in the way of that delete is removed first (DH-1815); a ref whose delete still
+// fails counts as still held, so a younger lock file fails the wait at waitMs, named, instead of looping forever.
 export async function clearRecordLocks(project, { waitMs = 120000, pollMs = 50 } = {}) {
   for (const end = Date.now() + waitMs; ;) {
     const refs = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/hb/record').split('\n').filter(Boolean).map((line) => line.split(' '));
@@ -27,7 +30,8 @@ export async function clearRecordLocks(project, { waitMs = 120000, pollMs = 50 }
     for (const [sha, ref] of refs) {
       const holder = holderOf(project, sha);
       if (holder?.host === os.hostname() && Number.isInteger(holder.pid) && !alive(holder.pid)) {
-        try { git(project, 'update-ref', '-d', ref, sha); } catch { live.push({ ref, holder, locks: lockFiles(project, ref) }); }
+        const del = () => { try { git(project, 'update-ref', '-d', ref, sha); return true; } catch { return false; } };
+        if (!del() && !(removeStale(lockFiles(project, ref)) && del())) live.push({ ref, holder, locks: lockFiles(project, ref) });
       } else live.push({ ref, holder });
     }
     if (!refs.length) return;

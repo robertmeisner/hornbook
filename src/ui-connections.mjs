@@ -122,14 +122,15 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   const height = HEAD + Math.max(...columns.map(([, list]) => list.length)) * (H + GAP_Y);
   // DH-1394: the finished cards, right of the last column and outside the width and height, are placed breadth-first
   // from the open cards, wanting the mean height of their open neighbours, else of the card that reached them, and take
-  // the free height nearest that. DH-1681: each stands in its status column, DONE then CLOSED, under a heading like a
-  // stage column's, which the script shows with its lit count while a selection lights a card in it.
+  // the free height nearest that. DH-1442: in the column where the move plus one card step per column further right is
+  // least, so a crowded height spreads into a next column instead of stacking far below. DH-1681: the columns of each
+  // status, DONE then CLOSED, stand under one heading like a stage column's, which the script shows with its lit count
+  // while a selection lights a card in it; their x is known once every card has its column.
   const ex = columns.length * (W + GAP_X), byId = new Map(ended.map((t) => [t.id, t])), queue = nodes.map((t) => t.id);
   const ends = [...ENDED].filter((s) => ended.some((t) => t.stage === s));
-  const stacks = new Map(ends.map((s, i) => [s, { x: ex + i * (W + GAP_X), tops: new Map() }]));
-  const reached = new Map(), cards = [], step = EH + GAP_Y;
-  const heads = ends.map((s) => `<text class="column-head ended" data-ended="${esc(s)}" x="${stacks.get(s).x}" y="18">${esc(s)} · ${ended.filter((t) => t.stage === s).length}</text>`);
-  // DH-1466: each card's linked tasks in link order, read once, and each status column's tops keyed by slot (top / step),
+  const stacks = new Map(ends.map((s) => [s, []]));
+  const reached = new Map(), placedIds = [], step = EH + GAP_Y, empty = new Map();
+  // DH-1466: each card's linked tasks in link order, read once, and each finished column's tops keyed by slot (top / step),
   // so the placement probes slots instead of scanning every link and placed card. The tops are whole: a fractional mean
   // made stepping past a card measure just under one step, and the search below never ended.
   const links = new Map(), add = (id, other) => (links.get(id) ?? links.set(id, []).get(id)).push(other);
@@ -149,13 +150,22 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
     if (byId.has(id)) {
       const near = (links.get(id) ?? []).filter((o) => !byId.has(o));
       const want = Math.round(Math.max(HEAD, near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y));
-      const col = stacks.get(byId.get(id).stage), y = nearest(col.tops, want);
-      col.tops.set(Math.floor(y / step), y);
-      at.set(id, { x: col.x, y, h: EH });
-      cards.push(endedCard(link, byId.get(id), col.x, y));
+      const subs = stacks.get(byId.get(id).stage);
+      let best = null;
+      for (let c = 0; c <= subs.length && (!best || c * step < best.cost); c += 1) {
+        const y = nearest(subs[c] ?? empty, want), cost = Math.abs(y - want) + c * step;
+        if (!best || cost < best.cost) best = { c, y, cost };
+      }
+      (subs[best.c] ??= new Map()).set(Math.floor(best.y / step), best.y);
+      at.set(id, { c: best.c, y: best.y, h: EH });
+      placedIds.push(id);
     }
     for (const other of links.get(id) ?? []) if (byId.has(other) && !reached.has(other)) { reached.set(other, id); queue.push(other); }
   }
+  let next = ex;
+  const xs = new Map(ends.map((s) => { const x = next; next += stacks.get(s).length * (W + GAP_X); return [s, x]; }));
+  const cards = placedIds.map((id) => { const t = byId.get(id), p = at.get(id); p.x = xs.get(t.stage) + p.c * (W + GAP_X); return endedCard(link, t, p.x, p.y); });
+  const heads = ends.filter((s) => stacks.get(s).length).map((s) => `<text class="column-head ended" data-ended="${esc(s)}" x="${xs.get(s)}" y="18">${esc(s)} · ${ended.filter((t) => t.stage === s).length}</text>`);
   const used = new Map();
   // A link end steps down the card's side, never below its last 8 units.
   const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return Math.min(END(i), at.get(id).h - 8); };

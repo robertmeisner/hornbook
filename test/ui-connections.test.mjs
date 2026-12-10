@@ -933,3 +933,17 @@ test('DH-1681: with all tasks shown every Done task is in the DONE column and ev
     assert.deepEqual(groups[stage], { head: `${stage} · ${want.length}`, ids: want }, `every ${stage} task under its heading`);
   }
 });
+
+test('DH-1681: a crowded status spreads into further columns under its one heading, and CLOSED stands right of them all', () => {
+  const done = Array.from({ length: 6 }, (_, i) => ({ id: `DH-${i + 2}`, title: `Done ${i + 2}`, stage: 'DONE' }));
+  const tasks = [{ id: 'DH-1', title: 'Open', stage: 'IDEA', dependencies: [...done.map((t) => t.id), 'DH-9'] }, ...done, { id: 'DH-9', title: 'Gone', stage: 'CLOSED' }];
+  const { body } = render(tasks, { selected: 'DH-1' });
+  const heads = endedHeads(body);
+  assert.deepEqual(heads.map((h) => h.stage), ['DONE', 'CLOSED'], 'one heading per status');
+  const xs = done.map((t) => card(body, t.id).x);
+  assert.ok(new Set(xs).size > 1, `the six Done cards wanting one height spread over columns at ${[...new Set(xs)]}`);
+  assert.equal(Math.min(...xs), heads[0].x, 'the Done columns start under the DONE heading');
+  assert.ok(heads[1].x > Math.max(...xs) && card(body, 'DH-9').x === heads[1].x, `CLOSED at ${heads[1].x} stands right of every Done column`);
+  const all = [...done.map((t) => t.id), 'DH-1', 'DH-9'].map((id) => ({ id, ...card(body, id) }));
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(!overlap(a, b), `${a.id} and ${b.id} do not overlap`);
+});

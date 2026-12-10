@@ -3263,6 +3263,7 @@ const CONFLICT_FILE = 'conflict.json';
 const CONFLICT_HANDOFF = 'conflict-handoff.json';
 const CONFLICT_FIRST = 'conflict-first.json';
 const CONFLICT_REPAIR = 'conflict-check-repair.json';
+const CONFLICT_BUILD = 'conflict-build.json';
 const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
 
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
@@ -3338,6 +3339,8 @@ const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); retur
 // conflict-first.json records the outcome. The plain call (the final gate) then exits 0 after `merged`, repeats the
 // hand-off after a refusal, or judges the repaired merge, naming the first failure as `earlier`. With no conflict-first.json
 // (an older workflow copy calls it alone) it is the whole gate as before.
+// DH-1789: a repaired merge that fails a check again with an exit code in time stays committed, and conflict-build.json
+// names both failures for the build that fixes it; every other refusal still hands off with nothing committed.
 async function conflictFinish(outDir, flag) {
   if (!outDir || (flag !== undefined && flag !== '--first')) die('usage: conflict-finish <run artifacts folder> [--first]');
   const first = flag === '--first';
@@ -3422,6 +3425,15 @@ async function conflictFinish(outDir, flag) {
     console.error(`${failed.reason}; the merge stays in progress for one repair step`);
     process.stdout.write('repair\n');
     return;
+  }
+  if (failed?.repairable && earlier) {
+    const merge = gitOut('rev-parse', 'HEAD');
+    writeJson(path.join(outDir, CONFLICT_BUILD), {
+      reason: failed.reason, check: failed.check, output: failed.output, ...(failed.tests && { tests: failed.tests }), earlier,
+      task: c.task, head: c.head, theirs: c.theirs, merge,
+      next: `build: hb run hornbook-task --task ${c.task} --as <claimant> fixes the failing check on the merge, and its review reads the merge`,
+    });
+    return console.log(`${failed.reason}; the repaired merge ${merge} of ${c.ref} into hb/task/${c.task} is committed for a build (${CONFLICT_BUILD})`);
   }
   if (failed) refuse(failed.reason, failed.check && { check: failed.check, output: failed.output });
   const merge = gitOut('rev-parse', 'HEAD');

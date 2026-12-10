@@ -10,7 +10,8 @@ const ACTOR = 'claude:coordinator';
 
 // One project's facts as plain values: `open` and `closed` answer the open lane's and the closed lanes' conflicts per read.
 // `runs` are the runs live at the start and `total` the pump's --total, so a test can hold every place for a cycle.
-function pumpFake({ open = () => [], closed = () => [], verify = [], roles = {}, land = false, runs = [], total }) {
+// DH-1856: `releaseOn` is pump.release and `activated` the time of the newest activation commit on origin's integration branch.
+function pumpFake({ open = () => [], closed = () => [], verify = [], roles = {}, land = false, runs = [], total, releaseOn, activated }) {
   const calls = [], lines = [];
   let n = 0;
   const io = {
@@ -33,6 +34,8 @@ function pumpFake({ open = () => [], closed = () => [], verify = [], roles = {},
     verifying: () => verify.map((id) => ({ id, condition: null })),
     openConflicts: () => open(),
     conflicts: () => closed(),
+    ...(releaseOn !== undefined && { releaseOn: () => releaseOn }),
+    ...(activated && { activated }),
     lane(sub) {
       calls.push(`lane ${sub}`);
       if (sub === 'status') return { lane: null };
@@ -93,4 +96,29 @@ test('--total: a repair met by a full project is started in a later cycle once a
   await p.cycle();
   await p.cycle();
   assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
+});
+
+// DH-1856: under pump.release a release follows each landing and regenerates files such as hornbook.lock.json, so a task
+// a landed lane left out is repaired once origin's integration branch holds that release, or 20 minutes after the landing.
+test('pump.release: a landed lane\'s left-out task waits, with one line, for an activation on origin after the landing, then is repaired once', async () => {
+  let activation = at(10);
+  const p = pumpFake({ releaseOn: true, activated: () => activation, verify: ['DH-11'], closed: () => [{ task: 'DH-11', at: at(6), landed: at(5) }] });
+  await p.cycle();
+  await p.cycle();
+  assert.equal(p.repairs('DH-11').length, 0, p.lines.join('\n'));
+  const told = p.lines.filter((l) => l.includes('DH-11'));
+  assert.equal(told.length, 1, p.lines.join('\n'));
+  assert.match(told[0], /wait.*release/);
+  activation = at(1);
+  await p.cycle();
+  await p.cycle();
+  assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
+});
+
+test('pump.release: a release that has not reached origin 20 minutes after the landing holds the repair no longer, with one line naming the limit', async () => {
+  const p = pumpFake({ releaseOn: true, activated: () => null, verify: ['DH-11'], closed: () => [{ task: 'DH-11', at: at(22), landed: at(21) }] });
+  await p.cycle();
+  await p.cycle();
+  assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
+  assert.equal(p.lines.filter((l) => l.includes('DH-11') && l.includes('20 minutes')).length, 1, p.lines.join('\n'));
 });

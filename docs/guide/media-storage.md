@@ -55,3 +55,12 @@ Keeping every generated attempt in the repository makes every clone heavier. The
 A hash is written `sha256:` and 64 hex characters, or the 64 hex characters alone, in either case. A malformed or unknown hash is refused with its value named.
 
 The store sits in the clone's Git folder, at `<git common dir>/hb-store/sha256/<first two hex>/<hex>` (`.git/hb-store/` in an ordinary clone). Every worktree of the clone, run worktrees included, shares it, and Git never commits it. It belongs to this clone on this machine: another clone or machine has a store of its own. It is not the user store under `HB_HOME` (see [the user store](overview.md)), and `hb clean` and `hb uninstall` leave it alone.
+
+## Pruning the store
+
+The store grows with every attempt you put into it. `hb store prune` removes only the stored files that nothing in Git names, never a file only because it is old.
+
+- `hb store prune` lists every stored file on a line of its own and removes nothing: `keep <hash> cited by <ref>:<path>` names one branch or tag and file that mentions its hash, `keep <hash> recent` marks a file nothing mentions that was put in the last 7 days, and `remove <hash> <bytes>` marks one it would remove.
+- `hb store prune --yes` works out the same list and removes exactly its `remove` files, printing `removed <hash>` for each. A file put again while it runs is kept.
+
+A file counts as mentioned when its 64 hex characters appear, in any case and with or without `sha256:`, in a tracked text file at the tip of a ref under `refs/heads` (the backlog ledger branch and its receipts included), `refs/remotes`, `refs/tags` or `refs/hb/workflow` (a private workflow route's copies of the ledger and task branches). Only the tips count: a hash named only in earlier history, in a stash, under another ref namespace such as `refs/notes`, in a binary file or outside Git (in run artifacts, say) does not keep its file. The 7-day window keeps a file put but not yet committed; putting a file again restarts its window. A broken ref, one Git cannot read, stops the prune, naming the ref, and nothing is removed.

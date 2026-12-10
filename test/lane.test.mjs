@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git, task, tmp } from './backlog-helpers.mjs';
+import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture as integrateFixture, hb, useArchon } from './integrate-helpers.mjs';
 import { clearAbortedMerge, laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 import { targetLock, withLock } from '../src/integrate.mjs';
@@ -242,4 +242,23 @@ test('a lane on a private route advances the candidate and the ledger fence in o
   assert.match(git(p.privateRepo, 'log', '-1', '--format=%s', fence.to), /^Integration fence [0-9a-f]{16}$/);
   for (const id of ['DH-1', 'DH-2']) assert.equal(receipts(p, id, 'verify')[0].integrated, prep.head);
   assert.deepEqual([privateMain(p), originMain(p), publicHb(p)], [prep.head, publicMain, '']);
+});
+
+// DH-1769: hb lane status reads the ledger for the recheck of a differing merge, so it names only what is still missing.
+test('lane status asks for the recheck of a differing merge until the recheck of that merge commit is recorded, then names its receipt', () => {
+  const p = fixture({ file: 'guide.md' });
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  const { merge } = prep.steps[1];
+  assert.deepEqual(prep.steps.map((s) => [s.task, s.samePatch]), [['DH-1', true], ['DH-2', false]]);
+  const lines = () => laneStatus(p.project).lines.join('\n');
+  assert.match(lines(), new RegExp(`land needs an independent recheck of the merge commit ${merge} on the ledger`));
+  // A recheck of another commit settles nothing.
+  task(p.project, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head: prep.steps[0].merge, findings: [] })], { as: 'claude:reviewer' });
+  assert.match(lines(), /land needs an independent recheck of the merge commit/);
+  task(p.project, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head: merge, findings: [] })], { as: 'claude:reviewer' });
+  const recheck = task(p.project, ['history', '--task', 'DH-2', '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;
+  const shown = lines();
+  assert.doesNotMatch(shown, /needs an independent recheck/);
+  assert.match(shown, new RegExp(`the recheck of the merge commit ${merge} is recorded on the ledger: ${recheck.replace(/[.]/g, '\\.')}`));
 });

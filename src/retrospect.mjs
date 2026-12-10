@@ -260,9 +260,10 @@ const selfStart = () => (own === undefined ? (own = processStart(process.pid)) :
 // A claim is live while its holder is alive and still the process that wrote it. A claim whose holder is this process was
 // left by a call that did not finish (hb is synchronous): it is not live. A claim without a start time, or a platform that
 // cannot read one, counts by pid alone; that never displaces a holder that may still be running.
-const liveHolder = (text) => {
-  const h = holderOf(text);
-  if (!h || h.pid === process.pid || !alive(h.pid)) return null;
+const liveHolder = (text) => liveOwner(holderOf(text));
+// The same rule for a parsed holder ({ pid, identity, start }); hb lane status reads a lane check's owner with it.
+export const liveOwner = (h) => {
+  if (!Number.isInteger(h?.pid) || h.pid === process.pid || !alive(h.pid)) return null;
   if (process.platform === 'linux') {
     // Legacy and unreadable identities cannot prove PID reuse. Older readers see start:null and also keep live claims.
     if (typeof h.identity !== 'string' || !/^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:\d+$/.test(h.identity)) return h;

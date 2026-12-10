@@ -13,8 +13,9 @@ import { readJson } from './util.mjs';
 // was done). The money limits are unchanged and stay the bound on spend. Since DH-655 the run's token limit counts a
 // cache read at CACHE_READ_WEIGHT, so that run would have counted about 14M; the day's token limit counts raw tokens.
 // countEstimates is the one non-numeric limit: true makes the money caps count a subscription login's list-price estimate
-// as well as charged USD, the behaviour before DH-1180.
-export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, countEstimates: false };
+// as well as charged USD, the behaviour before DH-1180. deriveStepCaps is the other one: false caps every Claude step at
+// its configured cap, with no measured sample (DH-1645).
+export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, countEstimates: false, deriveStepCaps: true };
 // What one token read from the cache counts toward a run's token limit. The providers in use bill a cache read at
 // about a tenth of fresh input, so a tenth keeps that limit in step with what a run costs.
 export const CACHE_READ_WEIGHT = 0.1;
@@ -34,7 +35,7 @@ export function resolveLimits(own = {}, manifest = 'the manifest') {
   if (own === null || typeof own !== 'object' || Array.isArray(own)) fail('limits must be an object');
   for (const [k, v] of Object.entries(own)) {
     if (!(k in DEFAULT_LIMITS)) fail(`limits.${k} is not a limit; use ${Object.keys(DEFAULT_LIMITS).join(', ')}`);
-    if (k === 'countEstimates') {
+    if (k === 'countEstimates' || k === 'deriveStepCaps') {
       if (typeof v !== 'boolean') fail(`limits.${k} must be true or false, got ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`);
     } else if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) {
       fail(`limits.${k} must be a positive finite number, got ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`);
@@ -301,7 +302,8 @@ export function activationLimitsLine(before = {}, after = {}, runs = []) {
 // at the configured stepUsd until at least STEP_CAP_SAMPLES runs measured it. A sample is one node's provider-reported
 // USD in a readable run record whose binding for that node names the same provider, model and effort; at most
 // STEP_CAP_RUNS passed runs are read, the newest first, and a run counts once (its newest journal line). A run a cap
-// stopped gives its stopped node's sample too (DH-1054), kept beside the newest STEP_CAP_RUNS passed ones.
+// stopped gives its stopped node's sample too (DH-1054), kept beside the newest STEP_CAP_RUNS passed ones. A project whose
+// limits set deriveStepCaps false reads no sample, so every step keeps its configured cap (DH-1645).
 export const STEP_CAP_SAMPLES = 5;
 export const STEP_CAP_RUNS = 20;
 

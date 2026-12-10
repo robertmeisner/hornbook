@@ -3,10 +3,12 @@
 import { activeRow, backlogOf, defaultArchon, elapsed, runList, toRecordOf } from './brief.mjs';
 import { runRoute } from './archon.mjs';
 import { laneWaiting } from './lane.mjs';
+import { parkSuffix, readParks } from './run-park.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 const FETCH_EVERY_MS = 5 * 60000;
 const IN_FLIGHT = new Set(['running', 'pending', 'paused', 'paused at a decision']);
+const PAUSED = new Set(['paused', 'paused at a decision']);
 
 // The decision and runs items of a waiting read: one per paused run at a decision wait ({ r, row }: its Archon row and
 // activeRow result) and per toRecordOf entry of kind run or adjudication. `id` is the short ID, `run` the full one.
@@ -119,11 +121,15 @@ export async function watch(project, {
 // Returns 0 after the first read, the baseline included, whose run list holds no run in flight, or after maxMinutes,
 // and always ends with one RESULT: line from a final waiting read (the first one when the watch ends at once).
 // An unreadable run list keeps the last known states and never counts as ended. Reads only local state and Archon.
+// A parked run (DH-1588) gets one PARKED: line per park the first time it is read while the run is paused; a parked plain
+// paused run is no longer in flight, and a parked decision wait keeps its PENDING line with the park named.
 export async function watchAll(project, {
   actor = '<you>', maxMinutes = 30, everySeconds = 60, read = readInFlight, waiting = (p, o) => readWaiting(p, { ...o, fetch: false }),
+  parks: readPark = readParks,
   say = console.log, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = () => new Date().toISOString(),
 } = {}) {
-  const states = new Map(), knownLane = new Set(), said = new Set();
+  const states = new Map(), knownLane = new Set(), said = new Set(), info = new Map(), knownParks = new Set();
+  let parks = new Map();
   let first = true, runsDown = false, laneDown = new Set();
   const unread = (unavailable) => {
     for (const reason of Object.values(unavailable)) {
@@ -131,6 +137,9 @@ export async function watchAll(project, {
     }
   };
   const forYou = (action) => String(action).replaceAll('<you>', actor);
+  // The current park of a run: its newest park line, while the run's last known state is paused.
+  const parkOf = (id) => (PAUSED.has(states.get(id)) ? parks.get(id) : undefined);
+  const waits = (id, s) => IN_FLIGHT.has(s) && !(s === 'paused' && parkOf(id));
   const take = () => {
     const { runs = [], lane = [], unavailable = {} } = read(project, { now: now() });
     unread(unavailable);
@@ -140,7 +149,21 @@ export async function watchAll(project, {
         const old = states.get(r.id) ?? (first ? null : 'new');
         if (old !== null && old !== r.state) say(`CHANGED: run ${r.id} ${r.workflow ?? '-'} ${r.task ?? '-'}: ${old} -> ${r.state}: ${forYou(r.next)}`);
         states.set(r.id, r.state);
+        info.set(r.id, r);
       }
+    }
+    // Unparseable park lines are skipped and named once; the parks read keep the last known ones while it cannot be read.
+    try {
+      const got = readPark(project);
+      for (const reason of got.unavailable ?? []) unread({ parks: reason });
+      parks = got.parks;
+    } catch (e) { unread({ parks: `run parks: ${String(e.message).split('\n')[0]}` }); }
+    for (const [id, p] of parks) {
+      const key = `${id} ${p.by} ${p.at}`;
+      if (!parkOf(id) || knownParks.has(key)) continue;
+      knownParks.add(key);
+      const r = info.get(id) ?? {};
+      say(`PARKED: run ${id} ${r.workflow ?? '-'} ${r.task ?? '-'} by ${p.by} since ${p.at}: ${p.reason}`);
     }
     // A lane read again after being unavailable joins the baseline, as in plain watch.
     for (const i of lane) {
@@ -149,7 +172,7 @@ export async function watchAll(project, {
     }
     laneDown = new Set(Object.keys(unavailable));
     first = false;
-    return runsDown || [...states.values()].some((s) => IN_FLIGHT.has(s));
+    return runsDown || [...states].some(([id, s]) => waits(id, s));
   };
   // A waiting read's runs and decisions items, its unavailable reasons said once.
   const pending = () => {
@@ -157,18 +180,22 @@ export async function watchAll(project, {
     unread(unavailable);
     return { items: items.filter((i) => i.part === 'runs' || i.part === 'decisions'), unavailable };
   };
-  // The last line: unreadable, then needs-coordinator, then active (only at --max), then settled.
+  // The last line: unreadable, then needs-coordinator, then active (only at --max), then settled, naming parked runs.
   const result = ({ items, unavailable }, atMax) => {
-    const inFlight = [...states].filter(([, s]) => IN_FLIGHT.has(s)).map(([id]) => id);
+    const inFlight = [...states].filter(([id, s]) => waits(id, s)).map(([id]) => id);
+    const parked = [...states.keys()].filter((id) => parkOf(id)).length;
     if (runsDown || ['runs', 'runsPartly', 'decisions'].some((p) => p in unavailable)) say('RESULT: unreadable');
     else if (items.length) say(`RESULT: needs-coordinator ${[...new Set(items.map((i) => i.run))].join(' ')}`);
     else if (atMax && inFlight.length) say(`RESULT: active ${inFlight.join(' ')}`);
-    else say('RESULT: settled');
+    else say(parked ? `RESULT: settled ${parked} parked` : 'RESULT: settled');
     return 0;
   };
   const going = take();
   const attach = pending();
-  for (const i of attach.items) say(`PENDING: ${i.kind} ${i.run} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${forYou(i.action)}`);
+  for (const i of attach.items) {
+    const park = parkOf(i.run);
+    say(`PENDING: ${i.kind} ${i.run} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${forYou(i.action)}${park ? ` (${parkSuffix(park)})` : ''}`);
+  }
   if (!going) { say('hb watch --all: nothing in flight'); return result(attach, false); }
   const limit = maxMinutes * 60000, step = everySeconds * 1000, started = Date.now();
   for (let waited = 0; waited < limit && Date.now() - started < limit;) {

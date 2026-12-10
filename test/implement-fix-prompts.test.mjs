@@ -36,8 +36,8 @@ const SHARED = [
   '$ARTIFACTS_DIR/check-<name>.log',
 ];
 const REQUIRED = {
-  implement: [...SHARED, 'null included', 'key is not null', 'in full', 'head', 'HEAD'],
-  fix: [...SHARED, '$ARTIFACTS_DIR/reviews/'],
+  implement: [...SHARED, 'null included', 'key is not null', 'in full', 'head', 'HEAD', '$ARTIFACTS_DIR/deliverables.json'],
+  fix: [...SHARED, '$ARTIFACTS_DIR/reviews/', '$ARTIFACTS_DIR/deliverables.json'],
 };
 // DH-776: the yielded-commands rule reaches both prompts through the node core ({{policy-core}}), so the source holds it no longer.
 const YIELDED = [

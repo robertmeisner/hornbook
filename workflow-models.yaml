@@ -1,5 +1,7 @@
-# 2026-11-30, owner instruction in the coordinator session: run the workflow steps on the personal Claude subscription
-# (CLAUDE_CONFIG_DIR=~/.claude), models and effort chosen by the coordinator for good quality at the lowest quota cost.
+# This map applies only to a run without a provider profile. Fresh runs here use the claude-subscription profile of
+# hornbook.json and its model set (DH-1543), so they do not read this file.
+# 2026-11-30, owner instruction in the coordinator session: run the workflow steps on a Claude subscription, models and
+# effort chosen by the coordinator for good quality at the lowest quota cost.
 # A step that resumes another step's session keeps that step's model, so the resumed turns stay in the prompt cache:
 # hornbook-task.fix and implement-continue resume implement (Sonnet, from default); every review round resumes the
 # previous round (Opus). Extra thinking goes where a miss costs most: the groom grills (max) and code review (Opus).

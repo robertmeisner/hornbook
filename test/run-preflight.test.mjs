@@ -442,6 +442,26 @@ test('hornbook-conflict keeps the stale refusal for a behind branch whose workfl
   }
 });
 
+// DH-1701: the run merges origin/<integration> before anything reads the release files, so a behind branch's files are
+// checked on origin/<integration>; a file origin/<integration> lacks too is still refused.
+test('hornbook-conflict checks a behind branch\'s release files on origin/<integration>, not the task branch', () => {
+  for (const onMain of [true, false]) {
+    const { project } = setup({ conflictYaml: CONFLICT_MARKER });
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), `${JSON.stringify({ release: 'rel-B', files: { 'release-owned.txt': 'x' } })}\n`);
+    if (onMain) {
+      fs.writeFileSync(path.join(project, 'release-owned.txt'), 'owned\n');
+      git(project, 'add', 'release-owned.txt');
+      git(project, 'commit', '-qm', 'release file on main');
+      git(project, 'push', '-q', 'origin', 'main');
+      const { base, message } = conflictRun(project);
+      assert.equal(base, BRANCH);
+      assert.equal(message, ID);
+    } else {
+      assert.match(refusal(() => conflictRun(project)), /lacks 1 file\(s\) the active release needs[^\n]*release-owned\.txt/);
+    }
+  }
+});
+
 // DH-1511: a task branch that already holds origin/<integration> (a hand merge got there first) has nothing to merge, so
 // the launch stops with one line before any Archon call instead of a run its prepare gate refuses.
 test('hornbook-conflict on a task branch that already holds the integration head starts nothing and says so in one line', async () => {

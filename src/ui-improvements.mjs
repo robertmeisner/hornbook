@@ -328,7 +328,6 @@ const IMPROVEMENTS_STYLE = `
 .opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
 .opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:14px}.opt-facts dt{color:var(--muted);font-size:13px;white-space:nowrap}.opt-facts dd{margin:0}
 .opt-evidence summary{cursor:pointer;color:var(--muted);font-size:13px}.opt-evidence .evidence{font-size:13px}
-.imp-legend{color:var(--muted);font-size:13px;max-width:900px}
 .opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:var(--ok-bg);color:var(--ok)}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:var(--bad-bg);color:var(--bad)}
 .ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
@@ -367,7 +366,6 @@ export function improvementsView(project, deps) {
   const { log, list, j, runs, known } = loaded;
   return `<h1>Improvements</h1>${ctx.how('improvements')}
 <p class="lead">What the harness tried, measured and suggested.</p>
-<p class="imp-legend">Each experiment is a change we tried to make delivery faster or cheaper. <strong>Decision</strong>: keep means the measurements show it works; drop means it made things worse; still measuring means the evidence is not clear yet. <strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. After that day it is overdue, to be measured again or archived.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
 <div class="detail wide">${summaryRow(loaded)}${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div>${retroSection(project, deps)}</div>`;
 }
@@ -400,7 +398,13 @@ ${problems(run.problems)}
 export const IMPROVEMENTS_VIEW = {
   id: 'improvements', label: 'Improvements', manual: 'improvements', keepOnSwitch: true, style: IMPROVEMENTS_STYLE,
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
-  help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only. Everything here is recorded text shown as data; this view changes nothing and runs nothing.',
+  // DH-1738: the decision words and the next-check day are explained here, not in a legend on the page.
+  help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only. '
+    + 'Each experiment is a change tried to make delivery faster or cheaper. '
+    + '<strong>Decision</strong>: keep means the measurements show it works, drop means it made things worse, and still measuring means the evidence is not clear yet. '
+    + "<strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. "
+    + 'After that day it is overdue, to be measured again or archived. '
+    + 'Everything here is recorded text shown as data; this view changes nothing and runs nothing.',
   route: async ({ project, parts, read }) => {
     if (parts[2] !== 'improvements') return null;
     const run = parts.length === 5 && parts[3] === 'run' && RUN_ID.test(parts[4]);

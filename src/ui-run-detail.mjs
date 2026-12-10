@@ -58,6 +58,70 @@ export function runSources(project, id, row, readRecord, env = process.env) {
   return { dir, recorded, record, recordStatus: found.status, claudeConfig: object(row.claudeConfig) ? row.claudeConfig : null };
 }
 
+// ---- DH-1739: why a run stopped and what to do next, from its own records ----
+
+const texts = (xs) => xs.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
+// A long text shows its first line; the rest sits in a fold, so nothing is cut off.
+const foldText = (s) => {
+  const [first, ...rest] = s.split('\n');
+  return rest.length ? `<details class="more"><summary>${esc(first)}</summary><pre>${esc(rest.join('\n'))}</pre></details>` : esc(s);
+};
+const whyList = (xs) => (xs.length ? `<ul class="why-list">${xs.map((x) => `<li>${foldText(x)}</li>`).join('')}</ul>` : null);
+// Each hb command in a sentence as code: its words up to a comma, a semicolon or a joining word.
+const COMMAND = /(\bhb [a-z][\w-]*(?: (?!(?:for|to|then|and|or|with|before|after|if|once)\b)[^\s,;]*[^\s,;.])*)/;
+const commandText = (s) => s.split(COMMAND).map((part, i) => (i % 2 ? `<code>${esc(part)}</code>` : esc(part))).join('');
+
+function readDiagnostic(dir) {
+  const file = path.join(dir, 'implement-diagnostic.json');
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > DETAIL_LIMITS.fileBytes) return null;
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return object(v) ? v : null;
+  } catch { return null; }
+}
+
+// The diagnostic's message is its rule, then its `run:`, `coordinator:` and `verify:` items, joined by `; `.
+function diagnosticParts(d) {
+  const clauses = (typeof d.message === 'string' ? d.message : '').split(/;\s+/);
+  const at = clauses.findIndex((c) => /^(run|coordinator|verify):/i.test(c));
+  return { head: at < 0 ? clauses : clauses.slice(0, at), items: at < 0 ? [] : clauses.slice(at) };
+}
+
+// The failing check and tests a node:test report in the message names, else the coordinator items, else the cause that
+// kept the checks from starting, else the message's own items or rule.
+function diagnosticWhy(d) {
+  const message = typeof d.message === 'string' ? d.message : '';
+  const tests = [...message.matchAll(/^test at (.+?):(\d+):\d+\r?\n✖ (.+?)(?: \([\d.]+m?s\))?\r?$/gm)];
+  if (tests.length) {
+    const check = /^FAIL (.+)$/m.exec(message)?.[1];
+    return `<p>${check ? `Check <code>${esc(check)}</code> failed` : 'A check failed'}: ${tests.length} failing test${tests.length === 1 ? '' : 's'}</p>
+<ul class="why-list">${tests.map((m) => `<li><code>${esc(`${m[1]}:${m[2]}`)}</code> ${esc(m[3])}</li>`).join('')}</ul>`;
+  }
+  const items = Array.isArray(d.coordinatorItems) ? texts(d.coordinatorItems) : [];
+  if (items.length) return whyList(items);
+  if (label(d.cannotStart)) return whyList([`the checks could not start: ${d.cannotStart}`]);
+  const { head, items: rest } = diagnosticParts(d);
+  return whyList(texts(rest.length ? rest : head));
+}
+
+// A stopped or paused run's `why` (HTML, or null when nothing names it) and `next` (the first clause of its records that
+// names an hb command, as HTML, or null). `nodeReason` is the failed or stopped step's own line, read from the step graph.
+export function runStop(sources, nodeReason = null) {
+  const record = object(sources?.record) ? sources.record : {};
+  const found = sources?.dir ? readDiagnostic(sources.dir) : null;
+  const diagnostic = found && found.ok !== true ? found : null;
+  const problems = Array.isArray(record.problems) ? texts(record.problems) : [];
+  const own = problems.filter((p) => !/^gate \S+ is \w+$/.test(p));
+  const said = label(record.stopped) ? [record.stopped]
+    : label(record.cause) ? [`stopped from outside${label(record.signal) ? ` (${record.signal})` : ''}: ${record.cause}`] : null;
+  const why = said ? whyList(said) : (diagnostic && diagnosticWhy(diagnostic)) || whyList(nodeReason ? [nodeReason, ...own] : problems);
+  const clauses = texts([record.nextAction, ...(diagnostic ? diagnosticParts(diagnostic).head : []), nodeReason, ...problems.map((p) => p.split('\n')[0])])
+    .flatMap((t) => t.split(/;\s+|\n/)).map((c) => c.trim());
+  const next = clauses.find((c) => COMMAND.test(c));
+  return { why, next: next ? commandText(/^hb /.test(next) ? next : next.charAt(0).toUpperCase() + next.slice(1)) : null };
+}
+
 // ---- the log: Archon log rows and each Claude step's own transcript, as entries in time order ----
 
 const blocksOf = (row) => (Array.isArray(row?.message?.content) ? row.message.content : []);
@@ -327,7 +391,17 @@ function componentRows(ev) {
   return `${rows ? table('detail-components', ['Component', 'Kind', 'Fired / used', 'Allowed', 'Blocked', 'Rewrote', 'Failed'], rows) : ''}${loads}`;
 }
 
-const callLine = (e) => `<li data-call="${esc(e.tool)}"${e.failed ? ' class="failed"' : ''}><code>${esc(e.command ?? (e.skill ? `Skill ${e.skill}` : e.tool))}</code> <span class="muted">${e.terminal ? (e.failed ? 'failed' : 'ok') : 'no result'} · ${esc(took(e.durationMs))}</span></li>`;
+// DH-1739: a tool call is one line, its first, and opens to its full text.
+const callText = (e) => e.command ?? (e.skill ? `Skill ${e.skill}` : e.tool);
+const callHead = (e) => {
+  const [first, ...rest] = callText(e).split('\n');
+  return `<code>${esc(first)}</code>${rest.length ? ` <span class="muted">+${rest.length} line${rest.length === 1 ? '' : 's'}</span>` : ''}`;
+};
+const callState = (e) => `<span class="muted">${e.terminal ? (e.failed ? 'failed' : 'ok') : 'no result'} · ${esc(took(e.durationMs))}</span>`;
+// A line never wraps, so a call a narrow screen cuts short still opens to its full text.
+const callLine = (e) => `<li data-call="${esc(e.tool)}"${e.failed ? ' class="failed"' : ''}><details><summary>${callHead(e)} ${callState(e)}</summary><pre>${esc(callText(e))}</pre></details></li>`;
+// A command longer than a phone line, or over several lines, repeats in full inside its log entry.
+const LONG_CALL = 40;
 
 function stepSections(project, id, detail, attached) {
   return detail.steps.map((s) => {
@@ -350,7 +424,7 @@ function entryBody(e) {
     case 'message': return `<p class="msg">${esc(clip(e.text))}</p>`;
     case 'thought': return `<p class="thought">${esc(clip(e.text))}</p>`;
     case 'prompt': return `<details><summary>prompt</summary><pre>${esc(e.text)}</pre></details>`;
-    case 'tool': return `<details class="tool"><summary><code>${esc(e.command ?? (e.skill ? `Skill ${e.skill}` : e.tool))}</code> <span class="muted">${e.terminal ? (e.failed ? 'failed' : 'ok') : 'no result'} · ${esc(took(e.durationMs))}</span></summary>${e.input ? `<pre class="input">${esc(e.input)}</pre>` : ''}<pre class="output">${esc(e.output ?? 'no output recorded')}</pre></details>`;
+    case 'tool': return `<details class="tool"><summary>${callHead(e)} ${callState(e)}</summary>${e.input || e.command?.includes('\n') || e.command?.length > LONG_CALL ? `<pre class="input">${esc(e.input ?? e.command)}</pre>` : ''}<pre class="output">${esc(e.output ?? 'no output recorded')}</pre></details>`;
     case 'hook': return e.source === 'claude'
       ? `<p class="hook">hook ${esc(e.component)}${e.hookName ? ` <span class="muted">${esc(e.hookName)}</span>` : ''}: <strong class="o-${esc(e.outcome)}">${esc(e.outcome)}</strong>${e.reason ? ` · ${esc(e.reason)}` : ''}${e.rewritten ? ` · <code>${esc(e.rewritten)}</code>` : ''}</p>`
       : `<p class="hook">hook ${esc(e.component)}: ${esc(e.outcome)} <span class="muted">(block reason and rewrite unavailable in the Archon log)</span></p>`;
@@ -497,7 +571,9 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .pair{display:block}.dash{color:var(--muted);cursor:help}.chip.differs{background:var(--warn-bg);color:var(--warn)}.chip.skill,.chip.plugin{background:var(--accent-soft);color:var(--accent)}
 .totals{margin:6px 0 12px;font-size:13px}.unavailable-inline{color:var(--warn)}
 .step-detail{border-top:1px solid var(--line);padding:8px 0}.step-detail>summary{cursor:pointer;font-weight:650;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
-.calls{margin:6px 0;padding-left:22px;font-size:12.5px}.calls li.failed code,.o-blocked,.o-failed{color:#b91c1c}.o-rewrote{color:var(--accent)}
+.calls{margin:6px 0;padding-left:0;list-style:none;font-size:12.5px}.calls>li,.calls summary,.e-body details.tool>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:480px;overflow:auto}
+.calls summary,.why-list .more>summary{cursor:pointer}.why-list .more>summary{max-width:100%}.why-list{margin:4px 0 0;padding-left:20px}.why-list .more pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:320px;overflow:auto}.calls li.failed code,.o-blocked,.o-failed{color:#b91c1c}.o-rewrote{color:var(--accent)}
 .loaded,.attached{font-size:13px;margin:6px 0}
 .sources{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}.sources li{padding:2px 8px;border-radius:7px;background:var(--panel-2)}.sources li.unavailable{margin:0}
 .search{display:flex;gap:8px;margin:0 0 8px}.search input{flex:1;max-width:420px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}

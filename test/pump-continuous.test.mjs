@@ -86,12 +86,18 @@ test('on a release drift a continuous pump re-executes as a continuous pump, and
   const start = (cmd, argv, opts) => {
     started.push({ cmd, argv, opts });
     const child = new EventEmitter();
+    child.pid = 4100;
+    child.exitCode = null;
     child.unref = () => {};
     setImmediate(() => child.emit('spawn'));
     return child;
   };
-  // DH-1606: a successor that is safe at once (readers of a current release), so the hand-over does not wait.
-  const handoff = { readActive: () => ({ release: 'hornbook-0.0.2' }), pending: () => null, own: () => false, me: () => ({ fingerprint: 'x' }) };
+  // DH-1606: a successor that is safe at once (readers of a current release), so the hand-over does not wait; DH-1607:
+  // it also takes over at once, so the takeover check does not wait either.
+  const handoff = {
+    readActive: () => ({ release: 'hornbook-0.0.2' }), pending: () => null, own: () => false, me: () => ({ fingerprint: 'x' }),
+    probe: async () => ({ pid: 4100 }), readStatus: () => ({ pid: 4100, release: 'hornbook-0.0.2' }),
+  };
   const expect = ['--expect-release', 'hornbook-0.0.2', '--expect-hb', 'x'];
   await continuousPump(dir, ACTOR, options({ io: fakeIo({ max: 2 }), builds: undefined, grooms: 1, profile: 'p', land: true, drift, start, handoff, say: (l) => lines.push(l) }));
   assert.equal(started.length, 1);
@@ -101,6 +107,7 @@ test('on a release drift a continuous pump re-executes as a continuous pump, and
   assert.ok(lines.some((l) => l.endsWith('the pump re-executes on the current hb as a continuous pump')), lines.join('\n'));
   assert.ok(lines.every((l) => !l.includes('Infinity')), lines.join('\n'));
   assert.equal(read(dir).endedReason, 'handoff');
+  assert.ok(lines.includes('handed over to pump 4100'), lines.join('\n'));
 
   // Without --profile or --land the successor gets neither.
   drifts = 0;

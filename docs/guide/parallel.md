@@ -1,5 +1,7 @@
 # Hornbook guide: parallel work
 
+This page covers several agents at once, unsafe commands and integrating batches.
+
 The commands below describe the default `origin` workflow. With [private workflow routing](tasks.md#private-workflow-remote) enabled by a supporting release, claim and task refresh use the private task and integration branches. A dry run can update the selected route's tracking refs while leaving both remote repositories unchanged. For a checkout left behind by overlapping edits, use the ledger ref in the command's recovery message. Lane and managed landing support are outside the staged task route.
 
 ### Several agents at once

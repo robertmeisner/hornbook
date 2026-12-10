@@ -1,4 +1,5 @@
 # Hornbook guide: runs
+This page says which workflow to run, how to watch a run (`hb watch --all` and its PENDING and RESULT lines) and continue a stopped one, and describes the `hb ui` page as a whole; each of its views has its own page.
 
 ### Which workflow for which job
 

@@ -1,5 +1,7 @@
 # Hornbook guide: uninstall
 
+This page says how to take Hornbook out of a project again and how to remove it.
+
 ### Taking it out again
 
 ```bash

@@ -1,5 +1,7 @@
 # Hornbook guide: Replay benchmark
 
+`hb bench-replay` chooses the project's own accepted tasks for a replay benchmark with `select`, checks and scores them with `validate` and `grade`, attempts each with the harness and a plain Claude Code session with `run`, and compares the two arms with `report`.
+
 `hb bench-replay` measures the harness on the project's own accepted tasks instead of public ones. A replay is meant to
 rerun an accepted task from the commit it started on and check the result against the tests that task added, or with a
 grading command the project declares. This page covers choosing the tasks, grading an attempt, running the arms of the

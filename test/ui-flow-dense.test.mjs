@@ -15,6 +15,8 @@ const graph = buildGraph({
 });
 const timed = { nodes: graph.nodes.map((n, i) => ({ ...n, durationMs: (i + 1) * 1000 })) };
 const SELECTED = 'review-r2';
+// DH-1793: Flow and the phone list draw every step; Time leaves the bookkeeping steps out.
+const every = graph.nodes.map((n) => n.id);
 const drawn = graph.nodes.filter((n) => !n.bookkeeping).map((n) => n.id);
 const pxOf = (s, name) => Number(s.match(new RegExp(`--${name}:([\\d.]+)px`))?.[1]);
 const ids = (html, attr) => [...html.matchAll(new RegExp(`class="${attr === 'data-node' ? 'flow' : 'time'}-bar [^"]*" ${attr}="([^"]+)"`, 'g'))].map((m) => m[1]);
@@ -23,10 +25,11 @@ test('dense flow', () => {
   assert.ok(graph.nodes.length >= 28 && graph.nodes.some((n) => n.round === 3), `the expanded definition with its review rounds (${graph.nodes.length} steps)`);
   assert.ok(graph.nodes.every((n) => n.durationMs === null), 'no step recorded a duration');
   const html = renderFlow(graph, 'run', { stepHref: (id) => `?step=${id}`, current: SELECTED });
-  const strips = [...html.matchAll(/class="flow-chart" style="([^"]*)"/g)].map((m) => pxOf(m[1], 'track'));
-  assert.ok(strips.length > 1, `drawn as more than one strip (${strips.length})`);
-  for (const track of strips) assert.ok(track + 120 <= 1080, `a strip is ${track + 120} px wide with its lane label`);
-  assert.deepEqual(ids(html, 'data-node').sort(), drawn.slice().sort(), "every drawn step's flow-bar once across the strips");
+  const tracks = [...html.matchAll(/class="flow-chart" style="([^"]*)"/g)].map((m) => pxOf(m[1], 'track'));
+  assert.equal(tracks.length, 1, 'drawn as one chart');
+  assert.ok(tracks[0] + 120 > 1098, `wider than its 1,098 px box (${tracks[0] + 120} px), so it scrolls sideways`);
+  assert.match(html, /<div class="flow-scroll"><div class="flow-chart"/, 'inside its scroll box');
+  assert.deepEqual(ids(html, 'data-node').sort(), every.slice().sort(), "every step's flow-bar once");
   const marked = [...html.matchAll(/class="flow-bar [^"]*" data-node="([^"]+)"[^>]*aria-current="step"/g)].map((m) => m[1]);
   assert.deepEqual(marked, [SELECTED], 'the selected step is marked');
 });
@@ -41,11 +44,11 @@ test('dense time', () => {
   assert.match(html, /<input type="radio" class="flow-mode fm-flow"[^>]* checked><label[^>]*>Flow<\/label><input type="radio" class="flow-mode fm-time"[^>]*><label[^>]*>Time<\/label>/, 'the Flow and Time switch');
   assert.ok(!html.includes('Time unavailable'));
   const time = html.slice(html.indexOf('<div class="time-chart"'));
-  assert.ok(html.includes('<div class="time-chart"') && !time.includes('class="flow-chart"'), 'one Time chart, after the Flow strips');
+  assert.ok(html.includes('<div class="time-chart"') && !time.includes('class="flow-chart"'), 'one Time chart, after the Flow chart');
   const bars = [...time.matchAll(/<(?:a|div) class="time-bar [^"]*" data-time-node="[^"]+"[^>]*>/g)].map((m) => m[0]);
   assert.equal(bars.length, drawn.length, 'one Time bar per drawn step');
   for (const bar of bars) assert.ok(/--tx:[\d.]+%/.test(bar) && /--tw:[\d.]+%/.test(bar) && !bar.includes('aria-current'), bar);
-  assert.deepEqual(ids(html, 'data-node').sort(), drawn.slice().sort(), 'the Flow bar stays the one flow-bar per step');
+  assert.deepEqual(ids(html, 'data-node').sort(), every.slice().sort(), 'the Flow bar stays the one flow-bar per step');
 });
 
 // The owner's 2026-12-05 browser look at 30ad38b85: overlapping cycle captions at 1440 px, and at 390 px a missing
@@ -53,9 +56,9 @@ test('dense time', () => {
 const boxOf = (s) => [Number(s.match(/--fx:([\d.]+)%/)[1]), Number(s.match(/--fw:([\d.]+)%/)[1])];
 test('dense cycles', () => {
   const html = renderFlow(graph, 'run');
-  for (const strip of html.split('class="flow-chart"').slice(1)) {
-    const boxes = [...strip.matchAll(/<div class="cycle pos w" data-cycle="[^"]+" style="([^"]*)"/g)].map((m) => boxOf(m[1]));
-    for (const [i, [x, w]] of boxes.entries()) for (const [y, v] of boxes.slice(i + 1)) assert.ok(x + w <= y || y + v <= x, 'no two cycle captions of a strip overlap');
+  for (const flow of html.split('class="flow-chart"').slice(1)) {
+    const boxes = [...flow.matchAll(/<div class="cycle pos w" data-cycle="[^"]+" style="([^"]*)"/g)].map((m) => boxOf(m[1]));
+    for (const [i, [x, w]] of boxes.entries()) for (const [y, v] of boxes.slice(i + 1)) assert.ok(x + w <= y || y + v <= x, 'no two cycle captions overlap');
   }
   assert.deepEqual([...new Set([...html.matchAll(/data-cycle="([^"]+)"/g)].map((m) => m[1]))], ['review-cycle'], 'only the review cycle is a cycle; fix-check-rN checks a round');
 });
@@ -63,7 +66,7 @@ test('dense cycles', () => {
 test('dense phone', () => {
   const html = renderFlow(graph, 'run');
   const phone = html.slice(html.indexOf('<ol class="flow-list">'), html.indexOf('</ol>'));
-  assert.deepEqual([...phone.matchAll(/data-phone="([^"]+)"/g)].map((m) => m[1]).sort(), drawn.slice().sort(), 'every drawn step, final-gate included, is in the phone list');
+  assert.deepEqual([...phone.matchAll(/data-phone="([^"]+)"/g)].map((m) => m[1]).sort(), every.slice().sort(), 'every step, final-gate included, is in the phone list');
 });
 
 test('dense phone time line', () => {

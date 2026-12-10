@@ -1,6 +1,7 @@
 // DH-1424: a run's step graph in hb ui as lanes, one per `# hb:lane` role, with one bar per step, one fork or join line per
-// dependency edge, a shaded band per round that ran, one bracket per cycle and a CSS-only Flow and Time switch (DH-1584: a
-// run's Flow as strips, its Time as one chart of its own when the steps recorded their timings). DH-1688: a plan (a
+// dependency edge, a shaded band per round that ran, one bracket per cycle and a CSS-only Flow and Time switch (DH-1793: a
+// run's Flow as one chart, its bookkeeping steps small marks in place; DH-1584: its Time as one chart of its own when the
+// steps recorded their timings). DH-1688: a plan (a
 // definition page) is one column of step cards instead (renderPlan). It reads the step model buildGraph returns
 // (src/ui-workflows.mjs) and imports nothing from that file, which imports its helpers from here.
 import { bar as fillBar, chip, escapeHtml as esc, newTab } from './ui-components.mjs';
@@ -36,9 +37,11 @@ export const CHAR_WIDTH = 7.2; // px, one character of a bar's 12 px monospace n
 const TEXT_WIDTH = 6.7; // px, one character of the 12 px text beside it (pass, duration)
 const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth, so a rounded width never falls short
 const passOf = (n) => (n.pass ? `pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : n.kind === 'loop' ? 'loop' : '');
+const MARK = 20; // px, a bookkeeping step's mark, which shows no name (DH-1793)
+const GAP = 24; // px, between two Flow columns, where the lines turn
 // The px a bar needs to show its name in full: padding, border, icon, name, then a 4 px gap and each other part.
-const minOf = (n, squeezed) => Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
-  + [passOf(n), duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0));
+const minOf = (n, squeezed) => (n.bookkeeping ? MARK : Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+  + [passOf(n), duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -65,9 +68,9 @@ function schedule(nodes, level, length) {
   return { start, end, wall: Math.max(0, ...end.values()) };
 }
 
-// Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `level` may
-// be given, so a strip keeps its levels relative to the whole graph; `fixed` sets the track (px) instead of the one every
-// Flow bar needs, for a run's Time chart.
+// Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `fixed` sets
+// the track (px) instead of the Flow columns' sum, for a run's Time chart. DH-1793: a Flow column is as wide as its
+// widest step needs, plus GAP, so a column of bookkeeping marks only is narrow.
 function place(nodes, level = levels(nodes), fixed = null) {
   const real = (n) => n.durationMs ?? 0;
   const first = schedule(nodes, level, real);
@@ -79,30 +82,21 @@ function place(nodes, level = levels(nodes), fixed = null) {
   }
   const cols = Math.max(0, ...level.values()) + 1;
   const wall = plan.wall || 1;
-  // The track (px) makes every Flow bar at least its --min; a Time bar is widened to its --min as a percent of it.
-  const fw = round2(88 / cols), min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed)]));
-  const track = fixed ?? Math.ceil((Math.max(0, ...min.values()) * 100) / fw + 1e-6);
+  const min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed)]));
+  // Each Flow column's bar width (px) and where it starts; a Time bar is widened to its --min as a percent of the track.
+  const bar = Array(cols).fill(0);
+  for (const n of nodes) bar[level.get(n.id)] = Math.max(bar[level.get(n.id)], min.get(n.id));
+  const at = bar.map((_, l) => bar.slice(0, l).reduce((x, w) => x + w + GAP, 0));
+  const track = fixed ?? at[cols - 1] + bar[cols - 1] + GAP;
   const pos = new Map(nodes.map((n) => {
+    const l = level.get(n.id);
     const tw = Math.max(MIN, (100 * (plan.end.get(n.id) - plan.start.get(n.id))) / wall, up2((min.get(n.id) * 100) / track));
-    return [n.id, { fx: (100 * level.get(n.id)) / cols, fw, tx: Math.min((100 * plan.start.get(n.id)) / wall, 100 - tw), tw, level: level.get(n.id), min: min.get(n.id) }];
+    return [n.id, { fx: (100 * at[l]) / track, fw: up2((100 * bar[l]) / track), tx: Math.min((100 * plan.start.get(n.id)) / wall, 100 - tw), tw, level: l, min: min.get(n.id) }];
   }));
   return { pos, cols, squeezed, wall: first.wall, track };
 }
 
-const LABEL = 120; // px, a lane's name, as `--label` in FLOW_STYLE
-const STRIP = 1080; // px, a strip with its label: within the 1,098 px chart box at a 1440 px window
-
-// DH-1487, DH-1584: the steps cut into strips of consecutive levels, each laid out on its own and kept within STRIP px
-// unless one level alone is wider; a strip's levels count from its first, while `level` keeps the whole graph's.
-function strips(nodes, level) {
-  const within = (from, to) => nodes.filter((n) => level.get(n.id) >= from && level.get(n.id) <= to);
-  const layout = (list, from) => place(list, new Map(list.map((n) => [n.id, level.get(n.id) - from])));
-  const last = Math.max(0, ...level.values()), cuts = [];
-  let from = 0;
-  for (let l = 1; l <= last; l++) if (layout(within(from, l), from).track + LABEL > STRIP) { cuts.push([from, l - 1]); from = l; }
-  cuts.push([from, last]);
-  return cuts.map(([a, b]) => ({ nodes: within(a, b), layout: layout(within(a, b), a) }));
-}
+const TIME = 960; // px, a run's Time track: with its 120 px lane label within the 1,098 px chart box at a 1440 px window
 
 const overlap = (a, b, x, w) => a[x] < b[x] + b[w] - 0.01 && b[x] < a[x] + a[w] - 0.01;
 // Per mode: its position and width keys, its row key and its connector class.
@@ -124,20 +118,19 @@ function roundsOf(nodes) {
   });
 }
 
-// A round that was not needed draws no step; with `fold` (a run's chart, DH-1584) neither does a bookkeeping step, which
-// is `folded` unless its round's line already counts it. An edge through them runs from their nearest drawn ancestors.
+// A round that was not needed draws no step; with `fold` (a run's Time chart, DH-1584) neither does a bookkeeping step. An
+// edge through them runs from their nearest drawn ancestors.
 function drawnOf(all, { fold = false } = {}) {
   const rounds = roundsOf(all);
   const hidden = new Map(rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])));
-  const folded = fold ? all.filter((n) => n.bookkeeping && !hidden.has(n.id)) : [];
-  for (const n of folded) hidden.set(n.id, n);
+  if (fold) for (const n of all) if (n.bookkeeping && !hidden.has(n.id)) hidden.set(n.id, n);
   const drawnDeps = (deps, seen = new Set()) => [...new Set(deps.flatMap((d) => {
     if (!hidden.has(d)) return [d];
     if (seen.has(d)) return [];
     seen.add(d);
     return drawnDeps(hidden.get(d).deps, seen);
   }))];
-  return { rounds, folded, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
+  return { rounds, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
 }
 const laneOf = (n) => (n.bookkeeping ? 'Gates' : n.lane || 'Steps');
 const transcriptOf = (consoleUrl, runId, id) => (consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(id)}`, consoleUrl) : null);
@@ -155,20 +148,21 @@ const linkTo = (n, attrs, body, { consoleUrl, runId, stepHref, current }) => {
 export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = null, chips = new Map(), stepHref = null, current = null } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  const { rounds, nodes, folded } = drawnOf(all, { fold: true });
+  // DH-1793: Flow draws every step of a round that ran, its bookkeeping steps as marks; Time leaves them out (DH-1584).
+  const { rounds, nodes } = drawnOf(all);
+  const quiet = drawnOf(all, { fold: true }).nodes;
   const links = { consoleUrl, runId, stepHref, current };
   const level = levels(nodes);
-  const whole = place(nodes, level);
-  // DH-1487, DH-1584: Flow is drawn as strips of consecutive levels.
-  const parts = nodes.length ? strips(nodes, level) : [];
+  const timeLayout = place(quiet, levels(quiet), TIME);
   // DH-1584: a run offers Time only when a drawn step ran for a recorded time and every finished one recorded its time.
-  const finished = nodes.filter((n) => ['completed', 'failed', 'stopped'].includes(n.state));
+  const finished = quiet.filter((n) => ['completed', 'failed', 'stopped'].includes(n.state));
   const blank = finished.filter((n) => !Number.isFinite(n.durationMs)).length;
-  const timed = !blank && nodes.some((n) => n.durationMs > 0);
+  const timed = !blank && quiet.some((n) => n.durationMs > 0);
   const key = String(runId ?? 'steps').replace(/[^A-Za-z0-9-]/g, '');
-  // One chart of `list`, placed by `layout`, in `kind` 'flow' (a run strip) or 'time' (a run's Time chart, whose marks
-  // say data-time-* so a step keeps one flow-bar); an edge to another strip is not drawn.
-  const chart = (list, { pos, cols, squeezed, track }, kind) => {
+  // One chart of `list`, placed by `layout`, in `kind` 'flow' (a run's Flow chart) or 'time' (its Time chart, whose marks
+  // say data-time-* so a step keeps one flow-bar).
+  const chart = (list, layout, kind) => {
+    const { pos, cols, squeezed, track } = layout;
     const modes = [kind === 'time' ? 't' : 'f'];
     const data = kind === 'time' ? 'data-time-' : 'data-';
     const lanes = [...new Set(list.map(laneOf))].map((name) => ({ name, steps: list.filter((n) => laneOf(n) === name) }));
@@ -196,8 +190,11 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const pass = passOf(n) ? `<span class="pass">${passOf(n)}</span>` : '';
       const cut = n.id === squeezed && kind !== 'flow' ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
       const rows = modes.map((m) => `--r${m}:${row.get(n.id)[m]}`).join(';');
-      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${level.get(n.id)}" title="${esc(hoverOf(n))}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}`;
-      const body = `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
+      // DH-1793: a bookkeeping step is a mark showing its state's sign, its name and state in its hover text.
+      const mark = n.bookkeeping && kind === 'flow';
+      const title = mark ? `${n.id}, ${n.state} · ${hoverOf(n)}` : hoverOf(n);
+      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${mark ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${n.state}`)}"` : ''}`;
+      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
       // The selected step is marked on its Flow bar only.
       return linkTo(n, attrs, body, kind === 'time' ? { ...links, current: null } : links);
     };
@@ -229,21 +226,18 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   // DH-1584: a run's cycle ends in a step named after it (src/build.mjs), so a round's own `fix-check-rN` draws no bracket.
   const ended = checks.filter((c) => all.some((n) => n.id === c));
   const names = ended.length ? ended : checks;
-  const charts = parts.map((p) => chart(p.nodes, p.layout, 'flow')).join('\n<p class="muted flow-cont">continued below</p>\n');
-  // A run's Time chart is one chart in its own box, its track the strip's, so short steps keep a readable width.
-  const drawing = `<div class="flow-strips">${charts}</div>${timed && nodes.length ? `\n${chart(nodes, place(nodes, level, STRIP - LABEL), 'time')}` : ''}`;
+  // A run's Time chart is one chart in its own box, its track fixed, so short steps keep a readable width.
+  const drawing = `${chart(nodes, place(nodes, level), 'flow')}${timed && quiet.length ? `\n${chart(quiet, timeLayout, 'time')}` : ''}`;
   const skipped = rounds.filter((r) => r.skipped).map((r) => `<p class="muted round-skip" data-round="${r.round}">Round ${r.round} skipped, not needed (${r.steps.length} step${r.steps.length === 1 ? '' : 's'} not drawn)</p>`).join('');
-  // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket; a run lists every drawn
-  // step (its bookkeeping steps are folded already).
+  // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket; a bookkeeping step is a
+  // small item (DH-1793).
   const byLevel = new Map();
   for (const n of nodes) byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
   const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
-  const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
+  const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
   const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}</ol>`;
-  // DH-1584: the run's bookkeeping steps, folded out of the chart, in one closed list; a selected one opens it.
-  const fold = folded.length ? `<details class="flow-folded"${folded.some((n) => n.id === current) ? ' open' : ''}><summary>${folded.length} bookkeeping step${folded.length === 1 ? '' : 's'}</summary><ul class="fold-list">${folded.map((n) => `<li>${linkTo(n, `class="fold-step st-${n.state}" data-folded="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links)}</li>`).join('')}</ul></details>` : '';
   const id = (m) => `flow-${key}-${m}`;
-  const wall = whole.wall;
+  const wall = timeLayout.wall;
   const time = timed ? `<input type="radio" class="flow-mode fm-time" name="flow-${key}" id="${id('time')}"><label class="fm-label" for="${id('time')}">Time</label>` : '';
   const note = timed ? ` Time: each step starts when the steps it waited for end${wall ? `; wall time ${duration(wall)}` : ''}.` : '';
   const off = timed ? '' : `<p class="muted time-off">Time unavailable: ${blank ? `${blank} of ${finished.length} finished steps recorded no duration` : 'no step recorded a duration'}</p>\n`;
@@ -251,7 +245,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
 <input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label>${time}
 <p class="muted flow-note">Flow: each column is one dependency level.${note}</p>
 ${off}${drawing}
-${phone}${skipped}${fold}</div>`;
+${phone}${skipped}</div>`;
 }
 
 // DH-1688: a plan (a definition page) as one column of step cards in the order the steps run, an arrow to the next and
@@ -415,7 +409,7 @@ export const FLOW_STYLE = `
 .flow-note{margin:6px 0 8px}.time-off{margin:0 0 8px}
 .flow-scroll{overflow-x:auto;max-width:100%}
 .time-scroll{display:none;overflow-x:auto;max-width:100%}
-.fm-time:checked~.time-scroll{display:block}.fm-time:checked~.flow-strips{display:none}
+.fm-time:checked~.time-scroll{display:block}.fm-time:checked~.flow-scroll{display:none}
 .flow-chart,.time-chart{position:relative;min-width:calc(var(--label) + var(--track))}
 .flow-cycles{position:relative;height:var(--row);margin-left:var(--label)}
 .flow-over{position:absolute;top:var(--row);bottom:0;left:var(--label);right:0}
@@ -424,9 +418,9 @@ export const FLOW_STYLE = `
 .lane-name{flex:none;width:var(--label);padding:6px 8px 0 0;box-sizing:border-box;font-size:12px;font-weight:650;color:var(--muted);overflow-wrap:anywhere}
 .lane-track{position:relative;flex:1}
 .flow .pos{position:absolute;left:var(--fx)}.flow .w{width:var(--fw)}
-.fm-time:checked~.flow-scroll .pos,.time-chart .pos{left:var(--tx)}.fm-time:checked~.flow-scroll .w,.time-chart .w{width:var(--tw)}
+.time-chart .pos{left:var(--tx)}.time-chart .w{width:var(--tw)}
 :is(.flow-bar,.time-bar){top:calc(var(--rf) * var(--row) + 3px);min-width:var(--min);height:calc(var(--row) - 6px);display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:12px;text-decoration:none;z-index:1}
-.fm-time:checked~.flow-scroll .flow-bar,.time-bar{top:calc(var(--rt) * var(--row) + 3px)}
+.time-bar{top:calc(var(--rt) * var(--row) + 3px)}
 :is(.flow-bar,.time-bar) .name{font-family:var(--font-mono);font-weight:650}
 :is(.flow-bar,.time-bar) .pass{color:var(--accent);font-weight:650}:is(.flow-bar,.time-bar) .dur{margin-left:auto;color:var(--muted)}
 :is(.flow-bar,.time-bar) .gate{display:inline-flex;color:var(--muted)}
@@ -436,24 +430,19 @@ export const FLOW_STYLE = `
 :is(.flow-bar,.time-bar):is(.st-running,.st-waiting){background:var(--accent-soft);border-color:var(--accent)}
 :is(.flow-bar,.time-bar):is(.st-skipped,.st-pending){opacity:.7}
 :is(.flow-bar,.time-bar).hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
-.flow-bar.diamond{border:0;background:none;box-shadow:none;padding-left:20px;overflow:visible}
-.flow-bar.diamond::before{content:"";position:absolute;left:4px;top:50%;width:10px;height:10px;transform:translateY(-50%) rotate(45deg);border:1px solid var(--muted);background:var(--panel-2)}
-.flow-bar.diamond.st-completed::before{background:var(--ok-step-line);border-color:var(--ok)}.flow-bar.diamond.hot::before{background:var(--bad);border-color:var(--bad)}
-.flow-bar.diamond .s-icon{display:none}
-.fm-time:checked~.flow-scroll .diamond .name{display:none}
-.axis-break{display:none;color:var(--bad);font-weight:700}.fm-time:checked~.flow-scroll .axis-break,.time-chart .axis-break{display:inline}
+.flow-bar.diamond{border:0;background:none;box-shadow:none;padding:0;justify-content:center;overflow:visible}
+.flow-bar.diamond::before{content:"";position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%) rotate(45deg);border:1px solid var(--line);background:var(--panel-2)}
+.flow-bar.diamond.st-completed::before{border-color:var(--ok-step-line)}
+.flow-bar.diamond .s-icon{position:relative;width:auto;font-size:10px;color:var(--muted)}
+.axis-break{display:none;color:var(--bad);font-weight:700}.time-chart .axis-break{display:inline}
 .band{top:0;bottom:0;background:color-mix(in srgb,var(--accent) 7%,transparent);border-left:1px dashed var(--line);border-right:1px dashed var(--line)}
 .band-label{position:absolute;top:4px;left:4px;font-size:12px;font-weight:650;white-space:nowrap}
 .cycle{top:4px;height:calc(var(--row) - 8px);box-sizing:border-box;border:1px solid var(--muted);border-bottom:0;border-radius:5px 5px 0 0;font-size:12px;text-align:center;color:var(--muted);white-space:nowrap}
 .flow-edges{position:absolute;left:var(--label);top:calc(2 * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:2}
 .flow-edges path{fill:none;stroke:var(--muted);stroke-width:1.2;vector-effect:non-scaling-stroke}
-.flow-edges .e-time{display:none}.fm-time:checked~.flow-scroll .e-time,.time-chart .e-time{display:inline}.fm-time:checked~.flow-scroll .e-flow{display:none}
+.flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
 .round-skip{margin:6px 0 0}
-.flow-bar[aria-current],.fl-step[aria-current],.fold-step[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
-.flow-folded{margin:8px 0 0;font-size:13px}.flow-folded>summary{cursor:pointer;color:var(--muted);font-weight:600}
-.fold-list{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:6px 0 0;padding:0}
-.fold-step{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);text-decoration:none}
-.fold-step .name{font-family:var(--font-mono)}.fold-step .dur{color:var(--muted)}
+.flow-bar[aria-current],.fl-step[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
 .flow-list{display:none;list-style:none;margin:8px 0 0;padding:0}
 .fl-level{margin:0 0 6px}.fl-bracket{padding:2px 0 2px 8px;border-left:2px solid var(--accent);border-radius:4px 0 0 4px}
 .fl-note{display:block;font-size:12px;color:var(--muted)}
@@ -461,8 +450,8 @@ export const FLOW_STYLE = `
 .fl-step{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:13px;text-decoration:none}
 .fl-step.st-completed{background:var(--ok-step);border-color:var(--ok-step-line)}.fl-step.hot{background:var(--bad-step);border-color:var(--bad)}
 .fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted)}
-.flow-cont{margin:4px 0 10px;padding-top:4px;border-top:1px dashed var(--line);font-size:12px}
-@media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note,.flow-cont{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}
+.fl-step.fl-quiet{padding:1px 6px;font-size:11px;background:none;color:var(--muted)}.fl-quiet .name{font-weight:400}
+@media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}
 .plan{max-width:860px}
 .pf-flow{display:grid;gap:22px;list-style:none;margin:0;padding:0}
 .pf-flow>li{position:relative;min-width:0}

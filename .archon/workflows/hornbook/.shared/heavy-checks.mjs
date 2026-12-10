@@ -11,6 +11,10 @@ export const DEFAULT_HEAVY_CHECKS = 2;
 export const CUSTODY_ENV = 'HB_HEAVY_CUSTODY';
 // Names a check or suite that already runs under a held slot, so its own test command never takes a second slot.
 export const ADMITTED_ENV = 'HB_HEAVY_ADMITTED';
+// The worker budget of a check under a held slot (DH-1644): its share of the cores, so its test command sizes its workers by
+// it and the admitted checks together do not oversubscribe the host. Never set for a check without a slot.
+export const WORKERS_ENV = 'HB_HEAVY_WORKERS';
+export const heavyWorkers = ({ cores, limit }) => (limit > 0 ? Math.max(1, Math.floor(cores / limit)) : null);
 // A waiter that cannot get a slot reports again at each interval and keeps waiting while live holders occupy the slots.
 export const WAIT_LIMIT_MS = 30 * 60 * 1000;
 export const POLL_MS = 200;
@@ -280,26 +284,28 @@ function create(file, slot, me) {
 }
 
 // Waiters are admitted in arrival order (DH-1484): each records its arrival in the slot folder and tries the slots only
-// when no live earlier waiter is left. Builders before this rule write no record and still take any free slot.
+// when no live earlier waiter is left. Builders before this rule write no record and still take any free slot. A waiter
+// records its limit (DH-1673) and, while earlier waiters wait, may take a free slot above every earlier waiter's limit.
 const ARRIVAL = /^wait-(\d+)-\d+-[0-9a-f]+\.json$/;
 
 // The cause of DH-1755: the wall clock can repeat a millisecond or step back between two arrivals (a loaded host's clock is
 // corrected in steps), and a tie fell to the random suffix, so a later waiter could sort ahead. Each arrival is therefore
 // placed after every recorded one.
-function arrive(dir, me) {
+function arrive(dir, me, limit) {
   let at = Date.now();
   for (const name of fs.readdirSync(dir)) { const match = ARRIVAL.exec(name); if (match) at = Math.max(at, Number(match[1]) + 1); }
   const file = path.join(dir, `wait-${at}-${me.pid}-${randomBytes(6).toString('hex')}.json`);
-  writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at });
+  writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at, limit });
   return file;
 }
 
-// The number of live waiters that arrived before this one, by arrival time and then file name. A record whose process
-// is confirmed gone leaves the line and is removed; an unreadable or incomplete record cannot hold it.
-function aheadOf(dir, mine) {
+// The number of live waiters that arrived before this one, by arrival time and then file name, and the highest limit
+// among them; a record without a limit counts as the machine limit. A record whose process is confirmed gone leaves
+// the line and is removed; an unreadable or incomplete record cannot hold it.
+function aheadOf(dir, mine, env) {
   const name = path.basename(mine);
   const at = Number(ARRIVAL.exec(name)[1]);
-  let ahead = 0;
+  let ahead = 0, above = 0, machine;
   for (const other of fs.readdirSync(dir)) {
     const match = ARRIVAL.exec(other);
     if (!match || Number(match[1]) > at || (Number(match[1]) === at && other >= name)) continue;
@@ -309,17 +315,18 @@ function aheadOf(dir, mine) {
     if (!Number.isInteger(record?.pid) || record.pid <= 0) continue;
     if (ended({ pid: record.pid, start: record.start })) { try { fs.rmSync(file, { force: true }); } catch {} continue; }
     ahead++;
+    above = Math.max(above, Number.isInteger(record.limit) && record.limit > 0 ? record.limit : (machine ??= heavyCheckSettings({ ...env, HB_HEAVY_CHECKS: '' }).limit));
   }
-  return ahead;
+  return { ahead, above };
 }
 
 const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ahead in line` : '');
 
 // Finds a free slot, reclaiming stale ones. Several passes let a contender retry a slot another contender took in the
 // same pass.
-function scan(dir, limit, me, log, env) {
+function scan(dir, limit, me, log, env, from = 1) {
   for (let pass = 0; pass < 4; pass++) {
-    for (let n = 1; n <= limit; n++) {
+    for (let n = from; n <= limit; n++) {
       const file = path.join(dir, slotName(n));
       if (create(file, n, me)) return { slot: n, file };
       const state = stateOf(file, n, env);
@@ -509,9 +516,11 @@ export async function acquireHeavyCheck(options = {}) {
     for (;;) {
       let got, ahead;
       try {
-        mine ??= arrive(dir, me);
-        ahead = aheadOf(dir, mine);
-        got = ahead ? null : scan(dir, settings.limit, me, log, context.env);
+        mine ??= arrive(dir, me, settings.limit);
+        const line = aheadOf(dir, mine, context.env);
+        ahead = line.ahead;
+        // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
+        got = scan(dir, settings.limit, me, log, context.env, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);
@@ -553,9 +562,11 @@ export function acquireHeavyCheckSync(options = {}) {
     for (;;) {
       let got, ahead;
       try {
-        mine ??= arrive(dir, me);
-        ahead = aheadOf(dir, mine);
-        got = ahead ? null : scan(dir, settings.limit, me, log, context.env);
+        mine ??= arrive(dir, me, settings.limit);
+        const line = aheadOf(dir, mine, context.env);
+        ahead = line.ahead;
+        // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
+        got = scan(dir, settings.limit, me, log, context.env, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);

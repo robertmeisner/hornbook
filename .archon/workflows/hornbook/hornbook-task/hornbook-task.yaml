@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.412 dd238179b4a7cf121631fe7f3bc1f542504f583c2d1f3c7cba330cb5fd505263
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -167,6 +167,7 @@ nodes:
         - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
         - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
         - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+        - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
         - Split test files by concern. Share no state between files.
         - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
         - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -340,6 +341,7 @@ nodes:
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -566,6 +568,7 @@ nodes:
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -741,6 +744,7 @@ nodes:
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -958,6 +962,7 @@ nodes:
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1133,6 +1138,7 @@ nodes:
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1351,6 +1357,7 @@ nodes:
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1526,6 +1533,7 @@ nodes:
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
@@ -1591,7 +1599,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.412 dd238179b4a7cf121631fe7f3bc1f542504f583c2d1f3c7cba330cb5fd505263
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

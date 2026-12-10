@@ -12,6 +12,7 @@ A duplicate splits the evidence and the decisions across two ids, and two open t
 - `hb brief` gives the next action and the tasks most worth taking; `hb task groom` applies the health rules to every task (see [Backlog health](#backlog-health)).
 - Search the ledger's text with `git -C backlog grep -n "<words>" -- tasks`, or with `backlog search` on the scratch board ([scratch board](board.md)).
 - If an open task has the same outcome or the same files, add your context to it with `hb task lesson <text> --task <id>` instead of filing another; if the new work depends on it, name it in `dependencies`. A lesson is a dated note, never new scope: a task before READY takes it at its next groom, and work that a READY or later task does not cover goes through the PO's `hb task scope-change <id> --reason ... --regrill`. A declined or paused task is still where its decision is recorded, so do not recreate it.
+- A REFINING task that must wait for something the ledger cannot name, such as work in another project or an owner's "not yet", gets a groom hold (`hb task groom-hold <id> --reason "<why>" --as <coordinator or PO>`, cleared with `--clear`) instead of a pause, so automatic grooms skip it and nobody has to resume it.
 - A workflow step that meets such an overlap proposes the merge or closure in its output and writes nothing: the coordinator or the PO writes the backlog.
 
 ## Create a task

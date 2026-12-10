@@ -42,6 +42,8 @@ A fresh run here, started without `--profile`, uses the `claude-personal` provid
 
 The coordinator may push and publish on GitHub itself: this repository, and upstream issues and pull requests. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages, ledger) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds. Tracked by DH-9 and DH-15.
 
+Closing a fixed issue of this repository is the coordinator's own work. Once every task that fixes an issue of robertmeisner/hornbook is DONE, the coordinator closes that issue with a short comment naming the fixing task id(s) and the release that shipped the fix. Before posting, it reviews the comment for secrets and private material; after posting, it records the issue link and its approval on each fixing task. The grant covers issues of robertmeisner/hornbook only and only this closing comment: it gives no right to reopen, edit, label or otherwise comment on issues, to close issues of other repositories, or to push, publish, release or submit upstream. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-08: "You can close closed issues on gh". Tracked by DH-1664.
+
 ## Authority and decisions
 
 The coordinator makes design decisions and records the reasoning in the task. READY approval and acceptance follow the delegations recorded on the ledger (shown by `hb task history`), which stay the authority. Paid heavy benchmark runs, spend beyond recorded limits, and new authority or permissions are `human:robert`'s decision, asked with context as the shipped policy describes. Tracked by DH-38.
@@ -111,7 +113,7 @@ Every task is written for the people who read the backlog: a plain title that sa
 
 ## Current owner reservation on publication
 
-The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Preserve existing private and local work and apply any narrower current scope or pause.
+The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Its one standing exception is closing this repository's fixed issues, as Publishing describes; all other public pushes, publication and upstream submissions stay reserved. Preserve existing private and local work and apply any narrower current scope or pause.
 
 ## Update check supersession (DH-177)
 

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
@@ -285,13 +285,13 @@ async function superviseCheck(command) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }), ...(after !== null && { writeBytes: after - before }) }, stop); } catch { stop(); }
     } else stop();
   };
-  const begin = (custody, admitted) => {
+  const begin = (custody, admitted, workers) => {
     if (started || finishing) return;
     started = true;
     if (process.env.HB_TEST_WRITES) before = writes.writeBytes();
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
-      env: { ...process.env, ...(custody && { [CUSTODY_ENV]: custody }), ...(admitted && { [ADMITTED_ENV]: '1' }) },
+      env: { ...process.env, ...(custody && { [CUSTODY_ENV]: custody }), ...(admitted && { [ADMITTED_ENV]: '1' }), ...(admitted && Number.isInteger(workers) && { [WORKERS_ENV]: String(workers) }) },
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
@@ -299,7 +299,7 @@ async function superviseCheck(command) {
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
-  process.on('message', (message) => { if (message?.start === true) begin(message.custody, message.admitted === true); });
+  process.on('message', (message) => { if (message?.start === true) begin(message.custody, message.admitted === true, message.workers); });
   if (!process.connected) return finish(1);
   try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
 }
@@ -310,12 +310,18 @@ async function superviseCheck(command) {
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
   // A check is admitted only under a held slot: the supervisor (Linux) or this gate (elsewhere) then names it, so a test
-  // command inside it takes no second slot; with no slot neither marker may leak in from the gate's own environment.
+  // command inside it takes no second slot, and its worker budget (DH-1644) sizes its test workers; with no slot none of
+  // the three may leak in from the gate's own environment. The budget follows the limit the slot was taken under.
   const held = options.slot?.slot != null;
+  const workers = held ? heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, process.cwd()).limit }) : null;
   env = { ...env };
   delete env[CUSTODY_ENV];
   delete env[ADMITTED_ENV];
-  if (held && process.platform !== 'linux') env[ADMITTED_ENV] = '1';
+  delete env[WORKERS_ENV];
+  if (held && process.platform !== 'linux') {
+    env[ADMITTED_ENV] = '1';
+    if (workers !== null) env[WORKERS_ENV] = String(workers);
+  }
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
@@ -394,7 +400,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       catch (e) { supervisorError = e; console.error(`heavy checks: ${e.message}`); void requireEnd(); return; }
       if (stopped) return;
       try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
-      try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held }); } catch { /* the supervisor is gone; its exit settles the result */ }
+      try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held, workers }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
   });
@@ -1823,6 +1829,8 @@ const observationId = (prefix, criterion) => {
 // (carried.json) and every blocker and should finding of this run's earlier rounds, each with the full reference a
 // reviewer names it by and the draft its citations point into. Every round shows all of them, also those found resolved
 // in an earlier draft, because only a check of the current draft settles a finding.
+// A should finding is listed so a reviewer can name it repaired and it leaves the advice list (DH-1719); a question is not.
+const listable = (f) => ['blocker', 'should'].includes(f.severity) && f.kind !== 'question';
 function openList(outDir, n, run) {
   let carried = [];
   try { carried = readJson(path.join(outDir, 'carried.json')).findings ?? []; } catch { /* nothing carried */ }
@@ -1832,11 +1840,11 @@ function openList(outDir, n, run) {
       let saved;
       try { saved = readJson(path.join(outDir, 'rounds', String(k), `${g}.json`)); } catch { continue; }
       for (const f of saved.findings ?? []) {
-        if (BLOCKING.has(f.severity)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
+        if (listable(f)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
       }
     }
   }
-  return [...carried.filter((f) => typeof f?.ref === 'string' && BLOCKING.has(f.severity)), ...own];
+  return [...carried.filter((f) => typeof f?.ref === 'string' && listable(f)), ...own];
 }
 // The list check-proposal saved for round n; an earlier saved round without one shows nothing.
 const shownList = (outDir, n) => { try { return readJson(path.join(outDir, 'rounds', String(n), 'open.json')).findings ?? []; } catch { return []; } };
@@ -2738,9 +2746,9 @@ async function saveGrill(outDir, node, raw) {
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
-// A round whose reviewers (both, or grill-structure alone on the combined grill route) left no blocker or should finding,
-// whose drafts fit and whose listed earlier findings were all named as resolved has nothing to merge and settles: its
-// synthesis is the reviewers' own nits, and the synthesize
+// A round whose reviewers (both, or grill-structure alone on the combined grill route) left no blocker finding, whose
+// drafts fit and whose listed earlier blocker findings were all named as resolved has nothing to merge and settles, with
+// any should findings left as advice: its synthesis is the reviewers' own should and nit findings, and the synthesize
 // model step is skipped. Any other round goes to the model, because the next round's synthesis continues that session.
 // Returns the quiet round's findings, or null.
 async function quietRound(outDir, n) {
@@ -3207,6 +3215,8 @@ function integrateCandidate(message) {
 // pushes, writes the backlog or judges authority; hb run publishes the passed run's head as it does a build's.
 const CONFLICT_FILE = 'conflict.json';
 const CONFLICT_HANDOFF = 'conflict-handoff.json';
+const CONFLICT_FIRST = 'conflict-first.json';
+const CONFLICT_REPAIR = 'conflict-check-repair.json';
 const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
 
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
@@ -3271,10 +3281,34 @@ const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); retur
 // the task (DH-1508), leaves a merged tree whose release files do not match the release origin/<integration> holds
 // (DH-1364) or fails the project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and
 // committing nothing; otherwise the merge is committed with parents [task head, integration head].
-async function conflictFinish(outDir) {
-  if (!outDir) die('usage: conflict-finish <run artifacts folder>');
+// DH-1776: with --first (the check step) a resolver's merge that fails only a check, not timed out, is kept in progress
+// for one repair step: stdout is exactly `merged` or `repair`, which the repair step's `when:` compares, and
+// conflict-first.json records the outcome. The plain call (the final gate) then exits 0 after `merged`, repeats the
+// hand-off after a refusal, or judges the repaired merge, naming the first failure as `earlier`. With no conflict-first.json
+// (an older workflow copy calls it alone) it is the whole gate as before.
+async function conflictFinish(outDir, flag) {
+  if (!outDir || (flag !== undefined && flag !== '--first')) die('usage: conflict-finish <run artifacts folder> [--first]');
+  const first = flag === '--first';
+  if (first) console.log = console.error;
   let c;
   try { c = readJson(path.join(outDir, CONFLICT_FILE)); } catch { die(`${CONFLICT_FILE} is missing: the prepare step did not run`); }
+  const firstFile = path.join(outDir, CONFLICT_FIRST);
+  let earlier = null;
+  if (!first && fs.existsSync(firstFile)) {
+    const prior = readJson(firstFile);
+    if (prior.outcome === 'merged') {
+      if (gitOut('rev-parse', 'HEAD') !== prior.commit) die(`HEAD is not the merge ${prior.commit} the check step committed`);
+      return console.log(`merged ${c.ref} into hb/task/${c.task}: ${prior.commit}, committed and checked by the check step`);
+    }
+    if (prior.outcome === 'refused') {
+      let reason;
+      try { reason = readJson(path.join(outDir, CONFLICT_HANDOFF)).reason; } catch { /* named below */ }
+      die(`coordinator: ${reason ?? `the check step refused the merge and ${CONFLICT_HANDOFF} cannot be read`}`);
+    }
+    if (prior.outcome !== 'repair') die(`${CONFLICT_FIRST} records an unknown outcome ${JSON.stringify(prior.outcome)}`);
+    try { const r = readJson(path.join(outDir, CONFLICT_REPAIR)); earlier = { reason: r.reason, check: r.check, output: r.output, ...(r.tests && { tests: r.tests }) }; }
+    catch { die(`${CONFLICT_REPAIR} is missing: the check step's failure cannot be named`); }
+  }
   let resolvedTree = null;
   const carried = c.carried ?? [];
   const taskChanged = c.taskChanged ?? [];
@@ -3287,9 +3321,11 @@ async function conflictFinish(outDir) {
     writeJson(path.join(outDir, CONFLICT_HANDOFF), {
       reason, task: c.task, head: c.head, theirs: c.theirs, integration: c.integration, ref: c.ref, conflicted: c.conflicted, carried, taskChanged, resolvedTree,
       ...failedCheck,
+      ...(earlier && { earlier }),
       ...(diff?.status === 0 && { resolution: 'conflict-resolution.diff' }),
       next: `coordinator: merge ${c.ref} into hb/task/${c.task} by hand or change the task; nothing was committed`,
     });
+    if (first) writeJson(firstFile, { outcome: 'refused' });
     die(`coordinator: ${reason}`);
   };
   if (gitOut('rev-parse', 'HEAD') !== c.head) die(`HEAD is not the task head ${c.head} the prepare step merged into`);
@@ -3320,13 +3356,34 @@ async function conflictFinish(outDir) {
   if (problem) refuse(`the merged tree fails the release check: ${problem}`);
   console.log(`merged tree holds harness ${release}`);
   const failed = await conflictChecks(outDir, c);
+  if (failed?.repairable && first && c.state === 'conflict') {
+    // The merge goes back in progress with the resolution staged; the repair step edits it and the final gate commits it.
+    git('reset', '-q', '--soft', c.head);
+    fs.writeFileSync(gitOut('rev-parse', '--git-path', 'MERGE_HEAD'), `${c.theirs}\n`);
+    fs.writeFileSync(gitOut('rev-parse', '--git-path', 'MERGE_MSG'), `${subject}\n`);
+    const log = `conflict-first-${failed.check.log}`;
+    fs.renameSync(path.join(outDir, failed.check.log), path.join(outDir, log));
+    writeJson(path.join(outDir, CONFLICT_REPAIR), {
+      reason: failed.reason.replace(failed.check.log, log), check: { ...failed.check, log }, output: failed.output, ...(failed.tests && { tests: failed.tests }),
+    });
+    writeJson(firstFile, { outcome: 'repair' });
+    console.error(`${failed.reason}; the merge stays in progress for one repair step`);
+    process.stdout.write('repair\n');
+    return;
+  }
   if (failed) refuse(failed.reason, failed.check && { check: failed.check, output: failed.output });
-  console.log(`merged ${c.ref} into hb/task/${c.task}: ${gitOut('rev-parse', 'HEAD')}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+  const merge = gitOut('rev-parse', 'HEAD');
+  console.log(`merged ${c.ref} into hb/task/${c.task}: ${merge}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+  if (first) {
+    writeJson(firstFile, { outcome: 'merged', commit: merge });
+    process.stdout.write('merged\n');
+  }
 }
 
 // The project's checks on the committed merge: the afterFix tier when the contract has one, else the quick tier (or the
 // single checks list). The changed tier runs what changed since the integration head. Returns null, or the refusal
-// `reason` with, for a failed check, its `check` (name, command, log file name) and the last 40 lines of its `output`.
+// `reason` with, for a failed check, its `check` (name, command, log file name), the last 40 lines of its `output`, its
+// failing test files as `tests` when its results name them, and `repairable` when it ended with an exit code in time.
 async function conflictChecks(outDir, c) {
   if (notApplicable(outDir, 'conflict-finish')) return null;
   const tiers = tierConfig();
@@ -3384,6 +3441,7 @@ async function conflictChecks(outDir, c) {
         failed = {
           reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`,
           check: { name, command, log: path.basename(log) }, output: text.trimEnd().split('\n').slice(-40).join('\n'),
+          repairable: res.status !== null && !res.timedOut, ...(ids?.length && { tests: ids }),
         };
         break;
       }

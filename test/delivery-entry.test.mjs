@@ -2698,7 +2698,7 @@ test('a REVIEW task resumes its one recorded source attempt before naming a new 
 });
 
 test('other REVIEW blocks and separately claimed work keep their refusal', async () => {
-  const otherReason = fixture({ stage: 'REVIEW', status: reviewStatus('accepted findings need independent repair evidence: receipts/DH-1/review/01.json#F1') });
+  const otherReason = fixture({ stage: 'REVIEW', status: reviewStatus('task branch head abcdef012345 is not covered by a review or recheck') });
   const untouched = await deliver(otherReason.project, 'DH-1', 'codex:worker', otherReason.deps);
   assert.equal(untouched.outcome, 'blocked');
   assert.equal(untouched.reason, 'task needs a different action before delivery');

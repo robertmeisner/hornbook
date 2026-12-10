@@ -492,16 +492,17 @@ ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.
 // its workflow, its verdict), so only the shown page's run records are read. An invalid value is ignored.
 export const VERDICTS = ['passed', 'blocked', 'failed', 'paused', 'interrupted', 'retired', 'running', 'queued', 'pending'];
 const FILTERS = ['task', 'workflow', 'verdict'];
-const journalWorkflows = (journal) => [...new Set([...journal.verdicts, ...journal.launches.values()].map((r) => r.workflow).filter((w) => typeof w === 'string' && w))].sort();
+const journalWorkflows = (journal) => [...new Set([...journal.verdicts, ...journal.launches.values()].map((r) => r.workflow).filter((w) => typeof w === 'string' && w).map(currentWorkflow))].sort();
 function listQuery(query, workflows) {
   const get = (k) => String(query?.get(k) ?? '').trim();
   const task = get('task');
   return {
     page: /^[1-9]\d{0,8}$/.test(get('page')) ? Number(get('page')) : 1, task: task.length <= 64 && TASK.test(task) ? task : null,
-    workflow: workflows.includes(get('workflow')) ? get('workflow') : null, verdict: VERDICTS.includes(get('verdict')) ? get('verdict') : null,
+    workflow: workflows.includes(currentWorkflow(get('workflow'))) ? currentWorkflow(get('workflow')) : null, verdict: VERDICTS.includes(get('verdict')) ? get('verdict') : null,
   };
 }
-const matches = (f, row) => FILTERS.every((k) => !f[k] || row[k] === f[k]);
+// DH-1733: a run recorded under a workflow's old name counts under its current name; its row keeps the old one.
+const matches = (f, row) => FILTERS.every((k) => !f[k] || (k === 'workflow' ? currentWorkflow(row[k]) : row[k]) === f[k]);
 function listHref(project, f, page) {
   const q = new URLSearchParams([...FILTERS.filter((k) => f[k]).map((k) => [k, f[k]]), ...(page ? [['page', String(page)]] : [])]).toString();
   return esc(`/p/${encodeURIComponent(project.key)}/workflows${q ? `?${q}` : ''}`);

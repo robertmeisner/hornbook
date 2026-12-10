@@ -1,7 +1,7 @@
 // DH-1233: the read-only Metrics view of hb ui. The `hb metrics --json` reader is injected with fixture reports, so no run
 // journal, ledger walk or provider is read; the page itself is a real one over a real harness project, and the console is
 // a fake child process. No network, no browser and no real Archon. DH-1258: the default report is read at page start, a
-// pending read answers a self-refreshing notice, and each measure table shows five rows with a link to the whole table.
+// pending read answers a notice that fills in place (DH-1748), and each measure table shows five rows with a link to the whole table.
 // DH-1264: the page opens with a dashboard of one cohort, whose model comparison has a read of its own. DH-1474: a request
 // answers from the kept reads of the default report, the comparison and the three trend reports. DH-1571: the page start
 // reads nothing; the first request that needs a report reads it (test/ui-metrics-demand.test.mjs covers the queue).
@@ -337,13 +337,15 @@ test('starting the page reads nothing; the first request reads the default repor
   }, FIXED);
 });
 
-test('a request while the read is pending answers at once with a self-refreshing notice, then the report', async (t) => {
+test('a request while the read is pending answers at once with a notice that fills in place, then the report', async (t) => {
   const reader = heldReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
   await withPage(t, reader, async ({ at }) => {
     const waiting = await fetchPage(at('/p/shop/metrics'));
     assert.equal(waiting.status, 200);
     assert.match(waiting.body, new RegExp(NOTICE));
-    assert.match(waiting.body, /<meta http-equiv="refresh" content="5">/);
+    // DH-1748: no reload tag; the page script fills the marked part in.
+    assert.ok(!waiting.body.includes('http-equiv="refresh"'), 'the page does not reload itself');
+    assert.match(waiting.body, /<div id="metrics-report" data-pending>[\s\S]*<script id="metrics-live">/);
     assert.ok(!waiting.body.includes('data-cohort='), 'no report is shown yet');
     reader.release();
     const { body } = await ready(at('/p/shop/metrics'));
@@ -364,7 +366,7 @@ test('a report read started 130 seconds ago shows the sliding bar, 2m 10s so far
     assert.match(place, /<span class="waiting-bar" aria-hidden="true"><\/span>/, 'the sliding bar');
     assert.match(place, /The report is being computed: <time class="ticking" datetime="2026-12-01T15:00:00\.000Z">2m 10s<\/time> so far/, 'the clock counts from the read\'s start');
     assert.match(place, /this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/, 'the countdown to the next look');
-    assert.match(body, /<meta http-equiv="refresh" content="5">/, 'the page still reloads every 5 seconds');
+    assert.ok(!body.includes('http-equiv="refresh"'), 'DH-1748: the page no longer reloads; its script looks again every 5 seconds');
     assert.match(body, /<script id="live-clocks">/, 'the page carries the script that moves the clock and the countdown');
     reader.release();
     assert.ok(!(await ready(at('/p/shop/metrics'))).body.includes('class="waiting"'), 'the settled report shows no waiting place');
@@ -614,7 +616,8 @@ test('dashboard comparison: the provider view by effort, a pending read leaves t
   const gate = new Promise((r) => { release = r; });
   await withPage(t, dashReader(() => gate.then(providerReport)), async ({ at }) => {
     const { body } = await ready(at('/p/shop/metrics'));
-    assert.match(body, /Model comparison<\/h3><meta http-equiv="refresh" content="5"><div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="empty">The comparison is being computed: <time class="ticking" [^>]*>[^<]*<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/);
+    // DH-1748: the pending comparison is a marked part with no reload tag; the finished report gives it a usual time.
+    assert.match(body, /<div id="metrics-compare" data-pending><section class="dash-panel compare"><h3>Model comparison<\/h3><div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="empty">The comparison is being computed \(usually about \d+ min\): <time class="ticking" [^>]*>[^<]*<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/);
     assert.match(tile(body, 'Cost per task'), /\$7\.10/, 'the tiles render while the comparison is pending');
     assert.match(body, /class="line-chart"/);
     assert.match(body, /class="bar-chart"/);
@@ -952,8 +955,9 @@ test('trend reads pending or failed: the tiles and charts stay, a pending read i
   await withPage(t, trendReader(weeks, { hold: () => gate }), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     const top = dash(body);
-    assert.match(top, /The trend is being read/);
-    assert.match(top, /<meta http-equiv="refresh" content="5">/);
+    // DH-1748: the pending trend is a marked part with its clock, and the page does not reload.
+    assert.match(top, /<div id="metrics-trend" data-pending>[\s\S]*<p class="trend-note">The trend is being read for the weeks [^<]*: <time class="ticking" datetime="[^"]+">/);
+    assert.ok(!top.includes('http-equiv="refresh"'));
     assert.match(tile(top, 'Cost per task'), /\$7\.10/, 'the tiles render while the trend is read');
     assert.match(top, /class="line-chart"/);
     assert.match(top, /class="bar-chart"/);

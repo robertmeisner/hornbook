@@ -119,7 +119,8 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
   for (const [name, body] of [['Metrics', page], ['ladder', ladder], ['Overview', overview]]) assert.equal(typeof body, 'string', `the ${name} route answers HTML while the read is held`);
   for (const [name, body] of [['Metrics', page], ['ladder', ladder]]) {
     assert.ok(body.includes(NOTICE), `the ${name} answer holds the pending notice`);
-    assert.ok(body.includes(REFRESH), `the ${name} answer refreshes itself in 5 seconds`);
+    // DH-1748: the Metrics pages fill the part in place; only the Overview keeps the refresh tag.
+    assert.ok(!body.includes(REFRESH) && body.includes('<div id="metrics-report" data-pending>'), `the ${name} answer marks its pending part and does not reload`);
   }
   assert.match(overview, /<section class="ov-panel ov-quality"[\s\S]*class="ov-value ov-wait"/, 'the Overview answer holds the Quality and cost placeholder');
   assert.ok(overview.includes(REFRESH), 'and the refresh tag');
@@ -210,7 +211,7 @@ test('pending Metrics and ladder pages fill in place: no reload tag, a marker an
   await drain();
   // The report is read; the comparison and the trend reads, demanded by the first request, are still held.
   fillsInPlace(await metricsAt(a, reader.read, signal, NOW + 2 * MIN), 'the dashboard', { 'metrics-trend': NOW, 'metrics-compare': NOW });
-  for (const view of LADDERS) fillsInPlace(await metricsAt(a, reader.read, signal, NOW + 3 * MIN, [view]), `the ${view} view read`, { 'metrics-report': NOW + 3 * MIN });
+  for (const view of LADDERS) fillsInPlace(await metricsAt(a, reader.read, signal, NOW + 3 * MIN, [view]), `the ${view} view read`, { 'metrics-view': NOW + 3 * MIN });
   for (let i = 0; i < 7; i++) { reader.release(); await drain(); }
   const done = await metricsAt(a, reader.read, signal, NOW + 4 * MIN);
   assert.deepEqual(marked(done), [], 'nothing is pending once every read is in');

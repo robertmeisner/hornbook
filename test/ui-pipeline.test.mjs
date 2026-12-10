@@ -116,16 +116,23 @@ test('empty', async () => {
 
 test('no process', async () => {
   const dir = fixture({ lane: openLane() });
-  const names = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
-  const saved = Object.fromEntries(names.map((k) => [k, cp[k]]));
+  // One declaration per saved member, the form test/windows-hidden.test.mjs allows for a patched start function.
+  const spawn = cp.spawn;
+  const spawnSync = cp.spawnSync;
+  const exec = cp.exec;
+  const execSync = cp.execSync;
+  const execFile = cp.execFile;
+  const execFileSync = cp.execFileSync;
+  const fork = cp.fork;
   let calls = 0;
-  for (const k of names) cp[k] = () => { calls += 1; throw new Error(`no process expected: ${k}`); };
+  const stub = () => { calls += 1; throw new Error('no process expected'); };
+  cp.spawn = stub; cp.spawnSync = stub; cp.exec = stub; cp.execSync = stub; cp.execFile = stub; cp.execFileSync = stub; cp.fork = stub;
   module.syncBuiltinESMExports();
   let body;
   try {
     body = await render(dir, [task('DH-1', 'VERIFY'), task('DH-3', 'VERIFY')]);
   } finally {
-    Object.assign(cp, saved);
+    cp.spawn = spawn; cp.spawnSync = spawnSync; cp.exec = exec; cp.execSync = execSync; cp.execFile = execFile; cp.execFileSync = execFileSync; cp.fork = fork;
     module.syncBuiltinESMExports();
   }
   assert.equal(calls, 0, 'rendering starts no process');

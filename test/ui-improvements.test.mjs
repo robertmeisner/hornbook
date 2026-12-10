@@ -87,7 +87,7 @@ const fact = (card, name) => card.match(new RegExp(`<dt>${name}</dt><dd>([\\s\\S
 const plain = (html) => html.replace(/<[^>]*>/g, '');
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-test('log: one card per active entry with the option as its title, the id in small text, why and the decision in words, under a legend', async (t) => {
+test('log: one card per active entry with the option as its title, the id in small text, why and the decision in words, with no legend', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const nav = await readPage(at('/p/shop/backlog'));
     assert.match(nav, /<a class="section-link" href="\/p\/shop\/improvements">[\s\S]*?Improvements<\/a>/, 'the navigation names the Improvements view');
@@ -109,11 +109,9 @@ test('log: one card per active entry with the option as its title, the id in sma
     assert.equal(fact(o2, 'Decision'), '<span class="opt-status works">keep</span>');
     assert.equal(fact(o3, 'Decision'), '<span class="opt-status fails">drop</span>');
     assert.equal(fact(o1, 'Decision'), '<span class="opt-status unclear">still measuring</span>');
-    // The legend sits under the page lead, before the log, and explains the decision words and the check date.
-    const legend = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="imp-legend">([\s\S]*?)<\/p>/)?.[1];
-    assert.ok(legend, 'a legend follows the page lead');
-    assert.ok(body.indexOf('<p class="imp-legend">') < body.indexOf('<h2>Optimisation log'));
-    for (const words of ['keep', 'drop', 'still measuring', 'Next check', 'overdue']) assert.ok(legend.includes(words), `the legend explains ${words}`);
+    // DH-1738: no legend paragraph between the page lead and the log; Help explains the decision words instead.
+    assert.match(body, /<p class="lead">[^<]*<\/p>\s*<p class="stable">/, 'the stable link follows the page lead, no legend between');
+    assert.ok(!body.includes('imp-legend'), 'the page holds no legend');
   });
 });
 
@@ -121,19 +119,45 @@ test('log: one card per active entry with the option as its title, the id in sma
 const rulesFor = (style, name) => [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
   .filter(([, sel]) => new RegExp(`\\.${name}(?![\\w-])`).test(sel)).map(([, sel, rule]) => ({ sel: sel.trim(), rule }));
 
-test('layout: no other view\'s flex or grid rule reaches the legend sentence, and a card\'s label column fits its longest label without wrapping', async (t) => {
+test('layout: a card\'s label column fits its longest label without wrapping', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const body = await readPage(at('/p/shop/improvements'));
     const styles = [...body.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
     assert.equal(styles.length, 1, 'the page has one style');
-    const name = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="([\w-]+)">/)?.[1];
-    assert.ok(name, 'the legend paragraph has a class');
-    const legend = rulesFor(styles[0], name);
-    assert.ok(legend.length, `a rule styles .${name}`);
-    for (const r of legend) assert.doesNotMatch(r.rule, /display:\s*(flex|grid|inline-flex)\b/, `${r.sel} leaves the legend ordinary text`);
     const facts = rulesFor(styles[0], 'opt-facts');
     assert.ok(facts.some((r) => r.sel === '.opt-facts' && r.rule.includes('grid-template-columns:max-content minmax(0,1fr)')), 'the label column fits the longest label');
     assert.ok(facts.some((r) => r.sel === '.opt-facts dt' && r.rule.includes('white-space:nowrap')), 'a label never wraps');
+  });
+});
+
+// DH-1738: Help's cards, each More fold as one list of short points ending with a link into the view's manual page.
+const helpCards = (body) => Object.fromEntries([...body.matchAll(/<article class="help-card"><h3><a href="\/p\/shop\/([\w-]+)">([\s\S]*?)<\/article>/g)].map((m) => [m[1], m[2]]));
+
+test('help: every card\'s More is a list of points of at most 400 characters, ending with a link into the manual', async (t) => {
+  await withPage(t, fixture(), async ({ at }) => {
+    const cards = helpCards(await readPage(at('/p/shop/help')));
+    assert.ok(cards.tasks && cards.improvements, 'Help has the Tasks and Improvements cards');
+    let folds = 0;
+    for (const [id, card] of Object.entries(cards)) {
+      const fold = /<details class="more"><summary>More<\/summary>([\s\S]*?)<\/details>/.exec(card)?.[1];
+      if (!fold) continue;
+      folds += 1;
+      assert.match(fold, /^<ul class="help-points">(<li>[\s\S]*?<\/li>)+<\/ul>$/, `${id}: More is one list of points`);
+      assert.ok(!fold.includes('<p>'), `${id}: More holds no paragraph`);
+      const points = [...fold.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => plain(m[1]));
+      assert.ok(points.length > 2, `${id}: More has several points`);
+      for (const point of points) assert.ok(point.length <= 400, `${id}: a point of ${point.length} characters: ${point.slice(0, 60)}`);
+      assert.match(fold, /<li><a class="how-link" href="\/p\/shop\/manual\/[\w-]+#[\w-]+">More in the manual<\/a><\/li><\/ul>$/, `${id}: the last point links its manual page`);
+    }
+    for (const id of ['tasks', 'improvements']) assert.ok(cards[id].includes('<details class="more">'), `the ${id} card folds its long help`);
+    assert.ok(folds >= 2, 'the long help texts fold');
+  });
+});
+
+test('help: the Improvements card explains the decision words and the next-check day', async (t) => {
+  await withPage(t, fixture(), async ({ at }) => {
+    const card = plain(helpCards(await readPage(at('/p/shop/help'))).improvements);
+    for (const words of ['keep means', 'drop means', 'still measuring means', 'Next check is the day', "twice the log's half-life", 'overdue']) assert.ok(card.includes(words), `Help explains ${words}`);
   });
 });
 
@@ -305,7 +329,8 @@ test('rows: each active entry is one closed row whose summary shows the short ti
   assert.equal(title('O4'), 'Compress context', 'cut at the first " ("');
   assert.equal(title('O5'), 'lanes hold at most 5 tasks', 'an id goes with its possessive');
   for (const [id, row] of Object.entries(all)) {
-    assert.ok(!row.summary.includes('task-link') && !row.summary.includes('DH-12'), `${id}: no task id in the row`);
+    // DH-1729: the latest evidence sentence may name a task id, as plain text; the title never does.
+    assert.ok(!row.summary.includes('task-link') && !title(id).includes('DH-12'), `${id}: no task link in the row and no task id in its title`);
   }
   assert.match(all.O1.summary, /<span class="opt-status works">keep<\/span>/);
   assert.match(all.O2.summary, /<span class="opt-status unclear">still measuring<\/span>/);
@@ -326,16 +351,39 @@ test('groups: rows sit under Overdue, Still measuring, Keep, Drop and Other in t
   assert.deepEqual(groups(section(rowView(t, some), 'Optimisation log')), [['Still measuring', ['O2']], ['Keep', ['O1', 'O7']]], 'empty groups are left out');
 });
 
-test('pairs: the row shows up to two before-after pairs of the newest evidence line that holds any, else a plain no-numbers note', (t) => {
+// DH-1729: the row's latest evidence is the newest line only: its day and its pairs, or its first sentence when it states none.
+test('pairs: the row shows the newest evidence line\'s day and up to two of its before-after pairs, or its first sentence, or that no evidence is recorded', (t) => {
   const all = rows(section(rowView(t), 'Optimisation log'));
   const pairs = (id) => [...all[id].summary.matchAll(/<span class="opt-pair">([^<]*)<\/span>/g)].map((m) => m[1]);
+  const latest = (id) => all[id].summary.match(/<span class="opt-pairs">([\s\S]*?)<\/span> <span class="opt-next">/)?.[1];
   assert.deepEqual(pairs('O1'), ['first-time pass 82% → 97%'], 'the newest line, with "to"');
-  assert.deepEqual(pairs('O2'), ['pass rate 57% → 64%', 'median wall time 49 min → 41 min'], 'the older -> line, at most two pairs');
+  assert.match(latest('O1'), /^<span class="opt-when">2026-11-30<\/span> /, 'with its day');
   assert.deepEqual(pairs('O4'), ['grill time 5 min → 7 min'], 'the from before the numbers is dropped and the first unit taken from the second');
-  for (const id of ['O3', 'O5']) {
-    assert.deepEqual(pairs(id), []);
-    assert.ok(all[id].summary.includes('<span class="none">No before/after numbers recorded</span>'), `${id} says no numbers are recorded`);
-  }
+  assert.deepEqual(pairs('O2'), [], 'an older line\'s pairs are not the latest evidence');
+  assert.equal(plain(latest('O2')), '2026-11-29 Still unclear on DH-12', 'the newest line without numbers is shown as its sentence');
+  assert.equal(plain(latest('O3')), '2026-11-28 Worse on DH-12, see the runs report');
+  assert.equal(latest('O5'), '<span class="none">No evidence recorded</span>', 'an entry with no evidence says so');
+  for (const id of Object.keys(all)) assert.ok(!all[id].summary.includes('No before/after numbers recorded'), `${id}: no no-numbers note`);
+});
+
+test('latest evidence: a row shows the newest line\'s day and its first sentence, folded beyond it, or its pair; the summary names the newest evidence day', (t) => {
+  const entries = [
+    { id: 'O1', option: 'Measured today', status: 'works', lastConfirmed: '2026-12-09', evidence: [{ date: '2026-12-01', actor: 'a', text: 'pass rate 50% -> 60%' }, { date: '2026-12-09', actor: 'a', text: 'Confirmed on the runs report of the day. Pass rate held at 80 percent over 12 builds.' }] },
+    { id: 'O2', option: 'Pair kept', status: 'unclear', lastConfirmed: '2026-12-05', evidence: [{ date: '2026-12-05', actor: 'a', text: 'pass rate 80% -> 90%' }] },
+    { id: 'O3', option: 'One sentence', status: 'works', lastConfirmed: '2026-11-02', evidence: [{ date: '2026-11-02', actor: 'a', text: 'Held on <b>every</b> lane' }] },
+  ];
+  const body = viewOf(entries, t, { halfLifeDays: 7 });
+  const all = rows(section(body, 'Optimisation log'));
+  const latest = (id) => all[id].summary.match(/<span class="opt-pairs">([\s\S]*?)<\/span> <span class="opt-next">/)?.[1];
+  assert.equal(latest('O1'), '<span class="opt-when">2026-12-09</span> <span class="opt-said">Confirmed on the runs report of the day. …</span>', 'the day and the first sentence, the rest folded');
+  assert.ok(!all.O1.summary.includes('No before/after numbers recorded') && !all.O1.summary.includes('opt-pair"'), 'no no-numbers note and no older pair');
+  assert.ok(all.O1.body.includes('Pass rate held at 80 percent over 12 builds.'), 'the full line stays in the opened card');
+  assert.equal(latest('O2'), '<span class="opt-when">2026-12-05</span> <span class="opt-pair">pass rate 80% → 90%</span>', 'a pair on the newest line still shows');
+  assert.equal(latest('O3'), '<span class="opt-when">2026-11-02</span> <span class="opt-said">Held on &lt;b&gt;every&lt;/b&gt; lane</span>', 'a one-sentence line, escaped, with nothing folded');
+  const summary = body.match(/<p class="imp-summary">([\s\S]*?)<\/p>/)[1];
+  assert.match(plain(summary), / · log last updated 2026-12-09 · /, 'the newest evidence day across all entries');
+  const none = viewOf([{ id: 'O1', status: 'works', evidence: [{ actor: 'a', text: 'no day' }] }], t).match(/<p class="imp-summary">([\s\S]*?)<\/p>/)[1];
+  assert.match(none, /log last updated <span class="none" title="No evidence line is dated">—<\/span>/, 'no dated line is a dash naming why');
 });
 
 test('open: a row opens to the full card with its option, id, facts and evidence links', (t) => {
@@ -432,7 +480,7 @@ test('lessons: a lesson over 160 characters is cut on a word with its task link 
   assert.match(items[1], new RegExp(`^<div><strong class="imp-title">Short</strong><p class="imp-why">2026-11-05: ${LESSON}</p></div><span class="imp-ref"><a class="task-link" href="/p/shop/task/DH-2">DH-2</a></span></li>`), 'a short lesson renders as before');
 });
 
-test('summary: the page opens above the log with one row of the four log counts, the suggestions and the open improvement and intake tasks', (t) => {
+test('summary: the page opens above the log with one row of the four log counts, the log\'s last update, the suggestions and the open improvement and intake tasks', (t) => {
   const { dir, box } = journalDir(t);
   recordRun(dir, box, 'run-1', { suggestions: { implement: [1, 2, 3].map((i) => ({ kind: 'task', change: `C${i}`, evidence: 'e' })) }, provenance: 'none' });
   const tasks = Array.from({ length: 10 }, (_, i) => ({ id: `DH-${i + 1}`, title: `T${i + 1}`, stage: 'IDEA', labels: ['improvement'] }))
@@ -444,7 +492,7 @@ test('summary: the page opens above the log with one row of the four log counts,
   assert.ok(line, 'the first block above the log is the summary row');
   assert.ok(body.indexOf('<p class="imp-summary">') < body.indexOf('<h2>Optimisation log'));
   // An overdue entry also counts under its decision; the unknown status counts under none of the three; all 10 open tasks count, not the 8 listed.
-  assert.equal(plain(line), '3 kept · 2 still measuring · 1 dropped · 2 overdue for a re-check · 3 suggestions from runs · 10 open improvement and intake tasks');
+  assert.equal(plain(line), '3 kept · 2 still measuring · 1 dropped · 2 overdue for a re-check · log last updated 2026-11-30 · 3 suggestions from runs · 10 open improvement and intake tasks');
   assert.ok(!section(body, 'Optimisation log').includes('opt-summary'), 'the log has no summary line of its own');
 });
 

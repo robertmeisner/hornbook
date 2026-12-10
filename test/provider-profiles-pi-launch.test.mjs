@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import { preflightReport, prepareRun } from '../src/archon.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -23,15 +24,13 @@ const AMBIENT_VALUE = 'synthetic-ambient-key-91c2';
 
 const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: pi\n    model: ${model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
 
-// One Archon stand-in for the file: a copy of this node binary that answers the run-list reads a launch makes.
+// One Archon stand-in for the file: this node binary, placed by placeStandIn, that answers the run-list reads a launch makes.
 const STAND = (() => {
   const root = path.join(TEST_TMP, 'stand');
   const home = path.join(root, 'home');
   process.env.HB_HOME = home;
   const tool = toolPath('archon', ARCHON);
-  fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
-  fs.chmodSync(tool, 0o755);
+  placeStandIn(tool);
   const shim = path.join(root, 'archon-shim.cjs');
   writeFile(shim, `const sub = process.argv[2]; const out = sub === 'runs' ? '{"runs":[],"total":0}' : sub === 'status' ? '{"runs":[]}' : require('path').basename(process.argv[1] ?? '') === 'project' ? '{"projects":[]}' : '{}'; process.stdout.write(out); process.exit(0);`);
   return { home, nodeOptions: `--require="${shim.replaceAll('\\', '/')}"` };

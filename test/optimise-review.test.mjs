@@ -25,7 +25,7 @@ const report = (...comparisons) => () => ({ projects: [{ comparisons }] });
 const runTask = (project, args) => task(project, args);
 const add = (p, option, extra = []) => optimise(p, ['add', '--option', option, '--effect', 'faster builds', '--evidence', 'first look', '--status', 'unclear', ...extra]);
 const review = (p, opts) => optimiseReview(p.project, { actor: 'claude:coord', env: {}, task: runTask, own: () => false, ...opts });
-const gitStatus = (dir) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: dir, encoding: 'utf8' }).stdout;
+const gitStatus = (dir) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout;
 const improvements = (p) => task(p.project, ['list', '--all', '--json']).tasks.filter((t) => t.title.startsWith('Optimisation O1'));
 
 test('1: only the due entry gets one confirmation, with one a -> b per counted comparison', () => {

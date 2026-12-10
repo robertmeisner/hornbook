@@ -903,16 +903,32 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
 // A hornbook-conflict run merges the integration commit (`theirs` in the conflict.json its prepare gate wrote) into the task
 // branch, which brings in a newer release's surfaces: a surface file whose worktree content equals theirs's, or that is absent
 // in both, came in with the merge and is not the run's change (DH-1385). With no readable theirs nothing counts as merged.
-function mergedSurface(wt, artifacts) {
+// `also` names more commits matched the same way: a handed-off run's task head (DH-1814).
+function mergedSurface(wt, artifacts, also = []) {
   let theirs;
   try { theirs = readJson(path.join(artifacts, 'conflict.json'), null)?.theirs; } catch { /* unreadable: nothing merged */ }
-  if (typeof theirs !== 'string' || !/^[0-9a-f]{40,64}$/.test(theirs) || !git(wt, 'cat-file', '-e', `${theirs}^{commit}`).ok) return () => false;
+  const commits = [theirs, ...also].filter((c) => typeof c === 'string' && /^[0-9a-f]{40,64}$/.test(c) && git(wt, 'cat-file', '-e', `${c}^{commit}`).ok);
+  if (!commits.length) return () => false;
   return (rel) => {
-    const at = git(wt, 'rev-parse', '--verify', '--quiet', `${theirs}:${rel}`);
-    if (!exists(path.join(wt, rel))) return !at.ok;
-    const blob = git(wt, 'hash-object', '--', rel);
-    return at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim();
+    const blob = exists(path.join(wt, rel)) ? git(wt, 'hash-object', '--', rel) : null;
+    return commits.some((c) => {
+      const at = git(wt, 'rev-parse', '--verify', '--quiet', `${c}:${rel}`);
+      return blob ? at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim() : !at.ok;
+    });
   };
+}
+
+// A hornbook-conflict run hands off when its gate refused the merge: conflict-handoff.json names a reason, conflict.json's
+// head is Archon's start commit and the worktree is still at it (nothing committed). Returns { reason, head } or null (DH-1814).
+function conflictHandoff(wt, artifacts, start) {
+  let reason, head;
+  try {
+    reason = readJson(path.join(artifacts, 'conflict-handoff.json'), null)?.reason;
+    head = readJson(path.join(artifacts, 'conflict.json'), null)?.head;
+  } catch { return null; }
+  if (typeof reason !== 'string' || !reason.trim() || typeof head !== 'string' || !/^[0-9a-f]{40,64}$/.test(head) || head !== start) return null;
+  const at = git(wt, 'rev-parse', 'HEAD');
+  return at.ok && at.stdout.trim() === head ? { reason: reason.trim(), head } : null;
 }
 
 export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false, deferVerdict } = {}) {
@@ -986,11 +1002,12 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     }
   }
   const wt = detail.working_path;
+  const handoff = kind === CONFLICT && wt && exists(wt) ? conflictHandoff(wt, artifacts, detail.checkout_baseline?.commit) : null;
   // An untrusted release skips every check that depends on it; started.problems already block the run.
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts) : () => false;
+      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts, handoff ? [handoff.head] : []) : () => false;
       for (const { rel } of surfaceDrift(wt, ledger)) if (!merged(rel)) problems.push(`surface changed in run: ${rel}`);
     } else if (!passedBefore(artifacts, wt) && !(kind === 'hornbook-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
@@ -1119,6 +1136,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     const refusedTask = provenance?.criteriaSnapshot?.id ?? String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
     problems.unshift(`provider refused content at ${providerRefusal.step}${providerRefusal.iteration === null ? '' : ` (iteration ${providerRefusal.iteration})`}: "${providerRefusal.message}"; ${refusalRoutes({ task: refusedTask, actor, workflow: kind })}`);
   }
+  // A conflict run that handed off leads with why, ahead of the gate its hand-off failed (DH-1814).
+  if (handoff) problems.unshift(`conflict hand-off: ${handoff.reason}`);
   if (kind === 'hornbook-task' && release && started.problems.length === 0) {
     const file = workflowFile(releasePath(project, started.id), 'hornbook-task');
     let limit = null, attempts = null, diagnostic = null, iterations = null;

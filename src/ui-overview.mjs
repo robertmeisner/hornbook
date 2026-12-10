@@ -24,7 +24,9 @@ const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question'
 const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
 
 // DH-1683: a card waiting for a person pulses once when the page opens (the shared attention sign of DH-1682).
-const needsCard = (p, item, titles) => `<li class="ov-card attention">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-title">${esc(titles.get(item.id) ?? '')}</span><span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
+// DH-1687: every item of the live Overview carries a unique data-key.
+const keyOf = (...parts) => ` data-key="${esc(parts.join(':'))}"`;
+const needsCard = (p, item, titles) => `<li class="ov-card attention"${keyOf('need', p.key, item.id, item.outcome ?? '')}>${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-title">${esc(titles.get(item.id) ?? '')}</span><span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
 
 // One project's runs in progress as rows (a paused one marked), or the reason a source could not say. DH-1469: the rows
 // come from Archon's run list, so no console started (DH-1373) is no note; a console adds its live step detail.
@@ -57,8 +59,8 @@ function startedCell(ms, why) {
 const titleCell = (titles, id) => `<td class="ov-title">${esc(id ? titles.get(id) ?? '' : '')}</td>`;
 const workflowLink = (p, run, workflow) => `<a class="run-link" href="${runHref(p, run)}">${esc(workflow ?? 'unnamed workflow')}</a>`;
 
-// The shared run row with the task's title after its Task cell.
-const runRows = (p, listed, titles, now) => listed.map((r) => { const [task, ...rest] = runCells(p, r, now); return `<tr>${task}${titleCell(titles, r.task)}${rest.join('')}</tr>`; });
+// The shared run row with the task's title after its Task cell; DH-1687: each row carries its unique data-key.
+const runRows = (p, listed, titles, now) => listed.map((r) => { const [task, ...rest] = runCells(p, r, now); return `<tr${keyOf('run', p.key, r.run)}>${task}${titleCell(titles, r.task)}${rest.join('')}</tr>`; });
 
 // The page's kept task list (the Backlog's start read): its tasks, or the error of a failed read. All projects reads it
 // only when a task needs a title; a project's page always, for its stage row (DH-1737).
@@ -78,7 +80,7 @@ function stageRow(p, list) {
   if (list.error) return `<section class="ov-panel ov-stages"><p class="ov-none">Tasks per stage: ${MISSING} (the task list cannot be read: ${esc(list.error)})</p></section>`;
   const href = `/p/${encodeURIComponent(p.key)}/tasks`;
   const count = (stage) => list.tasks.filter((t) => t.stage === stage).length;
-  return `<section class="ov-panel ov-stages" aria-label="Tasks per stage"><ul class="ov-stage-row">${OPEN.map((s) => `<li data-stage="${s}"><a class="ov-stage" href="${href}"><span class="ov-stage-count">${count(s)}</span><span class="ov-stage-name">${s}</span></a></li>`).join('')}</ul></section>`;
+  return `<section class="ov-panel ov-stages" aria-label="Tasks per stage"><ul class="ov-stage-row">${OPEN.map((s) => `<li data-stage="${s}"${keyOf('stage', p.key, s)}><a class="ov-stage" href="${href}"><span class="ov-stage-count">${count(s)}</span><span class="ov-stage-name">${s}</span></a></li>`).join('')}</ul></section>`;
 }
 
 const BUILD = 'hornbook-task';
@@ -107,7 +109,7 @@ function doneRows(p, titles, journal) {
   return (p.done ?? []).map((d) => {
     const b = found.get(d.id);
     const elapsed = b?.start != null ? duration(Date.parse(d.at) - b.start) : null;
-    return `<tr><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
+    return `<tr${keyOf('done', p.key, d.id)}><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
   });
 }
 
@@ -146,7 +148,7 @@ function reasonCell(reason) {
   return `<td class="ov-reason"><details><summary>${esc(cut)}…</summary><div class="ov-reason-full">${esc(text)}</div></details></td>`;
 }
 
-const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"><td>${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
+const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${keyOf('failed', p.key, a.run)}><td>${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true"></span>';
@@ -160,7 +162,7 @@ function summaryRow(p, run) {
   const view = (name) => `/p/${encodeURIComponent(p.key)}/${name}`;
   const cell = (href, value) => `<td class="ov-num"><a href="${href}">${value}</a></td>`;
   const runs = (n) => (run.unknown ? MISSING : n);
-  return `<tr><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), runs(run.running))}${cell(view('workflows'), runs(run.paused))}${cell('#done', p.done?.length ?? 0)}</tr>`;
+  return `<tr${keyOf('project', p.key)}><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), runs(run.running))}${cell(view('workflows'), runs(run.paused))}${cell('#done', p.done?.length ?? 0)}</tr>`;
 }
 
 // DH-1470: an empty panel is its heading and one line beside it.
@@ -209,14 +211,15 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
   const summary = `<section class="ov-panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')))}</section>`;
   const notes = runs.flatMap((r) => r.notes);
-  return `<h1>Overview</h1>${how('overview')}
+  // DH-1687: the whole Overview is its live part.
+  return `<div data-live="overview"><h1>Overview</h1>${how('overview')}
 <p class="lead">Decisions, ${all ? 'a summary per project' : 'tasks per stage'}, active runs and work done in the last 24 hours.</p>
 ${problems(unread)}<section class="ov-panel ov-needs" id="needs-you">${needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.')}</section>
 ${all ? summary : readable.map((p, i) => stageRow(p, lists[i])).join('')}
 <section class="ov-panel ov-running" id="running-now">${active.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${active.length ? scroll(table('ov-table', RUNNING_COLUMNS, active.join(''))) : ''}`
     : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>
 <section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? fold(done, (html) => scroll(table('ov-table', COLUMNS, html))) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${fold(failed, (html) => scroll(table('ov-table ov-failed-table', FAILED_COLUMNS, html)))}` : ''}</section>
-${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}`;
+${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div>`;
 }
 
 const OVERVIEW_STYLE = `

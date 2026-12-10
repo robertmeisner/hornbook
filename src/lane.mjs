@@ -155,14 +155,18 @@ function recheckMaterial(project, lane, step, title) {
   ].join('\n')}\n`;
 }
 
+// The commit a step merged, its merge's second parent: the task branch head, which is the reviewed head or a refresh
+// merge of the integration branch that keeps the reviewed patch (DH-1103, DH-1861). A step saved before DH-1861 names none.
+const sideOf = (s) => s.branchHead ?? s.reviewedHead;
+
 // Adds the merge commit at the lane head as the task's step and asks the ledger whether its range may be integrated.
-function addStep(project, lane, { task, base, reviewedHead, how, files }, lines, kept = false) {
+function addStep(project, lane, { task, base, reviewedHead, branchHead, how, files }, lines, kept = false) {
   const merge = out(lane.worktree, 'rev-parse', 'HEAD');
-  if (out(lane.worktree, 'rev-list', '--parents', '-n', '1', merge) !== `${merge} ${base} ${reviewedHead}`) {
-    throw new Error(`${task}: the lane head ${short(merge)} is not a merge of the lane at ${short(base)} and the reviewed head ${short(reviewedHead)}; remove the lane with hb lane drop and build it again`);
+  if (out(lane.worktree, 'rev-list', '--parents', '-n', '1', merge) !== `${merge} ${base} ${branchHead}`) {
+    throw new Error(`${task}: the lane head ${short(merge)} is not a merge of the lane at ${short(base)} and the task branch head ${short(branchHead)}; remove the lane with hb lane drop and build it again`);
   }
   const range = fresh(project, ['integration-check', task, '--base', base, '--head', merge, '--json']);
-  const step = { task, base, merge, reviewedHead, samePatch: range.samePatch === true, how, files };
+  const step = { task, base, merge, reviewedHead, branchHead, samePatch: range.samePatch === true, how, files };
   lane.steps.push(step);
   lane.result = null;
   save(project, lane);
@@ -244,15 +248,17 @@ function addTask(project, lane, task, lines, earlier = []) {
   if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(fastLaneWhy(d.fastLane));
   if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
+  // The branch head is merged: the reviewed head itself, or a refresh merge that already resolved the integration branch.
+  const bh = d.inputs.taskBranch;
   const open = openIntegration(project, task);
   if (open) return skip(`it has an unfinished integration ${open.j.run ?? open.j.launch}; finish or close that first`);
   if (isAncestor(project, rh, base)) return skip(`the lane at ${short(base)} already contains its reviewed head ${short(rh)}`);
   const old = earlier.find((s) => s.task === task);
   // The old worktree is gone, so its merge is unreachable but still stored until git collects it.
-  if (old?.base === base && old.reviewedHead === rh && git(project, 'cat-file', '-e', `${old.merge}^{commit}`).ok
-    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${rh}` && gitLfs('merge', '--ff-only', '-q', old.merge).ok) {
+  if (old?.base === base && old.reviewedHead === rh && sideOf(old) === bh && git(project, 'cat-file', '-e', `${old.merge}^{commit}`).ok
+    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${bh}` && gitLfs('merge', '--ff-only', '-q', old.merge).ok) {
     lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
-    return addStep(project, lane, { task, base, reviewedHead: rh, how: old.how, files: old.files }, lines, true);
+    return addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how: old.how, files: old.files }, lines, true);
   }
   // A lane from before DH-1577 saved no suffix and reads it at its start commit.
   const suffix = lane.mergeSuffix ? { ok: true, suffix: lane.mergeSuffix.value } : mergeSuffix(project, lane.base);
@@ -261,11 +267,11 @@ function addTask(project, lane, task, lines, earlier = []) {
   const message = path.join(folder(project, lane), `merge-${task}.txt`);
   fs.writeFileSync(message, `Integrate ${task} (${short(rh)})${suffix.suffix ? ` ${suffix.suffix}` : ''}\n\nIntegrated in a batch of several tasks, with one run of the checks on the head of the batch.\n`);
   let how = 'clean merge', files = [];
-  if (!gitLfs('merge', '--no-ff', '-q', '-F', message, rh).ok) {
+  if (!gitLfs('merge', '--no-ff', '-q', '-F', message, bh).ok) {
     files = out(wt, 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
     if (!files.length) {
       gitLfs('merge', '--abort');
-      throw new Error(`${task}: git could not merge ${short(rh)} and reports no conflicted file; the lane stays at ${short(base)}`);
+      throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}`);
     }
     const left = [];
     for (const f of files) {
@@ -292,7 +298,7 @@ function addTask(project, lane, task, lines, earlier = []) {
     how = `conflict merged word by word: ${files.join(' ')}`;
   }
   lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
-  addStep(project, lane, { task, base, reviewedHead: rh, how, files }, lines);
+  addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);
 }
 
 // The phrase hb pump --land reads as a wait for the coordinator's commit rather than a refusal to report (DH-1367).
@@ -690,8 +696,8 @@ export function laneLand(project, { actor }) {
       if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`], actor);
       // Only the steps being landed are read: a later merge origin does not hold may have been pruned.
       steps.forEach((s, i) => {
-        if (s.base !== (i ? steps[i - 1].merge : lane.base) || out(project, 'rev-list', '--parents', '-n', '1', s.merge) !== `${s.merge} ${s.base} ${s.reviewedHead}`) {
-          throw new Error(`${s.task}: its merge ${short(s.merge)} is not the lane's next commit with the reviewed head as second parent; remove the lane with hb lane drop and build it again`);
+        if (s.base !== (i ? steps[i - 1].merge : lane.base) || out(project, 'rev-list', '--parents', '-n', '1', s.merge) !== `${s.merge} ${s.base} ${sideOf(s)}`) {
+          throw new Error(`${s.task}: its merge ${short(s.merge)} is not the lane's next commit with the task branch head ${short(sideOf(s))} as second parent; remove the lane with hb lane drop and build it again`);
         }
       });
       if (tip) note(project, lane, tip, k, lines);
@@ -1077,7 +1083,7 @@ export function laneRefresh(project) {
     const names = (text) => text.split('\n').filter(Boolean);
     // Renames count by both names; a task's files are those it changed since it forked from the lane.
     const files = new Set([
-      ...lane.steps.flatMap((s) => names(g('diff', '--no-renames', '--name-only', `${g('merge-base', s.base, s.reviewedHead)}..${s.reviewedHead}`))),
+      ...lane.steps.flatMap((s) => names(g('diff', '--no-renames', '--name-only', `${g('merge-base', s.base, sideOf(s))}..${sideOf(s)}`))),
       ...(lane.conflicts ?? []).flatMap((c) => c.files),
     ]);
     // Each commit origin gained, with what it changed; a merge lists only the files it changed against every parent (its

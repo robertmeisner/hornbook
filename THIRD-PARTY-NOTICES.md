@@ -22,3 +22,18 @@ Their files are copied into every release that enables them, each with its upstr
 Not copied into any release unless a project enables them.
 
 None.
+
+## Photos bundled with hb ui
+
+Copied into every release with `src/ui-assets/`: free photos under the Unsplash License (https://unsplash.com/license), not under hb's MIT licence, cropped and colour-graded for hb ui; Help credits them too.
+
+- **figure-dark.webp, figure-light.webp**: photo by Vladyslav Tobolenko (https://unsplash.com/@tobolenkoph), source https://unsplash.com/photos/a-blurry-image-of-a-person-holding-a-cell-phone-EmMtpJYoHK4
+- **trails-dark.webp**: photo by Anders Jildén (https://unsplash.com/@andersjilden), source https://unsplash.com/photos/gray-suspension-bridge-with-streaks-of-light-time-lapse-photography-SWGW-rW0zeE
+- **trails-light.webp**: photo by Freddy Kearney (https://unsplash.com/@fredasem), source https://unsplash.com/photos/a-blurry-photo-of-a-train-on-a-track-rQiwf0nVjlY
+- **tunnel-dark.webp**: photo by Mathew Schwartz (https://unsplash.com/@cadop), source https://unsplash.com/photos/time-lapse-photo-of-lights-5RHbXOXNd5w
+- **tunnel-light.webp**: photo by Sean Sinclair (https://unsplash.com/@seanwsinclair), source https://unsplash.com/photos/a-blurry-image-of-a-rainbow-colored-background-C_NJKfnTR5A
+- **prism-dark.webp**: photo by Nikolay Trebukhin (https://unsplash.com/@yo_hoho), source https://unsplash.com/photos/purple-and-blue-light-digital-wallpaper-51DFzesAY-s
+- **prism-light.webp**: photo by Sean Sinclair (https://unsplash.com/@seanwsinclair), source https://unsplash.com/photos/abstract-rainbow-color-blur-cZgVpseeazg
+- **dancer-dark.webp**: photo by Ahmad Odeh (https://unsplash.com/@aoddeh), source https://unsplash.com/photos/woman-dancing-time-lapse-photography-lVNjROfGm8Q
+- **dancer-light.webp**: photo by Tristan Davison (https://unsplash.com/@tristandavison), source https://unsplash.com/photos/woman-in-flowing-dress-walking-3DpaBpxenGE
+- **horizon-dark.webp, horizon-light.webp**: photo by Chelsea Audibert (https://unsplash.com/@chelseaaudibert), source https://unsplash.com/photos/a-blurry-photo-of-a-sunset-over-the-ocean-PBKWzc7JWVI

@@ -7,9 +7,9 @@
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399). DH-1442: `?links=1` draws the tasks with their links (src/ui-connections.mjs) in place
 // of the board, from the kept `list --all` read and the Workflows run states.
-import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, readCreated, runsByTask } from './ui-board.mjs';
+import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
+import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { findTasks } from './ui-find.mjs';
 import { historyCard, historyRuns } from './ui-history.mjs';
@@ -32,7 +32,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
 .tasks-view.on-board{grid-template-columns:minmax(0,1fr) minmax(340px,440px)}
 .board-col{min-width:0}
-.tasks-view.on-board>.task-pane{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto}
+.tasks-view.on-board>.task-pane{position:sticky;top:72px;max-height:calc(100vh - 160px);overflow:auto}
 .tasks-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
 .layout-switch{display:inline-flex;gap:4px;margin:0;padding:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px}
 .layout-switch a{display:inline-flex;align-items:center;min-height:32px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--muted);text-decoration:none}
@@ -78,6 +78,10 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .pane-facts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
 .fact-label{color:var(--muted)}
 .pane-actions{display:flex;gap:14px;margin:0;font-size:13px}
+.pane-actions .pane-close{margin-left:auto}
+.pane-head .card-live{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:13px;text-decoration:none;overflow-wrap:anywhere}
+.pane-head .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
+.advice-source{font-size:12px;white-space:nowrap}
 .empty-sections,.answered-mark{color:var(--muted);font-size:13px}
 .questions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 details.question>summary{cursor:pointer}
@@ -152,12 +156,29 @@ function questionsHtml(key, text) {
   return `${lead.trim() ? `<div class="task-text">${markdown(key, lead)}</div>` : ''}<ul class="questions">${items.map(li).join('')}</ul>`;
 }
 
+// DH-1841: the waiting sentence without the item's text when that text is the task's title (PO approval, Acceptance), so a
+// decision still names its question; the heading already shows the title.
+function waitText(item, title) {
+  const what = String(item.result ?? '').split(' — write the decision')[0];
+  return title && what === title ? needsText({ ...item, result: '' }).replace(/: $/, '') : needsText(item);
+}
+
+// DH-1841: an advice item's source as a short muted line after its text: `<kind> <id> · <d Mon>` from a receipt named
+// `…/<UTC stamp>-<kind>-<hash>.json`, else its base name and id; the full receipt reference is its hover title.
+function adviceLine(f) {
+  const receipt = String(f.receipt ?? '');
+  const base = receipt.split('/').at(-1);
+  const m = /^\d{4}(\d\d)(\d\d)T\d+Z-([\w-]+)-[0-9a-f]+\.json$/.exec(base);
+  const source = m ? `${m[3]} ${f.id ?? ''} · ${Number(m[2])} ${MONTHS[Number(m[1]) - 1] ?? m[1]}` : `${base} ${f.id ?? ''}`;
+  return `<li class="advice-item">${itemText(f.text)} <span class="muted advice-source" title="${esc(`${receipt}#${f.id ?? ''}`)}">${esc(source.trim())}</span></li>`;
+}
+
 // The facts row: each fact only when it has a value. href: the page's address with the chosen task replaced.
 function factsRow(project, show, href) {
   const link = (id) => `<a href="${esc(href({ task: id }))}">${esc(id)}</a>`;
   const deps = show.meta?.dependencies ?? [];
   const children = show.derived?.children ?? [];
-  const waits = [...(project.needsYou ?? []), ...(project.agentQueue ?? [])].filter((n) => n.id === show.id).map(needsText);
+  const waits = [...(project.needsYou ?? []), ...(project.agentQueue ?? [])].filter((n) => n.id === show.id).map((n) => waitText(n, show.meta?.title));
   const fact = (label, html) => `<li><span class="fact-label">${esc(label)}</span> ${html}</li>`;
   const facts = [
     show.meta?.priority && fact('Priority', esc(show.meta.priority)),
@@ -198,8 +219,9 @@ export function runsCard(project, taskId, history, ctx) {
 // questions, notes folded with their paragraph count, open findings and review and code-review advice, with one muted
 // line naming the empty ones; last the history timeline (src/ui-history.mjs) and workflow runs. href: the page's address
 // with values replaced. DH-1567: a code-findings read still running leaves out its advice section and its empty-line
-// name, a history read still running shows a loading line, and the pane then reloads itself.
-function taskPane(project, id, read, ctx, href) {
+// name, a history read still running shows a loading line, and the pane then reloads itself. DH-1841: live: each task's
+// run in progress (runsByTask), shown as the card's live line under the chips; close: the board's Close action.
+function taskPane(project, id, read, ctx, href, { live, close = false } = {}) {
   const args = paneArgs(project, id);
   const [show, code, history] = args.map(read);
   const now = ctx?.now ?? Date.now();
@@ -230,8 +252,8 @@ function taskPane(project, id, read, ctx, href) {
     ['Open questions', 'open questions', show.sections?.questions && questionsHtml(key, show.sections.questions), 'open-questions'],
     ['Implementation notes', 'implementation notes', notes.length && details(`Show ${notes.length} ${notes.length === 1 ? 'paragraph' : 'paragraphs'} of notes`, text(notes.join('\n\n')))],
     ['Open findings', 'open findings', folded(open, 'findings', ['finding', 'findings'], (f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${itemText(f.text)}</li>`), 'open-findings'],
-    ['Review advice', 'review advice', folded(advice, 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${itemText(f.text)}</li>`), 'review-advice'],
-    code && ['Code-review advice', 'code-review advice', folded(code.advice ?? [], 'advice', ['advice item', 'advice items'], (f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${itemText(f.text)}</li>`), 'review-advice'],
+    ['Review advice', 'review advice', folded(advice, 'advice', ['advice item', 'advice items'], adviceLine), 'review-advice'],
+    code && ['Code-review advice', 'code-review advice', folded(code.advice ?? [], 'advice', ['advice item', 'advice items'], adviceLine), 'review-advice'],
   ].filter(Boolean);
   const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
   const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
@@ -241,8 +263,8 @@ function taskPane(project, id, read, ctx, href) {
   const loading = !code || !history;
   return `${loading ? RELOAD : ''}<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${show.derived?.condition ? chip(show.derived.condition, 'cond-chip') : ''}</div>
-${factsRow(project, show, href)}
-<p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(tasksHref(key, { task: show.id, links: '1' }))}">Links</a></p></header>
+${liveLine(project, live?.get(show.id), now)}${factsRow(project, show, href)}
+<p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(tasksHref(key, { task: show.id, links: '1' }))}">Links</a>${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
 <div class="detail">
 <section><h2>Description</h2>${how('description')}${description}</section>
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
@@ -304,7 +326,7 @@ ${ledgerToggle(project)}</div>`;
 // allDone: every finished row (`?done=all`); href: the page's address with some values replaced (tasksHref);
 // newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail;
 // loading: the page's start report still runs, so no task is selected by default (DH-1578).
-export function tasksView(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { list: true, allDone, ...over }), newer = false, loading = false }) {
+export function tasksView(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { list: true, allDone, ...over }), newer = false, loading = false, live }) {
   const needs = project.needsYou ?? [];
   const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(listArgs(project)).tasks ?? [];
@@ -313,7 +335,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
   const row = (t) => {
     const on = t.id === id;
     const reason = cut(waitingReason(t, waiting));
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
   const rowsOf = (stage, items) => {
@@ -331,13 +353,13 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
   const list = waits + [...groups].filter(([, items]) => items.length).map(([stage, all]) => {
     const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
-    return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
+    return `<details class="stage-group" data-stage="${esc(stage)}" data-key="${esc(`group:${stage}`)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
-  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href)
+  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href, { live })
     : loading ? `<h1>Tasks</h1><p class="empty">${LOADING_WAITING}</p>`
       : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">
-<nav class="task-list" aria-label="Tasks of ${esc(project.name)}">${list || '<p class="empty">No tasks on the ledger.</p>'}</nav>
+<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || '<p class="empty">No tasks on the ledger.</p>'}</div></nav>
 <article class="task-pane">${pane}</article>
 </div>`;
 }
@@ -350,7 +372,7 @@ export function tasksBoard(project, { read, selected, ctx, dates, allDone = fals
     : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
-<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href)}</article>
+<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href, { live, close: !runs })}</article>
 </div>`;
 }
 
@@ -358,8 +380,10 @@ export function tasksBoard(project, { read, selected, ctx, dates, allDone = fals
 // swaps in its pane, its layout switch, its Show all done link and its selected mark, then pushes the address, so the
 // board keeps its element and scroll; Back and Forward swap the same way. A board with no task open is wrapped in place
 // in the fetched tasks view beside the pane, and a board address unwraps it again. A modified or middle click, a click
-// another script handled, a failed fetch or a page that is neither a pane nor the board is an ordinary navigation. It
-// uses only single-class selectors.
+// another script handled, a failed fetch or a page that is neither a pane nor the board is an ordinary navigation. DH-1841:
+// a plain click on the board pane's Close loads the board address the same way, which unwraps the pane, and one on the
+// pane's Copy link copies the full stable address and reads Copied (Copy failed when refused). It uses only single-class
+// selectors.
 export const PANE_SCRIPT = `(() => {
   const here = () => location.pathname + location.search;
   let shown = here(), asked = 0;
@@ -421,11 +445,17 @@ export const PANE_SCRIPT = `(() => {
     }
   };
   document.addEventListener('click', (e) => {
-    const a = e.target.closest('.task-link');
-    if (!a || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
-    if (!a.closest('.stage-board') && !a.closest('.task-list')) return;
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
+    const a = e.target.closest('.task-link'), close = e.target.closest('.pane-close');
+    if (close || (a && (a.closest('.stage-board') || a.closest('.task-list')))) {
+      e.preventDefault();
+      return void load((close || a).getAttribute('href'), true);
+    }
+    // DH-1841: the pane's Copy link copies the full stable address; with no clipboard it stays an ordinary link.
+    const copy = e.target.closest('.stable-link'), clip = globalThis.navigator && navigator.clipboard;
+    if (!copy || !copy.closest('.task-pane') || !clip) return;
     e.preventDefault();
-    load(a.getAttribute('href'), true);
+    clip.writeText(location.origin + copy.getAttribute('href')).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = 'Copy failed'; });
   });
   addEventListener('popstate', () => { if (here() !== shown) load(here(), false); });
 })();`;
@@ -439,7 +469,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', manual: 'tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. A chip per stage above the board, with its count, brings that column into view in one click. On a wide window the stages scroll in their own box, which opens at its left edge, and each column's header stays in view while its cards scroll; on a narrow screen it shows one stage at a time, a chip showing its stage, opening on the chosen task's stage, else on Needs you, With agents or VERIFY, whichever first holds something. A card's id opens the task in a pane in place, keeping the board where it is, with the address bar, Back and Forward following the opened task. The pane is headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts. A history or code-review advice still being read after a second shows a loading line with a sliding bar, a clock of how long it has been read and a countdown to the page's next look, and the page reloads itself every 5 seconds. The pane sits beside the board on a window wider than 1100 pixels and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. The List leads with a Needs you and a With agents group, each row naming whom its item waits on, and shows each title on up to two lines. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. The first view keeps card text at 11 px or more, panning for the rest; Fit shrinks the diagram until every stage column shows, smaller text included, and Zoom in brings the text back, while with a task selected Fit frames its path at 11 px or more, centred on the task when the path is wider. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; coming back in the same tab shows the view you left; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. <strong>Find</strong>, beside the switch, takes a task id or a few words of a title and answers when you press Enter: an exact id, in any case, opens that task; other text lists above the view up to 20 tasks whose id or title holds every word, id matches first, each a link that opens its task, or one line when nothing matches. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. A chip per stage above the board, with its count, brings that column into view in one click. On a wide window the stages scroll in their own box, which opens at its left edge, and each column's header stays in view while its cards scroll; on a narrow screen it shows one stage at a time, a chip showing its stage, opening on the chosen task's stage, else on Needs you, With agents or VERIFY, whichever first holds something. A card's id opens the task in a pane in place, keeping the board where it is, with the address bar, Back and Forward following the opened task. The pane is headed by its id and title, stage and condition chips, the card's live line when a run is in progress, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on, without repeating the title) and the Copy link and Links actions. Copy link copies the task's full address and reads Copied, and on the board Close takes the pane away and keeps the board where it is. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts. Each advice item reads its words first, then a muted source such as grill S1 · 28 Nov. A history or code-review advice still being read after a second shows a loading line with a sliding bar, a clock of how long it has been read and a countdown to the page's next look, and the page reloads itself every 5 seconds. The pane sits beside the board on a window wider than 1100 pixels, fitting the window with its own scroll, and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. The List leads with a Needs you and a With agents group, each row naming whom its item waits on, and shows each title on up to two lines. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. The first view keeps card text at 11 px or more, panning for the rest; Fit shrinks the diagram until every stage column shows, smaller text included, and Zoom in brings the text back, while with a task selected Fit frames its path at 11 px or more, centred on the task when the path is wider. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; coming back in the same tab shows the view you left; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. <strong>Find</strong>, beside the switch, takes a task id or a few words of a title and answers when you press Enter: an exact id, in any case, opens that task; other text lists above the view up to 20 tasks whose id or title holds every word, id matches first, each a link that opens its task, or one line when nothing matches. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null
@@ -467,10 +497,10 @@ export const TASKS_VIEW = {
     const allDone = query?.get('done') === 'all';
     const at = { task: id, list, links: query?.get('links') ?? null, allDone };
     const href = (over) => tasksHref(project.key, { ...at, ...over });
-    // DH-1685: the board's live lines read the runs in progress the top bar counts; a list that cannot be read leaves the
+    // DH-1685: the board's live lines (DH-1841: and a list's pane) read the runs in progress the top bar counts; a list that cannot be read leaves the
     // cards without them, as the top bar's counter already names it. While the start report runs (the start's warm reads
     // of every project, DH-1285) none is read: the page reloads itself and reads them then.
-    const own = !list && !links && !loading && ctx?.ownRuns ? ctx.ownRuns(project) : null;
+    const own = !links && !loading && (!list || shown) && ctx?.ownRuns ? ctx.ownRuns(project) : null;
     let runs = null;
     if (links) try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
     const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });

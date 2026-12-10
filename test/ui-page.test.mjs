@@ -457,10 +457,10 @@ test('Needs you and the counter hold only what waits on a person; With agents li
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(oldest + 2 * 86400000 + 3600000) } }));
   // The page opens on the Overview (DH-1284), so Tasks is read at its own address.
   const body = await readAt(new URL('/p/shop/tasks', await readyUrl(out)).toString());
-  const items = (html) => [...html.matchAll(/<li class="stage-card">([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<span class="age">[^<]*<\/span>/, '').replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ').trim());
+  const items = (html) => [...html.matchAll(/<li class="stage-card"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<span class="age">[^<]*<\/span>/, '').replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ').trim());
   assert.deepEqual(items(column(body, 'needs-you')), ['DH-1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 waits on human:robert for PO approval: Task 4'], 'Needs you lists the person items, each naming who it waits on');
   const agents = column(body, 'with-agents');
-  assert.match(body, /<section class="stage-col" data-stage="with-agents" id="stage-with-agents"><h2>With agents <span class="badge">2<\/span>/, 'the With agents column counts the agent items');
+  assert.match(body, /<section class="stage-col" data-stage="with-agents" id="stage-with-agents"[^>]*><h2>With agents <span class="badge">2<\/span>/, 'the With agents column counts the agent items');
   assert.match(agents, /DH-2<\/a><span class="age">2d<\/span>/, 'with the age of the oldest wait');
   assert.deepEqual(items(agents), ['DH-2 waits on claude:coord for a decision: Agent-Question-Marker', 'DH-3 waits on claude:coord for PO approval: Task 3']);
   assert.ok(body.includes('<span class="counter amber">2 need you</span>'), 'the sidebar counter counts person items');

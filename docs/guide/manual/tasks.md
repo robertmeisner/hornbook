@@ -20,7 +20,7 @@ Read the board left to right to see where work piles up, and start with Needs yo
 
 ### What it shows
 
-One task in full: its id and its whole title, never cut, its stage and condition, a row of facts (priority, owner, claimant, parent, children, dependencies and what it waits on), the Copy link and Links actions, and the sections below. A parent lists each of its children as a link with its stage, and one line under the facts says that its stage follows its children: it shows the earliest stage among them. Workflow runs, at the end of the page, lists every run that worked on the task, from the run journal and from the History's receipts, each run once and newest first, as a table of the same row the Workflows list draws: Task, Workflow (hover it for the run id), State, Step, When (as `9 min ago`; hover it for the exact time, such as `Ended 9 Dec 2026, 04:10 UTC`) and Elapsed (as `9 min 35 s`). A section with nothing in it is named on one muted line instead.
+One task in full: its id and its whole title, never cut, its stage and condition, the run going on now when the task has one (the same live line as its board card: what is happening, the step and a clock from the run's start, linked to the run's page), a row of facts (priority, owner, claimant, parent, children, dependencies and what it waits on; a wait for PO approval or acceptance names whom it waits on without repeating the title, and a decision keeps its question), the Copy link and Links actions and, on the board, Close, and the sections below. A parent lists each of its children as a link with its stage, and one line under the facts says that its stage follows its children: it shows the earliest stage among them. Workflow runs, at the end of the page, lists every run that worked on the task, from the run journal and from the History's receipts, each run once and newest first, as a table of the same row the Workflows list draws: Task, Workflow (hover it for the run id), State, Step, When (as `9 min ago`; hover it for the exact time, such as `Ended 9 Dec 2026, 04:10 UTC`) and Elapsed (as `9 min 35 s`). A section with nothing in it is named on one muted line instead.
 
 ### The rule
 
@@ -28,7 +28,7 @@ Everything on the page is the task as the ledger holds it at the page's revision
 
 ### How to use it
 
-Copy link gives the task's stable address to share. Links shows the task among the tasks it depends on and those that depend on it. `hb task show <id>` prints the same task in full from a project checkout.
+Copy link copies the task's full stable address to the clipboard and then reads Copied (Copy failed if the browser refuses), without leaving the page; in a browser with no clipboard, or in the Links layout, it opens that address. On the board, Close takes the pane away and keeps the board where it was. On a wide window the pane fits the window, so its last lines can be reached by scrolling inside it. Links shows the task among the tasks it depends on and those that depend on it. `hb task show <id>` prints the same task in full from a project checkout.
 
 ## Description
 
@@ -90,7 +90,7 @@ An open finding says why a task is not moving. The coordinator repairs or decide
 
 ### What it shows
 
-The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items. An item longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all. A grill's should finding leaves this list once a later groom round's reviewer, shown it for recheck, names it resolved; it never keeps a round open and never enters the round-0 `synthesis.json`.
+The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items. Each item starts with its own words, followed by a short muted source: the kind of review, the item's id and the day, such as grill S1 · 28 Nov; hovering the source shows the full receipt path. An item longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all. A grill's should finding leaves this list once a later groom round's reviewer, shown it for recheck, names it resolved; it never keeps a round open and never enters the round-0 `synthesis.json`.
 
 ### The rule
 

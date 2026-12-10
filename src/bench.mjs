@@ -14,7 +14,7 @@ import { claudeConfig, folderInForce, trustFolder } from './claude-config.mjs';
 import { builderIdentity, compiled, startEnv } from './identity.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
-import { readActive, releasePath } from './project.mjs';
+import { readActive, releasePath, surfaceDrift } from './project.mjs';
 import { reconcileStream } from './trial.mjs';
 import { bareFileName, exists, readJson, walk, writeJson, writeJsonAtomic } from './util.mjs';
 
@@ -25,7 +25,7 @@ const SETUP_MESSAGE = 'bench setup';
 const APPROVAL = 'Automated benchmark approval: claude:bench holds every role of this throwaway task, so hb records the decision; no person decided it.';
 // The throwaway project's spend limits, the figures the hand runs used (owner instruction 2026-11-22: raise the limits
 // on hb): a new project's stepUsd 5 stops a groom's draft step long before it finishes.
-const BENCH_LIMITS = { stepUsd: 50, runUsd: 150, dayUsd: 300 };
+export const BENCH_LIMITS = { stepUsd: 50, runUsd: 150, dayUsd: 300 };
 // The throwaway project's check. Every build and integration gate runs the project's checks, so it needs one, but the
 // instance repository's own checks can fail at its base commit (pytest's Python 2 example fails a whole-checkout syntax
 // check) and they are not this comparison's gate: the official grader judges both patches. A trivial check always
@@ -335,11 +335,45 @@ function editDescription(dir, file, problem) {
   fs.writeFileSync(taskFile, next);
 }
 
+// An overlay folder in the hb ablate plan variant shape (DH-1657): files/ is copied over a repository and each path in
+// variant.json's removed is deleted. Read before any arm starts, so a malformed folder stops the call before it spends.
+export function readOverlay(dir) {
+  if (!exists(dir) || !fs.statSync(dir).isDirectory()) fail(`the overlay folder ${dir} does not exist`);
+  if (exists(path.join(dir, 'files', '.git'))) fail(`the overlay folder ${dir} holds files/.git; an overlay may not replace the repository's Git folder`);
+  let meta;
+  try { meta = readJson(path.join(dir, 'variant.json'), {}); } catch (e) { fail(`cannot read ${path.join(dir, 'variant.json')}: ${e.message}`); }
+  const removed = meta?.removed ?? [];
+  // Each removed path stays inside the repository and out of its Git folder.
+  const unsafe = (rel) => typeof rel !== 'string' || !rel || path.isAbsolute(rel) || rel.split(/[\\/]/).some((part) => part === '..' || part === '.git');
+  if (!Array.isArray(removed) || removed.some(unsafe)) fail(`${path.join(dir, 'variant.json')}: removed must list relative paths inside the repository`);
+  return removed;
+}
+
+export function applyOverlay(overlay, dir) {
+  const removed = readOverlay(overlay);
+  if (exists(path.join(overlay, 'files'))) fs.cpSync(path.join(overlay, 'files'), dir, { recursive: true });
+  for (const rel of removed) fs.rmSync(path.join(dir, rel), { recursive: true, force: true });
+}
+
+// The overlay of a harness-kind arm goes in after hb apply and before the setup commit. It may not change the installed
+// surface (the install ledger is never edited, so the run gates would refuse it): a drift entry the overlay added stops
+// the whole replay run, not only this arm. Drift there before the overlay is not the overlay's and is left to the gates.
+function overlayThrowaway(overlay, dir) {
+  const key = (d) => `${d.kind} ${d.rel}`;
+  const before = new Set(surfaceDrift(dir).map(key));
+  applyOverlay(overlay, dir);
+  const added = surfaceDrift(dir).map(key).filter((k) => !before.has(k));
+  if (added.length) {
+    throw Object.assign(new Error(`bench: the overlay ${overlay} changes the harness's installed surface, which an arm may not change: ${added.join(', ')}`), { stopsRun: true });
+  }
+}
+
 // A throwaway project delivers one task card through the real route (groom, READY, claim, build, integrate). checkout()
 // prepares dir with main at base; the setup is then committed as the pre-task main, so the patch, the diff from the setup
-// commit to the integrated head, never holds it. keepChecks keeps the project's own checks in place of BENCH_CHECK.
-// Returns the arm, the runs it started and the integrated head. Exported for hb bench-replay run (DH-1448).
-export function deliverThrowaway({ dir, checkout, label, title, description, hb, env, choice, harnessEffort, keepChecks = false }) {
+// commit to the integrated head, never holds it. keepChecks keeps the project's own checks in place of BENCH_CHECK; an
+// overlay folder goes in before the setup commit (DH-1657). Returns the arm, the runs it started and the integrated head.
+// Exported for hb bench-replay run (DH-1448).
+export function deliverThrowaway({ dir, checkout, label, title, description, hb, env, choice, harnessEffort, keepChecks = false, overlay = null }) {
   const arm = { ok: false, reason: null, patch: null, project: dir, usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
   const runIds = [];
   let setup = null;
@@ -361,6 +395,7 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
     hbCall('init', '--local-remote', '--as', BENCH_ACTOR);
     rewriteManifest(dir, { provider: choice.provider, model: choice.model, effort: harnessEffort, keepChecks });
     const applied = parseJson(hbCall('apply', '--json', '--as', BENCH_ACTOR).stdout, 'hb apply');
+    if (overlay) overlayThrowaway(overlay, dir);
     git(['add', '-A'], { cwd: dir, env });
     // The release's files can sit under the instance repository's own ignore rules (pytest ignores any bin/), which
     // `git add -A` leaves out; hb apply names them, and the release folder, so they are forced in and HEAD is runnable.
@@ -401,6 +436,7 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
     arm.patch = git(['diff', setup, head], { cwd: dir, env }).stdout;
     arm.ok = true;
   } catch (e) {
+    if (e.stopsRun) throw e;
     arm.reason = oneLine(e.message);
   } finally {
     untrust?.();

@@ -159,13 +159,17 @@ const USAGE = `hb <command> [--project dir] [--help]
   bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json]
     solved (the held-back tests pass on the attempt) and regressed (its full check fails where the baseline's passes);
     the worktree is left as it is
-  bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>]
-    [--resume] [--approved <text>] [--json]
+  bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>]
+    [--batch <k>] [--resume] [--approved <text>] [--json]
     attempt each instance from its baseline with the harness (hb run on PATH) and one Claude Code session, on one
-    model and effort; grade both and write <work>/cards/<task>-<arm>.json; more than 2 instances need --approved
+    model and effort; grade both and write <work>/cards/<task>-<arm>.json; more than 4 attempts need --approved;
+    --arms names 2 to 4 arms {name, kind harness|direct, overlay}: an overlay folder (files/ and variant.json's removed)
+    goes in after hb apply or as one commit on the baseline and may not change the installed harness surface;
+    harness-kind arms run first; all arms share the model and effort
   bench-replay report --work <dir> [--json]
-    compare the two arms' cards per model and effort, overall, per size class and per kind of work; writes
-    <work>/report.md and <work>/scorecard.json and changes no card; no model call
+    compare each arm's cards with the reference arm's (the first --arms arm; direct without --arms) per model and
+    effort, overall, per size class and per kind of work; writes <work>/report.md and <work>/scorecard.json and
+    changes no card; no model call
     docs/guide/bench-replay.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
@@ -520,7 +524,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
+  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--archive] [--yes] [--json]',
   tools: 'hb tools',
@@ -638,6 +642,7 @@ try {
   const benchCommand = (argv.includes('bench') || argv.includes('bench-replay'))
     && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
+  if (benchCommand && argv.includes('bench-replay')) options.arms = { type: 'string' };
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
@@ -1303,7 +1308,7 @@ const commands = {
     }
     if (args[0] === 'run') {
       const r = replayRun(project, {
-        set: opts.set, work: opts.work, model: opts.model, effort: opts.effort, batch: opts.batch, resume: opts.resume, approved: opts.approved, print: toStderr,
+        set: opts.set, work: opts.work, arms: opts.arms, model: opts.model, effort: opts.effort, batch: opts.batch, resume: opts.resume, approved: opts.approved, print: toStderr,
       });
       return opts.json ? show(r) : console.log(replayRunText(r));
     }

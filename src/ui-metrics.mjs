@@ -16,8 +16,10 @@
 // weeks), with its first-to-last change as a direction word and a percent of the first value, and a tick per release.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { chip, details, escapeHtml as esc, howLink, problems, table } from './ui-components.mjs';
+import { waitingFor } from './ui-shell.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
@@ -240,38 +242,61 @@ ${shown ? cohortSection(report, p, shown, full) : '<p class="empty">No cohort ra
 <p class="chat-note">Tool-call and component measures are left to <code>hb metrics</code>.</p>`;
 }
 
-// What the cross-cohort views offer: the steps present in the report, and for a step its models and classes.
+// What the cross-cohort views offer: the steps present in the report, and for a step its models and classes. DH-1786: each
+// also counts its current-period runs (the summed sample size of its `timing.step.ms` rows), and per model and class, only
+// for rows whose cohort the report lists with that step bound, so unknown, mixed and none rows never count. The counts only
+// choose the defaults; they are never shown.
 function choices(p) {
   const steps = new Map();
+  const add = (map, key, n) => map.set(key, (map.get(key) ?? 0) + n);
   for (const c of p?.cohorts ?? []) {
     for (const s of c.steps ?? []) {
       const id = `${c.workflow}.${s.step}`;
-      const at = steps.get(id) ?? { models: new Set(), classes: new Set() };
+      const at = steps.get(id) ?? { models: new Set(), classes: new Set(), runs: 0, modelRuns: new Map(), classRuns: new Map() };
       at.models.add(`${s.provider}/${s.model}`);
       if (MODEL_CLASSES.includes(s.class)) at.classes.add(s.class);
       steps.set(id, at);
     }
   }
+  for (const r of p?.current?.rows ?? []) {
+    const d = r.dimensions ?? {};
+    if (r.measureId !== 'timing.step.ms' || typeof d.node !== 'string' || Object.keys(d).length !== 2 || !(r.sampleSize > 0)) continue;
+    const c = p.cohorts?.find((e) => e.key === r.cohort && e.workflow === d.workflow);
+    const s = c?.steps?.find((x) => x.step === stepOf(d.node));
+    const at = s && steps.get(`${c.workflow}.${s.step}`);
+    if (!at) continue;
+    at.runs += r.sampleSize;
+    add(at.modelRuns, `${s.provider}/${s.model}`, r.sampleSize);
+    add(at.classRuns, s.class, r.sampleSize);
+  }
   return new Map([...steps].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
+// The item that ran most, the first in the given order on a tie or when none ran.
+const most = (items, runs) => items.reduce((best, x) => (runs(x) > runs(best) ? x : best), items[0]);
+// The ladder's period as the UTC days it covers, its last day the one before the end; the exact bounds in the title.
+const utcDay = (ms) => (Number.isFinite(ms) ? dayLabel(utcDate(ms)) : 'unknown');
+const ladderPeriod = (p) => `<div class="period" title="${esc(p.since)} to ${esc(p.until)}"><span class="period-name">Period</span><span class="period-range">${esc(utcDay(Date.parse(p.since)))} to ${esc(utcDay(Date.parse(p.until) - 1))}</span><span class="period-note">UTC days, from the start up to the end</span></div>`;
+const counted = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-const stat = ({ value, sampleSize } = {}, unit) => (value === null || value === undefined
+// DH-1808: a known value in the dashboard's form (FORMATS), with the unit word only where the form does not carry it.
+const stat = ({ value, sampleSize } = {}, format, unit = '') => (value === null || value === undefined
   ? `<span class="gap">missing</span> <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`
-  : `<strong>${esc(value)}</strong> <span class="unit">${esc(unit)}</span> <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`);
-const tokens = (t = {}) => ['input', 'cacheRead', 'output'].map((f) => `<span class="tok">${f} ${stat(t[f], '')}</span>`).join('');
+  : `<strong>${esc(format && known(value) ? FORMATS[format](value) : value)}</strong>${unit ? ` <span class="unit">${esc(unit)}</span>` : ''} <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`);
+const tokens = (t = {}) => ['input', 'cacheRead', 'output'].map((f) => `<span class="tok">${f} ${stat(t[f], 'tokens')}</span>`).join('');
 
 function ladderTable(p) {
-  const rows = p.columns.map((c) => `<tr><th scope="row">${esc(c.column)}<span class="meta">${c.cohorts.map(esc).join(' / ')}; ${esc(c.runs)} runs, ${esc(c.tasks.length)} tasks</span></th>
-<td>${stat(c.firstPass, 'rate')}</td><td>${stat(c.reviewRounds, 'rounds')}</td><td>${stat(c.blockerFindings, 'findings')}</td><td>${stat(c.rework, 'tasks')}</td>
-<td>${stat(c.usd.step, 'USD')}</td><td>${stat(c.usd.run, 'USD')}</td><td>${tokens(c.tokens.step)}</td><td>${tokens(c.tokens.run)}</td>
-<td>${stat(c.wallMs, 'ms')}</td></tr>`).join('');
+  const rows = p.columns.map((c) => `<tr><th scope="row">${esc(c.column)}<span class="meta">${c.cohorts.map(esc).join(' / ')}; ${esc(counted(c.runs, 'run'))}, ${esc(counted(c.tasks.length, 'task'))}</span></th>
+<td>${stat(c.firstPass, 'rate')}</td><td>${stat(c.reviewRounds, 'rounds', 'rounds')}</td><td>${stat(c.blockerFindings, null, 'findings')}</td><td>${stat(c.rework, null, 'tasks')}</td>
+<td>${stat(c.usd.step, 'usd')}</td><td>${stat(c.usd.run, 'usd')}</td><td>${tokens(c.tokens.step)}</td><td>${tokens(c.tokens.run)}</td>
+<td>${stat(c.wallMs, 'duration')}</td></tr>`).join('');
   const x = p.excluded ?? {};
-  return `<div class="periods">${period('Period', p)}</div>
-<p class="stable">Left out of every column: ${esc(x.unknownRuns ?? 0)} unknown runs, ${esc(x.unknownTasks ?? 0)} unknown tasks, ${esc(x.mixedTasks ?? 0)} mixed tasks and ${esc(x.outsideRuns ?? 0)} runs outside the selection. This view covers one period; it has no previous one.</p>
-${sourcesLine(p.coverage)}
+  // DH-1786: the comparison comes first, then what it leaves out and its sources.
+  return `<div class="periods">${ladderPeriod(p)}</div>
 ${rows ? `<div class="table-wrap"><table class="metrics ladder"><thead><tr><th rowspan="2">Setup</th><th colspan="4">Quality</th><th colspan="4">Cost</th><th>Time</th></tr>
 <tr><th>First-pass build rate</th><th>Median review rounds</th><th>Blocker findings</th><th>Rework</th><th>Step USD</th><th>Run USD</th><th>Step tokens</th><th>Run tokens</th><th>Median run wall time</th></tr></thead><tbody>${rows}</tbody></table></div>
-<p class="source">Source: hb metrics --view, from runs.jsonl, each run-record.json and the pinned ledger history.</p>` : '<p class="empty">No run of this step in the period falls in the selection.</p>'}`;
+<p class="source">Source: hb metrics --view, from runs.jsonl, each run-record.json and the pinned ledger history.</p>` : '<p class="empty">No run of this step in the period falls in the selection.</p>'}
+<p class="stable">Left out of every column: ${esc(counted(x.unknownRuns ?? 0, 'unknown run'))}, ${esc(counted(x.unknownTasks ?? 0, 'unknown task'))}, ${esc(counted(x.mixedTasks ?? 0, 'mixed task'))} and ${esc(counted(x.outsideRuns ?? 0, 'run'))} outside the selection. This view covers one period; it has no previous one.</p>
+${sourcesLine(p.coverage)}`;
 }
 
 // DH-1571: both reads (the default report, then the `--view` read) go through the queue, and the view answers the
@@ -282,27 +307,30 @@ function ladderView(project, id, query, read, signal, now) {
   const head = (body) => `<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
   const first = cached(project, read, when.args, signal, now);
-  if (!first.done) return head(PENDING);
+  if (!first.done) return head(computing('report', first, now));
   const base = outcome(first);
   if (base.problem) return head(problems([base.problem]));
   const options = choices(base.value.projects?.[0]);
   if (!options.size) return head('<p class="empty">The report records no model step in this period, so there is nothing to compare. Try an earlier period with <code>?since=</code> and <code>?until=</code>.</p>');
   const asked = query.get('step');
-  const sel = { step: STEP.test(asked ?? '') ? asked : [...options.keys()][0] };
+  // DH-1786: without an address value, the step, then its model or class, that ran most in the period; ties keep the order.
+  const sel = { step: STEP.test(asked ?? '') ? asked : most([...options.keys()], (s) => options.get(s).runs) };
   const here = options.get(sel.step);
-  if (view.needs === 'model') sel.model = MODEL.test(query.get('model') ?? '') ? query.get('model') : [...(here?.models ?? [])].sort()[0];
-  if (view.needs === 'class') sel.class = MODEL_CLASSES.includes(query.get('class')) ? query.get('class') : MODEL_CLASSES.find((c) => here?.classes.has(c));
+  if (view.needs === 'model') sel.model = MODEL.test(query.get('model') ?? '') ? query.get('model') : most([...(here?.models ?? [])].sort(), (m) => here.modelRuns.get(m) ?? 0);
+  if (view.needs === 'class') sel.class = MODEL_CLASSES.includes(query.get('class')) ? query.get('class') : most(MODEL_CLASSES.filter((c) => here?.classes.has(c)), (c) => here.classRuns.get(c) ?? 0);
   const pick = (name, items, current) => `<div class="picker"><span class="picker-name">${name}</span>${items.map(([value, extra]) => `<a href="${esc(addr(project.key, `/${id}`, [...when.params, ...extra]))}"${value === current ? ' class="on"' : ''}>${esc(value)}</a>`).join('')}</div>`;
   // Each link carries the choice it names. Choosing another step drops the model or class, so it starts on its own default.
-  const pickers = pick('Step', [...options.keys()].map((s) => [s, [['step', s]]]), sel.step)
+  // DH-1786: the pickers sit in one closed fold at every width, its summary naming the choice, so the comparison leads.
+  const chosen = [sel.step, sel.model ?? sel.class].filter(Boolean).join(' · ');
+  const pickers = `<details class="ladder-choices"><summary>${esc(chosen)}</summary>${pick('Step', [...options.keys()].map((s) => [s, [['step', s]]]), sel.step)
     + (view.needs === 'model' ? pick('Model', [...(here?.models ?? [])].sort().map((m) => [m, [['step', sel.step], ['model', m]]]), sel.model) : '')
-    + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['step', sel.step], ['class', c]]]), sel.class) : '');
+    + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['step', sel.step], ['class', c]]]), sel.class) : '')}</details>`;
   if (view.needs && !sel[view.needs]) return head(`<p class="cross-banner">${esc(view.label)}: ${esc(view.what(sel))}</p>${pickers}<p class="empty">This step has no ${view.needs} to compare.</p>`);
   const args = ['--view', id, '--step', sel.step, ...(sel.model ? ['--model', sel.model] : []), ...(sel.class ? ['--class', sel.class] : []), ...when.args];
   const entry = cached(project, read, args, signal, now);
   const named = `${view.what(sel)}${sel.model ? ` for ${sel.model}` : ''}${sel.class ? ` in class ${sel.class}` : ''}`;
   const banner = `<p class="cross-banner"><strong>Cross-cohort comparison.</strong> ${esc(named)}. The columns are different model setups, set side by side on purpose. It is observational: cost or time alone says nothing about quality.</p>`;
-  if (!entry.done) return head(`${banner}${pickers}${PENDING}`);
+  if (!entry.done) return head(`${banner}${pickers}${computing('report', entry, now)}`);
   const got = outcome(entry);
   if (got.problem) return head(`${banner}${pickers}${problems([got.problem])}`);
   const p = got.value.projects?.[0];
@@ -571,10 +599,12 @@ function cohortChart(p, how = '') {
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
 const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
 const REFRESH = '<meta http-equiv="refresh" content="5">';
-const PENDING = `${REFRESH}<p class="empty">The report is being computed; this page refreshes itself.</p>`;
-function comparison(entry) {
+// DH-1686: a read still running shows the sliding bar, a clock from its start (`at`, the clock of the request that asked
+// for it) and the countdown to the refresh.
+const computing = (what, entry, now) => `${REFRESH}${waitingFor(`The ${what} is being computed`, { since: entry.at, now })}`;
+function comparison(entry, now) {
   const block = (body) => `<section class="dash-panel compare"><h3>Model comparison</h3>${body}</section>`;
-  if (!entry.done) return block(`${REFRESH}<p class="empty">The comparison is being computed; this page refreshes itself.</p>`);
+  if (!entry.done) return block(computing('comparison', entry, now));
   const got = outcome(entry);
   const columns = got.value?.projects?.[0]?.columns;
   if (got.problem || !Array.isArray(columns) || !columns.length) return block(`<p class="empty"><span class="gap">missing</span> ${esc(got.problem ?? 'the provider view holds no columns for this period')}</p>`);
@@ -625,11 +655,11 @@ ${tabs(project.key, when.params, '')}${withPicker ? picker : ''}${problems(when.
   const entry = cached(project, read, when.args, signal, now);
   const compare = only ? null : cached(project, read, [...COMPARE, ...when.args], signal, now);
   const trend = only ? null : trendReads(project, read, now, signal);
-  if (!entry.done) return head(PENDING);
+  if (!entry.done) return head(computing('report', entry, now));
   const got = outcome(entry);
   if (got.problem) return head(problems([got.problem]));
   let drawn = false;
-  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(compare), trend, picker); };
+  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(compare, now), trend, picker); };
   const body = defaultView(project, got.value, when.params, only, board, query.get('cohort'));
   return head(body, !drawn);
 }
@@ -642,6 +672,9 @@ const STYLE = `
 .picker{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
 .picker-name{min-width:56px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .cohort-more summary{cursor:pointer;font-size:13px;color:var(--muted)}
+.ladder-choices{margin:0 0 14px}
+.ladder-choices>summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+.ladder-choices[open]>summary{margin:0 0 10px}
 .cohort-more[open]{flex-basis:100%}
 .cohort-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .periods{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:0 0 14px}

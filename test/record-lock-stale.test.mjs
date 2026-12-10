@@ -1,6 +1,7 @@
 // DH-1538: a git lock file a killed process left beside a run's record ref (refs/hb/record/<run>) no longer blocks the
 // record lock forever: withRecordLock removes one older than 60 seconds and names a younger one when it refuses, and the
-// test helper clearRecordLocks fails at its deadline naming the ref and the lock file instead of looping.
+// test helper clearRecordLocks fails at its deadline naming the ref and the lock file instead of looping. DH-1815: the
+// helper too removes such a lock file older than 60 seconds, so one killed fixture process no longer fails later cases.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -38,14 +39,24 @@ const guard = (promise, ms) => {
   return Promise.race([promise, new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`did not return within ${ms} ms`)), ms); })]).finally(() => clearTimeout(timer));
 };
 
-test('clearRecordLocks fails at its deadline naming the ref and the lock file it could not get past', async () => {
+test('clearRecordLocks removes a lock file older than 60 seconds an ended holder left, deletes the ref and returns', async () => {
   const s = staleRepo(120000);
+  try {
+    await guard(clearRecordLocks(s.repo, { waitMs: 2000 }), 10000);
+    assert.equal(fs.existsSync(s.lock), false, 'the stale lock file is removed');
+    assert.equal(git(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/hb/record'), '', 'the ref is deleted');
+  } finally { s.cleanup(); }
+});
+
+test('clearRecordLocks fails at its deadline naming the ref and a lock file younger than 60 seconds, and leaves it', async () => {
+  const s = staleRepo(10000);
   try {
     await assert.rejects(guard(clearRecordLocks(s.repo, { waitMs: 2000 }), 10000), (err) => {
       assert.ok(err.message.includes(REF), err.message);
       assert.ok(err.message.includes('packed-refs.lock'), err.message);
       return true;
     });
+    assert.ok(fs.existsSync(s.lock), 'a young lock file is left in place');
   } finally { s.cleanup(); }
 });
 

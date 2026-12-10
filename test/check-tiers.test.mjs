@@ -400,7 +400,7 @@ test('a failure that fails alone is flaky when the change touches neither the te
   let evidence = Object.fromEntries(s.read('classification/results.json').evidence.map((x) => [x.id, x]));
   for (const id of ['test/a.test.mjs', 'test/b.test.mjs']) {
     assert.equal(evidence[id].classification, 'flaky'); assert.equal(evidence[id].touched, false);
-    assert.match(evidence[id].guidance, /does not touch the test or the modules it imports/); assert.match(evidence[id].guidance, /Do not repair it/); assert.match(evidence[id].guidance, /coordinator:/);
+    assert.match(evidence[id].guidance, /does not touch the test, the modules it imports or a file they name/); assert.match(evidence[id].guidance, /Do not repair it/); assert.match(evidence[id].guidance, /coordinator:/);
   }
   assert.equal(evidence.t1.classification, 'regression'); assert.equal(evidence.t1.touched, null);
   assert.equal('loadSensitive' in s.read('checks.json')[0], false);
@@ -411,6 +411,32 @@ test('a failure that fails alone is flaky when the change touches neither the te
   assert.doesNotMatch(result.stdout, /\d flaky/);
   evidence = Object.fromEntries(s.read('classification/results.json').evidence.map((x) => [x.id, x]));
   for (const id of ['test/a.test.mjs', 'test/b.test.mjs']) { assert.equal(evidence[id].classification, 'regression'); assert.equal(evidence[id].touched, true); }
+});
+
+// DH-1796: a test, or a module it imports, that names a changed file in a whole string literal is touched by the change.
+function namedFileCase(t, prefix, files, id) {
+  const s = scratch(t, prefix, { full: { full: 'node suite.cjs A' } }, { ...suiteFiles, 'docs/x.md': 'a\n', ...files });
+  s.commit({ 'docs/x.md': 'b\n' }, 'change');
+  const result = s.gate('verify', { A: id, FAIL_ALONE: id });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const [item] = s.read('classification/results.json').evidence;
+  assert.equal(item.id, id); assert.equal(item.classification, 'regression'); assert.equal(item.touched, true);
+  assert.match(item.guidance, /Repair it first/);
+}
+
+test('a failure that fails alone is a regression when the test names a changed file by its repository path', (t) => {
+  namedFileCase(t, 'hb-named-root-', { 'test/n.test.mjs': "import fs from 'node:fs';\nfs.readFileSync(\"docs/x.md\", 'utf8');\n" }, 'test/n.test.mjs');
+});
+
+test('a failure that fails alone is a regression when only an imported helper names a changed file', (t) => {
+  namedFileCase(t, 'hb-named-helper-', {
+    'helper.mjs': "export const doc = `docs/x.md`;\n",
+    'test/n.test.mjs': "import { doc } from '../helper.mjs';\nconsole.log(doc);\n",
+  }, 'test/n.test.mjs');
+});
+
+test('a failure that fails alone is a regression when the test names a changed file relative to its own folder', (t) => {
+  namedFileCase(t, 'hb-named-relative-', { 'test/n.test.mjs': "// it's read from the test folder\nconst doc = '../docs/x.md';\nconsole.log(doc);\n" }, 'test/n.test.mjs');
 });
 
 test('a recovered verify check under an afterFix tier is marked as owing the whole suite', (t) => {

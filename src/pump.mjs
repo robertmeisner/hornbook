@@ -32,6 +32,7 @@ import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneCo
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
+import { optimiseReview } from './optimise-review.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
@@ -164,6 +165,8 @@ export function launchOutcomes(project) {
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
+//   optimiseReview?() -> { counts, needsCoordinator } of hb optimise review (DH-1742), or throws; optional, and without it
+//   the pump reviews nothing
 //   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
@@ -901,6 +904,22 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
   }
 
+  // (g) The optimisation review (DH-1743): on the first cycle of each UTC day, and on the first cycle after a landing
+  // that landed tasks, while no landing or its release is in flight. It is marked done before it runs, so a review that
+  // fails is said once per message and tried again the next day or after the next landing, not every cycle.
+  const day = new Date(now).toISOString().slice(0, 10);
+  if (io.optimiseReview && !memo.landing && (memo.reviewDay !== day || memo.landedSinceReview)) {
+    memo.reviewDay = day;
+    memo.landedSinceReview = false;
+    try {
+      const { counts: c, needsCoordinator = [] } = io.optimiseReview();
+      say(`optimisation review: ${c.measured} measured, ${c.kept} kept, ${c.dropped} dropped, ${c.stillMeasuring} still measuring, ${c.improvementsFiled} improvements filed, ${c.draftsWritten} hb drafts`);
+      for (const line of needsCoordinator) say(line);
+    } catch (e) {
+      need(`optimise-review:${e.message}`, `the optimisation review failed: ${String(e.message).slice(0, 300)}; run hb optimise review --as ${actor} once the cause is fixed`);
+    }
+  }
+
   // (e) Every cycle, with or without --land, starts the conflict repairs the lanes call for (DH-1849). Under --land, one
   // lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started here and not
   // awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second lane until it
@@ -1148,6 +1167,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
     if (landed.ok === false) { need(`land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
     say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);
+    // The optimisation review runs again once this landing, its release included, has settled (DH-1743).
+    memo.landedSinceReview = true;
     // The landing time on the real clock, as the lane's closed time is (DH-1856); the cycle's `now` is older.
     const landing = Date.now();
     await release();
@@ -1448,6 +1469,7 @@ export function projectIo(project, actor) {
     recordOutcome: (row) => appendRunsLine(project, row),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
     retro: () => readRetroFacts(project),
+    optimiseReview: () => optimiseReview(project, { actor }),
     releaseOn: () => pumpReleaseOn(project),
     // DH-1856: the commit time of hb release's newest "Activate <release>" commit on origin's integration branch, as the
     // last fetch or the release's own push left it; null when there is none or it cannot be read. Nothing is fetched.

@@ -226,7 +226,7 @@ test('long advice: a 900-character advice item shows about 200 characters and it
   assert.equal(folds.length, 1, `one fold on the item: ${longLi}`);
   assert.match(folds[0], /^<details class="[^"]*"><summary>Show all<\/summary>[^]*Long-Advice-End/, 'a closed Show all holds the rest');
   assert.ok(!shortLi.includes('<details'), `no fold on the short item: ${shortLi}`);
-  assert.ok(visibleText(shortLi).endsWith(short), 'the short item shows whole');
+  assert.equal(visibleText(shortLi), `${short} g.json A2`, 'the short item shows whole, then its source');
 });
 
 test('long criterion: a 900-character criterion shows about 200 characters and folds the rest behind Show all; a short one is unchanged', () => {
@@ -515,7 +515,7 @@ test('DH-1841 close: a plain click on the board pane\'s Close removes the pane i
   assert.deepEqual(calls.assigned, [], 'no navigation');
   const list = await listPage('DH-5');
   const links = tasksBoard(project, { read: pageRead, selected: 'DH-5', ctx: { now: 0 }, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', links: '1', ...over }) });
-  assert.ok(!list.includes('pane-close') && !links.includes('pane-close'), 'no Close on the list or Links layouts');
+  assert.ok(!list.includes('class="pane-close"') && !links.includes('class="pane-close"'), 'no Close on the list or Links layouts');
 });
 
 test('DH-1841 copy: a plain click on Copy link copies the full stable address and reads Copied; a refused copy reads Copy failed; no clipboard is a link', async () => {

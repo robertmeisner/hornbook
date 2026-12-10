@@ -26,7 +26,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
 const KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
-const PART_KEYS = ['release', 'runs', 'lane', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'quota', 'rules', 'goals'];
+const PART_KEYS = ['appWorktrees', 'release', 'runs', 'lane', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'quota', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
 const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
 
@@ -284,6 +284,13 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(b.delegations[0].actor, 'human:robert');
     assert.deepEqual(b.runs, [{ run: 'run-1', task: 'DH-1', type: 'run', verdict: 'passed', head: git(project, 'rev-parse', 'origin/main') }]);
     assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach\n {4}settle: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made/);
+  });
+
+  test('a paused task is not listed for READY approval; the owner question stays (DH-1773)', () => {
+    const { project } = fixtures.decisions();
+    task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
+    const b = briefJson(project);
+    assert.deepEqual(b.decisions.map((d) => [d.task, d.kind]), [['DH-2', 'owner-question']]);
   });
 
   test('ticking an owner question removes it from the brief decisions and saves without a new task version', () => {

@@ -14,12 +14,22 @@ export function thresholdMs(env = process.env) {
 
 let current = null;
 
-// Runs fn, which may return a promise, with the line on. An entry inside another keeps the outer one's clock.
-export function withProgress(fn, { now = Date.now, say = (line) => console.error(line), env = process.env } = {}) {
-  if (current) return fn();
-  const start = now();
-  current = { start, last: start, ms: thresholdMs(env), now, say };
-  const off = () => { current = null; };
+// Runs fn, which may return a promise, with the line on. An entry inside another keeps the outer one's clock and step
+// list. onSteps, when given, receives the entry's steps when it ends (DH-1611): `{ step, ms }` from each named step's start
+// to the next one or the entry's end, after a first `start` for the time before the first named step.
+export function withProgress(fn, { now = Date.now, say = (line) => console.error(line), env = process.env, onSteps } = {}) {
+  const outer = current;
+  if (!outer) {
+    const start = now();
+    current = { start, last: start, ms: thresholdMs(env), now, say, steps: [] };
+  }
+  const entry = current;
+  const began = outer ? entry.now() : entry.start;
+  const from = entry.steps.length;
+  const off = () => {
+    if (onSteps) onSteps(stepTimes(entry.steps.slice(from), began, entry.now()));
+    if (!outer) current = null;
+  };
   let out;
   try { out = fn(); } catch (e) { off(); throw e; }
   if (out instanceof Promise) return out.finally(off);
@@ -27,11 +37,21 @@ export function withProgress(fn, { now = Date.now, say = (line) => console.error
   return out;
 }
 
-// Called before a network step or a task-script call; `step` names the one about to start.
+function stepTimes(steps, began, end) {
+  const marks = [{ step: 'start', at: began }, ...steps];
+  return marks.map((mark, i) => ({ step: mark.step, ms: (marks[i + 1]?.at ?? end) - mark.at }));
+}
+
+// Called before a network step, a task-script call or an Archon call; `step` names the one about to start. The line also
+// names the step that began last, whose time the count mostly is (DH-1611).
 export function stillWorking(step) {
   if (!current) return;
   const at = current.now();
-  if (at - current.last < current.ms) return;
-  current.say(`hb: still working: ${step} (${Math.floor((at - current.start) / 1000)} s so far)`);
-  current.last = at;
+  if (at - current.last >= current.ms) {
+    const prev = current.steps.at(-1);
+    const since = prev ? `; ${Math.floor((at - prev.at) / 1000)} s since ${prev.step} began` : '';
+    current.say(`hb: still working: ${step} (${Math.floor((at - current.start) / 1000)} s so far${since})`);
+    current.last = at;
+  }
+  current.steps.push({ step, at });
 }

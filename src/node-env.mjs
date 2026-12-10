@@ -1,6 +1,7 @@
 // What the steps of a run get on top of the run's environment, and the check of the agent CLI they start.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
@@ -83,32 +84,47 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
   };
 }
 
+// The Claude Code executable the pinned Archon 0.17.2 provider starts, in its order: a non-empty CLAUDE_BIN_PATH, then
+// `assistants.claude.claudeBinaryPath` in its config, then <home>/.local/bin/claude. It never reads PATH. A config file
+// or Archon .env line that names one gives 'configured': only its presence is noticed, as hb has no YAML parser. With
+// nothing found the result is the home file, which the check finds missing.
+export function claudeBinary(env, configFiles = []) {
+  if (env.CLAUDE_BIN_PATH) return env.CLAUDE_BIN_PATH;
+  const names = (file) => {
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch { return false; }
+    return path.basename(file) === '.env' ? /^\s*(export\s+)?CLAUDE_BIN_PATH\s*=/m.test(text) : /^\s*claudeBinaryPath\s*:/m.test(text);
+  };
+  if (configFiles.some(names)) return 'configured';
+  const win = process.platform === 'win32';
+  return path.join((win ? env.USERPROFILE : env.HOME) || os.homedir(), '.local', 'bin', win ? 'claude.exe' : 'claude');
+}
+
 // Why the Claude Code CLI cannot start a step, or null. Asked before a run starts when one of its steps runs on Claude
-// Code. A run is refused only on a plain failure of the CLI found on PATH: its file cannot be started (a half-finished
-// update leaves a stub that is not executable, or a link to a file that is gone), or it exits non-zero at once. Anything
-// less clear (a timeout, an exit by signal, output with no version) is one warning line and the run starts. A CLI that is
-// not on PATH is not judged: Archon may find it elsewhere, and hb doctor names the install step. Only a probe that passed
-// is remembered for the process, so a repaired CLI is seen by the next launch.
-let probedOk = false;
-export function agentCliProblem(steps, { spawn, env = process.env, warn = (line) => console.error(line) } = {}) {
+// Code, for the executable Archon will start (claudeBinary). A run is refused when there is none, or on a plain failure
+// of it: its file cannot be started (a half-finished update leaves a stub that is not executable, or a link to a file
+// that is gone), or it exits non-zero at once. Anything less clear (a timeout, an exit by signal, output with no
+// version) is one warning line and the run starts. One named only in Archon's config is not judged. Only a probe that
+// passed is remembered, per executable, so a repaired CLI is seen by the next launch.
+const probedOk = new Set();
+export function agentCliProblem(steps, { spawn, env = process.env, configFiles = [], warn = (line) => console.error(line) } = {}) {
   if (!steps.some((s) => s.provider === 'claude')) return null;
-  if (!spawn && probedOk) return null;
+  const target = claudeBinary(env, configFiles);
+  if (target === 'configured' || (!spawn && probedOk.has(target))) return null;
   const ask = spawn ?? ((command, args, options) => spawnSync(command, args, { ...options, windowsHide: true }));
-  const found = ask(process.platform === 'win32' ? 'where' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true, env });
-  const lines = found.status === 0 ? String(found.stdout ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
-  // shortcut: on Windows only a claude.exe is started directly; a .cmd shim is not judged, upgrade if Windows runs return.
-  const target = process.platform === 'win32' ? lines.find((l) => /\.exe$/i.test(l)) : lines[0];
   const repair = 'An unfinished update can leave it like this. Repair it: npm install -g @anthropic-ai/claude-code (or restore the previous version\'s folder next to it), then check that claude --version prints a version';
   const refused = (at, why) => `the Claude Code CLI at ${at} ${why}, so every model step of this run would fail; nothing launched. ${repair}`;
-  if (!target) {
-    // The lookup skips a claude on PATH whose link points at nothing, which a cut-off update leaves; that is a plain failure.
-    for (const dir of String(env[pathKey(env)] ?? '').split(path.delimiter).filter(Boolean)) {
-      const file = path.join(dir, process.platform === 'win32' ? 'claude.exe' : 'claude');
-      let link;
-      try { if (fs.lstatSync(file).isSymbolicLink()) link = fs.readlinkSync(file); } catch { continue; }
-      if (link !== undefined && !fs.existsSync(file)) return refused(file, `cannot be started (it is a link to ${link}, which does not exist)`);
-    }
-    return null;
+  let link;
+  try { if (fs.lstatSync(target).isSymbolicLink()) link = fs.readlinkSync(target); } catch { /* missing: judged below */ }
+  if (link !== undefined && !fs.existsSync(target)) return refused(target, `cannot be started (it is a link to ${link}, which does not exist)`);
+  if (!env.CLAUDE_BIN_PATH && !fs.statSync(target, { throwIfNoEntry: false })?.isFile()) {
+    // The PATH lookup only suggests the value to set: Archon would not start it.
+    const found = ask(process.platform === 'win32' ? 'where' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true, env });
+    const lines = found.status === 0 ? String(found.stdout ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+    // shortcut: on Windows only a claude.exe is suggested; a .cmd shim is not, upgrade if Windows runs return.
+    const onPath = process.platform === 'win32' ? lines.find((l) => /\.exe$/i.test(l)) : lines[0];
+    return `Archon cannot find the Claude Code executable: CLAUDE_BIN_PATH is not set, no assistants.claude.claudeBinaryPath is in Archon's config and ${target} does not exist (Archon does not look on PATH), so every model step of this run would fail; nothing launched. `
+      + (onPath ? `Set CLAUDE_BIN_PATH=${onPath} (the claude found on PATH) in the environment that starts hb` : 'Install Claude Code, then set CLAUDE_BIN_PATH to its executable in the environment that starts hb');
   }
   const r = ask(target, ['--version'], { encoding: 'utf8', windowsHide: true, env: { ...env, DISABLE_AUTOUPDATER: '1' }, timeout: 30000, killSignal: 'SIGKILL' });
   if (r.error && r.error.code !== 'ETIMEDOUT') return refused(target, `cannot be started (${r.error.code ?? r.error.message})`);
@@ -120,6 +136,6 @@ export function agentCliProblem(steps, { spawn, env = process.env, warn = (line)
     warn(`hb: warning: could not confirm that the Claude Code CLI at ${target} runs (${why}); the run starts anyway, and if that CLI does not run, every model step of this run fails. ${repair}`);
     return null;
   }
-  if (!spawn) probedOk = true;
+  if (!spawn) probedOk.add(target);
   return null;
 }

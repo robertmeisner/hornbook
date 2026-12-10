@@ -8,7 +8,7 @@ A consumer customises `hornbook.json` fields, adds its own components and projec
 - **How a step receives the policy:** an AI step of a workflow gets the rules in the text it is given, so it does not depend on the agent opening a file. The implement step and every fix step of `hornbook-task` get the node core as prompt text: the rules above the policy's `## Further rules` line, the two rules from below it that also bind a step (Unsafe commands and Yielded commands), your `policy.append` lines and a closing line that names the rest. The Claude session hook prints the same text without those two rules and with a closing line of its own, which names its Claude-only copy of the policy; when the core and your appended lines are over the session budget, the hook leaves out whole appended lines and one line names `.claude/skills/hb-core/policy.md` and how many it left out, and `hb doctor` warns with the same count. Archon ignores `systemPrompt` on a loop node, and a `systemPrompt` on the resumed fix step would replace Claude's preset and break the cache of its session, so text is the one channel that works on every provider. Every other AI step gets the whole policy, `policy.append` lines included, as `systemPrompt`. The closing line of the step core names the rest, the section "Further rules", in the file `policy.md` in the `.shared` folder of `.archon/workflows/hornbook`, which every build with workflows writes and which keeps the whole built policy, so a project that builds only for Codex is not sent to a file it does not have; the rules the step must follow are in its text, and no prompt tells the agent to read that file to receive them. A policy that has the `## Further rules` line but lacks either named rule (a base pinned before it had them) gives those two steps the session core alone, and the build says so in one warning.
 - **Project rules:** short rules every agent and workflow step must receive go in the policy in `hornbook.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes. Appended rules count against the 10,000 characters the Claude session hook can deliver: with the shipped core, about 4,200 characters of `policy.append` fit (the build's budget is 8,500 bytes for the core and your lines, which keeps 1,500 for the backlog summary), and a longer set does not stop the build: the hook delivers the core whole, then as many whole appended lines as fit in policy order, one line names `.claude/skills/hb-core/policy.md` with the number of appended lines left out, and `hb doctor` warns with the same count and two remedies: shorten `policy.append`, or move rules into the project's `AGENTS.md`, which `CLAUDE.md` loads. A policy without that line only warns. A line of `policy.append` (or of the shipped policy) that holds a dollar sign or a double brace (`{{` or `}}`) also stops the build, with an error that names the policy source and the line, because Archon reads `$name` as a variable and a double brace as a template token in a prompt; reword the line without them, for example write `HOME` for `$HOME`. The shipped documentation duty is project-neutral; the Hornbook builder repository's own rule to update `docs/guide.md` and the README is in its `AGENTS.md`.
 - **Design references:** `"designReferences": ["docs/mockups", "/srv/design/ui"]` in `hornbook.json` names the project's read-only design reference folders, such as mockups and screen recordings. Each entry is a folder path inside or outside the repository (`~` is not expanded) with no `$`, `{{` or `}}`; a project's list replaces the profile's. `hb build` then adds one policy line starting `Design references:`, so every workflow step, Claude, Codex and Pi alike, is told where the folders are: it reads an image there with Read, and a video with `node .claude/skills/hb-read-guard/skills/hb-frames/frames.mjs <video>` and then the frames it prints; the video command is left out when the release ships no read-guard plugin. A step may not be allowed to read a folder outside its worktree, so keep a copy of an outside folder inside the repository if a step cannot read it. An absent or empty list adds nothing.
-- **A shared harness for your field:** `"extends": "git:owner/repo@1.2"` builds on a harness kept in a git repository (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). The version is a prefix, as in git components: `@1.2` takes the newest stable 1.2.x tag and ignores pre-release tags; no version takes the newest stable tag, or HEAD when there is none; a range such as `^1.2` is refused. With an optional `//<folder>` after the version, as in `git:owner/repo@0.12//profiles/default`, hb looks for the base manifest in that folder. It selects `hornbook.json` when present and can still read a legacy manifest at an older revision. The pin is recorded under `bases` in `hornbook.lock.json` with its `version`, `tag` and `commit`, and the base is fetched into the builder cache at that commit, so every machine builds the same harness. Rules: a local path must be absolute, since a relative path is refused; a URL with user information (a token or password), a query string or a fragment is refused, so sign in through git's own credential helper or SSH key; a base may extend only `hb:<name>` or another `git:` reference; a cycle or an unreachable base fails and leaves the lock unchanged.
+- **A shared harness for your field:** `"extends": "git:owner/repo@1.2"` builds on a harness kept in a git repository (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). The version is a prefix, as in git components: `@1.2` takes the newest stable 1.2.x tag and ignores pre-release tags; no version takes the newest stable tag, or HEAD when there is none; a range such as `^1.2` is refused. With an optional `//<folder>` after the version, as in `git:owner/repo@0.12//profiles/default`, hb looks for the base manifest in that folder. It selects `hornbook.json` when present and can still read a legacy manifest at an older revision. The pin is recorded under `bases` in `hornbook.lock.json` with its `version`, `tag` and `commit`, and the base is fetched into the builder cache at that commit, so every machine builds the same harness. The cached copy is kept only when its files match the commit: a fetch that leaves a file missing or changed is refused with an error naming the commit and those files, and is fetched again on the next build; on Windows the fetch runs with Git's long paths allowed (`core.longpaths=true` for that fetch only). Rules: a local path must be absolute, since a relative path is refused; a URL with user information (a token or password), a query string or a fragment is refused, so sign in through git's own credential helper or SSH key; a base may extend only `hb:<name>` or another `git:` reference; a cycle or an unreachable base fails and leaves the lock unchanged.
 - **Grooming rules:** add your own as a `backlog-rules` component. A rule id must be written as a literal in its file, because the build reads ids from the source text and never runs rule code; a computed id, or a file with no literal id, fails the build naming the file.
 - **Your checks:** set them in `hornbook.json` under `checks`.
 - **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n>, "fileWriteMB": <n> }` in `hornbook.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 180`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The same setting also holds `fileWriteMB`, the disk one test file may write, in decimal megabytes (512 MB from the default profile; `null` switches it off): on Linux, for Node's built-in test runner with one process per test file, the verify output prints `heavy test file <path>: <n> MB, budget <b> MB` for each file over it, and `checks.json` records `writeBytes`, `fileWriteBytes`, `slowWriteFiles` and `writesUnmeasured`. A test file's figure includes the processes it started and waited for; the whole-run figure is the check-supervisor's and omits processes nobody waited for. Where it cannot count the report says `test writes unmeasured (no per-process write counter on <platform>)` (not Linux) or `(no test file process reported)` (another runner), never zero, and `hb doctor` prints `check writes: budget <b> MB per test file; measured on <platform>`. `checkLimitSeconds` does: it, not `testBudget`, fails a check on time. Each check is ended when it reaches its limit, which is 60 minutes by default, or 15 times `suiteSeconds` when that is larger, and is recorded as failed. On Linux only the check's own process is ended; its child processes keep running until they finish or the run stops. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
@@ -88,9 +88,37 @@ Archon lists every folder it has registered as a project in its Web UI, and each
 
 - Every probe, scratch or test run sets `ARCHON_HOME` to a folder of its own. The `hb-testing` skill says how, and the test suite does it for its own processes.
 - `hb run` and `hb run --check` do not read the shared project list when they decide a run's verdict. A project another job registers while a run goes cannot be shown to be that run's, so it never blocks the run and is not attributed to it. [Archon projects left by runs](../workflows.md#archon-projects-left-by-runs) describes this.
-- `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. When the list cannot be read it prints `archon projects unavailable: <reason>`. These warnings describe the folder, never a run's registration time, and they do not change a run's verdict.
+- `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. A project registered for this checkout's remote at another folder, while none is registered here, gets one relocation line in place of that advice: it names the project and its folder, gone or still present, and prints the exact relocation command (see [A checkout that replaces a registered clone](#a-checkout-that-replaces-a-registered-clone)); two or more such projects get one line naming every folder and no command. When the list cannot be read it prints `archon projects unavailable: <reason>`. These warnings describe the folder, never a run's registration time, and they do not change a run's verdict.
 
 Archon 0.13.2 has no command to remove a project, so removal happens in the Archon Web UI, and hb never removes or changes one. Removing a project is cleanup of the list alone: it is not a recovery step for a run, whose verdict never depends on another project being there.
+
+#### A checkout that replaces a registered clone
+
+Archon registers one folder per remote in each Archon home. When you move a project to a new checkout of the same remote, for example from an app worktree back to the main checkout, Archon keeps the old folder registered and refuses every run from the new one:
+
+> Project "demo" is already registered at /old/demo, a different clone of the same remote than /new/demo. Two clones of one remote cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` from /old/demo, or run workflows with --branch). If this checkout replaces the registered one, run /update-project "demo" "/new/demo"
+
+Archon counts two remotes as the same when they differ only in scheme, user part (`git@host:path` and `https://host/path`), trailing slashes, a trailing `.git` or letter case; a different host is a different remote. `hb doctor`, run in the new checkout, finds that registration and prints one line naming it, its folder and whether that folder is gone or still exists, with the command that moves it here:
+
+```bash
+ARCHON_HOME=<engine home> DEFAULT_AI_ASSISTANT=<provider> <archon> chat '/update-project "<name>" "<this checkout>"'
+```
+
+The binary and home are the active release's engine, and the provider is one whose receipt that home holds. On Windows the line gives the PowerShell form (`$env:ARCHON_HOME=...; & '<archon>' chat ...`). When doctor cannot build the command, for example because the home holds no provider receipt, the line gives the reason and no command. Doctor only prints the command: it never changes a registration. A checkout inside a git worktree of the registered clone gets no line.
+
+To relocate the registration:
+
+1. Let the project's running and paused runs finish; `hb brief` lists the runs in progress.
+2. Note the project's `id` and `key` from `ARCHON_HOME=<engine home> <archon> project list --json`.
+3. Run the command `hb doctor` printed.
+4. List the projects again and compare: the project's `id` and `key` are unchanged and its `default_cwd` is the new checkout. A changed `key` (for example to `_local/<folder>`) is worth recording in the task that prompted the move.
+5. Run `hb doctor` again: the relocation line is gone.
+
+To reverse it, run the same command with the old folder as the path. Archon checks the checkout at that path, so the old folder must exist again, and the new checkout's runs stay with the project.
+
+When the registered folder still exists and both clones stay, do not relocate: that would break the old clone's runs. Give this checkout its own `ARCHON_HOME`, as a second clone needs, or work in a git worktree of the registered clone (`git worktree add` from it), which Archon accepts.
+
+Do not remove the registration in the Archon Web UI to make room: the project's runs and history belong to that registration and go with it, while `/update-project` keeps its `id`. This is why the relocation line replaces the "has no folder" and "is in a temporary folder" advice for the projects it names.
 
 ### Archon worktree entries in your Git settings
 
@@ -114,19 +142,7 @@ A domain harness is a repository of your own that builds on this builder for ano
 
 **What it cannot change.** The build does not stop a project from removing, disabling or replacing the shipped `workflows` component, but a project that does so has no delivery workflows: the shipped policy asks agents to add domain-specific workflows of their own and to propose changes to the shipped ones upstream instead. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
 
-**Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
-
-- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it. A disabled tool component, such as `"rtk": { "enabled": false }`, stays listed in the release but is not downloaded by `hb apply` or `hb tools`, gets no hook from hb (`hb apply` removes the Codex project hook entry it wrote earlier), and `hb doctor` shows its row as disabled without checking or suggesting its hooks. A command that needs a disabled Archon that is not installed stops with `Archon is not installed: the archon component is disabled, so hb tools does not install it`.
-- `checks`, `archon`, `limits`, `testBudget`, `optimisation` and `improvement` merge key by key.
-- `checks` also takes the single string `"none"`, which declares that no internal check runs: a file's own `"none"` replaces an inherited map, and a file's own map, an empty one included, replaces an inherited `"none"`.
-- `providers` merge by provider, then by vendor under its `keys`.
-- `providerProfiles` is inherited whole, or replaced whole by the file's own policy: it never merges key by key, so a project that supplies one must repeat every profile it keeps. Its `accounts` are references only, and each profile's own mapping is checked where it is built. A release built from the policy selects one allowed profile per fresh run with `--profile <id>` (or the first allowed when omitted), and an explicit profile is refused on a release built without the run-time selection capability. See [provider profiles](models.md#provider-profiles).
-- An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
-- `policy.append` lines are the base's lines followed by yours.
-- `modelClasses` takes the value the extending file sets, and the base's otherwise, in the manifest check; `hb metrics` reads it from the project's own manifest file only, because it runs offline and never fetches a base. See [model classes](models.md#model-classes).
-- Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
-
-`hb component add` with an id the base already has writes that id into the extending file, so its fields merge over the inherited component by the first rule.
+**Merge rules.** How each setting of a layer combines with the layer it extends, and where hb reads it, is in [Where each setting comes from](#where-each-setting-comes-from).
 
 **Layout.** The example below is a `2d-game` repository. Its files are:
 
@@ -250,7 +266,7 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
    hb upgrade --locked
    ```
 
-   `hb update` re-resolves every base, including the builder that the domain extends, every range pin and every unpinned git component (what `hb component add <id> <kind> --git <repo>` writes), and writes the new pins into `hornbook.lock.json`, so it is the preview. It prints JSON whose `changes` array holds one line per added (`+`), removed (`-`) or moved (`~`) pin; a moved base shows as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`. Review that diff before the next step. `hb upgrade --locked` takes exactly the reviewed pins in the lock, and refuses with nothing changed when the lock is missing or stale; a plain `hb upgrade` resolves bases, range pins and unpinned git components again, so it may take a tag published after the preview. `hb upgrade --locked` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together.
+   `hb update` re-resolves every base, including the builder that the domain extends, every range pin and every unpinned git component (what `hb component add <id> <kind> --git <repo>` writes), and writes the new pins into `hornbook.lock.json`, so it is the preview. It prints JSON whose `changes` array holds one line per added (`+`), removed (`-`) or moved (`~`) pin; a moved base shows as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`. Review that diff before the next step. `hb upgrade --locked` takes exactly the reviewed pins in the lock, and refuses with nothing changed when the lock is missing or stale; a plain `hb upgrade` resolves bases, range pins and unpinned git components again, so it may take a tag published after the preview. `hb upgrade --locked` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together. A refusal that names a base, such as `hornbook.json: git:owner/repo@0.12//profiles/default (resolved 0.12.39 at <commit>): testBudget.<key> is not a setting`, means that base's resolved release has a setting this hb does not know, not a fault in your own `hornbook.json`: keep the verified locked version with `hb upgrade --locked`, or update hb.
 
 8. **Undo with `hb rollback`.** The previous installed release becomes active. Review settings and pins separately and inspect the working tree before deciding what to keep. To restore the layout after a name change, first reverse the recorded moves. See [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names).
 
@@ -274,6 +290,134 @@ The file has the Codex `hooks.json` shape, and every handler is a `command`:
 - **Install.** `hb apply` and `hb sync` install that folder as `.hornbook/codex-hooks/<component id>/` and merge each handler into `.codex/hooks.json` under its event, beside the RTK hook and your own entries. `${HB_HOOK_ROOT}` in a command becomes the absolute forward-slash path of the installed folder, so a hook works from any subfolder. Each handler is recorded in `.hornbook/local.json`, and the file stays out of git through `.git/info/exclude`.
 - **Removal.** A handler goes from `.codex/hooks.json` when a release no longer carries it, for example after the component is disabled, and on `hb uninstall`; your own entries stay.
 - **Skips.** hb leaves a tracked `.codex/hooks.json` alone and reports `.codex/hooks.json is tracked; component Codex hooks not added` while the file is tracked; add the handlers to it yourself, or untrack it and run `hb sync`. A file that is not valid JSON, or whose event lists hb writes to have the wrong shape, is left alone too, as for the RTK hook.
+
+### Where each setting comes from
+
+A `hornbook.json` that extends another file is a layer over it: a project over a domain harness, a domain harness over the builder's profile. For each setting, the table says how a layer's value combines with the layer below, whether hb reads the merged result or only the project's own file, and which `hb diff` output shows a change. `src/manifest.mjs` (`loadManifest`) does the merge; a setting read from the project's own file only has no effect when a domain layer sets it.
+
+| Key | How a layer's value combines with the one below | Read from | `hb diff` shows it as |
+| --- | --- | --- | --- |
+| `components` | Merged by id, one level deep: a field the layer sets replaces that field, so a `source` replaces the whole source; `null` removes the component | merged layers | `Components:` lines; security line `component: <id>` for a component added, removed, moved to another pin, or enabled or disabled |
+| `checks` | Merged key by key; `"none"` replaces an inherited map, and a map, an empty one included, replaces an inherited `"none"` | merged layers | `Checks:` lines (of `checkTiers.full` instead when that is set); security lines `check: <name>` for a check removed or emptied, and `check: checks: none` |
+| `checkSetup` | Replaced whole | merged layers | not shown |
+| `checkTiers` | Replaced whole; with a merged `checks: "none"` it is refused | merged layers | `Checks:` lines, which compare its `full` tier |
+| `limits` | Merged key by key | merged layers | security line `limit: <name>` when `runUsd`, `runTokens`, `stepUsd`, `dayUsd` or `dayTokens` is raised or removed |
+| `testBudget` | Merged key by key | merged layers | not shown |
+| `archon` (with `workflowPlugins`) | Merged key by key, so a nested value such as `workflowPlugins` is replaced whole; an inherited `workflowPlugins`, when the layer sets none, drops the ids the layer removes with `null` | merged layers | `Archon:` lines for `provider`, `model` and `effort`; security line `provider: <id>` for a provider added (`workflowPlugins` not shown) |
+| `providers` | Merged by provider, then key by key under its `keys` | merged layers | not shown |
+| `providerProfiles` | Replaced whole | merged layers | not shown |
+| `policy` | `append` lines appended: the lower layer's lines first, then this layer's | merged layers | `Policy: changed` or `Policy: unchanged`; security line `policy: <line>` for a line removed |
+| `modelSet` | Replaced whole | merged layers; a project's own `workflow-models.yaml` wins over it | security line `provider: <id>` when the set brings in a provider |
+| `modelClasses` | Replaced whole | merged layers for the build and its check; `hb metrics` reads the project's own file only (src/model-classes.mjs) | not shown |
+| `jev` | Replaced whole | merged layers | not shown |
+| `lfs` | Replaced whole | merged layers | not shown |
+| `taskRunLimit` | Replaced whole | merged layers | not shown |
+| `version` | Replaced whole | merged layers for the release id; a bump (`hb build --bump`, `hb upgrade`) reads and writes the project's own file only (`bumpVersion` in src/build.mjs) | not shown |
+| `pump` | Replaced whole | the project's own file only: `hb pump` reads `pump.release` and `pump.lane` there (src/pump.mjs); `pump.lane`, a whole number from 1 to 30 (default 5), is the most tasks one landing batch takes, and `hb pump --land --lane <n>` overrides it for one pump | not shown |
+| `deliveryRetro` | Replaced whole | the project's own file only (src/retro-due.mjs, src/ui-retro.mjs); a lower layer's value is only checked | not shown |
+| `integration` | Replaced whole | the project's own file only, as committed (src/integrate.mjs) | not shown |
+| `workflowRemote` | Replaced whole | the project's own file only; a linked worktree reads its primary checkout's file (components/backlog/lib/remotes.mjs) | not shown |
+| `release` | Replaced whole | merged layers (`hb release` in src/release.mjs, and the build) | not shown |
+| `optimisation`, `improvement` | Merged key by key | merged layers | not shown |
+| Any other top-level key, such as `name`, `agents`, `implementMaxTries` or `checkLimitSeconds` | Replaced whole: the most derived layer that sets it wins | merged layers | not shown |
+
+**A three-layer example.** A small local base, a domain that extends it and a project that extends the domain. A real domain harness extends the shipped profile (`hb:default`, or the builder by git reference) instead of a small local base like this one. The three files sit in sibling folders.
+
+`base/hornbook.json`:
+
+```json
+{
+  "name": "base",
+  "version": "1.0.0",
+  "components": {
+    "notes": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/notes.git", "commit": "1111111111111111111111111111111111111111" } },
+    "lint-guard": { "kind": "plugin", "source": { "type": "git", "url": "https://example.com/lint-guard.git", "commit": "2222222222222222222222222222222222222222" } }
+  },
+  "checks": { "test": "npm test" },
+  "checkTiers": {
+    "quick": { "test": "npm run test:quick" },
+    "full": { "test": "npm test" },
+    "singleTest": ["npm", "test", "--", "{test}"]
+  },
+  "limits": { "runUsd": 20, "stepUsd": 5 },
+  "policy": { "append": ["- Keep changes small."] }
+}
+```
+
+`domain/hornbook.json`, which disables `notes`, removes `lint-guard` and adds `sprites`:
+
+```json
+{
+  "name": "2d-game",
+  "version": "0.1.0",
+  "extends": "../base",
+  "components": {
+    "notes": { "enabled": false },
+    "lint-guard": null,
+    "sprites": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/sprites.git", "commit": "3333333333333333333333333333333333333333" } }
+  },
+  "checks": { "sprite-names": "node check-sprite-names.mjs" },
+  "checkTiers": {
+    "quick": { "sprite-names": "node check-sprite-names.mjs" },
+    "full": { "test": "npm test", "sprite-names": "node check-sprite-names.mjs" },
+    "afterFix": { "sprite-names": "node check-sprite-names.mjs" },
+    "singleTest": ["node", "--test", "{test}"]
+  },
+  "limits": { "runUsd": 40 },
+  "policy": { "append": ["- Sprite files use lowercase kebab-case names."] }
+}
+```
+
+`project/hornbook.json`, which moves `sprites` to another commit and sets its own check command, step limit and check tiers:
+
+```json
+{
+  "name": "my-game",
+  "version": "0.3.0",
+  "extends": "../domain",
+  "components": {
+    "sprites": { "source": { "type": "git", "url": "https://example.com/sprites.git", "commit": "4444444444444444444444444444444444444444" } }
+  },
+  "checks": { "test": "npm run test:all" },
+  "checkTiers": {
+    "quick": { "test": "npm run test:quick" },
+    "full": { "test": "npm run test:all" },
+    "singleTest": ["npm", "test", "--", "{test}"]
+  },
+  "limits": { "stepUsd": 8 },
+  "policy": { "append": ["- Levels live under levels/."] }
+}
+```
+
+The merged result for the project, as `loadManifest` returns it, leaving out `extends` (the project's own), the empty `bases` record hb adds, and the empty `archon`, `testBudget` and `optimisation` maps the merge always returns. `notes` keeps its base fields and is disabled, `lint-guard` is gone, `sprites` has the project's source, `checks` and `limits` merged key by key, the policy lines run base first, and `checkTiers` is the project's own, without the domain's `afterFix`:
+
+```json
+{
+  "name": "my-game",
+  "version": "0.3.0",
+  "components": {
+    "notes": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/notes.git", "commit": "1111111111111111111111111111111111111111" }, "enabled": false },
+    "sprites": { "kind": "skills", "source": { "type": "git", "url": "https://example.com/sprites.git", "commit": "4444444444444444444444444444444444444444" } }
+  },
+  "checks": { "test": "npm run test:all", "sprite-names": "node check-sprite-names.mjs" },
+  "checkTiers": {
+    "quick": { "test": "npm run test:quick" },
+    "full": { "test": "npm run test:all" },
+    "singleTest": ["npm", "test", "--", "{test}"]
+  },
+  "limits": { "runUsd": 40, "stepUsd": 8 },
+  "policy": { "append": ["- Keep changes small.", "- Sprite files use lowercase kebab-case names.", "- Levels live under levels/."] }
+}
+```
+
+**Notes on single settings.**
+
+- **A disabled component.** `{ "enabled": false }` keeps everything else and disables the component. A disabled tool component, such as `"rtk": { "enabled": false }`, stays listed in the release but is not downloaded by `hb apply` or `hb tools`, gets no hook from hb (`hb apply` removes the Codex project hook entry it wrote earlier), and `hb doctor` shows its row as disabled without checking or suggesting its hooks. A command that needs a disabled Archon that is not installed stops with `Archon is not installed: the archon component is disabled, so hb tools does not install it`.
+- **`hb component add` with a base id.** With an id the base already has, it writes that id into the extending file, so its fields merge over the inherited component by id.
+- **`checks: "none"`.** The single string `"none"` declares that no internal check runs. A file's own `"none"` replaces an inherited map, and a file's own map, an empty one included, replaces an inherited `"none"`.
+- **`workflowPlugins`.** An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
+- **`providerProfiles`.** It is inherited whole, or replaced whole by the file's own policy: it never merges key by key, so a project that supplies one must repeat every profile it keeps. Its `accounts` are references only, and each profile's own mapping is checked where it is built. A release built from the policy selects one allowed profile per fresh run with `--profile <id>` (or the first allowed when omitted), and an explicit profile is refused on a release built without the run-time selection capability. See [provider profiles](models.md#provider-profiles).
+- **`modelClasses`.** The manifest check takes the value the extending file sets, and the base's otherwise; `hb metrics` reads it from the project's own manifest file only, because it runs offline and never fetches a base. See [model classes](models.md#model-classes).
 
 ### Moving a project's own harness into a domain harness
 

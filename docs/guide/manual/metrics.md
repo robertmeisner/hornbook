@@ -2,7 +2,7 @@
 
 The Metrics view shows how fast and how well delivery goes for one model [cohort](glossary.md#cohort), beside the previous period and over six weeks. It opens at `/p/<project>/metrics` on the last seven days; the Period selector offers 7, 14 or 30 days, and `?since=` and `?until=` set any range. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
-The page is read-only and computes no measure: every figure is what `hb metrics --json` reports. It only sets a value beside the previous period's to say lower, higher or same.
+The page is read-only and computes no measure: every figure is what `hb metrics --json` reports. It only sets a value beside the previous period's to say lower, higher or same, and whether that is better or worse.
 
 ## The model cohort
 
@@ -22,21 +22,21 @@ Choose a cohort to read its figures; name it when you raise a figure with the co
 
 ### What it shows
 
-Five tiles: Median lead time, First-pass build rate, Median review rounds, Cost per task and Suite time. Three answer a question above the figure (Are builds faster? Do more pass first time? Are they cheaper?) with a finding under it: the current and previous value and the word lower, higher or same. Each tile names its sample size.
+Six tiles lead the page, before the Period and Cohort pickers: Median lead time, First-pass build rate, Median review rounds, Cost per task, Spend and Suite time. Three answer a question above the figure (Are builds faster? Do more pass first time? Are they cheaper?) with a finding under it: the current and previous value, the word lower, higher or same, and better (green) or worse (red). Spend shows the same finding without a question. Each tile names its sample size.
 
 ### The rule
 
-Each tile reads one figure of the report for the shown cohort: lead time and cost per task from the report's headline, first-pass rate and review rounds from the cohort's whole-cohort row. Suite time is the project's own full-suite time and belongs to no cohort. A value the report leaves empty reads missing and is never shown as zero; a previous period with no figure reads `no earlier data` and gives no word.
+Each tile reads one figure of the report for the shown cohort: lead time and cost per task from the report's headline, first-pass rate, review rounds and Spend from the cohort's whole-cohort row; Spend is the cohort's own total for the period, never summed across cohorts. Lower is better for every tile but the first-pass rate, where higher is better; same is neither. Suite time is the project's own full-suite time and belongs to no cohort. A value the report leaves empty reads missing and is never shown as zero; a previous period with no figure reads `no earlier data` and gives no word.
 
 ### How to use it
 
-Read the three questions first. A higher lead time or cost, or a lower first-pass rate, is a reason to look at the step chart and the measure tables for the step behind it. Judge a change by its sample size: a figure from two runs says little.
+Read the three questions and Spend first. A worse word is a reason to look at the step chart and the measure tables for the step behind it. Judge a change by its sample size: a figure from two runs says little.
 
 ## The six-week trend and release ticks
 
 ### What it shows
 
-A small line under each tile with its value for each of the last six weeks, and one finding under the line: the change from the first to the last week with a value, as lower, higher or same with its percent of the first value, and how many of the six weeks had a value. A thin vertical tick marks each week a release was activated in; hover it for the release and day.
+A small line under each tile with its value for each of the last six weeks, and one finding under the line: the change from the first to the last week with a value, as lower, higher or same with its percent of the first value and better or worse, and how many of the six weeks had a value. A thin vertical tick marks each week a release was activated in; hover it for the release and day.
 
 ### The rule
 
@@ -54,7 +54,7 @@ Median build time per day: the shown cohort's median [build](glossary.md#build) 
 
 ### The rule
 
-The days are UTC days. A day with no build of this cohort has no point, and the legend says on how many days the cohort built. When the previous period had no builds of the cohort, it has no line and its legend says so. Releases older than the newest five are counted, not drawn.
+The days are UTC days: the chart draws every UTC day the period touches, so a seven-day period that starts mid-day draws eight, and the day count, the legend's dates and the axis all use the drawn days. A day with no build of this cohort has no point, and the legend says on how many days the cohort built. When the previous period had no builds of the cohort, it has no line and its legend says so. Releases older than the newest five are counted, not drawn.
 
 ### How to use it
 

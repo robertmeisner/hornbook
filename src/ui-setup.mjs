@@ -5,7 +5,8 @@
 // provider-profiles.json, the run journal, the manifest, the ledger's hb.json at the pinned revision and the task
 // script's `start --json` and `brief --json`. Every field it shows is picked by name from those sources, so a
 // credential value never reaches the page: a key is named present or missing, never shown. A source that cannot be read
-// is named with its reason. Each part links to the guide section that explains it, at the commit the page pinned.
+// is named with its reason. DH-1834: each part links its manual section; one fold after the parts names each part's
+// sources and links the guide sections that explain it, at the commit the page pinned.
 // DH-1370: the view does not wait for `hb doctor`: each doctor place says it is being computed and the page refreshes
 // itself until the doctor read settles. DH-1415: the page starts every read when it starts, and the view answers once the
 // release record, the manifest and hb.json are read; `start`, `brief` and doctor places say they are being computed until
@@ -209,7 +210,7 @@ function guideLinks(project, links) {
     if (ids.error) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} cannot be read (${esc(ids.error)})</span>`;
     const id = slug(heading);
     if (!ids.has(id)) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} has no such heading</span>`;
-    return `<a class="guide-link" href="${esc(addressOf(project.key, file))}#${esc(encodeURIComponent(id))}">Guide: ${esc(heading)}</a>`;
+    return `<a class="guide-link" href="${esc(addressOf(project.key, file))}#${esc(encodeURIComponent(id))}">${esc(heading)}</a>`;
   }).join('');
 }
 
@@ -219,7 +220,6 @@ const problems = (sources) => {
   const bad = sources.filter((s) => s.problem);
   return bad.length ? `<ul class="source-problems">${bad.map((s) => `<li class="source-problem">${esc(s.label)} cannot be read: ${esc(s.problem)}</li>`).join('')}</ul>` : '';
 };
-const sourcesLine = (sources) => `<p class="source">Read from ${sources.map((s) => `${esc(s.label)}${s.pending ? ' (being computed)' : ''}`).join(', ')}.</p>`;
 const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 // DH-1752: every cell names its column, so a narrow window shows each row as a card (the @container rule below).
 const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td data-label="${esc(head[i] ?? '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -237,12 +237,17 @@ const shown = (v) => (plain(v) && plain(v) !== 'n/a' ? esc(plain(v)) : dash);
 // DH-1752: a time as a person reads it, "14 Dec 2026, 19:14 UTC"; text that is no time stays as written.
 const when = (at) => (Number.isFinite(Date.parse(at)) ? `${dateText(at)} UTC` : plain(at));
 
-// DH-1752: `def` is the part's one-line definition, shown first under its title.
-function part(project, { id, title, def = '', sources, body, wide = false }) {
-  return `<section class="setup-part${wide ? ' wide' : ''}" id="${id}" aria-labelledby="${id}-title"><div class="part-head"><h2 id="${id}-title">${esc(title)}</h2>${howLink(project.key, 'setup', title.toLowerCase().replaceAll(' ', '-'))}<div class="guide">${guideLinks(project, GUIDE[id])}</div></div>
-${def ? `<p class="part-def">${esc(def)}</p>` : ''}${problems(sources)}${body}
-${sourcesLine(sources)}</section>`;
+// DH-1752: `def` is the part's one-line definition, shown first under its title. DH-1834: the part's sources and guide
+// sections go to the Sources and guides fold, so a part returns them beside its markup.
+function part(project, { id, title, def = '', sources, body }) {
+  const html = `<section class="setup-part" id="${id}" aria-labelledby="${id}-title"><div class="part-head"><h2 id="${id}-title">${esc(title)}</h2>${howLink(project.key, 'setup', title.toLowerCase().replaceAll(' ', '-'))}</div>
+${def ? `<p class="part-def">${esc(def)}</p>` : ''}${problems(sources)}${body}</section>`;
+  return { id, title, sources, html };
 }
+
+// DH-1834: one closed fold after the parts: per part, the sources it was read from and its guide sections.
+const sourcesFold = (project, parts) => `<details class="setup-sources"><summary>Sources and guides</summary>${table(['Part', 'Read from', 'Guide'],
+  parts.map((p) => [`<strong>${esc(p.title)}</strong>`, p.sources.map((s) => `${esc(s.label)}${s.pending ? ' (being computed)' : ''}`).join(', '), guideLinks(project, GUIDE[p.id])]))}</details>`;
 
 // ---- The parts ---------------------------------------------------------------------------------------------------
 
@@ -260,7 +265,7 @@ function workPart(project, { release, profiles, journal, doctor, work }) {
     `${esc(j.signIn.label)}${j.signIn.reference ? ` <code>${esc(j.signIn.reference)}</code>` : ''}`, j.sign === 'computing' ? computing : state(SIGN_TEXT[j.sign])]);
   const body = release.value ? `${issues}<p class="note">${esc(using)}</p>${table(['Job', 'Provider', 'Model', 'Effort', 'Signs in with', 'State'], rows)}` : issues;
   return part(project, { id: 'work', title: 'How your work runs', def: 'Who does each job in a run: its provider, model and effort, and the account or key hb signs in with.',
-    sources: [release, profiles, journal, doctor, ENV_SRC], body, wide: true });
+    sources: [release, profiles, journal, doctor, ENV_SRC], body });
 }
 
 // DH-1600: the "Updates on GitHub" row from the update checker's status, read from its cache file on each render.
@@ -289,7 +294,7 @@ function releasePart(project, { release, doctor, updates }) {
   if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', shown(v.hb)]);
   else if (doctor.pending) rows.push(['Previous release', computing], ['hb reading it now', computing]);
   if (updates) rows.push(['Updates on GitHub', updatesRow(updates)]);
-  return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: `${facts(rows)}<p class="note">The pinned versions are shown. Updates on GitHub is checked at most once a day, only while no runs are in progress; the update guide says how to take a newer release.</p>`, wide: true });
+  return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: facts(rows) });
 }
 
 // DH-1391: the component's own texts from the release record, each under its label; an older record carries none.
@@ -315,7 +320,7 @@ function componentsPart(project, { release, doctor }) {
         d ? shown(d.installed) : unread, d ? shown(d.active) : unread, d ? shown(d.authenticated) : unread];
     }))
     : '';
-  return part(project, { id: 'components', title: 'Components', sources: [release, doctor], body, wide: true });
+  return part(project, { id: 'components', title: 'Components', sources: [release, doctor], body });
 }
 
 // The sign-in state doctor reports for one account on its archon row ("codex true, claude false (...)").
@@ -370,8 +375,7 @@ function accountsPart(project, { release, manifest, doctor, env }) {
   const keyRows = [...keys].map(([name, why]) => [`<code>${esc(name)}</code>`, esc(why), state(typeof env[name] === 'string' && env[name] !== '' ? 'present' : 'missing')]);
   if (doctor.pending) keyRows.push(['<span class="none">profile keys</span>', 'the provider profiles', computing]);
   const body = `<h3>Accounts</h3>${accounts.length ? table(['Account', 'Where', 'Signed in', 'Usage left'], accounts) : '<p class="empty">The release names no account.</p>'}`
-    + `<h3>Keys</h3>${keyRows.length ? table(['Key', 'Needed by', 'State'], keyRows) : '<p class="empty">No key is needed.</p>'}`
-    + '<p class="note">A key is named present or missing in the UI process, never shown; its presence does not prove API access.</p>';
+    + `<h3>Keys</h3>${keyRows.length ? table(['Key', 'Needed by', 'State'], keyRows) : '<p class="empty">No key is needed.</p>'}`;
   return part(project, { id: 'accounts', title: 'Accounts and keys', def: 'How hb signs in to each provider: an account on this machine or a key in its environment.',
     sources: [release, manifest, doctor, ENV_SRC], body });
 }
@@ -456,13 +460,12 @@ function runProfiles(manifest, doctor, env, inUse) {
   const allowedLine = p.status === 'ok' ? `<p>Allowed: ${list(p.allowed).map((id) => `<span class="state">${esc(plain(id))}${id === p.default ? ' (default)' : ''}</span>`).join(' ') || 'none'}${p.selectable ? '; a run may select one' : ''}.</p>` : '';
   return allowedLine + (p.selectable ? '' : `<p class="note">This release's profiles are a roster only: ${conventional}</p>`)
     + (rows.length ? table(['Profile', 'Type', 'Reference', 'Readiness'], rows, 'auth') : '<p class="empty">The release lists no profile.</p>')
-    + fallbackLine(nextFallback(p, { env, now: Date.now() }))
-    + `<p class="note">A key's presence in the UI process is configuration only; it does not prove API access.</p>${extra}`;
+    + fallbackLine(nextFallback(p, { env, now: Date.now() })) + extra;
 }
 
 function profilesPart(project, { manifest, doctor, journal, env, work }) {
   return part(project, { id: 'profiles', title: 'Run profiles', def: 'Named setups a run can choose, each with its own accounts, keys and models.',
-    sources: [manifest, doctor, journal, ENV_SRC], body: runProfiles(manifest, doctor, env, work.inUse), wide: true });
+    sources: [manifest, doctor, journal, ENV_SRC], body: runProfiles(manifest, doctor, env, work.inUse) });
 }
 
 // DH-1752: Models: the jobs first, the default for steps not listed, and every step folded, read from the mapping runs use.
@@ -516,7 +519,7 @@ function settingsPart(project, { manifest, settings, brief }) {
     rows.push([name, `${value || 'unknown'} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`, from(brief)]);
   }
   const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src]) => [`<strong>${esc(k)}</strong>`, esc(v), src])) : '<p class="empty">No settings source could be read.</p>';
-  return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body, wide: true });
+  return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body });
 }
 
 function rolesPart(project, { start, brief }) {
@@ -536,7 +539,7 @@ function rolesPart(project, { start, brief }) {
       ? `<details class="setup-fold"><summary>Delegations ${badge(all.length)}</summary>${table(['Role', 'Delegate', 'Delegator', 'Scope', 'Recorded'], all.map((d) => [`<strong>${esc(plain(d?.role))}</strong>`, `<code>${esc(plain(d?.delegate))}</code>`, `<code>${esc(plain(d?.actor))}</code>`, esc(plain(d?.scope)), esc(when(d?.at))]))}</details>`
       : `<h3>Delegations ${badge(0)}</h3><p class="empty">No delegation is recorded on the ledger.</p>`;
   }
-  return part(project, { id: 'roles', title: 'Roles and delegations', sources: [start, brief], body, wide: true });
+  return part(project, { id: 'roles', title: 'Roles and delegations', sources: [start, brief], body });
 }
 
 const CONTENTS = [['work', 'How your work runs'], ['accounts', 'Accounts and keys'], ['models', 'Models'], ['profiles', 'Run profiles'], ['release', 'Release'], ['components', 'Components'], ['settings', 'Settings'], ['roles', 'Roles']];
@@ -553,58 +556,52 @@ async function setupView(project, readers, signal, now) {
   const work = howWorkRuns({ rows: read.journal.value ?? [], roster: doctor.value?.profiles, profiles: read.profiles.value ? list(obj(read.profiles.value).profiles) : null,
     release: read.release.value, env, accounts: (provider) => signedIn(doctor, provider), pending: Boolean(doctor.pending) });
   const all = { ...read, doctor, start, brief, updates, env, work };
+  const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, rolesPart].map((render) => render(project, all));
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
 <nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 <p class="lead">How the harness is set up for ${esc(project.name)}.</p>
 ${waiting.length ? `${REFRESH}${waitingFor('Some parts are still being computed', { since: Math.min(...waiting.map((s) => s.since)), now, cls: 'note' })}\n` : ''}<div class="setup">
-${workPart(project, all)}
-${accountsPart(project, all)}
-${modelsPart(project, all)}
-${profilesPart(project, all)}
-${releasePart(project, all)}
-${componentsPart(project, all)}
-${settingsPart(project, all)}
-${rolesPart(project, all)}
+${parts.map((p) => p.html).join('\n')}
+${sourcesFold(project, parts)}
 </div>`;
 }
 
 const SETUP_STYLE = `
-.setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px;align-items:start}
+.setup{display:grid;gap:18px}
 .setup-contents{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
 .setup-contents a{padding:4px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:13px;font-weight:600;color:var(--accent);text-decoration:none}
 .setup-contents a:hover{background:var(--accent-soft)}
 .setup-part{scroll-margin-top:12px;margin:0;padding:18px 20px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
-.setup-part.wide{grid-column:1/-1}
 .part-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 14px}
 .part-head h2{margin:0;font-size:17px}
 .part-head>.how-link{margin:0 auto 0 -6px}
 .setup .part-def{margin:-6px 0 12px;font-size:14px}
 .setup .setup-problems{margin:0 0 12px;padding:10px 14px 10px 30px;border-radius:12px;background:var(--warn-bg);color:var(--warn);font-size:13px}
 .setup .setup-problems li+li{margin-top:4px}
-.guide{display:flex;flex-wrap:wrap;gap:6px}
-.guide-link,.guide-missing{display:inline-block;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;text-decoration:none}
-.guide-link{background:var(--accent-soft);color:var(--accent)}
+.guide-link,.guide-missing{display:block}
+.guide-link{color:var(--accent);text-decoration:none}
 .guide-link:hover{text-decoration:underline}
-.guide-missing{background:var(--panel-2);color:var(--muted);font-weight:500}
-.setup h3,.setup .setup-fold>summary{display:flex;align-items:center;gap:6px;margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
-.setup .setup-fold>summary{display:list-item;cursor:pointer;font-weight:600}
+.guide-missing{color:var(--muted)}
+.setup h3,.setup .setup-fold>summary,.setup .setup-sources>summary{display:flex;align-items:center;gap:6px;margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.setup .setup-fold>summary,.setup .setup-sources>summary{display:list-item;cursor:pointer;font-weight:600}
+.setup>.setup-sources>summary{margin-top:0}
 .setup h3 .badge,.setup .setup-fold>summary .badge{margin-left:2px}
 .setup .facts{margin:12px 0 0}
 .setup-table-wrap{container-type:inline-size;overflow-x:auto;border:1px solid var(--line);border-radius:12px}
 table.setup-table{width:100%;border-collapse:collapse;font-size:13px}
 table.setup-table th,table.setup-table td{padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:break-word;word-break:normal}
-table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+table.setup-table thead th{font-size:13px;font-weight:600;color:var(--muted)}
 table.setup-table tbody tr:last-child>*{border-bottom:0}
 .setup code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup code.route-ref{display:inline-block;min-width:14ch;white-space:normal;overflow-wrap:anywhere}
 .setup .auth .type{white-space:nowrap}
 .setup .sub{display:block;margin-top:3px;font-size:12px}
-@container (max-width:620px){table.setup-table thead{display:none}table.setup-table,table.setup-table tbody,table.setup-table tr,table.setup-table td{display:block}table.setup-table tr{padding:6px 0;border-bottom:1px solid var(--line)}table.setup-table tbody tr:last-child{border-bottom:0}table.setup-table td{padding:3px 12px;border-bottom:0}table.setup-table td[data-label]::before{content:attr(data-label);display:block;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}table.setup-table code{white-space:normal;overflow-wrap:break-word}}
+@container (max-width:620px){table.setup-table thead{display:none}table.setup-table,table.setup-table tbody,table.setup-table tr,table.setup-table td{display:block}table.setup-table tr{padding:6px 0;border-bottom:1px solid var(--line)}table.setup-table tbody tr:last-child{border-bottom:0}table.setup-table td{padding:3px 12px;border-bottom:0}table.setup-table td[data-label]::before{content:attr(data-label);display:block;font-size:13px;font-weight:600;color:var(--muted)}table.setup-table code{white-space:normal;overflow-wrap:break-word}}
 .setup .state{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 .setup .state.ok{background:var(--state-ok-bg);color:var(--state-ok)}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}
-.setup .none,.setup .from,.setup .note,.setup .source{color:var(--muted)}
+.setup .none,.setup .from,.setup .note{color:var(--muted)}
 .setup .from{font-size:12px}
 .setup .about-fold{margin:4px 0 0;font-size:12px}
 .setup .about-fold>summary{cursor:pointer;color:var(--muted);font-weight:600}
@@ -612,7 +609,6 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .about dt{margin:4px 0 0;font-weight:600;color:var(--muted)}
 .setup .about dd{margin:0}
 .setup .note{margin:12px 0 0;font-size:13px}
-.setup .source{margin:14px 0 0;font-size:12px}
 `;
 
 // DH-1231's Setup view: it reads the ledger through the page's verified task script. The route context's `setup` holds

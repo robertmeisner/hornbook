@@ -1395,11 +1395,18 @@ const commands = {
   },
   async deliver() {
     if (!opts.batch && args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
-    await recoverRelease(project);
+    // DH-1715: stdout holds only the result document; any line written on the way (an in-process integration's node
+    // lines included) goes to stderr until the delivery returns.
+    const onStderr = async (fn) => {
+      const write = process.stdout.write;
+      process.stdout.write = process.stderr.write.bind(process.stderr);
+      try { return await fn(); } finally { process.stdout.write = write; }
+    };
+    await onStderr(() => recoverRelease(project));
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     if (opts.batch) {
-      const batch = await deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, profile: opts.profile });
+      const batch = await onStderr(() => deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, profile: opts.profile }));
       show(batch);
       for (const l of batch.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
       if (batch.outcome === 'blocked') {
@@ -1408,7 +1415,7 @@ const commands = {
       }
       return;
     }
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile });
+    const result = await onStderr(() => deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile }));
     show(result);
     if (result.outcome === 'blocked') {
       process.exitCode = 1;

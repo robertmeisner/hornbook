@@ -123,6 +123,15 @@
           }
         }
       },
+      "claude-personal": {
+        "modelSet": "claude-only",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "claudeConfigDir": "/home/user/.claude"
+          }
+        }
+      },
       "claude-subscription": {
         "modelSet": "claude-only",
         "modelClass": "frontier",
@@ -151,6 +160,7 @@
       }
     },
     "allowed": [
+      "claude-personal",
       "claude-subscription",
       "claude-api",
       "pi"

@@ -20,7 +20,7 @@ import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
-import { appWorktrees } from './app-worktrees.mjs';
+import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -658,7 +658,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   return {
-    appWorktrees: part(() => appWorktrees(project, { route, env })),
+    appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     release, runs, lane, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
@@ -828,12 +828,17 @@ function goalsRows(goals) {
     ...(goals.review ? [`  ${reviewLine(goals.review)}`] : [])];
 }
 
+// More than three app worktrees behind fold into one line, the most recently changed first (DH-1771); hb doctor keeps one warning each.
+const appsLine = ({ ref, entries }) => `app worktrees behind ${ref}: ${entries.length}; the most recently changed: ${entries.slice(0, 3)
+  .map((e) => `${e.path} (${e.branch ?? 'detached'})${e.current ? ' (this checkout)' : ''}: ${updateCommand(e, ref)}`).join('; ')}; all ${entries.length} with their state and command: hb doctor`;
+
 // now: the time the brief was read at, from which every ` waiting <age>` is counted.
 export function briefText(result, now = new Date().toISOString()) {
   if (result.noHarness) return result.text;
   const lines = [];
   const apps = result.appWorktrees;
-  if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
+  if (apps?.entries?.length > 3) lines.push(appsLine(apps));
+  else if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor));

@@ -185,7 +185,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   const paused = listed('approve', { id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, message: 'Backlog task DH-2 (version x): Task 2' });
   const p2 = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs: [...runs, paused] }) });
   const withPaused = await read(p2.url, '/p/shop/overview');
-  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
+  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span></a><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
   assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '1 Dec 11:04', '8m 00s']);
   assert.match(first[2], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
@@ -352,7 +352,7 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
 // With the page clock T0 on 2026-12-01, the three weekly reads are those of the Metrics view (TREND in test/ui-metrics.test.mjs).
 const WEEKLY = [['--since', '2026-11-25', '--until', '2026-12-02'], ['--since', '2026-11-11', '--until', '2026-11-18'], ['--since', '2026-10-28', '--until', '2026-11-04']];
 const COHORT = 'hornbook-task.review=claude/claude-opus-5-5 high';
-const TITLE = 'claude/claude-opus-5-5 · effort high';
+const TITLE = 'Builds · claude-opus-5-5 high';
 const HOUR = 3600000;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // A report with one window per week ({ lead, pass }; null: the cohort has no row that week).
@@ -512,7 +512,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
     needsYou: [{ id: 'DH-1', outcome: 'Acceptance' }, { id: 'DH-2', outcome: 'PO approval' }],
     done: [{ id: 'DH-3' }, { id: 'DH-4' }, { id: 'DH-5' }], runs: [run], metrics: headlineReader(0.75, 4.2),
   });
-  const body = await shop.render();
+  const body = await shop.render(true);
   assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
   assert.match(body, /<section class="ov-panel ov-done" id="done">/, 'the done figure links the list on this page');
   const open = await settleView(() => shop.render(false, [], 'quality=1'));
@@ -566,9 +566,9 @@ test('with ?quality=1, while the 7-day report or the weekly reads are pending, t
 test('when Archon\'s run list cannot be read, Running and Paused show the unknown placeholder, not 0', async () => {
   const shop = inProcess('shop');
   const runCells = (body) => summaryOf(body)[0].slice(2, 4);
-  assert.deepEqual(runCells(await shop.render()), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
+  assert.deepEqual(runCells(await shop.render(true)), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
   const ctx = { now: T0, ownRuns: async () => ({ error: 'archon: connection refused' }) };
-  const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['p', 'shop', 'overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   const missing = '<span class="gap">missing</span>';
   assert.deepEqual(runCells(body), [['/p/shop/workflows', missing], ['/p/shop/workflows', missing]], 'the unknown placeholder the rate and cost use, never 0');
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');

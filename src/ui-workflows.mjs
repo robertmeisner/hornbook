@@ -626,7 +626,7 @@ const roundChips = (project, row, summary) => (row?.artifacts && summary
   ? roundResults(path.resolve(project.dir, row.artifacts), summary.graph.nodes.map((n) => n.round).filter((n) => n !== null)) : new Map());
 
 // The shipped workflows as a person names them; any other workflow keeps its own name.
-const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'hornbook-recheck': 'Recheck', 'hornbook-adjudicate': 'Adjudication', 'hornbook-integrate': 'Landing', 'hornbook-selftest': 'Self-test' };
+export const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'hornbook-recheck': 'Recheck', 'hornbook-adjudicate': 'Adjudication', 'hornbook-integrate': 'Landing', 'hornbook-selftest': 'Self-test' };
 
 // One line on what the run is for and where it stands (DH-1316): the verdict, then from a read step graph its round, the
 // steps done and the step that failed, waits or runs. With no graph read, the noun, task and verdict alone. The failed

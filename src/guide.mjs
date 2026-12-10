@@ -26,10 +26,15 @@ export function readGuideSources(root = builderRoot) {
     if (!fs.existsSync(file)) throw new Error(`missing guide source ${rel}; the builder cannot build the hb-guide skill without it`);
     out[key] = fs.readFileSync(file, 'utf8');
   }
+  out.topics = readTopics(root);
+  return out;
+}
+
+// The topic files of readGuideSources alone; prepareSource rebuilds the guide's Topics list from them (DH-1783).
+export function readTopics(root = builderRoot) {
   const dir = path.join(root, TOPICS);
   const names = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name).sort() : [];
-  out.topics = Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
-  return out;
+  return Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
 }
 
 // The text between `const USAGE = \`` and the closing backtick in bin/hb.mjs: the commands exactly as hb prints them.

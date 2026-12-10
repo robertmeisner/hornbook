@@ -73,6 +73,9 @@ const hrefs = (html) => [...html.matchAll(/class="task-link" href="([^"]*)">([^<
 const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="layout-switch" aria-label="Layout">([\s\S]*?)<\/nav>/, 'a Board, List and Links switch')
   .matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]+)<\/a>/g)].map(([, href, on, label]) => [label, [decode(href), Boolean(on)]]));
 const BOARD_ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+// DH-1749: the Find form, and the Find results as [id, address].
+const findOf = (body) => part(body, /<form class="task-find"[^>]*>([\s\S]*?)<\/form>/, 'a Find field');
+const findLinks = (body) => [...body.matchAll(/<a class="find-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
 const navEntry = (body, label) => part(body, new RegExp(`(<(?:a|span) class="section-link[^"]*"[^>]*>(?:(?!<\\/?(?:a|span) class="section-link)[\\s\\S])*?${label}<\\/(?:a|span)>)`), `a ${label} nav entry`);
 
 test('the Tasks list layout lists tasks by stage with links and cut waiting reasons, and pairs each task with its detail pane', async (t) => {
@@ -189,6 +192,20 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
     assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4', true], List: ['/p/shop/tasks?task=DH-4&layout=list', false], Links: ['/p/shop/tasks?task=DH-4&links=1', false] }, `${address}: the switch keeps the chosen task`);
   }
 
+  // DH-1749 criterion 3: the Find field sits beside the switch, and an exact id in any case opens its task as ?task= does.
+  const opened = await at('/p/shop/tasks?find=dh-2');
+  assert.match(opened, /<div class="tasks-bar"><nav class="layout-switch" aria-label="Layout">[\s\S]*?<\/nav><form class="task-find"/, 'the Find field sits beside the switch');
+  assert.match(findOf(opened), /<input type="search" name="find" value="dh-2"/, 'the field keeps the text');
+  assert.equal(paneOf(opened), paneOf(await at('/p/shop/tasks?task=DH-2')), "DH-2's pane, as ?task=DH-2 shows it");
+  assert.deepEqual(marked(opened), [['IMPLEMENTING', 'DH-2']], "DH-2's card is marked current");
+  // DH-1749 criterion 4: words list the tasks holding every word, each a link that selects it; no match is one line.
+  const words = await at('/p/shop/tasks?find=task%202');
+  assert.deepEqual(findLinks(words), [['DH-2', '/p/shop/tasks?task=DH-2']], 'DH-2 alone, linked to its task address');
+  assert.ok(!words.includes('class="task-pane"'), 'words select no task');
+  const none = await at('/p/shop/tasks?find=zzzz');
+  assert.deepEqual(none.match(/<p class="empty find-none">[^<]*<\/p>/g), ['<p class="empty find-none">No task matches “zzzz”.</p>'], 'one line says no task matches');
+  assert.deepEqual(findLinks(none), []);
+
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });
@@ -295,6 +312,25 @@ test('the board selects by path over ?task=, and a ?task= value that is not a pl
     assert.deepEqual(marked(body), [], `${q}: nothing is marked`);
     assert.ok(!body.includes('class="task-pane"'), `${q}: no pane`);
   }
+});
+
+// DH-1749: Find in-process: the form keeps the layout, Links and Done choices; words list at most 20 tasks above the
+// view, in board order, with how many match; on Links an exact id finds a task of the kept --all read.
+test('the Find form keeps layout, links and done, and words list the first 20 matches above the view in board order', async () => {
+  const tasks = Array.from({ length: 25 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Task ${i + 1}`, stage: i % 2 ? 'IDEA' : 'READY', ordinal: i + 1 }));
+  const body = await route(tasks, ['tasks'], 'layout=list&done=all&links=on&find=TASK');
+  const hidden = [...findOf(body).matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(([, n, v]) => [n, v]);
+  assert.deepEqual(hidden, [['layout', 'list'], ['links', 'on'], ['done', 'all']], 'the form keeps the layout, Links and Done choices');
+  assert.match(body, /<\/form><\/div>\n<section class="find-results" aria-label="Find results"><p class="find-count">The first 20 of 25 tasks that match “TASK”<\/p>[\s\S]*?<\/section>\n<div class="tasks-view">/, 'the results sit above the view with their count');
+  const idea = tasks.filter((t) => t.stage === 'IDEA').map((t) => t.id), ready = tasks.filter((t) => t.stage === 'READY').map((t) => t.id);
+  assert.deepEqual(findLinks(body).map(([id]) => id), [...idea, ...ready].slice(0, 20), 'IDEA before READY, as the board orders them');
+  assert.equal(findLinks(body)[0][1], '/p/shop/tasks?task=DH-2&layout=list&links=on&done=all', 'a result keeps the choices too');
+  const plain = await route(tasks, ['tasks'], '');
+  assert.deepEqual([...findOf(plain).matchAll(/type="hidden"/g)], [], 'a plain board keeps no hidden choice');
+  assert.ok(!plain.includes('find-results') && !plain.includes('find-none'), 'and lists no results');
+  const linked = await route([{ id: 'DH-7', title: 'Closed one', stage: 'CLOSED' }], ['tasks'], 'links=1&find=dh-7');
+  assert.match(paneOf(linked), /<h2 class="pane-title" title="DH-7 Shown DH-7">/, 'on Links an exact id opens its task');
+  assert.match(findOf(linked), /<input type="hidden" name="links" value="1">/);
 });
 
 test('a CLOSED group is capped the same way, and an open-work group keeps every row', async () => {

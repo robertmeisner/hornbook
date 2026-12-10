@@ -114,7 +114,7 @@ test('states: the Setup row tells source, release and unavailable apart', async 
   const project = page();
   assert.equal((await render(project, shown.checker)).text, 'not checked yet; checks after 15 minutes with no runs in progress');
   const cases = [
-    ['newer release', { stdout: refs('v0.11.0', 'v0.13.0', 'v0.14.0-rc.1') }, 0, /^newer release 0\.13\.0 checked 20\d\d-\d\d-\d\d \d\d:\d\d UTC$/, [`${URL}/releases/tag/v0.13.0`]],
+    ['newer release', { stdout: refs('v0.11.0', 'v0.13.0', 'v0.14.0-rc.1') }, 0, /^newer release 0\.13\.0 checked \d{1,2} [A-Z][a-z]{2} 20\d\d, \d\d:\d\d UTC$/, [`${URL}/releases/tag/v0.13.0`]],
     ['newer source, remote HEAD missing locally', { stdout: refs('v0.12.0') }, 128, new RegExp(`^newer source ${HEAD.slice(0, 12)} checked .+ UTC$`), [`${URL}/commit/${HEAD}`]],
     ['newer source, not an ancestor', { stdout: refs() }, 1, new RegExp(`^newer source ${HEAD.slice(0, 12)} checked .+ UTC$`), [`${URL}/commit/${HEAD}`]],
     ['both', { stdout: refs('v1.0.0') }, 1, new RegExp(`^newer release 1\\.0\\.0 and source ${HEAD.slice(0, 12)} checked .+ UTC$`), [`${URL}/releases/tag/v1.0.0`, `${URL}/commit/${HEAD}`]],
@@ -171,5 +171,5 @@ test('safe: one credential-free bounded https ls-remote', async () => {
   for (let m = 1; m <= 60; m += 1) await r.tick(T0 + IDLE_MS + m * MIN);
   assert.equal(r.calls.length, 1, 'a timed-out lookup is not retried');
   assert.deepEqual(r.entry().result, { reason: 'no answer within 10 seconds' });
-  assert.match((await render(page(), r.checker)).text, /^unavailable no answer within 10 seconds checked 2026-12-01 08:15 UTC$/);
+  assert.match((await render(page(), r.checker)).text, /^unavailable no answer within 10 seconds checked 1 Dec 2026, 08:15 UTC$/);
 });

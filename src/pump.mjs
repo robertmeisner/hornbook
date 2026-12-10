@@ -27,7 +27,7 @@ import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflow
 import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
-import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
@@ -154,7 +154,8 @@ export function launchOutcomes(project) {
 //   order, each with its priority; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
 //   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at }] the closed lanes recorded
-//   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
+//   (closedLaneConflicts), optional and none without it; openConflicts?() -> [{ task, at, withIntegration }] the open lane
+//   recorded (openLaneConflicts), optional and none without it; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
@@ -412,8 +413,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
   // integration branch into such a branch and does nothing for any other, so it is asked once after a failed start,
   // never while a run of the task is live (that run's own publish refuses a branch that moved). True when it pushed.
-  // A merge conflict concerns this task alone and is named once; every other refusal may concern every task, so the
-  // caller keeps its stop.
+  // A merge conflict concerns this task alone and gets its hornbook-conflict repair (DH-1790, startBuild); every other
+  // refusal may concern every task, so the caller keeps its stop.
   const refreshed = (task, deferredStart) => {
     if (busy(task)) return false;
     let r;
@@ -422,16 +423,26 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         tell(`refresh-deferred:${task}:${e.message}`, `deferred refresh of ${task}: ${e.message}`);
         return HELD;
       }
-      if (/conflicts in/.test(e.message)) {
-        conflicts.add(task);
-        const why = e.message.split('\n')[0].replace(/^(task [a-z]+: )+/, '').split(';')[0].slice(0, 300);
-        need(`conflict:${task}`, `${task} stays claimed by ${actor} without a build, and this pump goes on with the other READY tasks: ${why}; hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run hornbook-task --task ${task} --as ${actor}`);
-      }
+      if (/conflicts in/.test(e.message)) conflicts.add(task);
       return false;
     }
     if (r?.outcome !== 'pushed') return false;
     say(`${task} refreshed from harness ${r.release?.from} to ${r.release?.to} and pushed${deferredStart ? '' : '; starting its build again'}`);
     return true;
+  };
+  // A claimed task whose refresh stopped on a merge conflict (DH-1790): one hornbook-conflict run per claim receipt per
+  // pump, then one build under that receipt once the run is recorded passed. The entry { receipt, since, run, named }
+  // belongs to the claim with that actor and since; the repair takes no build place.
+  const claimRepairs = (memo.claimRepairs ??= new Map());
+  const handSteps = (task) => `hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run hornbook-task --task ${task} --as ${actor}`;
+  const startRepair = async (task, entry) => {
+    if (heldRoutes(CONFLICT_RUN).length) return;
+    const result = await started('conflict repair', CONFLICT_RUN, task, undefined, undefined, true);
+    if (result === true) entry.run = runs[runs.length - 1].id;
+    // A deferred, paced, held or placeless start is tried again in a later cycle.
+    if (result !== false) return;
+    entry.named = true;
+    need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: its branch conflicts with main and the ${CONFLICT_RUN} repair did not start: ${String(startError ?? 'no work').slice(0, 300)}; ${handSteps(task)}`);
   };
   const startBuild = async (task, attempt, retrying = false) => {
     const refreshHeld = () => retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'));
@@ -458,7 +469,15 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       return result;
     }
     deferred.delete(task);
-    if (attempt.fromReady && result === false && !conflicts.has(task)) {
+    if (result === false && conflicts.has(task)) {
+      if (once(`claim-repair:${task}:${attempt.receipt}`)) {
+        const entry = { receipt: attempt.receipt, since: claims.get(task)?.since ?? readStatus(task)?.claim?.at, run: null, named: false };
+        claimRepairs.set(task, entry);
+        await startRepair(task, entry);
+      }
+      return result;
+    }
+    if (attempt.fromReady && result === false) {
       // A start that fails may fail for every task, so this pump claims no further task.
       memo.tried.add('build-start-failed');
       need(`claimed:${task}`, `${task} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run hornbook-task --task ${task} --as ${actor}, then start the pump again`);
@@ -583,8 +602,32 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       }
     }
   }
+  // The claim repairs (DH-1790), with or without --land: an entry ends when the brief shows another claim or the task
+  // left IMPLEMENTING, or once the build after a passed repair started; a repair that failed is named once and kept, so
+  // nothing more starts for that claim.
+  for (const [task, entry] of claimRepairs) {
+    const claim = claims.get(task), row = (brief.next ?? []).find((n) => n.id === task);
+    if (claim?.actor?.id !== actor || (entry.since && claim.since !== entry.since) || (row && row.stage !== 'IMPLEMENTING')) { claimRepairs.delete(task); continue; }
+    entry.since ??= claim.since;
+    if (entry.named) continue;
+    if (!entry.run) { if (!busy(task)) await startRepair(task, entry); continue; }
+    const r = runs.find((x) => x.id === entry.run);
+    if (!r || r.live || r.stale || r.status === 'paused') continue;
+    const verdict = recorded.get(r.id);
+    if (verdict === 'passed') {
+      if (busy(task) || live('hornbook-task').length >= builds || !mine(task, 'its build after the conflict repair') || held(task, 'build') || heldRoutes('hornbook-task').length) continue;
+      const result = await started('build', 'hornbook-task', task, undefined, entry.receipt);
+      // A refused start has said its line; a deferred, paced or placeless one is tried again in a later cycle.
+      if (result === true || result === false || result === CLAIM_CHANGED) claimRepairs.delete(task);
+    } else if (['failed', 'cancelled'].includes(r.status) || verdict === 'blocked') {
+      entry.named = true;
+      need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: the ${CONFLICT_RUN} run ${r.id} of its conflict with main ${verdict === 'blocked' ? 'was recorded blocked' : r.status}, its conflict-handoff.json says why, and this pump starts nothing more for this claim; ${handSteps(task)}`);
+    }
+  }
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
+    // A claim whose conflict repair this pump follows is left to that repair.
+    if (claimRepairs.has(n.id)) continue;
     // Under --land the landing step below takes the tasks at VERIFY and names what it cannot land.
     if (land && n.stage === 'VERIFY') continue;
     // Another actor's claimed work is that actor's to run.
@@ -850,10 +893,11 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
   }
 
-  // (e) Under --land, one lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started
-  // here and not awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second
-  // lane until it ends. An error its own steps do not catch is said once and ends only that landing.
-  if (land) await repairConflicts();
+  // (e) Every cycle, with or without --land, starts the conflict repairs the lanes call for (DH-1849). Under --land, one
+  // lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started here and not
+  // awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second lane until it
+  // ends. An error its own steps do not catch is said once and ends only that landing.
+  await repairConflicts();
   if (land && !memo.landing) {
     memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => { memo.landing = null; });
   }
@@ -863,20 +907,20 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // started since then is that conflict's repair. A failed one is named once and never started again for it; a passed
   // one gets the code recheck of its repaired head (DH-1384), and a later lane's conflict starts a new run.
   async function repairConflicts() {
-    // A pump started again (after each activation) reads once what the closed lanes recorded, for the tasks still at
-    // VERIFY and for a repaired task at REVIEW, whose pushed head waits for its recheck; a conflict this pump already holds
-    // at a later time stays. A read that fails is tried again next cycle.
-    if (!memo.conflictsRead) {
-      try {
-        const verify = new Set(io.verifying().map((t) => t.id));
-        const repaired = (task, t) => last(CONFLICT_RUN, task)?.started >= t && last(CONFLICT_RUN, task).status === 'completed' && readStatus(task)?.stage === 'REVIEW';
-        for (const c of io.conflicts?.() ?? []) {
-          const t = Date.parse(c.at) || now;
-          if ((verify.has(c.task) || repaired(c.task, t)) && !(memo.conflicts?.get(c.task) >= t)) (memo.conflicts ??= new Map()).set(c.task, t);
-        }
-        memo.conflictsRead = true;
-      } catch (e) { tell(`conflicts:read:${e.message}`, `the conflicts of the closed lanes could not be read (${String(e.message).slice(0, 300)}); this pump starts no repair for them until a later cycle reads them`); }
-    }
+    // Each cycle reads what the closed lanes recorded, so a lane the coordinator landed is repaired too, and the open
+    // lane's conflicts with the integration branch itself, which need not wait for its landing (DH-1849); for the tasks
+    // still at VERIFY and for a repaired task at REVIEW, whose pushed head waits for its recheck. The same conflict in the
+    // open lane and later in its closed record has one `at`, so one run. A conflict this pump already holds at a later
+    // time stays. A read that fails is said once and tried again next cycle.
+    try {
+      const found = [...(io.conflicts?.() ?? []), ...(io.openConflicts?.() ?? []).filter((c) => c.withIntegration)];
+      const verify = found.length ? new Set(io.verifying().map((t) => t.id)) : new Set();
+      const repaired = (task, t) => last(CONFLICT_RUN, task)?.started >= t && last(CONFLICT_RUN, task).status === 'completed' && readStatus(task)?.stage === 'REVIEW';
+      for (const c of found) {
+        const t = Date.parse(c.at) || now;
+        if ((verify.has(c.task) || repaired(c.task, t)) && !(memo.conflicts?.get(c.task) >= t)) (memo.conflicts ??= new Map()).set(c.task, t);
+      }
+    } catch (e) { tell(`conflicts:read:${e.message}`, `the conflicts the lanes recorded could not be read (${String(e.message).slice(0, 300)}); this pump starts no repair for them until a later cycle reads them`); }
     for (const [task, at] of memo.conflicts ?? []) {
       const r = last(CONFLICT_RUN, task), key = `repair:${task}:${at}`;
       if (r && r.started >= at) {
@@ -888,9 +932,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         }
         continue;
       }
-      if (busy(task) || !once(key)) continue;
+      if (busy(task) || memo.tried.has(key) || !mine(task, 'its conflict repair')) continue;
+      once(key);
       const result = await started('conflict repair', CONFLICT_RUN, task);
-      if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+      if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
     }
   }
 
@@ -920,7 +965,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!mine(task, 'its build after the conflict repair') || live('hornbook-task').length >= builds || held(task, 'build') || heldRoutes('hornbook-task').length) return;
     once(key);
     const result = await started(`build (${failing})`, 'hornbook-task', task, undefined, undefined, true);
-    if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+    if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
     else if (result !== true) need(key, `the build of ${task} did not start (${failing}): ${String(startError ?? 'no work').slice(0, 300)}; start it with ${next}`);
   }
 
@@ -931,7 +976,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!rc || rc.started < r.ended) {
       if (busy(task) || !mine(task, 'its recheck') || !once(key)) return;
       const result = await started('code recheck', 'hornbook-recheck', task);
-      if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+      if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
       return;
     }
     if (rc.status === 'failed') return need(`repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task} --subject code`);
@@ -1308,6 +1353,7 @@ export function projectIo(project, actor) {
     },
     verifying: () => taskScript(project, ['list', '--status', 'VERIFY', '--no-fetch', '--json']).tasks,
     conflicts: () => closedLaneConflicts(project),
+    openConflicts: () => openLaneConflicts(project),
     // hb lane itself, so each command takes the host, gates and lock a coordinator's would; run as a process of its own so
     // the pump's cycles go on beside it, and a refusal rejects with its reason.
     async lane(sub, tasks = []) {

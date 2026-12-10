@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { builderRoot } from './identity.mjs';
+import { guideIndex } from './guide-index.mjs';
+import { readTopics } from './guide.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { lockName, manifestName, stateRel } from './names.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
@@ -53,7 +55,10 @@ export function prepareSource(project, version) {
   prepareSourceManifest(project, version);
   const guide = path.join(project, 'docs/guide.md');
   const current = guideVersion(guide);
-  if (current.version !== version) fs.writeFileSync(guide, current.text.replace(guidePattern, `Applies to builder ${version}.$2`));
+  // DH-1783: the Topics list is rebuilt from the topic pages here, at every source build; written only when the text changes.
+  const indexed = guideIndex(current.text, readTopics(project));
+  const text = current.version === version ? indexed : indexed.replace(guidePattern, `Applies to builder ${version}.$2`);
+  if (text !== current.text) fs.writeFileSync(guide, text);
   for (const name of ['package.json', 'package-lock.json']) {
     const file = path.join(project, name);
     if (!exists(file)) continue;

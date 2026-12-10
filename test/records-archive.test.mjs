@@ -156,3 +156,17 @@ test('hb clean --records refuses without a positive whole number of days', () =>
     assert.match(r.stderr, /older-than/, args.join(' '));
   }
 });
+
+test('a rerun never overwrites or removes an earlier archive of the same run', () => {
+  const f = fixture();
+  archiveRecords(f.project, opts(f));
+  const dir = path.join(f.state, 'records-archive');
+  const before = snapshot(dir);
+  // A removal that failed partway leaves part of the run behind, so the run is still eligible.
+  fs.writeFileSync(path.join(f.ws, 'logs', `${R.delivery}.jsonl`), 'left behind\n');
+  const r = archiveRecords(f.project, opts(f));
+  assert.deepEqual(r.failed.map((x) => x.run), [R.delivery]);
+  assert.match(r.failed[0].error, /already exists/);
+  assert.deepEqual(snapshot(dir), before);
+  assert.ok(fs.existsSync(path.join(f.ws, 'logs', `${R.delivery}.jsonl`)));
+});

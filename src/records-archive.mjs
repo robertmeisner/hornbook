@@ -88,6 +88,8 @@ export function tarArchive(file, parts) {
 // any step before the removal fails.
 function archiveOne(dir, r, archiver) {
   const file = path.join(dir, `${r.run}.tar.gz`);
+  // An earlier archive may hold files already removed: it is never overwritten or removed, so the run is left to a person.
+  if (lstat(file)) throw new Error(`${file} already exists, from an earlier archive of this run; its remaining files stay`);
   try {
     archiver(file, r.parts);
     const listed = new Set(run(TAR, ['-tzf', file]).stdout.split(/\r?\n/).map((n) => n.replace(/^\.\//, '')));

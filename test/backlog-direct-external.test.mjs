@@ -9,18 +9,19 @@ import { git, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const OWNER = 'human:robert';
 const REVIEWER = 'claude:reviewer';
+const SECRET_URL = 'https://x-access-token:s3cret-token@example.invalid/org/sibling.git';
 const ENV = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0' };
 
 // Three READY tasks in one migrate write: DH-1 and DH-2 change only the sibling, DH-3 changes this repository. The
 // sibling is a clone of its own bare origin beside the project, holding a base commit and a pushed head that changes
-// schema.sql, and an unpushed commit after it.
+// schema.sql, and an unpushed commit after it. Its origin URL carries a token, which git rewrites to the bare origin.
 function fixture() {
   const { root, project } = setup(0);
   const origin = path.join(root, 'sibling-origin.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
   git(root, 'clone', '-q', origin, 'sibling');
   const sibling = path.join(root, 'sibling');
-  for (const [k, v] of [['user.name', 'tester'], ['user.email', 'tester@example.com'], ['maintenance.auto', 'false']]) git(sibling, 'config', k, v);
+  for (const [k, v] of [['user.name', 'tester'], ['user.email', 'tester@example.com'], ['maintenance.auto', 'false'], ['remote.origin.url', SECRET_URL], [`url.${origin}.insteadOf`, SECRET_URL]]) git(sibling, 'config', k, v);
   const commit = (file, text) => { fs.writeFileSync(path.join(sibling, file), text); git(sibling, 'add', file); git(sibling, 'commit', '-qm', file); return git(sibling, 'rev-parse', 'HEAD'); };
   const base = commit('README', 'sibling\n');
   const head = commit('schema.sql', 'create table t (id int);\n');
@@ -66,7 +67,13 @@ describe('a task delivered in a sibling repository', () => {
   test('the pushed sibling range with its review and checks is recorded and waits for its owner', () => {
     const res = direct('DH-1', p.base, p.head);
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(status('DH-1').stage, 'ACCEPTANCE');
+    const s = status('DH-1');
+    assert.equal(s.stage, 'ACCEPTANCE');
+    // The origin's token stays out of the ledger receipt and the status output; the rest of the URL is kept.
+    git(p.project, 'fetch', '-q', 'origin');
+    const receipt = JSON.parse(git(p.project, 'show', `origin/hb/backlog:${s.direct.receipt}`));
+    assert.deepEqual(receipt.repository, { path: '../sibling', url: 'https://example.invalid/org/sibling.git' });
+    assert.doesNotMatch(JSON.stringify(s) + status('DH-1', false), /s3cret-token|x-access-token/);
   });
 
   test('the owner accepts it and its status names the sibling and its branch', () => {

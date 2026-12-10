@@ -23,6 +23,13 @@ export const stateWord = (state) => WORD[state] ?? String(state);
 // DH-1765: a step's icon and its bar's class come from the shared sign (src/ui-components.mjs); waiting is paused's.
 export const stateIcon = (state) => signIcon(state, stateWord(state));
 
+// DH-1767: each kind of step has one face on a plan and on a run: its kind class, and an AI step's model and effort as
+// its definition gives them (`defined`, from buildGraph; else its own).
+const isAgent = (n) => n.kind === 'agent' || n.kind === 'loop';
+const isPerson = (n) => ['wait', 'approval'].includes(n.kind);
+const kindOf = (n) => (SCRIPT.has(n.kind) ? 'kind-script' : isAgent(n) ? 'kind-ai' : isPerson(n) ? 'kind-person' : 'kind-other');
+const modelOf = (n) => { const { model, effort } = n.defined ?? n; return isAgent(n) ? [model, effort && `effort ${effort}`].filter(Boolean).join(', ') : ''; };
+
 // What kind of step a node is, in plain words, then why it was skipped, failed, stopped or waits (DH-1316).
 const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? 'script'
   : n.kind === 'loop' ? `repeats${n.max ? `, up to ${n.max} passes` : ''}` : ['wait', 'approval'].includes(n.kind) ? "waits for a person's answer" : null);
@@ -41,10 +48,10 @@ const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth,
 const passOf = (n) => (n.pass ? `pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : n.kind === 'loop' ? 'loop' : '');
 const MARK = 20; // px, a bookkeeping step's mark, which shows no name (DH-1793)
 const GAP = 24; // px, between two Flow columns, where the lines turn
-// The px a bar needs to show its name in full: padding, border, icon, name, then a 4 px gap and each other part (with
-// `words`, a Flow bar's state word, DH-1794).
-const minOf = (n, squeezed, words) => (n.bookkeeping ? MARK : Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
-  + [passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
+// The px a bar needs to show its name in full: padding, border (an AI or person step's left edge 3 px wider), icon,
+// name, then a 4 px gap and each other part (with `words`, a Flow bar's model and state word, DH-1767, DH-1794).
+const minOf = (n, squeezed, words) => (n.bookkeeping ? MARK : Math.ceil(32 + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+  + [words ? modelOf(n) : '', passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -149,7 +156,8 @@ function drawnOf(all, { fold = false } = {}) {
   return { rounds, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
 }
 const wordOf = (n) => `<span class="st-word">${esc(stateWord(n.state))}</span>`;
-const laneOf = (n) => (n.bookkeeping ? 'Gates' : n.lane || 'Steps');
+const laneOf = (n) => n.lane || 'Steps';
+const modelSpan = (n) => (modelOf(n) ? `<span class="model">${esc(modelOf(n))}</span>` : '');
 const transcriptOf = (consoleUrl, runId, id) => (consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(id)}`, consoleUrl) : null);
 // A link to a step: its card when `stepHref` is given (the run page), else its transcript in a new tab, else none.
 const linkTo = (n, attrs, body, { consoleUrl, runId, stepHref, current }) => {
@@ -207,12 +215,12 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const pass = passOf(n) ? `<span class="pass">${passOf(n)}</span>` : '';
       const cut = n.id === squeezed && kind !== 'flow' ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
       const rows = modes.map((m) => `--r${m}:${row.get(n.id)[m]}`).join(';');
-      // DH-1793: a bookkeeping step is a mark showing its state's sign, its name and state in its hover text.
+      // DH-1793: a bookkeeping step is a small box showing its state's sign, its name and state in its hover text.
       const mark = n.bookkeeping && kind === 'flow';
       const title = mark ? `${n.id}, ${stateWord(n.state)} · ${hoverOf(n)}` : hoverOf(n);
-      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${mark ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
+      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w ${kindOf(n)} sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${mark ? ' mark' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
       const word = kind === 'flow' ? wordOf(n) : '';
-      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
+      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${kind === 'flow' ? modelSpan(n) : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
       // The selected step is marked on its Flow bar only.
       return linkTo(n, attrs, body, kind === 'time' ? { ...links, current: null } : links);
     };
@@ -251,8 +259,8 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   // small item (DH-1793).
   const byLevel = new Map();
   for (const n of nodes) byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
-  const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${wordOf(n)}${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
-  const item = (n) => linkTo(n, `class="fl-step sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
+  const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${modelSpan(n)}${wordOf(n)}${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
+  const item = (n) => linkTo(n, `class="fl-step ${kindOf(n)} sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
   const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}</ol>`;
   const id = (m) => `flow-${key}-${m}`;
   const wall = timeLayout.wall;
@@ -271,11 +279,8 @@ ${phone}${skipped}</div>`;
 // first round's facts. The round steps are framed under their cycle with its limit: the cycle whose round check no step of
 // its round waits for frames them all, any other cycle (such as `fix`) the steps named after it, as a frame inside.
 // Steps of one level sit side by side.
-const isAgent = (n) => n.kind === 'agent' || n.kind === 'loop';
-const isPerson = (n) => ['wait', 'approval'].includes(n.kind);
 const whoOf = (n) => (SCRIPT.has(n.kind) ? 'automatic check' : isPerson(n) ? "waits for a person's answer" : !isAgent(n) ? ''
-  : [`AI step${n.model ? `: ${[n.model, n.effort && `effort ${n.effort}`].filter(Boolean).join(', ')}` : ''}`, n.kind === 'loop' && n.max && `repeats, up to ${n.max} passes`].filter(Boolean).join(' · '));
-const lookOf = (n) => (SCRIPT.has(n.kind) ? 'pf-auto' : isAgent(n) ? 'pf-ai' : isPerson(n) ? 'pf-person' : 'pf-other');
+  : [`AI step${modelOf(n) ? `: ${modelOf(n)}` : ''}`, n.kind === 'loop' && n.max && `repeats, up to ${n.max} passes`].filter(Boolean).join(' · '));
 
 export function renderPlan(graph) {
   const all = graph?.nodes ?? [];
@@ -333,7 +338,7 @@ export function renderPlan(graph) {
   const card = (n) => {
     const who = whoOf(n), lane = n.lane || 'Steps';
     const cond = n.when ? `runs only if: ${n.when}` : n.round > start ? `runs from round ${n.round} on` : null;
-    return `<div class="pf-card ${lookOf(n)}" data-node="${esc(n.id)}" data-lane="${esc(lane)}"${n.ids.length > 1 ? ` title="${esc(`one card for ${n.ids.join(', ')}`)}"` : ''}><p class="pf-head"><span class="pf-name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}<span class="pf-lane">${esc(lane)}</span>${who ? `<span class="pf-who">${esc(who)}</span>` : ''}${cond ? `<span class="pf-if" title="${esc(cond)}">only in some cases</span>` : ''}</p><p class="pf-about">${n.about ? esc(n.about) : '<span class="muted">no description</span>'}</p></div>`;
+    return `<div class="pf-card ${kindOf(n)}" data-node="${esc(n.id)}" data-lane="${esc(lane)}"${n.ids.length > 1 ? ` title="${esc(`one card for ${n.ids.join(', ')}`)}"` : ''}><p class="pf-head"><span class="pf-name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}<span class="pf-lane">${esc(lane)}</span>${who ? `<span class="pf-who">${esc(who)}</span>` : ''}${cond ? `<span class="pf-if" title="${esc(cond)}">only in some cases</span>` : ''}</p><p class="pf-about">${n.about ? esc(n.about) : '<span class="muted">no description</span>'}</p></div>`;
   };
   const seq = (units) => {
     const rows = [];
@@ -430,7 +435,8 @@ export function renderTimeBlock(graph) {
   return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p><ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
 }
 
-// Theme tokens only (`var(--...)`), so the light, dark and system themes all apply.
+// Theme tokens only (`var(--...)`), so the light, dark and system themes all apply. An AI or person step's left edge (DH-1767)
+// comes after the state colours, so it stays on a run.
 export const FLOW_STYLE = `
 .flow{--row:30px;--label:120px}
 .flow-mode{position:absolute;opacity:0;width:1px;height:1px}
@@ -456,14 +462,13 @@ export const FLOW_STYLE = `
 :is(.flow-bar,.time-bar) .name{font-family:var(--font-mono);font-weight:650}
 :is(.flow-bar,.time-bar) .pass{color:var(--accent);font-weight:650}:is(.flow-bar,.time-bar) .dur{margin-left:auto;color:var(--muted)}
 :is(.flow-bar,.time-bar) .gate{display:inline-flex;color:var(--muted)}
+.fl-step .model,.flow-bar .model{color:var(--muted)}
+:is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-script{background:var(--panel-2)}
 :is(.flow-bar,.time-bar,.fl-step):is(.sign-done,.sign-running){background:var(--ok-step);border-color:var(--ok-step-line)}
 :is(.flow-bar,.time-bar,.fl-step).sign-paused{background:var(--warn-bg);border-color:var(--warn)}
 :is(.flow-bar,.time-bar):is(.sign-skipped,.sign-not-yet){color:var(--muted)}
 :is(.flow-bar,.time-bar).hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
-.flow-bar.diamond{border:0;background:none;box-shadow:none;padding:0;justify-content:center;overflow:visible}
-.flow-bar.diamond::before{content:"";position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%) rotate(45deg);border:1px solid var(--line);background:var(--panel-2)}
-.flow-bar.diamond.sign-done::before{border-color:var(--ok-step-line)}
-.flow-bar.diamond .sign-icon{position:relative;width:auto;font-size:12px;color:var(--muted)}
+.flow-bar.mark{padding:0;justify-content:center}
 .axis-break{display:none;color:var(--bad);font-weight:700}.time-chart .axis-break{display:inline}
 .band{top:0;bottom:0;background:color-mix(in srgb,var(--accent) 7%,transparent);border-left:1px dashed var(--line);border-right:1px dashed var(--line)}
 .band-label{position:absolute;top:4px;left:4px;font-size:12px;font-weight:650;white-space:nowrap}
@@ -483,6 +488,9 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .fl-step.hot{background:var(--bad-step);border-color:var(--bad)}
 .fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted)}
 .fl-step.fl-quiet{padding:1px 6px;font-size:12px;background:none;color:var(--muted)}.fl-quiet .name{font-weight:400}
+:is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-ai{border-left:4px solid var(--accent)}
+:is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-person{border-left:4px solid var(--ok)}
+.kind-ai :is(.pf-who,.model){color:var(--accent)}
 @media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}
 .plan{max-width:860px}
 .pf-flow{display:grid;gap:22px;list-style:none;margin:0;padding:0}
@@ -490,11 +498,8 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .pf-flow>li+li::before{content:"↓";position:absolute;top:-21px;left:50%;transform:translateX(-50%);font-size:15px;line-height:20px;color:var(--muted)}
 .pf-row{display:flex;flex-wrap:wrap;gap:10px}
 .pf-card{flex:1 1 240px;min-width:0;padding:8px 12px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);overflow-wrap:anywhere}
-.pf-ai{border-left:4px solid var(--accent)}
-.pf-auto{border-style:dashed;background:var(--panel-2)}
-.pf-person{border-left:4px solid var(--ok)}
 .pf-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:0 0 4px;font-size:13px}
-.pf-name{font-family:var(--font-mono);font-size:14px;font-weight:650}.pf-lane{font-weight:650}.pf-who{color:var(--muted)}.pf-ai .pf-who{color:var(--accent)}
+.pf-name{font-family:var(--font-mono);font-size:14px;font-weight:650}.pf-lane{font-weight:650}.pf-who{color:var(--muted)}
 .pf-head .gate{display:inline-flex;color:var(--muted)}
 .pf-if{padding:0 6px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-weight:650;cursor:help}
 .pf-about{margin:0;font-size:14px}

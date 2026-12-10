@@ -202,8 +202,8 @@ function skipWhy(d) {
   return d?.reason ? String(d.reason).replaceAll('_', ' ') : 'skipped';
 }
 
-// A settled or pending script step that is no gate is bookkeeping: a small mark in a run's Flow chart, left out of its
-// Time chart (DH-1793, DH-1584).
+// A settled or pending script step that is no gate is bookkeeping: a small mark in its lane of a run's Flow chart, left
+// out of its Time chart (DH-1793, DH-1584).
 const QUIET = new Set(['completed', 'skipped', 'pending']);
 
 // DH-1423: each step's facts from a run record: its duration (the last timing, readStepTiming), its tokens and cost (the
@@ -305,6 +305,8 @@ export function buildGraph({ definition, events, run, record, now }) {
       effort: d.binding?.effort ?? d.effort ?? f.effort ?? null, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
       cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started,
       about: def.about ?? null, lane: def.lane ?? null,
+      // DH-1767: the model and effort the definition gives, which both pages show on the step.
+      defined: byId.has(id) ? { model: def.model ?? null, effort: def.effort ?? null } : null,
     };
   });
   return { nodes, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };
@@ -618,13 +620,11 @@ function definitionView(project, ctx, name) {
   const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(name)}</p>
 <h1>${esc(name)}</h1><p class="wf-source">Source: ${SOURCE[found.source]}</p>`;
   if (!found.definition) return `${head}<p class="unavailable">Workflow definition is unavailable: ${esc(found.error)}.</p>`;
-  const byId = new Map(found.definition.nodes.map((n) => [n.id, n]));
   const graph = buildGraph({ definition: found.definition, events: [], run: null, record: null, now: ctx.now });
-  const nodes = graph.nodes.map((n) => ({ ...n, model: byId.get(n.id)?.model ?? null, effort: byId.get(n.id)?.effort ?? null }));
   return `${head}
 ${aboutLine(found.definition.about, figures)}
 <p class="muted">Read from <code>${esc(found.file)}</code>. This is the plan, not a run.</p>
-<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'reading-any-workflows-graph-and-describing-your-steps')}${renderPlan({ nodes })}</section>`;
+<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'reading-any-workflows-graph-and-describing-your-steps')}${renderPlan(graph)}</section>`;
 }
 
 // The result chip of each drawn round, read once from the artifacts folder the run's journal row names (none: no chips).

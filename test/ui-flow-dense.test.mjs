@@ -115,7 +115,7 @@ test('narrow bookkeeping columns', () => {
   const html = renderFlow(graph, 'run');
   const flow = html.slice(0, html.indexOf('<ol class="flow-list">'));
   const marks = [...flow.matchAll(/<(?:a|div) class="flow-bar ([^"]*)" data-node="([^"]+)"[^>]*? data-level="(\d+)"[^>]*? style="([^"]*)"/g)]
-    .map((m) => ({ mark: /\bdiamond\b/.test(m[1]), id: m[2], level: Number(m[3]), fx: Number(m[4].match(/--fx:([\d.]+)%/)[1]) }));
+    .map((m) => ({ mark: /\bmark\b/.test(m[1]), id: m[2], level: Number(m[3]), fx: Number(m[4].match(/--fx:([\d.]+)%/)[1]) }));
   assert.equal(marks.length, graph.nodes.length, 'every step is in the chart');
   const start = new Map(marks.map((b) => [b.level, b.fx]));
   const width = (l) => (start.get(l + 1) ?? 100) - start.get(l);

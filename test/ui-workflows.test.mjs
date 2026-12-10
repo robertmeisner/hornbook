@@ -80,7 +80,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.ok(row(ID(1)).includes(RUNNING));
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
   assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="Run ${ID(1)} · Archon status: running">hornbook-task<`), 'the Workflow cell links the run page, its id and status on hover');
-  assert.match(body, /class="flow-bar pos w sign-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
+  assert.match(body, /class="flow-bar pos w kind-ai sign-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
   assert.match(body, /Workflows<\/a>/, 'the sidebar links the view');
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
   assert.match(s.stub.requests.find((r) => r.path === '/api/dashboard/runs').query, /codebaseId=cb1&limit=100/, 'the list is project-scoped and bounded');
@@ -217,7 +217,7 @@ const levelOf = (html, node) => Number(barOf(html, node).match(/data-level="(\d+
 // Each round that ran, once.
 const bandRounds = (html) => [...new Set([...html.matchAll(/<div class="band pos w" data-round="(\d+)"/g)].map((m) => Number(m[1])))];
 // DH-1793: a run's bookkeeping steps are small marks in the Flow chart: [id, state] per mark.
-const markIds = (html) => [...html.matchAll(/class="flow-bar [^"]*\bdiamond\b[^"]*" data-node="([^"]+)" data-state="(\w+)"/g)].map((m) => [m[1], m[2]]);
+const markIds = (html) => [...html.matchAll(/class="flow-bar [^"]*\bmark\b[^"]*" data-node="([^"]+)" data-state="(\w+)"/g)].map((m) => [m[1], m[2]]);
 
 const groomRows = [['provenance'], ['load', ['provenance']]].concat([1, 2, 3].flatMap((r) => [
   [`draft-r${r}`, [r === 1 ? 'load' : `synthesis-r${r - 1}`], { kind: 'agent', provider: 'claude', model: 'opus' }],
@@ -272,7 +272,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.match(barOf(chart, 'provenance'), /<span class="gate" title="gate"><svg class="shield"/, 'a step the record lists as a gate has the shield icon');
   assert.ok(!/class="shield"/.test(barOf(chart, 'draft-r1')), 'a plain step has no shield');
   assert.match(body, /\.flow-scroll\{overflow-x:auto/, 'the served stylesheet scrolls a wide chart sideways');
-  assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w sign-failed hot"/, 'the failing step is highlighted');
+  assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w kind-ai sign-failed hot"/, 'the failing step is highlighted');
   assert.match(hover(barOf(chart, 'synthesis-r3')), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
   const grill = barOf(chart, 'grill-structure-r2');
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
@@ -284,7 +284,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.ok(card.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'the card links its transcript in Archon, in a new tab');
   assert.match(hover(barOf(chart, 'provenance')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
   const wait = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
-  assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w sign-paused hot"/);
+  assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w kind-person sign-paused hot"/);
   assert.match(wait, /waiting for an answer/);
 });
 
@@ -390,10 +390,10 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   writeJournal(s.dir, s.b, [{ run: ID(70), verdict: 'failed', at: iso(5 * MIN), startedAt: iso(0), completedAt: iso(5 * MIN), cost: 1, usd: 1, gates: { check: 'completed' } }]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(70)}`);
   const chart = body.slice(body.indexOf('<section class="graph-section">'));
-  // DH-1793: a bookkeeping step is a mark in the Gates lane at its level, linking its card; no list under the chart.
+  // DH-1793: a bookkeeping step is a mark in its own lane at its level (DH-1767), linking its card; no list under the chart.
   assert.deepEqual(drawnIds(chart).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'every step is drawn');
-  for (const id of ['check', 'work', 'publish']) assert.ok(!/\bdiamond\b/.test(barOf(chart, id).split('>')[0]), `${id} is a bar`);
-  assert.match(chart, /<div class="lane" data-lane="Gates"/, 'a Gates lane holds the marks');
+  for (const id of ['check', 'work', 'publish']) assert.ok(!/\bmark\b/.test(barOf(chart, id).split('>')[0]), `${id} is a bar`);
+  assert.ok(!chart.includes('data-lane="Gates"'), 'no Gates lane: each mark sits in its step\'s lane');
   assert.deepEqual(markIds(chart), [['prep', 'completed'], ['tidy', 'skipped']], 'the completed and skipped script steps that are no gate are marks with their state');
   assert.ok(!chart.includes('flow-folded') && !/bookkeeping steps?</.test(chart), 'no bookkeeping disclosure');
   for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-node="${id}"[^>]*href="#card-${id}"`), `${id}'s mark opens its card on the page (DH-1794)`);
@@ -410,7 +410,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   const graph = list.slice(list.indexOf('<section class="graph-section">'));
   assert.deepEqual(drawnIds(graph).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'the list page draws every step');
   assert.deepEqual(markIds(graph), [['prep', 'completed'], ['check', 'pending'], ['publish', 'pending']], 'the quiet script steps as marks');
-  assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w sign-running"/, 'and the running one as a bar');
+  assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w kind-script sign-running"/, 'and the running one as a bar');
   assert.ok(barOf(graph, 'tidy').includes(`console/r/${ID(71)}?node=tidy`), 'linked to its transcript');
   assert.ok(!graph.includes('Show all steps'));
 });

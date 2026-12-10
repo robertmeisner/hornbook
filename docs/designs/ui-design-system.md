@@ -4,7 +4,8 @@ This is the one design system for the `hb ui` page. It names the colours, type, 
 every view follows, so the page looks like one product. There are three themes: Chromatic Motion's Light and Dark (a lilac dawn and an ink night
 under drifting colour, DH-1859) and Green (a white ground, ink text and one deep green as the working colour). The tokens live in
 the base style of `src/ui-shell.mjs`, so every view inherits them; `test/ui-design-tokens.test.mjs` checks that the
-token table below and the shell agree, and that the colour pairs reach WCAG AA in every palette.
+token table below and the shell agree, and that the colour pairs reach WCAG AA in every palette (in Light and Dark also
+on the glass composited over every colour the backdrop shows).
 
 A view's own style uses these tokens (`var(--accent)`, `var(--space-4)`) and never a raw colour, size or shadow. A view
 rebuilt by a later task replaces its hard-coded colours with tokens as it goes; the stage dots keep their own colours
@@ -29,15 +30,24 @@ Each palette has one working colour, and a status colour marks only its status.
 - **Chromatic Motion** (DH-1859, the owner's look: colour, motion blur and surreal photography, soft gradients,
   dreamlike textures, a cinematic atmosphere) is Light and Dark. The page sits on a fixed backdrop: the `--ground`
   gradient, three colour fields in the chroma (`--chroma-1` magenta, `--chroma-2` violet, `--chroma-3` cyan) drifting
-  over `--drift`, thin light streaks and a film grain (an inline SVG noise filter). Surfaces are glass: `--glass` with a
+  over `--drift`, thin light streaks and a film grain (fine repeating gradients, with no image address). Surfaces are glass: `--glass` with a
   `--glass-line` hairline and the `--glass-hi` highlight, inner rows on `--glass-2`; only the sidebar and top bar blur
   what lies behind them. `--chroma` draws lines, bars and progress, `--chroma-strong` fills primary buttons under white
   text, `--chroma-soft` marks the selected item, `--glow` lifts what is hovered, and the title carries a faint
   chromatic fringe (`--ca-1`, `--ca-2`). Each family of views has a scene (`src/ui-photos.mjs`, by the families
   credits.json names): a free Unsplash photo graded in the chroma, a dark and a light version, behind its title, and a
-  hue its colour fields start from. The figure serves Overview and Pipeline, the trails Tasks and Decisions, the tunnel
-  Workflows and runs, the dancer Documents, the Manual and Help, the prism Metrics and Improvements, and the horizon
-  Setup and All projects.
+  hue its colour fields start from. Light shows the `-light` file and Dark the `-dark` one, both from `/hb-ui/photo/`;
+  a scrim fades the photo out toward the title and the page, so the title stays readable. The view-family photo map:
+
+  | Scene | Photos | Views | Hue |
+  | --- | --- | --- | --- |
+  | figure | `figure-light.webp`, `figure-dark.webp` | Overview, Pipeline | 0deg |
+  | trails | `trails-light.webp`, `trails-dark.webp` | Tasks and task pages, Decisions | 30deg |
+  | tunnel | `tunnel-light.webp`, `tunnel-dark.webp` | Workflows and run pages | -50deg |
+  | dancer | `dancer-light.webp`, `dancer-dark.webp` | Documents, the Manual, Help | -25deg |
+  | prism | `prism-light.webp`, `prism-dark.webp` | Metrics, Improvements | 150deg |
+  | horizon | `horizon-light.webp`, `horizon-dark.webp` | Setup, All projects | 60deg |
+
 - **Motion.** The colour fields drift by the clock from `--drift-at`, which the head script sets, so a reload keeps
   their place. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
   the photo sinks and blurs away, the title splits into colour fringes as it leaves, the hue travels the spectrum, the

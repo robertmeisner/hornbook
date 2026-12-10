@@ -8,7 +8,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 - **The backdrop**: behind the page, soft colour fields in magenta, violet and cyan drift slowly, with thin light streaks and a film grain.
 - **Glass panels**: sections, cards and tables sit on translucent glass with a hairline edge. The sidebar and the top bar also blur what lies behind them.
 - **Colour with a meaning keeps it**: done, waiting and trouble keep their colours, and every text colour reaches WCAG AA contrast.
-- **A scene per family of views**: each family has a colour-graded photo behind its title and a hue its colour fields start from.
+- **A scene per family of views**: each family has a colour-graded photo behind its title, the light grade in Light and the dark one in Dark, under a veil of the page colour that keeps the title readable, and a hue its colour fields start from.
 
 | Views | Scene |
 | --- | --- |

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { engineHome } from './archon-home.mjs';
 import { parsedModels, providerProfileFacts } from './models.mjs';
 export { providerProfileFacts };
@@ -152,6 +153,16 @@ export function releaseTools(release, dir) {
 // A workflow that declares no session carries no fact to prove, so an omitted or empty entry loses nothing.
 const bound = (m) => Object.fromEntries(Object.entries(m ?? {}).filter(([, nodes]) => nodes && Object.keys(nodes).length));
 
+// The refusal a verified retained host's own releaseTools gives for a release, or null when it accepts the tools. An
+// older host may predate a tool-name rule the release relies on (DH-1712). A snapshot without that export, or one that
+// cannot be imported, gives null, so its run is still handed to it as before.
+export async function retainedToolsRefusal(snapshot, bound) {
+  let retained;
+  try { retained = await import(pathToFileURL(path.join(snapshot, 'src/host.mjs')).href); } catch { return null; }
+  if (typeof retained.releaseTools !== 'function') return null;
+  try { retained.releaseTools(bound.release, bound.dir); return null; } catch (e) { return String(e?.message ?? e); }
+}
+
 export function releaseFacts(release, dir, parser = {}) {
   const id = release?.id ?? '(unknown)';
   const artifact = dir;
@@ -206,12 +217,25 @@ function committedActive(project) {
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
 
-// Bind the host to the activation at the run's own Git baseline, not the unhashed release.json builder.
-export function hostRelease(project, { baseline = 'HEAD', provenance, query = false } = {}) {
+// The commit a run's release is bound to: its baseline, or for a hornbook-conflict run on a task branch one release behind
+// (DH-1701) the integration head its provenance names, when that head is a commit of `integrationRef` (the route's ref of
+// the integration branch hb run launched it for) and, when the run delivered a merge `head`, that merge's second parent.
+// provenance.json alone proves nothing; the integration branch and the merge's parents are outside the run's reach.
+export function releaseAnchor(project, { baseline, provenance, integrationRef, head } = {}) {
+  const at = provenance?.integrationHead;
+  if (provenance?.workflow !== 'hornbook-conflict' || typeof at !== 'string' || !/^[a-f0-9]{40,64}$/.test(at) || typeof integrationRef !== 'string' || !integrationRef) return baseline;
+  if (!git(project, 'merge-base', '--is-ancestor', at, integrationRef).ok) return baseline;
+  if (head && git(project, 'rev-parse', '--verify', '--quiet', `${head}^2`).stdout.trim() !== at) return baseline;
+  return at;
+}
+
+// Bind the host to the activation at the run's own Git baseline (or its release anchor), not the unhashed release.json builder.
+export function hostRelease(project, { baseline = 'HEAD', provenance, query = false, integrationRef, head } = {}) {
   const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
   if (baseline !== 'HEAD' && !/^[a-f0-9]{40,64}$/.test(baseline ?? '')) refuse('run baseline is missing or ambiguous');
+  const anchor = provenance ? releaseAnchor(project, { baseline, provenance, integrationRef, head }) : baseline;
   const at = (file) => {
-    const result = showState((spec) => git(project, 'show', spec), baseline, `${file}.json`);
+    const result = showState((spec) => git(project, 'show', spec), anchor, `${file}.json`);
     if (!result.ok) refuse(`run baseline has no ${file} record`);
     try { return JSON.parse(result.stdout); } catch { return refuse(`run baseline has an unreadable ${file} record`); }
   };

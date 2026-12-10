@@ -973,7 +973,8 @@ test('the sidebar brand reads Hornbook with the embedded logo, and the labelled 
 // DH-1319: an unread running count is a dash whose title says why, not the words "running unknown". DH-1469: the count
 // reads Archon's run list, so the reason names that list.
 const unread = (why) => `<span class="counter running unread"><span class="dash" title="Active runs are not counted: Archon&#39;s run list cannot be read (${why}). The next page load asks again">—</span> running</span>`;
-test('the top bar shows the breadcrumb and the need-you and running counters summed over the named projects', async (t) => {
+// DH-1604: a project's pages count that project, its run list only; All projects counts every named project.
+test('the top bar shows the breadcrumb and the need-you and running counters of the project in view, or of every named project on All projects', async (t) => {
   const box = boxFor('topbar');
   const a = install(backlogFixture(), { name: 'shop', pin: '0.17.1' });
   const b = install(labFixture(), { name: 'lab', pin: '0.17.1' });
@@ -989,8 +990,9 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   // DH-1469: the counter reads Archon's run list, one read per project.
   const lists = [];
   const runList = async (dir) => { lists.push(dir); return { runs: listed }; };
-  const needYou = readProject(a).needsYou.length + readProject(b).needsYou.length;
-  assert.ok(needYou > 0, 'the fixtures hold Needs you items');
+  const [shopNeeds, labNeeds] = [readProject(a).needsYou.length, readProject(b).needsYou.length];
+  const needYou = shopNeeds + labNeeds;
+  assert.ok(shopNeeds > 0, 'the fixtures hold Needs you items');
   const out = output();
   const signals = new EventEmitter();
   const live = async (port) => (port === stub.port ? { version: '0.17.1' } : null);
@@ -1000,14 +1002,20 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const board = await readAt(new URL('/p/shop/tasks', url).toString());
   const bar = section(board, /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
   assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Tasks');
-  assert.ok(bar.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you counts every named project, in amber');
-  assert.ok(bar.includes('<span class="counter running">2 running</span>'), 'running counts the active runs of every named project');
+  assert.ok(bar.includes(`<span class="counter amber">${shopNeeds} need you</span>`), 'need you counts the project in view, in amber');
+  assert.ok(bar.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'running counts the active runs of the project in view');
+  assert.equal(lists.length, 1, 'the page reads only its project\'s run list');
+  const lab = await readAt(new URL('/p/lab/tasks', url).toString());
+  assert.ok(lab.includes(`<span class="counter amber">${labNeeds} need you</span>`), 'the other project counts its own');
+  assert.ok(lab.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'a queued run counts as running');
   assert.equal(lists.length, 2, 'one run-list read per project');
-  await readAt(new URL('/p/lab/tasks', url).toString());
-  assert.equal(lists.length, 2, 'the counter read is reused by the next page load');
   const workflows = await readAt(new URL('/p/lab/workflows', url).toString());
   assert.equal(textOf(section(workflows, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'lab / Workflows');
-  assert.ok(workflows.includes('<span class="counter running">2 running</span>'), 'the counter is the same on every view');
+  assert.ok(workflows.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'the counter is the same on every view of the project');
+  const every = await readAt(new URL('/overview', url).toString());
+  assert.ok(every.includes(`<span class="counter amber">${needYou} need you</span>`), 'All projects counts every named project');
+  assert.ok(every.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'), 'and the active runs of every named project');
+  assert.equal(lists.length, 2, 'the counter reads are reused by the next page loads');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
   const outDown = output();
@@ -1018,7 +1026,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   assert.match(await readAt(new URL('/p/shop/open/console', downUrl).toString()), /Starting the Archon console/);
   const down = await readPage(downUrl);
   assert.match(down, /<header class="topbar">/, 'the page still serves');
-  assert.ok(down.includes('<span class="counter running">2 running</span>'), 'a console that does not answer leaves the count from the run list');
+  assert.ok(down.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'), 'a console that does not answer leaves the count from the run list');
   assert.ok(down.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you stays');
   signalsDown.emit('SIGINT');
   assert.equal(await runDown, 0);
@@ -1336,7 +1344,7 @@ test('a run list slower than the bound gives a dash, and its late answer counts 
   assert.ok(first.includes(unread('Archon&#39;s run list gave no answer within 0.05 seconds')), first);
   answer();
   const second = await bar();
-  assert.ok(second.includes('<span class="counter running">1 running</span>'), `the late answer is counted: ${second}`);
+  assert.ok(second.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), `the late answer is counted: ${second}`);
   assert.equal(calls, 1, 'the late answer was not asked for again');
   await stop();
 });
@@ -1349,6 +1357,6 @@ test('a run list that cannot be read shows a running dash that says why on hover
   assert.ok(first.includes(unread('archon exited 1')), `an unread list is a dash counter with its reason in the title: ${first}`);
   fail = false;
   const second = await bar();
-  assert.ok(second.includes('<span class="counter running">1 running</span>'), `an unread count is not reused: ${second}`);
+  assert.ok(second.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), `an unread count is not reused: ${second}`);
   await stop();
 });

@@ -907,6 +907,18 @@ test('a task waiting for a declared dependency is not groomed and is told once w
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51', 'start hornbook-groom DH-50']);
 });
 
+test('a task held from grooming is not groomed and is told once while the next is groomed; once its hold is cleared it is groomed (DH-1627)', async () => {
+  const refining = [{ id: 'DH-50', condition: null, groomHold: { reason: 'waits for the diary project', by: 'claude:coord', at: '2026-12-08T00:00:00.000Z' } }, 'DH-51'];
+  const p = fake({ refining });
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  await p.cycle(0, 3);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+  assert.deepEqual(p.lines.filter((l) => l.includes('DH-50')), ['DH-50 is held from grooming (waits for the diary project); this pump grooms it once hb task groom-hold DH-50 --clear --reason <why> is recorded']);
+  refining[0] = 'DH-50';
+  await p.cycle(0, 3);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51', 'start hornbook-groom DH-50']);
+});
+
 test('the pump skips a groom when the fast lane was confirmed after the brief read', async () => {
   const p = fake({
     refining: ['DH-50', 'DH-51'],
@@ -1294,10 +1306,15 @@ test('no groom starts while a launch Archon has not named yet is in progress', a
   const p = fake({ refining: ['DH-5'], launches: { unnamed: [{ name: 'last-run-1700000000000-4242-ab12.log', pid: 4242 }] } });
   await p.cycle(0, 1);
   assert.deepEqual(p.calls, []);
-  assert.deepEqual(p.lines, ['a launch Archon has not named yet is in progress (last-run-1700000000000-4242-ab12.log, process 4242); this pump starts no groom or adjudication until it is named']);
+  assert.deepEqual(p.lines, ['a launch Archon has not named yet is in progress (last-run-1700000000000-4242-ab12.log, process 4242); this pump starts no groom or adjudication until Archon names it or process 4242 ends; if that process is not an hb launch, the log is left from an old launch, so move it out of the state folder']);
   p.launches.unnamed = [];
   await p.cycle(0, 1);
   assert.deepEqual(p.calls, ['start hornbook-groom DH-5']);
+  // The end of an announced hold is said once, before the groom it no longer holds starts.
+  const after = p.lines.slice(1);
+  assert.equal(after[0], 'the launch last-run-1700000000000-4242-ab12.log no longer holds grooms and adjudications: Archon named it or its process ended');
+  assert.equal(after.filter((l) => l.includes('no longer holds')).length, 1, after.join('\n'));
+  assert.match(after[1] ?? '', /DH-5/);
 });
 
 test('the launch reader returns unbound build proofs and recent launch lines from runs.jsonl', () => {

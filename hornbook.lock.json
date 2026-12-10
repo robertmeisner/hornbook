@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "d88e86d030e72f317b2e7dd8e7cc192cc87b8165482399c39f78bac792a7667d",
+  "fingerprint": "2740fde4b25af255ab1c1c78925c40e69a6cbd300881b072bfa1ec7cc32b1b21",
   "components": {
     "archon": {
       "kind": "tool",
@@ -181,9 +181,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-c8337a83b155",
+      "version": "local-a767dbbdf6ce",
       "snapshot": "content",
-      "treeSha256": "c8337a83b15502fca53f8a02b2efe59f74f9b3a956d41ac212ac83595b7f2808",
+      "treeSha256": "a767dbbdf6ceedfc76466c93cc491673aa50c70555c404a2d0b62c09d37418ba",
       "license": "project"
     },
     "delivery": {
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-66b0fc9d627c",
+      "version": "local-52b4a755eaed",
       "snapshot": "content",
-      "treeSha256": "66b0fc9d627cd7965cba799f86a1ea3f64ef2c6d81c9999f9256b05e60debf03",
+      "treeSha256": "52b4a755eaed05a2b47db59b17d574681c9b31acd963a51ba21b770bc5878c0e",
       "license": "project"
     },
     "workflows": {
@@ -203,9 +203,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-165a6185f5e8",
+      "version": "local-9da6d1a4f997",
       "snapshot": "content",
-      "treeSha256": "165a6185f5e83c5d81f012de167d74ade837cade330835c6408d61078f214e73",
+      "treeSha256": "9da6d1a4f997b16ca585182626a8c4330290b1fd32f1bebd9729359bd6c93515",
       "license": "project"
     },
     "authoring": {
@@ -214,9 +214,9 @@
         "type": "local",
         "path": "../../components/authoring"
       },
-      "version": "local-d07f3b809576",
+      "version": "local-2bb4010a4db8",
       "snapshot": "content",
-      "treeSha256": "d07f3b80957657856f4b4f6c83f4d1f9970becad0fbf2facf333ce7bdc0b698f",
+      "treeSha256": "2bb4010a4db84f12a95ffaf9c214259f1f554b7b2c0bd619b21b071700726388",
       "license": "project"
     }
   }

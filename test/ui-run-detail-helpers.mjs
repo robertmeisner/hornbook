@@ -158,8 +158,19 @@ function pausedRun(f) {
   return { id, art };
 }
 
+// A finished run (9) whose steps all recorded their times, so its page offers the Time view (DH-1794); its steps but
+// `prepare` are gates, so they are bars there and not bookkeeping marks.
+function finishedRun(f) {
+  const id = ID(9);
+  const art = path.join(f.ws, 'artifacts', 'runs', id);
+  writeJson(path.join(art, 'run-record.json'), { run: id, workflow: 'fixture-build', status: 'completed', verdict: 'passed', startedAt: at(0), completedAt: at(300),
+    nodes: Object.fromEntries(FLOW.map((s) => [s, 'completed'])), stepUsage: Object.fromEntries(FLOW.map((s, i) => [s, { durationMs: (i + 1) * 10000 }])),
+    gates: Object.fromEntries(FLOW.slice(1).map((s) => [s, { ok: true }])) });
+  return { id, art };
+}
+
 // The page and its runs: 1 the main run, 2 an unreadable Archon log and a missing session, 3 artifacts outside the Archon
-// home, 4 a workspace of another checkout, 5 a 5,000-entry log, 6 a failed, 7 a cancelled and 8 a paused run (DH-1739). `extra` adds page options, such as a `metrics` reader.
+// home, 4 a workspace of another checkout, 5 a 5,000-entry log, 6 a failed, 7 a cancelled and 8 a paused run (DH-1739), 9 a finished run with step times (DH-1794). `extra` adds page options, such as a `metrics` reader.
 export async function detailFixture(extra = {}) {
   const b = box('detail');
   const dir = install(snapshot('ui-detail-shop', () => setup(1)), {});
@@ -172,6 +183,7 @@ export async function detailFixture(extra = {}) {
   f.failed = failedRun(f);
   f.cancelled = cancelledRun(f);
   f.paused = pausedRun(f);
+  f.finished = finishedRun(f);
   // A run whose Archon log is unreadable (a folder) and whose Claude session file is missing.
   const art2 = path.join(f.ws, 'artifacts', 'runs', ID(2));
   writeJson(path.join(art2, 'run-record.json'), { run: ID(2), workflow: 'hornbook-task', workingPath: path.join(f.ws, 'worktrees', ID(2)), claudeConfig: { dir: claudeDir },
@@ -190,7 +202,7 @@ export async function detailFixture(extra = {}) {
     { run, workflow: 'hornbook-task', verdict: 'passed', artifacts, at: at(700 + i), claudeConfig: { dir: claudeDir } },
   ]);
   // DH-1739: the failed, cancelled and paused runs, each with its own verdict and start.
-  for (const [i, { id, art }, verdict, end] of [[5, f.failed, 'blocked', 300], [6, f.cancelled, 'cancelled', 120], [7, f.paused, 'paused', 200]]) {
+  for (const [i, { id, art }, verdict, end] of [[5, f.failed, 'blocked', 300], [6, f.cancelled, 'cancelled', 120], [7, f.paused, 'paused', 200], [8, f.finished, 'passed', 300]]) {
     journal.push({ launch: `l${i}`, run: id, workflow: 'fixture-build', task: 'DH-1' },
       { run: id, workflow: 'fixture-build', task: 'DH-1', verdict, artifacts: art, at: at(end), startedAt: at(0), ...(verdict === 'paused' ? {} : { completedAt: at(end) }), claudeConfig: { dir: claudeDir } });
   }

@@ -75,12 +75,12 @@ test('bookkeeping in place', () => {
     assert.match(mark, new RegExp(`data-level="${level}"`), `${id} sits at its level ${level}`);
     assert.ok(!mark.includes('class="name"'), `${id}'s mark shows no name`);
     assert.match(mark, /class="s-icon i-completed"/, `${id}'s mark shows its state by its sign`);
-    assert.match(mark, new RegExp(`title="${id}, completed`), `${id}'s hover text names it and its state`);
+    assert.match(mark, new RegExp(`title="${id}, done`), `${id}'s hover text names it and its state in words (DH-1794)`);
     const at = phone.match(new RegExp(`<li class="fl-level[^"]*" data-level="${level}">((?:(?!</li>)[\\s\\S])*)</li>`))?.[1] ?? '';
     assert.ok(at.includes(`data-phone="${id}"`), `${id} is an item at level ${level} of the phone list`);
   }
   assert.ok(!html.includes('flow-folded') && !/bookkeeping steps?</.test(html), 'no bookkeeping disclosure');
-  assert.match(barOf(html, 'provenance'), /^<a [^>]* aria-label="provenance, completed" href="\?step=provenance"/, 'a mark opens its card and is named for a screen reader');
+  assert.match(barOf(html, 'provenance'), /^<a [^>]* aria-label="provenance, done" href="\?step=provenance"/, 'a mark opens its card and is named for a screen reader');
   const chosen = renderFlow(groom(), 'run', { stepHref: (id) => `?step=${id}`, current: 'provenance' });
   assert.match(barOf(chosen, 'provenance'), /aria-current="step"/, 'a selected bookkeeping step is marked');
   assert.ok(!timeOf(html).includes('data-time-node="provenance"'), 'the Time chart still leaves it out');
@@ -259,10 +259,37 @@ test('step card', () => {
   assert.ok(html.includes('<a href="?step=write-r1">write-r1</a>'), 'a listed step opens its own card');
   assert.match(html, /href="http:\/\/127\.0\.0\.1:9\/console\/r\/run-1\?node=risk-r1" target="_blank"/, 'the transcript link');
   assert.ok(html.includes('href="#step-risk-r1"'), 'the link to the step on the run detail');
+  // DH-1794: the State fact says the state in words.
+  const states = groom();
+  Object.assign(states.nodes.find((n) => n.id === 'risk-r1'), { state: 'running' });
+  Object.assign(states.nodes.find((n) => n.id === 'merge-r1'), { state: 'pending' });
+  const stateOf = (card) => text(card.match(/<dt>State<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '');
+  assert.equal(stateOf(renderStepCard(states, 'risk-r1')), 'running now', 'a running step says running now');
+  assert.equal(stateOf(renderStepCard(states, 'merge-r1')), 'not yet', 'a pending step says not yet');
   const plain = text(renderStepCard(groom(), 'load'));
   assert.ok(plain.includes('load: no description'), 'a step with no description shows its id and no description');
   assert.ok(plain.includes('script'), 'a script step runs as script');
   assert.match(renderStepCard(groom(), 'nope'), /No step named nope/, 'an unknown step is named');
+});
+
+// DH-1794: each step says its state in words on its Flow bar and its phone item; a bookkeeping mark in its hover text.
+test('states in words', () => {
+  const words = { completed: 'done', running: 'running now', waiting: 'waiting', failed: 'failed', stopped: 'stopped', skipped: 'skipped', pending: 'not yet' };
+  const ids = Object.keys(words).map((_, i) => `s${i + 1}`);
+  const nodes = [...Object.keys(words).map((state, i) => step(ids[i], i ? [ids[i - 1]] : [], { state })),
+    step('tidy', [ids.at(-1)], { kind: 'exec', bookkeeping: true, state: 'pending', durationMs: null })];
+  const html = renderFlow({ nodes }, 'run');
+  const phone = html.match(/<ol class="flow-list">([\s\S]*?)<\/ol>/)[1];
+  const phoneOf = (id) => phone.slice(phone.lastIndexOf('<', phone.indexOf(`data-phone="${id}"`))).split(/<\/(?:a|div)>/)[0];
+  Object.values(words).forEach((word, i) => {
+    assert.match(text(barOf(flowOf(html), ids[i])), new RegExp(`\\b${word}\\b`), `${ids[i]}'s Flow bar says ${word}`);
+    assert.match(text(phoneOf(ids[i])), new RegExp(`\\b${word}\\b`), `${ids[i]}'s phone item says ${word}`);
+  });
+  const mark = barOf(flowOf(html), 'tidy');
+  assert.match(mark, /title="tidy, not yet/, 'a bookkeeping mark carries its word in its hover text');
+  assert.ok(!text(mark).includes('not yet'), 'and shows only its sign');
+  assert.match(text(phoneOf('tidy')), /\bnot yet\b/, 'its phone item says its word');
+  assert.match(html, /<span class="s-icon i-running" title="running now">/, "an icon's hover text is its word");
 });
 
 // Settled in round 2 (round 3 not needed), two steps side by side in each round.

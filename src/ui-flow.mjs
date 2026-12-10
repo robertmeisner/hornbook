@@ -18,7 +18,10 @@ export const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1
 export const SCRIPT = new Set(['exec', 'script', 'bash']);
 const ICON = { completed: '✓', running: '◌', waiting: '⏸', failed: '✕', stopped: '■', skipped: '⊘', pending: '○' };
 export const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
-export const stateIcon = (state) => `<span class="s-icon i-${state}" title="${state}">${ICON[state] ?? '○'}</span>`;
+// DH-1794: each state in plain words, on a Flow bar, a phone item, the step card and an icon's hover text.
+const WORD = { completed: 'done', running: 'running now', waiting: 'waiting', failed: 'failed', stopped: 'stopped', skipped: 'skipped', pending: 'not yet' };
+export const stateWord = (state) => WORD[state] ?? String(state);
+export const stateIcon = (state) => `<span class="s-icon i-${state}" title="${esc(stateWord(state))}">${ICON[state] ?? '○'}</span>`;
 
 // What kind of step a node is, in plain words, then why it was skipped, failed, stopped or waits (DH-1316).
 const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? 'script'
@@ -39,9 +42,10 @@ const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth,
 const passOf = (n) => (n.pass ? `pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : n.kind === 'loop' ? 'loop' : '');
 const MARK = 20; // px, a bookkeeping step's mark, which shows no name (DH-1793)
 const GAP = 24; // px, between two Flow columns, where the lines turn
-// The px a bar needs to show its name in full: padding, border, icon, name, then a 4 px gap and each other part.
-const minOf = (n, squeezed) => (n.bookkeeping ? MARK : Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
-  + [passOf(n), duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
+// The px a bar needs to show its name in full: padding, border, icon, name, then a 4 px gap and each other part (with
+// `words`, a Flow bar's state word, DH-1794).
+const minOf = (n, squeezed, words) => (n.bookkeeping ? MARK : Math.ceil(32 + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+  + [passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -69,7 +73,7 @@ function schedule(nodes, level, length) {
 }
 
 // Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `fixed` sets
-// the track (px) instead of the Flow columns' sum, for a run's Time chart. DH-1793: a Flow column is as wide as its
+// the track (px) instead of the Flow columns' sum, for a run's Time chart, whose bars show no state word. DH-1793: a Flow column is as wide as its
 // widest step needs, plus GAP, so a column of bookkeeping marks only is narrow.
 function place(nodes, level = levels(nodes), fixed = null) {
   const real = (n) => n.durationMs ?? 0;
@@ -82,7 +86,7 @@ function place(nodes, level = levels(nodes), fixed = null) {
   }
   const cols = Math.max(0, ...level.values()) + 1;
   const wall = plan.wall || 1;
-  const min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed)]));
+  const min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed, fixed === null)]));
   // Each Flow column's bar width (px) and where it starts; a Time bar is widened to its --min as a percent of the track.
   const bar = Array(cols).fill(0);
   for (const n of nodes) bar[level.get(n.id)] = Math.max(bar[level.get(n.id)], min.get(n.id));
@@ -132,6 +136,7 @@ function drawnOf(all, { fold = false } = {}) {
   }))];
   return { rounds, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
 }
+const wordOf = (n) => `<span class="st-word">${esc(stateWord(n.state))}</span>`;
 const laneOf = (n) => (n.bookkeeping ? 'Gates' : n.lane || 'Steps');
 const transcriptOf = (consoleUrl, runId, id) => (consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(id)}`, consoleUrl) : null);
 // A link to a step: its card when `stepHref` is given (the run page), else its transcript in a new tab, else none.
@@ -192,9 +197,10 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const rows = modes.map((m) => `--r${m}:${row.get(n.id)[m]}`).join(';');
       // DH-1793: a bookkeeping step is a mark showing its state's sign, its name and state in its hover text.
       const mark = n.bookkeeping && kind === 'flow';
-      const title = mark ? `${n.id}, ${n.state} · ${hoverOf(n)}` : hoverOf(n);
-      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${mark ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${n.state}`)}"` : ''}`;
-      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
+      const title = mark ? `${n.id}, ${stateWord(n.state)} · ${hoverOf(n)}` : hoverOf(n);
+      const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w st-${n.state}${n.hot ? ' hot' : ''}${mark ? ' diamond' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
+      const word = kind === 'flow' ? wordOf(n) : '';
+      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
       // The selected step is marked on its Flow bar only.
       return linkTo(n, attrs, body, kind === 'time' ? { ...links, current: null } : links);
     };
@@ -233,7 +239,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   // small item (DH-1793).
   const byLevel = new Map();
   for (const n of nodes) byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
-  const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
+  const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${wordOf(n)}${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
   const item = (n) => linkTo(n, `class="fl-step st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
   const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}</ol>`;
   const id = (m) => `flow-${key}-${m}`;
@@ -337,9 +343,10 @@ const facts = (rows, cls) => `<dl class="${cls}">${rows.filter(Boolean).map(([k,
 // A missing value is a dash with its reason on hover, as on the rest of the page.
 const unknown = (why = 'not recorded') => `<span class="dash" title="${esc(why)}">—</span>`;
 
-// DH-1425: the selected step's card: what it is, who ran it, when and for how long, its cost and tokens, the steps it
-// waited for, ran beside (its Flow level) and led to, and its transcript and run-detail links.
-export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null } = {}) {
+// DH-1425: a step's card: what it is, who ran it, when and for how long, its cost and tokens, the steps it waited for,
+// ran beside (its Flow level) and led to, and its transcript and run-detail links. DH-1794: it is `card-<id>`, the link
+// target of its bar, with a close link; `open` shows it while no card is targeted (an old `?step=` address).
+export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null, open = false } = {}) {
   const all = graph?.nodes ?? [];
   const n = all.find((x) => x.id === id);
   if (!n) return `<p class="muted step-missing">No step named ${esc(id)} in this run.</p>`;
@@ -347,20 +354,33 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
   const pool = drawn.some((x) => x.id === id) ? drawn : all;
   const level = levels(pool);
   const list = (key, ids) => (ids.length ? `<ul class="card-steps" data-list="${key}">${ids.map((s) => `<li>${stepHref ? `<a href="${esc(stepHref(s))}">${esc(s)}</a>` : esc(s)}</li>`).join('')}</ul>` : '<span class="muted">none</span>');
-  const runner = SCRIPT.has(n.kind) ? 'script' : n.model ? `${n.model}${n.effort ? `, effort ${n.effort}` : ''}` : KIND(n) ?? 'not recorded';
+  const runner = SCRIPT.has(n.kind) ? 'script' : n.model ? `${n.model}${n.effort ? `, effort ${n.effort}` : ''}` : KIND(n);
   const start = Number.isFinite(n.startedAt) ? new Date(n.startedAt).toISOString() : null;
   const t = n.tokens;
   const tokens = t ? `${count((t.input ?? 0) + (t.output ?? 0))} (${count(t.input ?? 0)} in, ${count(t.output ?? 0)} out)` : null;
   const transcript = transcriptOf(consoleUrl, runId, id);
-  return `<aside class="step-card" data-card="${esc(id)}"><h3>${stateIcon(n.state)}<span class="name">${esc(id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</h3>
+  return `<aside class="step-card" data-card="${esc(id)}" id="card-${esc(id)}"${open ? ' data-open' : ''}><a class="card-close" href="#close">Close</a><h3>${stateIcon(n.state)}<span class="name">${esc(id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</h3>
 <p class="card-about">${n.about ? esc(n.about) : `${esc(id)}: <span class="muted">no description</span>`}</p>${facts([
-    ['State', `${esc(n.state)}${n.reason ? `: ${esc(n.reason)}` : ''}`], ['Runner', esc(runner)],
+    ['State', `${esc(stateWord(n.state))}${n.reason ? `: ${esc(n.reason)}` : ''}`], ['Runner', runner ? esc(runner) : unknown()],
     ['Start', start ? `<time datetime="${start}">${start.slice(0, 19).replace('T', ' ')} UTC</time>` : unknown()],
     ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ? esc(tokens) : unknown()],
     ['Waited for', list('waited', n.deps)], ['Ran beside', list('beside', pool.filter((x) => x.id !== id && level.get(x.id) === level.get(id)).map((x) => x.id))],
     ['Led to', list('led', all.filter((x) => x.deps.includes(id)).map((x) => x.id))],
   ], 'card-facts')}
 <p class="card-links">${transcript ? `<a href="${esc(transcript)}" ${newTab(`${id}: transcript`)}>Transcript in Archon</a>` : `Transcript ${unknown('no console address is known, so no transcript link')}`} <a href="#step-${esc(id)}">Step detail below</a></p></aside>`;
+}
+
+// DH-1794: every step's card on a run's page, hidden until its bar's `#card-<id>` link targets it, then pinned to the
+// window (CSS :target), so a click neither loads nor scrolls the page. The close link targets `close`, an element with no
+// box, which clears the open card and scrolls nothing (an empty `#` scrolls to the top). One rule per step outlines its
+// bar and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no card is targeted.
+const cssId = (s) => String(s).replace(/[^\w-]/g, (c) => `\\${c.codePointAt(0).toString(16)} `);
+export function renderStepPanel(graph, { current = null, ...links } = {}) {
+  const all = graph?.nodes ?? [];
+  if (!all.length) return '';
+  const rules = drawnOf(all).nodes.map((n) => { const k = cssId(n.id); return `body:has([id="card-${k}"]:target) :is(.flow-bar[data-node="${k}"],.fl-step[data-phone="${k}"])`; }).join(',');
+  return `<div class="step-panel"><i id="close" hidden></i>${all.map((n) => renderStepCard(graph, n.id, { ...links, open: n.id === current })).join('\n')}
+<style>${rules}{outline:2px solid var(--accent);outline-offset:1px}</style></div><!--step-panel-->`;
 }
 
 // DH-1425: how the run ended, first, then its wall time (`wallMs`, the run's recorded elapsed time, else the chart's),
@@ -443,6 +463,8 @@ export const FLOW_STYLE = `
 .flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
 .round-skip{margin:6px 0 0}
 .flow-bar[aria-current],.fl-step[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
+body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none}
+.st-word{color:var(--muted)}
 .flow-list{display:none;list-style:none;margin:8px 0 0;padding:0}
 .fl-level{margin:0 0 6px}.fl-bracket{padding:2px 0 2px 8px;border-left:2px solid var(--accent);border-radius:4px 0 0 4px}
 .fl-note{display:block;font-size:12px;color:var(--muted)}
@@ -480,4 +502,8 @@ export const FLOW_STYLE = `
 .card-facts{display:grid;gap:3px;margin:0 0 8px;font-size:13px}.card-facts div{display:grid;grid-template-columns:90px 1fr;gap:6px}.card-facts dt{color:var(--muted)}.card-facts dd{margin:0;overflow-wrap:anywhere}
 .card-steps{list-style:none;margin:0;padding:0}
 .card-links{display:flex;flex-wrap:wrap;gap:12px;margin:0;font-size:13px;font-weight:600}
+.card-close{float:right;margin:0 0 4px 12px;font-size:13px;font-weight:600}
+.step-panel>.step-card{display:none;position:fixed;z-index:30;top:72px;right:16px;width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 88px);overflow:auto;box-sizing:border-box;box-shadow:var(--shadow)}
+.step-panel>.step-card:target,.step-panel:not(:has(:target))>.step-card[data-open]{display:block}
+@media (max-width:760px){.step-panel>.step-card{top:auto;left:0;right:0;bottom:0;width:auto;max-height:60vh;border-radius:var(--radius) var(--radius) 0 0}}
 `;

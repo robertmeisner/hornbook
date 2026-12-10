@@ -34,7 +34,7 @@ Read the longest bar first: that step is where the run spent its time. Compare i
 
 ### What it shows
 
-The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with a status icon, its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with a result chip such as `1 blocker` or `approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. A run's bookkeeping steps, the quiet script steps that are no gate, keep their place in the flow as small, muted marks in the Gates lane: a mark's sign shows its state, and hovering it gives the step's name and state. The Time view leaves them out. A workflow's own page draws them as small diamonds in the Gates lane.
+The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with a status icon, its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop, its state in words (`done`, `running now`, `waiting`, `failed`, `stopped`, `skipped` or `not yet`) and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with a result chip such as `1 blocker` or `approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. A run's bookkeeping steps, the quiet script steps that are no gate, keep their place in the flow as small, muted marks in the Gates lane: a mark's sign shows its state, and hovering it gives the step's name and state in words. The Time view leaves them out. A workflow's own page draws them as small diamonds in the Gates lane.
 
 ### The rule
 
@@ -42,7 +42,7 @@ The graph follows the workflow's installed definition and the run's record, so a
 
 ### How to use it
 
-Hover a bar for its duration, cost and kind of step, and the reason when it was skipped, failed or waits. On a run's page a bar opens that step's card above the chart, beside the panel: its description, runner, times, cost and tokens, and the steps it waited for and led to. A highlighted bar is the step that failed, stopped or waits for an answer; start there.
+Hover a bar for its duration, cost and kind of step, and the reason when it was skipped, failed or waits. On a run's page a click on a bar opens that step's card in a panel pinned to the side of the window (to its bottom on a phone), without reloading or moving the page: its description, its state in words, runner, times, cost and tokens, and the steps it waited for and led to. `Close` puts it away; the address names the step, so it can be shared. A highlighted bar is the step that failed, stopped or waits for an answer; start there.
 
 ## A run's page
 

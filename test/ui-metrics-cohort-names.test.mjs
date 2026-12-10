@@ -13,24 +13,26 @@ const COHORTS = [
   { key: 'groom', workflow: 'hornbook-groom', steps: [step('draft')], runs: 5 },
   { key: 'own', workflow: 'my-flow', steps: [step('write', null, 'claude-sonnet-5-5')], runs: 2 },
 ];
-const windowOf = (since, until) => ({ since, until, rows: COHORTS.map((c) => ({ measureId: 'runs.count', cohort: c.key, dimensions: {}, value: c.runs, sampleSize: c.runs, eligibleCount: c.runs, sourceCoverage: 'complete' })) });
-const report = {
+const windowOf = (cohorts, since, until) => ({ since, until, rows: cohorts.map((c) => ({ measureId: 'runs.count', cohort: c.key, dimensions: {}, value: c.runs, sampleSize: c.runs, eligibleCount: c.runs, sourceCoverage: 'complete' })) });
+const reportOf = (cohorts) => ({
   schemaVersion: 2, measures: MEASURES,
   projects: [{
     project: '/p', coverage: {}, cohortChange: { onlyCurrent: [], onlyPrevious: [] },
-    cohorts: COHORTS.map(({ key, workflow, steps }) => ({ key, workflow, steps })),
-    current: windowOf('2026-12-02T00:00:00.000Z', '2026-12-09T00:00:00.000Z'),
-    previous: windowOf('2026-11-25T00:00:00.000Z', '2026-12-02T00:00:00.000Z'),
+    cohorts: cohorts.map(({ key, workflow, steps }) => ({ key, workflow, steps })),
+    current: windowOf(cohorts, '2026-12-02T00:00:00.000Z', '2026-12-09T00:00:00.000Z'),
+    previous: windowOf(cohorts, '2026-11-25T00:00:00.000Z', '2026-12-02T00:00:00.000Z'),
   }],
-};
-const read = async (project, args) => (args.includes('--view')
+});
+const readOf = (report) => async (project, args) => (args.includes('--view')
   ? { schemaVersion: 2, projects: [{ project: '/p', coverage: {}, since: '2026-12-02T00:00:00.000Z', until: '2026-12-09T00:00:00.000Z', columns: [] }] }
   : report);
 
-async function render() {
-  const project = { key: 'shop', dir: '/nowhere' };
+// Each fixture is its own project key, so the view's cached report of one never answers another.
+async function render(cohorts = COHORTS, key = 'shop') {
+  const project = { key, dir: `/nowhere/${key}` };
+  const read = readOf(reportOf(cohorts));
   for (let i = 0; i < 100; i++) {
-    const html = await METRICS_VIEW.route({ project, parts: ['p', 'shop', 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: read });
+    const html = await METRICS_VIEW.route({ project, parts: ['p', key, 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: read });
     if (!html.includes(' data-pending>')) return html;
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -67,4 +69,31 @@ test('hovering a cohort name lists each step as workflow.step provider/model eff
   assert.ok(title.includes('hornbook-task.review claude/claude-opus-5-5 effort high'));
   assert.match(between(html, '<div class="cohort-links">', '</div>'), /title="my-flow\.write claude\/claude-sonnet-5-5 effort unset"[^>]*>my-flow/);
   assert.match(between(html, '<ol class="cohort-chart"', '</ol>'), /title="hornbook-groom\.draft claude\/claude-opus-5-5 effort high"[^>]*>Grooms/);
+});
+
+// DH-1855: cohorts of the same work and setups that differ only in which step runs which setup share a base name; each then
+// ends in the steps that tell them apart, `<step> <model> <effort>` or `no <step>`.
+const namesIn = (html) => between(html, '<span class="picker-name">Cohort</span>', '</details>');
+
+test('build cohorts whose fix step differs in effort are named apart by their fix step', async () => {
+  const html = await render([
+    { key: 'fix-high', workflow: 'hornbook-task', steps: [step('implement'), step('review', 'max'), step('fix')], runs: 9 },
+    { key: 'fix-max', workflow: 'hornbook-task', steps: [step('implement'), step('review', 'max'), step('fix', 'max')], runs: 5 },
+  ], 'fixes');
+  const names = namesIn(html);
+  assert.match(names, />Builds · claude-opus-5-5 high \+ claude-opus-5-5 max · fix claude-opus-5-5 high<\/a>/, 'the picker names the cohort with fix at high');
+  assert.match(names, />Builds · claude-opus-5-5 high \+ claude-opus-5-5 max · fix claude-opus-5-5 max<\/a>/, 'Other cohorts names the cohort with fix at max');
+  const chart = between(html, '<ol class="cohort-chart"', '</ol>');
+  assert.ok(chart.includes('>Builds · claude-opus-5-5 high + claude-opus-5-5 max · fix claude-opus-5-5 max</span>'), 'the chart uses the same name');
+});
+
+test('conflict cohorts where only one has a repair step are named apart, the other ending in no repair', async () => {
+  const sonnet = (name) => step(name, 'high', 'claude-sonnet-5-5');
+  const html = await render([
+    { key: 'repaired', workflow: 'hornbook-conflict', steps: [sonnet('resolve'), sonnet('repair')], runs: 4 },
+    { key: 'plain', workflow: 'hornbook-conflict', steps: [sonnet('resolve')], runs: 3 },
+  ], 'conflicts');
+  const names = namesIn(html);
+  assert.match(names, />hornbook-conflict · claude-sonnet-5-5 high · repair claude-sonnet-5-5 high<\/a>/);
+  assert.match(names, />hornbook-conflict · claude-sonnet-5-5 high · no repair<\/a>/);
 });

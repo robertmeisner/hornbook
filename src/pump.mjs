@@ -26,6 +26,7 @@ import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
+import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
@@ -51,6 +52,8 @@ const IDLE_MS = 15 * 60000;
 const REGRILL_WAIT_MS = 10 * 60 * 1000;
 // A task whose launch line is this recent is still being launched: the cycle's Archon list may not show its run yet.
 const LAUNCH_HOLD_MS = 5 * 60000;
+// Under pump.release a landed lane's conflict repairs wait at most this long for the release after the landing (DH-1856).
+const RELEASE_WAIT_MS = 20 * 60000;
 const GROOMS = 2;
 // A lane under --land takes at most this many tasks unless --lane or the project's pump.lane names another size from 1
 // to LANE_MAX (DH-1725).
@@ -153,8 +156,9 @@ export function launchOutcomes(project) {
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
 //   order, each with its priority; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
-//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at }] the closed lanes recorded
-//   (closedLaneConflicts), optional and none without it; openConflicts?() -> [{ task, at, withIntegration }] the open lane
+//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed? }] the closed lanes recorded
+//   (closedLaneConflicts), optional and none without it; activated?() -> the time of the newest activation commit on origin's
+//   integration branch, null when none (DH-1856), optional, and without it only this pump's own release or the 20-minute limit ends a repair's wait; openConflicts?() -> [{ task, at, withIntegration }] the open lane
 //   recorded (openLaneConflicts), optional and none without it; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
@@ -901,6 +905,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started here and not
   // awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second lane until it
   // ends. An error its own steps do not catch is said once and ends only that landing.
+  let releaseOn, activation, waiting, limited;
   await repairConflicts();
   if (land && !memo.landing) {
     memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => { memo.landing = null; });
@@ -911,6 +916,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // started since then is that conflict's repair. A failed one is named once and never started again for it; a passed
   // one gets the code recheck of its repaired head (DH-1384), and a later lane's conflict starts a new run.
   async function repairConflicts() {
+    // Read at most once per call, and only when a landed lane's conflict is due: pump.release, the newest activation on origin.
+    releaseOn = activation = undefined;
+    waiting = new Map(); limited = new Map();
     // Each cycle reads what the closed lanes recorded, so a lane the coordinator landed is repaired too, and the open
     // lane's conflicts with the integration branch itself, which need not wait for its landing (DH-1849); for the tasks
     // still at VERIFY and for a repaired task at REVIEW, whose pushed head waits for its recheck. The same conflict in the
@@ -922,7 +930,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       const repaired = (task, t) => last(CONFLICT_RUN, task)?.started >= t && last(CONFLICT_RUN, task).status === 'completed' && readStatus(task)?.stage === 'REVIEW';
       for (const c of found) {
         const t = Date.parse(c.at) || now;
-        if ((verify.has(c.task) || repaired(c.task, t)) && !(memo.conflicts?.get(c.task) >= t)) (memo.conflicts ??= new Map()).set(c.task, t);
+        if ((verify.has(c.task) || repaired(c.task, t)) && !(memo.conflicts?.get(c.task) >= t)) {
+          (memo.conflicts ??= new Map()).set(c.task, t);
+          landedAt(c.task, Date.parse(c.landed));
+        }
       }
     } catch (e) { tell(`conflicts:read:${e.message}`, `the conflicts the lanes recorded could not be read (${String(e.message).slice(0, 300)}); this pump starts no repair for them until a later cycle reads them`); }
     for (const [task, at] of memo.conflicts ?? []) {
@@ -936,11 +947,33 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         }
         continue;
       }
-      if (busy(task) || memo.tried.has(key) || !mine(task, 'its conflict repair')) continue;
+      if (busy(task) || memo.tried.has(key) || !mine(task, 'its conflict repair') || waitsForRelease(task)) continue;
       once(key);
       const result = await started('conflict repair', CONFLICT_RUN, task);
       if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
     }
+    const when = (landing) => new Date(landing).toISOString().slice(0, 16).replace('T', ' ');
+    for (const [landing, tasks] of waiting) tell(`repair:wait:${landing}`, `${tasks.join(' ')}: the conflict repair waits for the release that follows the landing at ${when(landing)} UTC, until origin's integration branch holds it, at most 20 minutes`);
+    for (const [landing, tasks] of limited) tell(`repair:limit:${landing}`, `${tasks.join(' ')}: no release reached origin's integration branch within 20 minutes of the landing at ${when(landing)} UTC; the conflict repair starts now`);
+  }
+
+  // DH-1856: under pump.release a release follows each landing and regenerates files such as hornbook.lock.json, so a
+  // repair started before it conflicts again. A landed lane's conflict waits until origin's integration branch holds an
+  // activation made after the landing, this pump's own release after it ended without failing, or RELEASE_WAIT_MS passed.
+  function landedAt(task, landing) {
+    if (landing) (memo.landed ??= new Map()).set(task, landing);
+    else memo.landed?.delete(task);
+  }
+  function waitsForRelease(task) {
+    const landing = memo.landed?.get(task);
+    if (landing === undefined || memo.released >= landing) return false;
+    if (releaseOn === undefined) { try { releaseOn = !!io.releaseOn?.(); } catch { releaseOn = false; } }
+    if (!releaseOn) return false;
+    if (activation === undefined) { try { activation = Date.parse(io.activated?.()) || null; } catch { activation = null; } }
+    if (activation >= landing) return false;
+    const group = now - landing < RELEASE_WAIT_MS ? waiting : limited;
+    group.set(landing, [...(group.get(landing) ?? []), task]);
+    return group === waiting;
   }
 
   // The build a repair run names (DH-1789): its own check's result, else its recorded verdict line read once, since the run's
@@ -1010,8 +1043,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
     // The tasks a lane left out with a conflict get their repair once origin holds what they conflict with: after the
     // lane landed, or at once when no task joined it (the conflict is with origin itself).
-    const conflicted = (...results) => {
-      for (const c of results.flatMap((x) => x?.conflicts ?? [])) (memo.conflicts ??= new Map()).set(c.task, Date.parse(c.at) || now);
+    const conflicted = (landing, ...results) => {
+      for (const c of results.flatMap((x) => x?.conflicts ?? [])) { (memo.conflicts ??= new Map()).set(c.task, Date.parse(c.at) || now); landedAt(c.task, landing); }
     };
     // A merge whose patch differs from the reviewed one needs its independent recheck before land: after a prep (or a
     // refresh) that made one, hb lane recheck runs as a process of its own while the blocking check runs, and land
@@ -1067,7 +1100,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       return true;
     };
     if (!ids.length) {
-      if (await drop('no task joined the lane')) { conflicted(prep); await repairConflicts(); }
+      if (await drop('no task joined the lane')) { conflicted(null, prep); await repairConflicts(); }
       return;
     }
     // Each recheck of a round is judged alone; true when every one is confirmed, otherwise one line per recheck left.
@@ -1115,29 +1148,37 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
     if (landed.ok === false) { need(`land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
     say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);
-    conflicted(prep, rebuilt);
+    // The landing time on the real clock, as the lane's closed time is (DH-1856); the cycle's `now` is older.
+    const landing = Date.now();
+    await release();
+    conflicted(landing, prep, rebuilt);
     await repairConflicts();
+
     // DH-1529: in hb's own source checkout, under pump.release, the landing ends with the release of what it landed, so
-    // no next lane starts on the old release and the drift check hands over to the new hb once it is active.
-    try {
-      if (!io.release || !io.releaseOn?.()) return;
-      // DH-1541: a launch holds the reservation for minutes at most, so a release refused only for it is tried again every
-      // 30 seconds, at most 20 more times (10 minutes); any other refusal, or the last one, holds landing below.
-      const pause = io.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-      let steps;
-      for (let retry = 1; ; retry++) {
-        try { steps = await io.release(landed.integration); break; } catch (e) {
-          if (retry > 20 || !/holds the project launch reservation/.test(String(e?.message))) throw e;
-          say(`hb release after the landing of ${ids.join(' ')} was refused: ${String(e.message).slice(0, 400)}; trying again in 30 seconds (retry ${retry} of 20)`);
-          await pause(30000);
+    // no next lane starts on the old release and the drift check hands over to the new hb once it is active. It runs
+    // before the repairs of the tasks the lane left out (DH-1856), and its end without a failure ends their wait.
+    async function release() {
+      try {
+        if (!io.release || !io.releaseOn?.()) return;
+        // DH-1541: a launch holds the reservation for minutes at most, so a release refused only for it is tried again every
+        // 30 seconds, at most 20 more times (10 minutes); any other refusal, or the last one, holds landing below.
+        const pause = io.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+        let steps;
+        for (let retry = 1; ; retry++) {
+          try { steps = await io.release(landed.integration); break; } catch (e) {
+            if (retry > 20 || !/holds the project launch reservation/.test(String(e?.message))) throw e;
+            say(`hb release after the landing of ${ids.join(' ')} was refused: ${String(e.message).slice(0, 400)}; trying again in 30 seconds (retry ${retry} of 20)`);
+            await pause(30000);
+          }
         }
+        memo.released = Date.now();
+        for (const s of steps.filter((x) => String(x.detail).startsWith('NEEDS COORDINATOR: '))) say(s.detail);
+        const up = steps.find((x) => x.step === 'upgrade');
+        say(`hb release after the landing of ${ids.join(' ')}: ${up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ')}`);
+      } catch (e) {
+        memo.releaseHold = true;
+        need('release:hold', `hb release after the landing of ${ids.join(' ')} failed: ${String(e.message).slice(0, 800)}; this pump prepares no further lane: fix the cause, then start the pump again`);
       }
-      for (const s of steps.filter((x) => String(x.detail).startsWith('NEEDS COORDINATOR: '))) say(s.detail);
-      const up = steps.find((x) => x.step === 'upgrade');
-      say(`hb release after the landing of ${ids.join(' ')}: ${up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ')}`);
-    } catch (e) {
-      memo.releaseHold = true;
-      need('release:hold', `hb release after the landing of ${ids.join(' ')} failed: ${String(e.message).slice(0, 800)}; this pump prepares no further lane: fix the cause, then start the pump again`);
     }
   }
 }
@@ -1408,6 +1449,13 @@ export function projectIo(project, actor) {
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
     retro: () => readRetroFacts(project),
     releaseOn: () => pumpReleaseOn(project),
+    // DH-1856: the commit time of hb release's newest "Activate <release>" commit on origin's integration branch, as the
+    // last fetch or the release's own push left it; null when there is none or it cannot be read. Nothing is fetched.
+    activated() {
+      const branch = integrationBranch(project);
+      const r = branch ? git(project, 'log', '-1', '--format=%cI', '--grep=^Activate ', `refs/remotes/origin/${branch}`, '--') : null;
+      return (r?.ok && r.stdout.trim()) || null;
+    },
     laneSetting: () => pumpLaneSetting(project),
     // hb release itself, as a process of its own so cycles go on beside it; its steps, or a throw naming its failed steps.
     async release(branch) {

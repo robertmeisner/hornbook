@@ -40,7 +40,7 @@ const boardFixture = () => snapshot('ui-board', () => {
 
 // Each column of a Board body: its data-stage, heading, count badge, the inner HTML of its card list and whether it is
 // the column a narrow window shows (DH-1480).
-const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)"[^>]*><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
+const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
   .map(([, shown, stage, label, count, cards]) => ({ stage, label, count: Number(count), cards, shown: Boolean(shown), ids: [...cards.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]) }));
 
 test('GET /p/<key>/tasks shows the stage columns in order, each task in its stage, Needs you first, ages from the pinned ledger', async (t) => {
@@ -94,7 +94,7 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
   for (const page of [board, help].map(withoutBrand)) {
     assert.equal((page.match(/<html/g) ?? []).length, 1);
     assert.ok(!/<link\b|<script\b[^>]*\ssrc=|<img\b|@import|url\(/i.test(page), 'no outside asset');
-    for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
+    for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|#stage-|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
   }
   const css = board.slice(board.indexOf('<style>'), board.indexOf('</style>'));
   assert.match(css, /\.stage-board\{display:flex;flex-wrap:nowrap;/, 'the columns sit in one row');
@@ -244,18 +244,49 @@ test('with a pane open the stage row sits in one scroll box carrying the hint, a
   assert.match(TASKS_VIEW.style, /\.stage-scroll\{[^}]*min-width:0;[^}]*overflow-x:auto/, 'the page style lets the box shrink and scroll sideways');
 });
 
-// DH-1480 criterion 3: below 760 px the board opens on the selected task's stage, else on the first stage holding a task.
-test('the narrow board starts on the selected task stage, else on the first stage that holds a task', () => {
+// The board style a window wider than 760 px reads: every `@media (max-width:760px)` block removed.
+const WIDE_STYLE = BOARD_STYLE.replace(/@media \(max-width:760px\)\{(?:[^{}]|\{[^{}]*\})*\}/g, '');
+// The stage chips as { stage, href, current }, in order.
+const chips = (body) => [...(/<nav class="stage-tabs"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '').matchAll(/<a href="([^"]*)" data-stage="([^"]+)"( aria-current="true")?>/g)]
+  .map(([, href, stage, current]) => ({ stage, href, current: Boolean(current) }));
+
+// DH-1750 criterion 1: every chip links its column's id, one chip per column, in column order.
+test('every stage chip links #stage-<stage>, the id of its column, one chip per column', () => {
+  const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'VERIFY', ordinal: 2 }];
+  const body = fake(tasks, new Map(), [{ id: 'DH-1', outcome: 'Decision', result: 'Pick' }]).body();
+  const ids = [...body.matchAll(/<section class="stage-col[^"]*" data-stage="([^"]+)" id="([^"]+)"[^>]*>/g)].map(([, stage, id]) => [stage, id]);
+  assert.deepEqual(ids.map(([stage]) => stage), ORDER, 'every column is there');
+  assert.deepEqual(ids.map(([stage, id]) => id), ORDER.map((s) => `stage-${s}`), 'each column has the id stage-<stage>');
+  assert.deepEqual(chips(body).map((c) => [c.stage, c.href]), ids.map(([stage, id]) => [stage, `#${id}`]), 'one chip per column, linking its id');
+  assert.match(body, /<a href="#stage-needs-you" data-stage="needs-you" aria-current="true">Needs you 1<\/a>/, 'a chip names its stage and count');
+});
+
+// DH-1750 criterion 2 (the wide window's chips) is in test/ui-responsive.test.mjs; criterion 3: the headers stay in view.
+test('on a wide window the stage box has a bounded height and each column header sticks at its top', () => {
+  assert.match(WIDE_STYLE, /(?:^|\n)\.stage-scroll\{[^}]*max-height:[^;}]+[;}]/, 'the stage box has a max-height');
+  assert.match(WIDE_STYLE, /(?:^|\n)\.stage-scroll\{[^}]*overflow-y:auto[;}]/, 'and scrolls inside itself');
+  assert.match(WIDE_STYLE, /(?:^|\n)\.stage-col h2\{[^}]*position:sticky;top:0[;}]/, 'each column header is sticky at the top');
+  // The page's sticky top bar shares the headers' z-index; the box's own stacking context keeps the headers under it.
+  assert.match(WIDE_STYLE, /(?:^|\n)\.stage-scroll\{[^}]*isolation:isolate[;}]/, 'the stage box stacks its headers under the top bar');
+});
+
+// DH-1480 and DH-1750 criterion 4: below 760 px the board opens on the selected task's stage, else Needs you, else With
+// agents, else VERIFY, else the first stage holding a task; only that chip is marked current.
+test('the narrow board starts on the selected task stage, else Needs you, With agents, VERIFY, then the first stage that holds a task', () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
   const start = (body) => ({
-    pressed: [...body.matchAll(/<button type="button" data-stage="([^"]+)" aria-pressed="true">/g)].map((m) => m[1]),
+    current: chips(body).filter((c) => c.current).map((c) => c.stage),
     shown: columns(body).filter((c) => c.shown).map((c) => c.stage),
     picked: /<div class="stage-board picked">/.test(body),
   });
   const needs = [{ id: 'DH-1', outcome: 'Decision', result: 'Pick' }];
-  assert.deepEqual(start(fake(tasks, new Map(), needs).body({ selected: 'DH-2' })), { pressed: ['READY'], shown: ['READY'], picked: true }, 'the selected READY task, not Needs you');
-  assert.deepEqual(start(fake(tasks.slice(1), new Map()).body()), { pressed: ['READY'], shown: ['READY'], picked: true }, 'nothing selected and Needs you empty: the first stage holding a task');
-  assert.deepEqual(start(fake(tasks, new Map(), needs).body()).shown, ['needs-you'], 'Needs you when it holds a task');
+  const agents = [{ id: 'DH-3', outcome: 'PO approval', result: 'Three', waitsOn: 'claude:coord', person: false }];
+  const urgent = [{ id: 'DH-3', title: 'Three', stage: 'IDEA', ordinal: 3 }, { id: 'DH-4', title: 'Four', stage: 'VERIFY', ordinal: 4 }];
+  assert.deepEqual(start(fake(tasks, new Map(), needs).body({ selected: 'DH-2' })), { current: ['READY'], shown: ['READY'], picked: true }, 'the selected READY task, not Needs you');
+  assert.deepEqual(start(fake(tasks, new Map(), needs, 'abc123', agents).body()), { current: ['needs-you'], shown: ['needs-you'], picked: true }, 'Needs you when it holds an item');
+  assert.deepEqual(start(fake(urgent, new Map(), [], 'abc123', agents).body()), { current: ['with-agents'], shown: ['with-agents'], picked: true }, 'no Needs you item: With agents when it holds one');
+  assert.deepEqual(start(fake(urgent).body()), { current: ['VERIFY'], shown: ['VERIFY'], picked: true }, 'nothing waits: VERIFY when it holds a task');
+  assert.deepEqual(start(fake(tasks.slice(1)).body()), { current: ['READY'], shown: ['READY'], picked: true }, 'else the first stage holding a task');
 });
 
 // DH-1685: a task's run in progress, as Archon's run list gives it (ctx.ownRuns), started 3m 05s before NOW.

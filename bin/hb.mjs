@@ -69,7 +69,7 @@ import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, relea
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { listDeliverables, protectReference } from '../src/deliverables.mjs';
-import { storeGet, storePut, storeVerify } from '../src/store.mjs';
+import { storeGet, storePrune, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
@@ -156,8 +156,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     the task's coordinator or PO keeps a fixed copy of one file the task depends on in
     hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it
   deliverables list [--task <id>] [--json]  protected references and preserved run outputs, with their project paths
-  store put <file> | get <hash> <dest> | verify [<hash>...]
-    keep a large file once by its SHA-256 in <git common dir>/hb-store, shared by every worktree; get and verify rehash it
+  store put <file> | get <hash> <dest> | verify [<hash>...] | prune [--yes]
+    keep a large file once by its SHA-256 in <git common dir>/hb-store, shared by every worktree; get and verify rehash it;
+    prune lists objects no ref tip cites and that are over 7 days old, and removes them with --yes
   bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
     [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
@@ -552,7 +553,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   deliverables: 'hb deliverables protect <file> --task <id> --as host:name | hb deliverables list [--task <id>] [--json]',
-  store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...]',
+  store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...] | hb store prune [--yes]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
   'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
@@ -1365,7 +1366,8 @@ const commands = {
         else console.error(`hb: damaged ${r.hash}: its content hashes to ${r.actual}`);
       }
       if (results.some((r) => !r.ok)) process.exitCode = 1;
-    } else throw new Error(`usage: ${HELP.store}`);
+    } else if (sub === 'prune' && !rest.length) storePrune(project, { yes: !!opts.yes, print: (line) => console.log(line) });
+    else throw new Error(`usage: ${HELP.store}`);
   },
   bench() {
     const result = bench(project, {

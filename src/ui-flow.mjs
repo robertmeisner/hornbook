@@ -16,7 +16,9 @@ export function duration(ms) {
 export const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
 
 export const SCRIPT = new Set(['exec', 'script', 'bash']);
-const ICON = { completed: '✓', running: '◌', waiting: '⏸', failed: '✕', stopped: '■', skipped: '⊘', pending: '○' };
+// DH-1684: the shared pulsing dot of DH-1682 (src/ui-shell.mjs styles it); a running step's sign is that dot.
+export const LIVE = '<span class="live-dot" aria-hidden="true"></span>';
+const ICON = { completed: '✓', running: LIVE, waiting: '⏸', failed: '✕', stopped: '■', skipped: '⊘', pending: '○' };
 export const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
 // DH-1794: each state in plain words, on a Flow bar, a phone item, the step card and an icon's hover text.
 const WORD = { completed: 'done', running: 'running now', waiting: 'waiting', failed: 'failed', stopped: 'stopped', skipped: 'skipped', pending: 'not yet' };

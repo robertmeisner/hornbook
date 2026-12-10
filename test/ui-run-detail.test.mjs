@@ -4,8 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
+import path from 'node:path';
+import { setup, snapshot } from './backlog-helpers.mjs';
+import { openUi } from '../src/ui.mjs';
 import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
-import { get, page } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, get, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 
 let f;
 test.before(async () => {
@@ -320,4 +323,46 @@ test('log width: every log entry grid ends in a minmax(0,1fr) column, so a long 
     .flatMap(([, , decl]) => decl.split(';').filter((x) => x.startsWith('grid-template-columns:')).map((x) => x.slice('grid-template-columns:'.length)));
   assert.ok(tracks.length >= 2, 'a wide and a phone column rule');
   for (const t of tracks) assert.equal(t.match(/minmax\([^()]*\)|\S+/g).at(-1), 'minmax(0,1fr)', `${t}: the last column cannot grow to fit a line`);
+});
+
+// DH-1684: a run in progress shows it is live on its page. Its own page reads Archon's run list and run state (stand-ins,
+// no console) and the installed 28-step definition; three passed runs of 30 minutes give the workflow its usual time.
+const STEPS = Array.from({ length: 28 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
+const LIVE_ID = '00000042-0000-4000-8000-000000000042';
+async function liveRunPage(t) {
+  const b = box('live');
+  const dir = install(snapshot('ui-detail-shop', () => setup(1)), {});
+  const file = path.join(dir, '.archon', 'workflows', 'hornbook', 'hornbook-task', 'hornbook-task.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${['name: hornbook-task', 'nodes:', ...STEPS.flatMap((id, i) => [`  - id: ${id}`, ...(i ? [`    depends_on: [${STEPS[i - 1]}]`] : []), '    prompt: |', '      do the step'])].join('\n')}\n`);
+  const passed = [1, 2, 3].map((n) => ({ run: ID(10 + n), task: 'DH-1', verdict: 'passed', at: iso(-n * MIN), startedAt: iso(-n * 60 * MIN), completedAt: iso(-n * 60 * MIN + 30 * MIN) }));
+  writeJournal(dir, b, [{ run: LIVE_ID, task: 'DH-1' }, ...passed]);
+  const run = runObject({ id: LIVE_ID, status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: 30 * MIN });
+  const runRead = async () => ({ ...run, nodes: [...STEPS.slice(0, 5).map((nodeId, i) => ({ nodeId, state: 'completed', startedAt: iso((30 + 10 * i) * MIN), durationMs: 10 * MIN })),
+    { nodeId: STEPS[5], state: 'running', startedAt: iso(80 * MIN), durationMs: null }] });
+  const out = output();
+  const signals = new EventEmitter();
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now: () => new Date(T0 + 120 * MIN), runList: async () => ({ runs: [run] }), runRead } }));
+  promise.catch(() => {});
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  const url = await pageUrl(out);
+  return { live: await page(url, `/p/shop/workflows/run/${LIVE_ID}`), settled: await page(url, `/p/shop/workflows/run/${ID(11)}`) };
+}
+const DOT = '<span class="live-dot" aria-hidden="true"></span>';
+
+test('live run: a bar of 5 of 28 steps done, the running step pulses, the clock counts and the time is over usual by an hour', async (t) => {
+  const { live, settled } = await liveRunPage(t);
+  const top = outcome(live);
+  assert.ok(top.includes('<span class="run-steps" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="28" aria-valuenow="5" title="5 of 28 steps done"><span style="width:17.9%"></span></span>'), 'a bar of the steps done out of all of them');
+  const barOf = (id) => live.match(new RegExp(`<a class="flow-bar[^"]*" data-node="${id}"[\\s\\S]*?</a>`))[0];
+  const bar = barOf('s06');
+  assert.ok(bar.includes(`<span class="s-icon i-running" title="running now">${DOT}</span>`), 'the running step pulses in the step graph');
+  assert.ok(live.slice(live.indexOf('<aside class="step-card" data-card="s06"')).split('</h3>')[0].includes(DOT), 'and on its step card');
+  assert.ok(!barOf('s05').includes('live-dot') && !barOf('s07').includes('live-dot'), 'a done and a pending step do not pulse');
+  assert.ok(live.includes(`<span class="badge">${DOT}Running</span></h1>`), 'the status carries the pulsing dot');
+  assert.ok(top.includes(`running for <time class="ticking" datetime="${iso(30 * MIN)}">1h 30m</time>`), 'a clock counting from the run\'s start');
+  assert.ok(top.includes('<p class="run-usual over">') && top.includes('usual 30m 00s · <span class="run-over">over usual by 1h 00m</span>'), 'past the usual time it turns amber and says by how much');
+  const still = outcome(settled);
+  assert.ok(still.includes('Verdict Passed'), 'the passed run\'s page has its outcome block');
+  assert.ok(!/live-dot|ticking|run-steps|run-usual/.test(still), 'a finished run\'s page stays still');
 });

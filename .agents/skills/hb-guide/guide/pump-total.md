@@ -1,5 +1,7 @@
 # Hornbook guide: A total limit for the pump
 
+`hb pump --total N` sets one limit on all the workflows the pump starts; this page says what takes a place, how answers are held and why `--land` refuses it.
+
 `hb pump --as <coordinator> --total N` keeps the whole project to at most N workflows at once, for example one on a small machine or a tight account. `--builds` and `--grooms` still limit builds and grooms as before; `--total` is one more limit that every start of [`hb pump`](parallel.md#keeping-the-places-full) shares: builds (also the deferred, idle and classified-failure retries), adjudications, grooms, the delivery retrospective, the claim of a READY task and the handoff of a quota-stopped run. `N` is a whole number of at least 1, the pump's start line names it as `total N`, and a pump that re-executes on a release or hb change, finite or `--continuous`, keeps it. Without `--total` the pump behaves as before.
 
 **What takes a place.** Before each start, claim and handoff the pump counts the occupied places afresh from the cycle's run list and hb's pending-launch records, each run or task once:

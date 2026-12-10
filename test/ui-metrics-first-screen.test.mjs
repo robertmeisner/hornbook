@@ -67,9 +67,13 @@ async function render(read, tail = '', search = '') {
 const tile = (html, label) => {
   const at = html.indexOf(`<span class="tile-label">${label}</span>`);
   assert.ok(at >= 0, `the dashboard has the ${label} tile`);
-  return html.slice(html.lastIndexOf('<div class="tile">', at), html.indexOf('</div>', at));
+  return html.slice(html.lastIndexOf('<div class="tile"', at), html.indexOf('</div>', at));
 };
-const findingOf = (html, label) => tile(html, label).split('<figure')[0].match(/<span class="finding">([\s\S]*)<\/span>$/)?.[1] ?? '';
+// DH-1852: the tile's hover text, one line per detail; the finding is its line with `now,`, the six-week caption the
+// line that starts `Six weeks:`, and the change line the visible `was … · better|worse|same`.
+const hover = (html, label) => (tile(html, label).match(/^<div class="tile" title="([^"]*)"/)?.[1] ?? '').split('\n');
+const findingOf = (html, label) => hover(html, label).find((l) => l.includes(' now, ')) ?? '';
+const changeOf = (html, label) => tile(html, label).match(/<span class="tile-change">((?:<span[^>]*>[^<]*<\/span>|[^<])*)<\/span>/)?.[1] ?? '';
 
 test('Spend: the shown cohort\'s whole task.usd row now and before, with a trend line', async () => {
   const html = await render(readerOf(reportOf({ usd: 12.5 }, { usd: 8 })));
@@ -78,7 +82,8 @@ test('Spend: the shown cohort\'s whole task.usd row now and before, with a trend
   const finding = findingOf(html, 'Spend');
   assert.match(finding, /\$8\.00 before/);
   assert.match(finding, /\bhigher\b/);
-  assert.match(finding, /<span class="worse">worse<\/span>/, 'more spend is worse');
+  assert.match(finding, /\bhigher, worse$/, 'more spend is worse');
+  assert.equal(changeOf(html, 'Spend'), 'was $8.00 · <span class="worse">worse</span>', 'the visible line says so');
   assert.match(spend, /<svg class="trend-line"/, 'the tile has a trend line');
 });
 
@@ -87,11 +92,12 @@ test('Better or worse: each comparison and six-week caption names its direction 
   for (const [label, word, verdict] of [['Median lead time', 'lower', 'better'], ['First-pass build rate', 'higher', 'better'], ['Cost per task', 'higher', 'worse']]) {
     const finding = findingOf(html, label);
     assert.match(finding, new RegExp(`\\b${word}\\b`), `${label} keeps its direction word: ${finding}`);
-    assert.match(finding, new RegExp(`<span class="${verdict}">${verdict}</span>`), `${label} is ${verdict}: ${finding}`);
+    assert.match(finding, new RegExp(`\\b${word}, ${verdict}$`), `${label} is ${verdict}: ${finding}`);
+    assert.match(changeOf(html, label), new RegExp(`^was [^<]+ · <span class="${verdict}">${verdict}</span>$`), `${label}: the visible line says ${verdict}`);
   }
-  const caption = tile(html, 'Cost per task').match(/<figcaption class="trend-finding">([\s\S]*?)<\/figcaption>/)?.[1] ?? '';
+  const caption = hover(html, 'Cost per task').find((l) => l.startsWith('Six weeks:')) ?? '';
   assert.match(caption, /\bhigher\b/, `the cost rose over six weeks: ${caption}`);
-  assert.match(caption, /<span class="worse">worse<\/span>/, 'a rising cost is worse');
+  assert.match(caption, /\bhigher \([^)]*\), worse,/, 'a rising cost is worse');
 });
 
 test('Chart agrees: a 7-day window touching 8 UTC days counts, names and labels the 8 drawn days', async () => {

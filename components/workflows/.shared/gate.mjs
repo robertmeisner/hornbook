@@ -3366,7 +3366,8 @@ const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); retur
 // hand-off after a refusal, or judges the repaired merge, naming the first failure as `earlier`. With no conflict-first.json
 // (an older workflow copy calls it alone) it is the whole gate as before.
 // DH-1789: a repaired merge that fails a check again with an exit code in time stays committed, and conflict-build.json
-// names both failures for the build that fixes it; every other refusal still hands off with nothing committed.
+// names both failures for the build that fixes it. DH-1853: so does a clean merge (state clean, no agent step) at the check
+// step, naming its one failure; every other refusal still hands off with nothing committed.
 async function conflictFinish(outDir, flag) {
   if (!outDir || (flag !== undefined && flag !== '--first')) die('usage: conflict-finish <run artifacts folder> [--first]');
   const first = flag === '--first';
@@ -3452,14 +3453,19 @@ async function conflictFinish(outDir, flag) {
     process.stdout.write('repair\n');
     return;
   }
-  if (failed?.repairable && earlier) {
+  // DH-1853: a clean merge (no agent resolved it, so no repair step runs) is kept for a build the same way.
+  if (failed?.repairable && (earlier || (first && c.state === 'clean'))) {
     const merge = gitOut('rev-parse', 'HEAD');
     writeJson(path.join(outDir, CONFLICT_BUILD), {
-      reason: failed.reason, check: failed.check, output: failed.output, ...(failed.tests && { tests: failed.tests }), earlier,
+      reason: failed.reason, check: failed.check, output: failed.output, ...(failed.tests && { tests: failed.tests }), ...(earlier && { earlier }),
       task: c.task, head: c.head, theirs: c.theirs, merge,
       next: `build: hb run hornbook-task --task ${c.task} --as <claimant> fixes the failing check on the merge, and its review reads the merge`,
     });
-    return console.log(`${failed.reason}; the repaired merge ${merge} of ${c.ref} into hb/task/${c.task} is committed for a build (${CONFLICT_BUILD})`);
+    console.log(`${failed.reason}; the ${earlier ? 'repaired' : 'clean'} merge ${merge} of ${c.ref} into hb/task/${c.task} is committed for a build (${CONFLICT_BUILD})`);
+    if (!first) return;
+    writeJson(firstFile, { outcome: 'merged', commit: merge });
+    process.stdout.write('merged\n');
+    return;
   }
   if (failed) refuse(failed.reason, failed.check && { check: failed.check, output: failed.output });
   const merge = gitOut('rev-parse', 'HEAD');

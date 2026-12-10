@@ -341,8 +341,9 @@ test('a drag of more than 4 pixels pans the viewBox by the distance in diagram u
   nearAll(box(), [b0[0] - 30 * s, b0[1] + 10 * s, b0[2], b0[3]], 'the content follows the pointer');
 });
 
-test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25 and 4 times, and Fit restores the first viewBox', () => {
-  const { scroll, button, box, first, svg } = live();
+test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25 and 4 times, and Fit shows the whole width', () => {
+  const page = live();
+  const { scroll, button, box, first, svg } = page;
   const base = box();
   const m = () => base[2] / box()[2];
   const zooms = (act, factor, x, y, what) => {
@@ -372,8 +373,9 @@ test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25
   const fitted = [svg.getAttribute('width'), svg.getAttribute('height')];
   assert.deepEqual(fitted, [String(Math.ceil(base[2] * 11 / 12)), String(Math.ceil(base[3] * 11 / 12))], 'the first view of five columns is at the 11/12 floor');
   fire(button('fit'), 'click');
-  assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first viewBox exactly');
-  assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], fitted, 'and the fitted pixel size, never shrunk again');
+  assert.notEqual(svg.getAttribute('viewBox'), first, 'DH-1751: Fit no longer restores the first view, which is cut at the box');
+  wholeWidth(page, 'Fit');
+  assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], fitted, 'and keeps the fitted pixel size: the viewBox widens instead');
 });
 
 test('a large project starts at full size and zooms to 4 times it: the SVG keeps its pixel size and the box clips it', () => {
@@ -398,10 +400,21 @@ const inColumns = (n) => NINE.slice(0, n).map((stage, i) => ({ id: `DH-${i + 1}`
 const size = (svg) => [Number(svg.getAttribute('width')), Number(svg.getAttribute('height'))];
 // Pixels per diagram unit as the default xMidYMid meet draws the viewBox into the SVG's rect.
 const rendered = (svg, box) => { const r = svg.getBoundingClientRect(); return Math.min(r.width / box[2], r.height / box[3]); };
+// DH-1751: the whole diagram width is drawn inside the 466-pixel inner box, from its left edge, and the note is hidden.
+function wholeWidth({ svg, box, doc, first }, what) {
+  const w = Number(first.split(' ')[2]), r = svg.getBoundingClientRect(), b = box();
+  const drawn = rendered(svg, b) * w;
+  assert.ok(drawn <= RECT.width - 34 + 1e-9, `${what}: the diagram is drawn ${drawn} pixels wide, wider than the 466-pixel inner box`);
+  assert.ok(drawn >= RECT.width - 34 - 1, `${what}: the diagram is drawn ${drawn} pixels wide, not filling the inner box`);
+  near(onScreen(b, 0, 0, r)[0], r.left, `${what}: the diagram's left edge is the box's inner left edge`);
+  assert.equal(doc.querySelector('.conn-more').hidden, true, `${what}: no note says the diagram continues`);
+  return rendered(svg, b);
+}
 
-test('DH-1481: a diagram wider than the box starts and fits at 11/12 of natural size or more, and the note says it continues', () => {
+test('DH-1481: a diagram wider than the box starts at 11/12 of natural size or more, and the note says it continues; Fit shows its whole width', () => {
   for (const n of [2, 7]) {
-    const { svg, first, doc, button, box, body } = live(inColumns(n));
+    const page = live(inColumns(n));
+    const { svg, first, doc, button, box, body } = page;
     const [, , w, h] = first.split(' ').map(Number);
     assert.ok(w > 466, `${n} columns are ${w} units wide, wider than the inner box`);
     const check = (what) => {
@@ -412,11 +425,27 @@ test('DH-1481: a diagram wider than the box starts and fits at 11/12 of natural 
     check('first view');
     for (let i = 0; i < 3; i++) fire(button('out'), 'click');
     fire(button('fit'), 'click');
-    assert.equal(svg.getAttribute('viewBox'), first, 'Fit with no selection restores the first viewBox');
-    check('after Fit');
+    wholeWidth(page, `${n} columns, after Fit`);
     assert.match(body, /<p class="conn-more" hidden>The diagram continues past the box: drag to pan\.<\/p>/, 'hidden without scripting');
   }
   assert.match(STYLE, /\.conn-more\[hidden\]\{display:none\}/);
+});
+
+// DH-1751: with nothing selected, Fit shrinks seven stage columns below the 11/12 floor until their whole width is drawn
+// inside the 466-pixel inner box, and the zoom buttons still work from there: in enlarges, out goes no further.
+test('DH-1751: Fit with nothing selected draws every stage column inside the box, and Zoom in then enlarges it', () => {
+  const page = live(inColumns(7));
+  const { svg, button, box, first } = page;
+  assert.ok(rendered(svg, box()) >= 11 / 12, 'the first view keeps the floor');
+  fire(button('out'), 'click');
+  fire(button('fit'), 'click');
+  const fitted = wholeWidth(page, 'seven columns after Zoom out and Fit');
+  assert.ok(fitted < 11 / 12, `below the floor: ${fitted} pixels per unit`);
+  assert.deepEqual(size(svg), first.split(' ').slice(2).map((v) => Math.ceil(Number(v) * 11 / 12)), 'the SVG keeps its size: the viewBox widens');
+  fire(button('out'), 'click');
+  near(rendered(svg, box()), fitted, 'Zoom out from Fit goes no further out');
+  fire(button('in'), 'click');
+  near(rendered(svg, box()), fitted * 1.2, 'one Zoom in after Fit draws the diagram 1.2 times larger');
 });
 
 test('one column narrower than the box keeps its natural size, at the first view and after Fit', () => {
@@ -504,7 +533,7 @@ function framesLit({ svg, box }, rect, scale, what) {
   near(r.width / box()[2], scale, `${what}: pixels per unit`);
 }
 
-test('Fit with a selection centres its lit tasks in the scroll box at the largest scale up to full size, not under 11/12; clearing keeps the view, Fit restores the first', () => {
+test('Fit with a selection centres its lit tasks in the scroll box at the largest scale up to full size, not under 11/12; clearing keeps the view, Fit then shows the whole width', () => {
   const page = live();
   const { svg, node, box, button, first } = page;
   assert.ok(svg.getBoundingClientRect().width > RECT.width, 'the diagram is wider than the scroll box');
@@ -525,7 +554,8 @@ test('Fit with a selection centres its lit tasks in the scroll box at the larges
   fire(svg, 'click');
   assert.equal(svg.getAttribute('viewBox'), kept, 'clearing the selection leaves the view');
   fire(button('fit'), 'click');
-  assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first view');
+  assert.notEqual(svg.getAttribute('viewBox'), first, 'DH-1751: Fit no longer restores the first view, which is cut at the box');
+  wholeWidth(page, 'Fit after the selection is cleared');
 });
 
 test('DH-1481: a chain too tall for the box at 11/12 is drawn at 11/12 with the selected task centred', () => {
@@ -710,7 +740,7 @@ test('DH-1481: Fit with a task selected frames that task\'s lit path, not the fi
   nearAll(preset.box(), start, 'a chosen task: Fit frames its path as the first view did');
   fire(svg, 'click');
   fire(button('fit'), 'click');
-  assert.equal(svg.getAttribute('viewBox'), first, 'with nothing highlighted Fit shows the diagram as it first opened');
+  wholeWidth(page, 'DH-1751: with nothing highlighted Fit shows the whole diagram width');
 });
 
 // DH-1680: the person's zoom and pan.

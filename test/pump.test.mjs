@@ -1261,6 +1261,24 @@ test('a regrill is groomed like a new task after ten minutes, once, and a groom 
   assert.deepEqual(running.calls, []);
 });
 
+test('a task the PO declined after its last groom began is groomed again at once, once, and named in one line', async () => {
+  const old = () => [run('old-groom', 'groom', 'DH-92', 'completed', 60), run('old-adj', 'adjudicate', 'DH-92', 'completed', 50)];
+  const recorded = { 'old-groom': 'passed', 'old-adj': 'passed' };
+  const p = fake({ runs: old(), recorded: { ...recorded }, refining: [{ id: 'DH-92', declined: at(20) }] });
+  assert.deepEqual(await p.cycle(0, 2), { builds: 0, grooms: 1 });
+  await p.cycle(0, 2);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-92']);
+  assert.deepEqual(p.needs(), []);
+  assert.equal(p.lines.filter((l) => /DH-92/.test(l) && /PO declined/.test(l)).length, 1);
+  // No decline, or a decline recorded before the last groom began: no new groom.
+  for (const row of [{ id: 'DH-92' }, { id: 'DH-92', declined: at(70) }]) {
+    const q = fake({ runs: old(), recorded: { ...recorded }, refining: [row] });
+    await q.cycle(0, 2);
+    assert.deepEqual(q.calls.filter((c) => c.startsWith('start')), [], JSON.stringify(row));
+    assert.equal(q.lines.some((l) => /PO declined/.test(l)), false);
+  }
+});
+
 test('a second pump for the same project is refused while the first runs, and admitted after it ends', async () => {
   const project = path.join(TEST_TMP, 'locked');
   const other = path.join(TEST_TMP, 'other');

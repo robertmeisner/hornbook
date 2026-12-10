@@ -20,7 +20,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer', 'landing', 'evidence']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer', 'landing', 'groom-hold', 'evidence']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 // The four role fields: a save that changes only these keeps the task's version evidence through a role-change receipt.
@@ -42,7 +42,7 @@ const REQUIRED = {
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
   close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], answer: ['receipt', 'finding'],
-  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], evidence: ['files'],
+  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], evidence: ['files'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
@@ -103,6 +103,7 @@ export function validateReceipt(r) {
     if (['branch', 'verify', 'channel'].some((k) => typeof r[k] !== 'string' || !r[k].trim())) problems.push('branch, verify and channel must be text');
     if (r.pr !== undefined && !/^https?:\/\/\S+$/.test(r.pr)) problems.push('pr must be an http or https URL');
   }
+  if (r.type === 'groom-hold' && (typeof r.reason !== 'string' || !r.reason.trim() || ![undefined, true].includes(r.cleared))) problems.push('a groom hold names its reason as text, and cleared is true when given');
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
   if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
@@ -597,6 +598,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     }
     // A path correction is a decision about approved scope, so only the coordinator or PO (or a delegate) may make it.
     if (r.type === 'path-change' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
+    // A groom hold (DH-1627) decides when the task is groomed, so it is the coordinator's or PO's (or a delegate's).
+    if (r.type === 'groom-hold' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     // A role change keeps earlier evidence across a decision about approved work: the coordinator, the PO, the owner in
     // force before or after the edit, or a delegate they recorded records one. The owner after the edit is the receipt's
     // pin (ownerAfter), so a later project default change cannot unseat the holder who recorded it.
@@ -1648,7 +1651,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The time of the latest counting scope-change when it asked for a regrill; a later one without --regrill ends the request.
   const scopeChange = valid.findLast((r) => r.type === 'scope-change');
   const regrill = scopeChange?.regrill ? scopeChange.at : null;
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  // The groom hold (DH-1627): the latest counted one, unless it clears, shown while the task is REFINING; not version-bound.
+  const hold = valid.findLast((r) => r.type === 'groom-hold');
+  const groomHold = !closed && stage === 'REFINING' && hold && !hold.cleared ? { reason: hold.reason, by: hold.actor.id, at: hold.at } : null;
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(groomHold && { groomHold }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
   stack.delete(id);

@@ -152,12 +152,17 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
   - [Hand-over](guide/pump-continuous.md#hand-over)
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
+- [`guide/groom-hold.md`](guide/groom-hold.md): `hb task groom-hold`, holding a REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
+  - [The command](guide/groom-hold.md#the-command)
+  - [What it shows](guide/groom-hold.md#what-it-shows)
+  - [What it skips](guide/groom-hold.md#what-it-skips)
+  - [What it leaves alone](guide/groom-hold.md#what-it-leaves-alone)
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
   - [Working in parallel](guide/parallel.md#working-in-parallel)
   - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch) covers solo reruns of failed tests and the owning tests for direct-child process leaks reported in the suite's failure summary, and explains when the lane stays failed.
-  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump defers competing builds and grooms, retries eligible tasks, and skips grooms of a selected fast-lane task that waits only for PO approval or of a task whose declared dependency is not yet delivered.
+  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump defers competing builds and grooms, retries eligible tasks, and skips grooms of a selected fast-lane task that waits only for PO approval of a task whose declared dependency is not yet delivered, or of a task held from grooming.
 - [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)
   - [Instructions planted in content](guide/roles.md#instructions-planted-in-content)

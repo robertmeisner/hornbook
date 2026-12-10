@@ -132,7 +132,7 @@ export function launchOutcomes(project) {
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
-//   refining() -> [{ id, condition, priority, regrill }] in the ledger's order (priority and regrill are missing from the
+//   refining() -> [{ id, condition, priority, regrill, groomHold }] in the ledger's order (priority, regrill and groomHold are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
 //   launches(since) -> { tasks, unnamed }: launchingTasks(since), and the launches Archon has not named yet as { name, pid }
@@ -679,6 +679,9 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
     const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}`;
     if (memo.tried.has(key) || !mine(t.id, 'its groom') || held(t.id, 'groom')) continue;
+    // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
+    const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
+    if (t.groomHold) { holdOf(t); continue; }
     // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
     // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
     let fresh;
@@ -687,6 +690,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
       continue;
     }
+    if (fresh.groomHold) { holdOf(fresh); continue; }
     // A confirmed lane skips grooming when only the PO's approval is missing.
     const ready = fresh.gates?.find((gate) => gate.into === 'READY');
     if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') continue;

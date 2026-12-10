@@ -131,7 +131,7 @@ const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(
 const startsBlock = (line, next) => FENCE.test(line) || HEADING.test(line) || RULE.test(line) || /^ {0,3}>/.test(line) || ITEM.test(line)
   || (line.includes('|') && next !== undefined && next.includes('-') && TABLE_RULE.test(next) && next.includes('|'));
 
-const PRESENTATIONAL = /<\/?(?:p|div|span|center|br|img|em|strong|b|i|sub|sup)(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>/gi;
+const PRESENTATIONAL = /<\/?(?:p|div|span|center|br|img|picture|source|em|strong|b|i|sub|sup)(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>/gi;
 const PRESENTATIONAL_LEAD = new RegExp(`^${PRESENTATIONAL.source}`, 'i');
 
 // Blocks: fenced code, headings, rules, tables, quotes, nested lists and paragraphs. Anything else, including raw HTML
@@ -279,19 +279,19 @@ const plain = (line) => line.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^
   .replace(/(?<![\p{L}\p{N}])_(?=\S)(.+?)_(?![\p{L}\p{N}])/gu, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\s+/g, ' ').trim();
 
 const SUMMARY_CHARS = 140;
-// The first sentence of a text, cut at a word to about 140 characters with an ellipsis when longer.
-const sentence = (text) => {
+// The first sentence of a text, cut at a word to about `cap` characters with an ellipsis when longer.
+const sentence = (text, cap = SUMMARY_CHARS) => {
   const end = /[.!?]["')\]]*(?=\s+[\p{Lu}\p{N}"'(\[`]|$)/u.exec(text);
   const first = end ? text.slice(0, end.index + end[0].length) : text;
-  if (first.length <= SUMMARY_CHARS) return first;
-  const cut = first.slice(0, SUMMARY_CHARS);
+  if (first.length <= cap) return first;
+  const cut = first.slice(0, cap);
   return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : cut.length).replace(/[\s,;:]+$/, '')}…`;
 };
 
 // A Markdown text's first heading and the first sentence of the first paragraph under it (or of its first paragraph when
 // none follows a heading), as plain text; '' when it has none. Front matter, comments, fences, headings, rules, tables,
 // lists, quotes and lines of only images are skipped; a line led by a presentational tag loses its tags, as in the reader.
-function outline(text) {
+function outline(text, cap) {
   const lines = uncomment(String(text ?? '').replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '').split('\n'));
   let title = '';
   let first = '';
@@ -332,11 +332,12 @@ function outline(text) {
     else if (close()) break;
   }
   close();
-  return { title, summary: first ? sentence(first) : '' };
+  return { title, summary: first ? sentence(first, cap) : '' };
 }
 
-// The first sentence of a Markdown text as plain text, for a one-line summary (DH-1477; the Decisions view uses it too).
-export const firstSentence = (text) => outline(text).summary;
+// The first sentence of a Markdown text as plain text, for a one-line summary (DH-1477; the Decisions view uses it too,
+// whole: `cap` Infinity, DH-1728).
+export const firstSentence = (text, cap) => outline(text, cap).summary;
 
 // Each listed document's title and summary, read once per page from the pinned blobs and kept on its index.
 function outlines(docs, files) {

@@ -13,6 +13,7 @@ import { startEnv } from './identity.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 import { laneWaiting } from './lane.mjs';
+import { isProfileSource } from './provider-profiles.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -92,12 +93,13 @@ export const checkoutOf = (project) => normPath(path.dirname(commonDir(project) 
 // Whose an Archon run is, by the origin of its workflow source: 'own' (the checkout), 'other' (another checkout) or
 // 'unproven' (no origin, or a temporary source this project's log does not name). A hornbook-task run with a task card's
 // effort reads its workflow from a temporary source (DH-1032), so its origin is that folder; the launch line in this
-// project's log is what still makes it this checkout's run. A codebase or remote match is never proof.
+// project's log is what still makes it this checkout's run; so is a run launched with `--profile` (DH-1642), whose source
+// is a hb-profile-source-* folder. A codebase or remote match is never proof.
 export function runOwner(x, checkout, launched) {
   const origin = x?.metadata?.workflow_source?.origin;
   if (typeof origin !== 'string' || !origin) return 'unproven';
   if (normPath(origin) === checkout) return 'own';
-  if (path.basename(origin).startsWith('hb-workflow-source-')) return launched.has(x.id) ? 'own' : 'unproven';
+  if (path.basename(origin).startsWith('hb-workflow-source-') || isProfileSource(origin)) return launched.has(x.id) ? 'own' : 'unproven';
   return 'other';
 }
 

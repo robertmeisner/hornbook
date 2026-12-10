@@ -470,7 +470,7 @@ describe('hb clean lists what is safe to remove', () => {
   test('(i) an incomplete or unscoped Archon run list stops hb clean', () => {
     const f = mergedFixture();
     const before = state(f);
-    for (const [list, reason] of [[{ runs: [], total: 2, scopeFallback: false }, 'Archon returned 0 of 2 runs'], [{ runs: [], total: 0, scopeFallback: true }, 'Archon could not limit the run list to this project']]) {
+    for (const [list, reason] of [[{ runs: [], total: 2, scopeFallback: false }, 'Archon returned 0 of 2 runs'], [{ runs: [], total: 2, scopeFallback: true }, "Archon listed every project's runs and returned 0 of 2 runs"]]) {
       fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify(list));
       const r = hb(f, ['--yes']);
       assert.equal(r.status, 1);

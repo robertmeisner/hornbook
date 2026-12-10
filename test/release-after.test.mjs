@@ -208,13 +208,34 @@ test('a release that stopped before the push runs neither release.after nor a re
     const { p, bare } = checkout(name, { after: [command] });
     if (name === 'refused') fs.writeFileSync(path.join(bare, 'hooks/pre-receive'), '#!/bin/sh\necho no pushes today >&2\nexit 1\n', { mode: 0o755 });
     const refreshed = [];
-    const { steps } = await go(p, { ...opts, io: { claims: () => ['DH-1', 'DH-2'], runs: () => [], refresh: (...call) => { refreshed.push(call); } } });
+    const { steps } = await go(p, { ...opts, io: { claims: () => ['DH-1', 'DH-2'], paused: () => [], runs: () => [], refresh: (...call) => { refreshed.push(call); } } });
     assert.deepEqual(states(steps), [...PUSHED.slice(0, 4), ['push', name === 'refused' ? 'failed' : 'skipped'], ['after', 'skipped']], name);
     assert.deepEqual(logged(log), [], `${name}: no command ran`);
     assert.deepEqual(refreshed, [], `${name}: no refresh ran`);
     const sha = git(p, 'rev-parse', 'HEAD');
     assert.equal(steps.at(-1).detail, `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:\nwith HB_RELEASE=hornbook-1.2.4 HB_RELEASE_COMMIT=${sha} HB_RELEASE_BRANCH=main HB_RELEASE_ACTOR=${ACTOR} set, in the checkout, in order:\n  ${command}\nhb task refresh <id> --as ${ACTOR} for each claimed task with no live run: DH-1, DH-2`, name);
   }
+});
+
+test('a release that stopped before the push leaves a paused task off the refresh list it prints and names it on its own line', async () => {
+  const { p } = checkout('stopped-paused');
+  const refreshed = [];
+  const { steps } = await go(p, { push: false, io: { claims: () => ['DH-1', 'DH-2'], paused: () => ['DH-1'], runs: () => [], refresh: (...call) => { refreshed.push(call); } } });
+  assert.deepEqual(states(steps), [...PUSHED.slice(0, 4), ['push', 'skipped'], ['after', 'skipped']]);
+  assert.deepEqual(refreshed, [], 'no refresh ran');
+  // DH-1 was paused to keep its branch as it is (DH-1639), so following the printed line must not move it.
+  assert.deepEqual(steps.at(-1).detail.split('\n').slice(-2), [
+    `hb task refresh <id> --as ${ACTOR} for each claimed task with no live run: DH-2`,
+    `DH-1: it is paused, so its branch was left as it is; after it is resumed, run hb task refresh DH-1 --as ${ACTOR}`,
+  ]);
+  // An unread paused list names no task to refresh, as an unread claims list does.
+  const { p: q } = checkout('stopped-paused-unread');
+  const { steps: unread } = await go(q, { push: false, io: { claims: () => ['DH-1', 'DH-2'], paused: () => { throw new Error('task brief: no backlog'); }, runs: () => [], refresh: (...call) => { refreshed.push(call); } } });
+  assert.deepEqual(refreshed, [], 'no refresh ran');
+  assert.deepEqual(unread.at(-1).detail.split('\n').slice(-2), [
+    `hb task refresh <id> --as ${ACTOR} for each claimed task with no live run`,
+    'the paused tasks could not be read (task brief: no backlog); leave every paused task as it is until it is resumed',
+  ]);
 });
 
 test('a release that stopped before the push says nothing more when no command is set and no task is claimed', async () => {

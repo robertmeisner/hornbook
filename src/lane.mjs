@@ -21,14 +21,11 @@ import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../compo
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { composedLines, wordMergeFile } from './wordmerge.mjs';
+import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
-// Word-level merging is for prose only: a word merge of code can compile and still be wrong.
-// shortcut: the file kinds are fixed (Markdown and YAML); make them a project setting when a project needs others.
-const PROSE = /\.(md|ya?ml)$/i;
 
 const home = (project) => statePath(project, 'integration/lane');
 const stateFile = (project) => path.join(home(project), 'current.json');
@@ -397,10 +394,10 @@ export async function laneRecheck(project, { actor, profile, start = (s) => star
   return { ok: !failed.length, lane: lane.id, started: owed.map((s) => s.task), skipped, results, failed, lines };
 }
 
-// The release's afterFix tier from check-tiers.json, as [name, command] pairs; none when it names none or is unreadable.
-function afterFixOf(project, release) {
+// A tier of the release's check-tiers.json (afterFix, quick), as [name, command] pairs; none when it names none or is unreadable.
+function tierOf(project, release, tier) {
   try {
-    const map = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {})?.afterFix;
+    const map = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {})?.[tier];
     return map && typeof map === 'object' ? Object.entries(map).filter(([, c]) => typeof c === 'string' && c.trim()) : [];
   } catch { return []; }
 }
@@ -409,15 +406,15 @@ function afterFixOf(project, release) {
 // one ends with the one-minute load it ran under (DH-1452).
 export const checkLine = (name, r, tier) => {
   const exit = r.suiteExitCode ?? r.exitCode, load = exit !== 0 && atLoad(r.loadAverage);
-  return `${tier === 'afterFix' ? 'changed tier ' : ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
+  return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
 };
 
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
 // integration run does. A failed check that listed
-// failed test files reruns each alone before the lane fails (DH-1000). The release's afterFix commands (the tests of the
-// changed files, from the lane's first merge base) run first; when one still fails, the whole suite does not run and its
-// records are the lane result (DH-1357).
+// failed test files reruns each alone before the lane fails (DH-1000). The release's quick commands run first (DH-1819),
+// then its afterFix commands (the tests of the changed files, from the lane's first merge base); when one still fails,
+// the later tiers do not run and its record is the lane result (DH-1357).
 export function laneCheck(project) {
   return locked(project, () => attempted(project, load(project), (lane) => {
     const lines = [];
@@ -456,7 +453,7 @@ export function laneCheck(project) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false;
+      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -470,7 +467,7 @@ export function laneCheck(project) {
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
         // Each passed check's accepted results list, by tier and name, for the coverage line only (DH-1622).
-        const lists = { afterFix: new Map(), full: new Map() };
+        const lists = { quick: new Map(), afterFix: new Map(), full: new Map() };
         // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
         // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
         // made leaves the name match below to decide. It runs in the check's settle, under the slot the suite held (DH-1666).
@@ -525,7 +522,12 @@ export function laneCheck(project) {
         const changed = [];
         // One slot from the first check command through the last (DH-1797); none is taken when the setup failed.
         if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env });
-        for (const [name, command] of failure === null ? afterFixOf(project, release) : []) {
+        // DH-1819: a quick command is printed only when it passes; one equal to its full command is that check, not run twice.
+        for (const [name, command] of failure === null ? tierOf(project, release, 'quick').filter(([n, c]) => c !== checks[n]) : []) {
+          const r = check(name, command, 'quick');
+          if (failure !== null) { records.push(r); quickFailed = true; break; }
+        }
+        for (const [name, command] of failure === null ? tierOf(project, release, 'afterFix') : []) {
           changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: steps[0].base }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
@@ -556,6 +558,7 @@ export function laneCheck(project) {
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
+      if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
       if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
       // The suspects: the first merge that fails the file run alone (none when it fails at the base), else the tasks whose
       // own merged patch touches a file the failing output names.
@@ -836,10 +839,9 @@ function recheckLine(project, lane, s) {
     : `    land needs an independent recheck of the merge commit ${s.merge} on the ledger; material ${materialOf(project, lane, s.task)}`;
 }
 
-// Read only, and without a fetch: what the lane holds and the next step.
-export function laneStatus(project) {
-  const lane = readJson(stateFile(project), null);
-  if (!lane) return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...'] };
+// What the lane holds, the next step and the stage hb brief names, since when: laneStatus's object without its lines.
+// It reads the state only and starts no process.
+function stateOf(lane) {
   const H = head(lane), r = lane.result;
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
   const ran = !!r && lane.steps.some((s) => s.merge === r.head), prefix = ran && r.head !== H;
@@ -855,8 +857,32 @@ export function laneStatus(project) {
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
+  // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
+  const [stage, since] = lane.recorded ? ['landed', r?.at] : lane.partial ? ['landed in part', lane.partial.at] : lane.pushed ? ['pushed', r?.at]
+    : !lane.steps.length ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
+      : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', lane.at];
   return {
     lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, next,
+    stage, since: since ?? null,
+  };
+}
+
+// DH-1775: read only, without a fetch and starting no process: everything laneStatus returns except its lines, with the
+// stage laneWaiting names and since when; { lane: null } with no open lane. hb ui's Pipeline view draws it.
+export function laneState(project) {
+  const lane = readJson(stateFile(project), null);
+  return lane ? stateOf(lane) : { lane: null };
+}
+
+// Read only, and without a fetch: what the lane holds and the next step.
+export function laneStatus(project) {
+  const lane = readJson(stateFile(project), null);
+  if (!lane) return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...'] };
+  const { stage, since, ...state } = stateOf(lane);
+  const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
+  const prefix = !!r && lane.steps.some((s) => s.merge === r.head) && r.head !== H;
+  return {
+    ...state,
     lines: [
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
       suffixLine(lane.mergeSuffix),
@@ -865,7 +891,7 @@ export function laneStatus(project) {
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
-      `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${attempt === 'live' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
+      `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${checks === 'checking' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
       ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []), `next: ${next}`,
     ],
   };
@@ -908,6 +934,25 @@ export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 *
   return [...newest].map(([task, at]) => ({ task, at }));
 }
 
+// DH-1775: the recorded conflicts hb ui's Pipeline view groups: [{ task, files, at }], newest per task, from the open
+// lane's state (no window) and from every closed lane's record whatever its outcome, there only while the conflict's own
+// `at` is within windowMs of now. An unreadable file counts as nothing; nothing is fetched or run.
+export function laneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 60 * 1000 } = {}) {
+  let open = null;
+  try { open = readJson(stateFile(project), null); } catch { /* an unreadable state counts as nothing */ }
+  const newest = new Map();
+  const add = (lane, windowed) => {
+    for (const c of Array.isArray(lane?.conflicts) ? lane.conflicts : []) {
+      const t = Date.parse(c?.at);
+      if (typeof c?.task !== 'string' || !Array.isArray(c.files) || (windowed && !(now - t <= windowMs)) || newest.get(c.task)?.t >= t) continue;
+      newest.set(c.task, { task: c.task, files: c.files.map(String), at: c.at ?? null, t });
+    }
+  };
+  add(open, false);
+  for (const l of closedLanes(project)) add(l, true);
+  return [...newest.values()].map(({ t, ...c }) => c);
+}
+
 export function laneWaiting(project) {
   const all = journals(project);
   const state = readJson(stateFile(project), null);
@@ -915,12 +960,8 @@ export function laneWaiting(project) {
   const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
     .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
   if (!state) return { lane: null, refused };
-  const { checks, next, checking } = laneStatus(project), r = state.result;
-  // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
-  const [stage, since] = state.recorded ? ['landed', r?.at] : state.partial ? ['landed in part', state.partial.at] : state.pushed ? ['pushed', r?.at]
-    : !state.steps.length ? ['empty', state.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
-      : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', state.at];
-  return { lane: { id: state.id, stage, since: since ?? null, next }, refused };
+  const { stage, since, next } = stateOf(state);
+  return { lane: { id: state.id, stage, since, next }, refused };
 }
 
 // Removes a lane none of whose commits origin holds, a lane whose every task with a merge on origin holds its receipt or

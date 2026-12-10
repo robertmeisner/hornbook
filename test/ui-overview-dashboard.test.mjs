@@ -43,7 +43,7 @@ test('/overview orders Needs you, the project summary, Running now, then Done, l
 
 test('each Needs you card holds its task title beside the id link and the action line', async () => {
   const body = await render([shop(), laboratory()]);
-  const cards = [...body.matchAll(/<li class="ov-card">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  const cards = [...body.matchAll(/<li class="ov-card attention">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
   assert.equal(cards.length, 3);
   for (const [key, id, action] of [['shop', 'DH-1', 'Accept result'], ['shop', 'DH-2', 'Approve READY'], ['laboratory-of-long-names', 'DH-7', 'Answer groom question']]) {
     const card = cards.find((c) => c.includes(`href="/p/${key}/task/${id}"`));

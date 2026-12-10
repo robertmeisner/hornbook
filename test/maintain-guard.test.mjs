@@ -187,3 +187,11 @@ test('tier and check: the kind sets the tier and batch, and check names a kept e
   assert.match(bad.stderr, /kept\[0\] \(DH-7\): missing apply/);
   assert.match(bad.stderr, /kept\[1\] \(DH-8\+DH-9\): batch is true on a judgment entry/);
 });
+
+// DH-1677: in the workflow the guard reads evidence.json as maintain-evidence.mjs writes it, with the project and the
+// Archon workspace at its top level and no roots, from a run worktree that is not the project.
+test('evidence.json in the shape maintain-evidence writes names the project and the Archon workspace', () => {
+  const target = fx.dir(fx.p.archonRun);
+  const result = run([pathDraft(target, 'runRecords')], { roots: undefined, evidence: 'hornbook-maintain', project: fx.project, workspace: fx.archon });
+  assert.equal(keptOf(result, target)?.tier, 'judgment', JSON.stringify(result.dropped));
+});

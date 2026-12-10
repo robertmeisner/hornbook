@@ -9,6 +9,7 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { taskRuns } from '../components/backlog/lib/groom.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
+import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
@@ -27,19 +28,21 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
-import { preserveDeliverables } from './deliverables.mjs';
+import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
+import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
+import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { releaseAnchor } from './host.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
@@ -81,7 +84,8 @@ export function archonEnv(engine) {
   // With no engine named the environment's own home stands: a supervisor or step started on another engine keeps that
   // engine's store, which deriving the base here would replace with the legacy one (DH-1152).
   const home = boundHome(env) ?? (version ? engineHome(version, env) : env.ARCHON_HOME || archonBase(env));
-  return { ...env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
+  // Archon's server binds HOST and defaults to every interface; hb's servers stay local unless HOST says otherwise (DH-1672).
+  return { HOST: '127.0.0.1', ...env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
@@ -901,16 +905,32 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
 // A hornbook-conflict run merges the integration commit (`theirs` in the conflict.json its prepare gate wrote) into the task
 // branch, which brings in a newer release's surfaces: a surface file whose worktree content equals theirs's, or that is absent
 // in both, came in with the merge and is not the run's change (DH-1385). With no readable theirs nothing counts as merged.
-function mergedSurface(wt, artifacts) {
+// `also` names more commits matched the same way: a handed-off run's task head (DH-1814).
+function mergedSurface(wt, artifacts, also = []) {
   let theirs;
   try { theirs = readJson(path.join(artifacts, 'conflict.json'), null)?.theirs; } catch { /* unreadable: nothing merged */ }
-  if (typeof theirs !== 'string' || !/^[0-9a-f]{40,64}$/.test(theirs) || !git(wt, 'cat-file', '-e', `${theirs}^{commit}`).ok) return () => false;
+  const commits = [theirs, ...also].filter((c) => typeof c === 'string' && /^[0-9a-f]{40,64}$/.test(c) && git(wt, 'cat-file', '-e', `${c}^{commit}`).ok);
+  if (!commits.length) return () => false;
   return (rel) => {
-    const at = git(wt, 'rev-parse', '--verify', '--quiet', `${theirs}:${rel}`);
-    if (!exists(path.join(wt, rel))) return !at.ok;
-    const blob = git(wt, 'hash-object', '--', rel);
-    return at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim();
+    const blob = exists(path.join(wt, rel)) ? git(wt, 'hash-object', '--', rel) : null;
+    return commits.some((c) => {
+      const at = git(wt, 'rev-parse', '--verify', '--quiet', `${c}:${rel}`);
+      return blob ? at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim() : !at.ok;
+    });
   };
+}
+
+// A hornbook-conflict run hands off when its gate refused the merge: conflict-handoff.json names a reason, conflict.json's
+// head is Archon's start commit and the worktree is still at it (nothing committed). Returns { reason, head } or null (DH-1814).
+function conflictHandoff(wt, artifacts, start) {
+  let reason, head;
+  try {
+    reason = readJson(path.join(artifacts, 'conflict-handoff.json'), null)?.reason;
+    head = readJson(path.join(artifacts, 'conflict.json'), null)?.head;
+  } catch { return null; }
+  if (typeof reason !== 'string' || !reason.trim() || typeof head !== 'string' || !/^[0-9a-f]{40,64}$/.test(head) || head !== start) return null;
+  const at = git(wt, 'rev-parse', 'HEAD');
+  return at.ok && at.stdout.trim() === head ? { reason: reason.trim(), head } : null;
 }
 
 export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false, deferVerdict } = {}) {
@@ -984,11 +1004,12 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     }
   }
   const wt = detail.working_path;
+  const handoff = kind === CONFLICT && wt && exists(wt) ? conflictHandoff(wt, artifacts, detail.checkout_baseline?.commit) : null;
   // An untrusted release skips every check that depends on it; started.problems already block the run.
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts) : () => false;
+      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts, handoff ? [handoff.head] : []) : () => false;
       for (const { rel } of surfaceDrift(wt, ledger)) if (!merged(rel)) problems.push(`surface changed in run: ${rel}`);
     } else if (!passedBefore(artifacts, wt) && !(kind === 'hornbook-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
@@ -1108,6 +1129,17 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
   }
+  // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
+  // in the runs report. A failed node with no error text is left out.
+  const nodeErrors = Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text));
+  // A provider content-policy refusal leads the problems, so the implement-limit row below no longer reads it as tries run out (DH-1721).
+  const providerRefusal = refusalOf(nodeErrors);
+  if (providerRefusal) {
+    const refusedTask = provenance?.criteriaSnapshot?.id ?? String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
+    problems.unshift(`provider refused content at ${providerRefusal.step}${providerRefusal.iteration === null ? '' : ` (iteration ${providerRefusal.iteration})`}: "${providerRefusal.message}"; ${refusalRoutes({ task: refusedTask, actor, workflow: kind })}`);
+  }
+  // A conflict run that handed off leads with why, ahead of the gate its hand-off failed (DH-1814).
+  if (handoff) problems.unshift(`conflict hand-off: ${handoff.reason}`);
   if (kind === 'hornbook-task' && release && started.problems.length === 0) {
     const file = workflowFile(releasePath(project, started.id), 'hornbook-task');
     let limit = null, attempts = null, diagnostic = null, iterations = null;
@@ -1233,9 +1265,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
       if (groomTools?.steps[n.nodeId]?.provider) Object.assign(entry, groomStepTools(n.nodeId, groomTools));
       return [n.nodeId, entry];
     })),
-    // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
-    // in the runs report. A failed node with no error text is left out.
-    nodeErrors: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text)),
+    nodeErrors,
+    ...(providerRefusal && { providerRefusal }),
   };
   // A credits-exhausted failure, or a limit whose reset is later than the five-minute window, is kept in the project
   // state folder by the check that first records the run: a launch-time read of the journal cannot see either later, and
@@ -2113,7 +2144,7 @@ export function prepareMessage(message) {
   const first = text.split('\n')[0].slice(0, 200);
   return { text: `${first}\nRun message: sha256 ${hash} at ${file.split(path.sep).join('/')}`, file, dir, sha256: hash };
 }
-// A disposable temp folder hb created directly under the system temp folder: a run message, a per-run workflow source.
+// A disposable temp folder hb created: a run message, a per-run workflow source, a run's temp folder in memory.
 export function removeTempDir(dir) {
   if (dir) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a disposable temp folder; the run result stands */ }
 }
@@ -2274,6 +2305,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, route.ref(integration));
     message += `\nPrior task-branch merges (review walk): ${!merges || !merges.ok ? 'unavailable; comparison could not be read' : merges.stdout.trim() || 'none'}`;
     message += `\n\n${taskContext(project, show)}`;
+    // Each protected reference follows the task context line, for the provenance gate to verify and copy (DH-1636).
+    for (const line of referenceLines(project, task)) message += `\n${line}`;
     message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes].filter(Boolean))}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
@@ -3138,10 +3171,16 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   message = prep.message;
   // Every read and write of this run goes through the engine home it was launched in, including its settlement.
   const engine = { home: plain.ARCHON_HOME, bin };
-  try { return await withArchonHome(engine, startRun); } catch (e) {
+  // DH-1731: this process waits for the Archon process, so it owns the run's temp folder in memory and removes it below.
+  let memory = null;
+  try {
+    memory = memoryTmpFor(project);
+    return await withArchonHome(engine, startRun);
+  } catch (e) {
     if (launch) await withArchonHome(engine, () => settleFailedLaunch(project, launch, workflow, e));
     throw e;
   } finally {
+    removeTempDir(memory?.dir);
     // The full message stays readable, and the per-run workflow source stays readable to Archon, until the Archon workflow
     // process has exited; the run settles above first.
     removeMessageFile(prep.messageFile?.dir);
@@ -3213,7 +3252,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
-        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig }, detached: DETACHED });
+        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig, ...memory?.env }, detached: DETACHED });
       const out = fs.createWriteStream(log, attempt ? { flags: 'a' } : undefined);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -3976,8 +4015,9 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 
 // The recording pass alone: verify, write the receipts and collect suggestions under the run's record lock. The
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
-// retrospective's filing call, which may take minutes.
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail } = {}) {
+// retrospective's filing call, which may take minutes. A caller's timing object gets the milliseconds of the verification,
+// the receipts and the filing (DH-1791).
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail, timing } = {}) {
   const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, async () => {
@@ -3985,7 +4025,7 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     // A verified quota stop is recorded before the verdict is read, so the run record the verdict writes carries it. A
     // failure to observe never changes the run's verdict or receipts.
     await observeQuotaStopLocked(project, runId, { read: recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson, detail }).catch((e) => { if (e.recoveryBinding) throw e; });
-    const record = verifyRun(project, runId, workflow, { actor, recovery, recordStops: true, deferVerdict: deferred });
+    const record = lap(timing, 'verify', () => verifyRun(project, runId, workflow, { actor, recovery, recordStops: true, deferVerdict: deferred }));
     // The verdict line goes down once the receipts are in: a recording killed before then leaves the run unrecorded, so
     // the next check or pump finishes it. A repeated plain check adds no second line for the same verdict, because the
     // line already describes that completion; --reverify records the fresh verification again.
@@ -3998,11 +4038,17 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     if (record.operatorStop) { writeVerdict(); return { result: record, record, retro: false }; }
     if (kind === ADJUDICATE || kind === RECHECK) {
       writeVerdict();
-      if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
-      const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
-      const recorded = kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
-      return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
-        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
+      if (digest === undefined) {
+        const proposal = inspectProposal(record);
+        const adjudicated = kind === ADJUDICATE && proposal ? inspectedReceipt(project, record, proposal) : null;
+        return { result: { ...record, recorded: null, proposal, ...(adjudicated && { adjudicated }) }, record, retro: false };
+      }
+      const recorded = lap(timing, 'receipt', () => {
+        const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
+        return kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
+      });
+      return { result: { ...record, recorded }, record, retro: true, stepsError: lap(timing, 'filing', () => stepRows(project, record)),
+        suggestions: finalRun(record) ? lap(timing, 'filing', () => fileSuggestions(project, record, { runTask: filer(project, filingExec) })) : null };
     }
     // A passed record is read as it stands only once its delivery and receipts are recorded; an unfinished one is marked, so
     // the plain check that the delivery refusal names still retries it.
@@ -4011,18 +4057,18 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     recovery?.verify();
     // An outstanding quota custody hold defers settlement before any checkout, index or ref write: the run is reported with
     // its evidence and the hold, and its delivery stays pending (DH-1173).
-    const custody = !records || record.status === 'paused' ? null : quotaCustodyRefusal(project, runId, { settlement: true });
+    const custody = !records || record.status === 'paused' ? null : lap(timing, 'receipt', () => quotaCustodyRefusal(project, runId, { settlement: true }));
     if (custody) recorded = { held: custody, custody: true, delivery: { outcome: 'pending', reason: custody } };
-    else try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message, recovery); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
+    else try { recorded = !records || record.status === 'paused' ? null : lap(timing, 'receipt', () => recordRun(project, record, actor, trustedId, message, recovery)); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
     // A held run is not settled: its verdict line waits for the recording that preserves its work.
     if (!custody) writeVerdict();
     if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
     recovery?.verify();
-    const stepsError = stepRows(project, record);
+    const stepsError = lap(timing, 'filing', () => stepRows(project, record));
     recovery?.verify();
     return { result: { ...record, recorded }, record, retro: true, stepsError,
-        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
-        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null,
+        suggestions: finalRun(record) ? lap(timing, 'filing', () => fileSuggestions(project, record, { runTask: filer(project, filingExec) })) : null,
+        taskRecord: finalRun(record) ? lap(timing, 'filing', () => noteTaskRecord(record, { runTask: filer(project, filingExec) })) : null,
         deliverables: finalRun(record) ? preserveDeliverables(record, { project }) : null };
   }, lock);
 }
@@ -4030,11 +4076,11 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord, deliverables }, filingExec, recovery) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord, deliverables }, filingExec, recovery, timing) {
   recovery?.verify();
   return retro ? {
     ...result,
-    retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
+    retrospective: stepsError ? failedRetrospective(stepsError) : lap(timing, 'filing', () => afterRun(project, { record, runTask: filer(project, filingExec) })),
     suggestions,
     taskRecord,
     deliverables,
@@ -4121,7 +4167,7 @@ export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, c
     ? { ...stored, recorded: null, readOnly: true } : null;
 }
 
-async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
+async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery, timing } = {}) {
   const protectedRun = protectedLaunchOf(project, runId);
   if (protectedRun) {
     if (recovery || reconcile || close) throw new Error('protected rechecks cannot use recovery, reconciliation or closing');
@@ -4172,16 +4218,16 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       const stored = storedRunVerdict({ ...detail, transcript_path: verbose.transcript_path }, runId);
       if (stored) {
         // A pending or changed build record can still be noted; an already noted text adds no line.
-        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null,
+        return { result: { ...stored, taskRecord: finalRun(stored) ? lap(timing, 'filing', () => noteTaskRecord(stored, { runTask: filer(project, filingExec) })) : null,
           deliverables: finalRun(stored) ? preserveDeliverables(stored, { project }) : null } };
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = currentWorkflow(detail.workflow_name) === CONFLICT ? leadingTaskId(detail.user_message)
       : String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail }) };
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail, timing }) };
   }, lock);
-  return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
+  return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery, timing) : settled.result;
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from the state folder's runs.jsonl: the last one that matches.
@@ -4697,6 +4743,19 @@ async function answerRunInHome(project, runId, actor, {
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
   const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.liveIntegration || status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  // A merge the coordinator made in the run's worktree (DH-1711): one of the integration ref the run's commits gate
+  // compares against is recorded for that gate; any other merge can never pass it, so the answer refuses now.
+  let answered = [];
+  if (typeof detail.working_path === 'string' && exists(detail.working_path) && /^[0-9a-f]{40}$/.test(provenance.baseline ?? '')) {
+    const ref = `${env.HB_WORKFLOW_REFS ?? 'origin'}/${env.HB_INTEGRATION_BRANCH}`;
+    let found;
+    try { found = answerMerges(detail.working_path, provenance.baseline, ref); } catch (e) { throw new Error(`${e.message}; nothing recorded`); }
+    const [other] = found.other;
+    if (other) {
+      throw new Error(`run ${runId}'s worktree holds merge commit ${other.merge.slice(0, 7)} since its start commit ${provenance.baseline.slice(0, 7)}, and it is not a merge of ${ref}, so the run's commits gate would refuse it. Bring the branch up to date with hb task refresh ${pinned.id}, then start a new run: hb run hornbook-task --task ${pinned.id} --as <claimant>; nothing recorded`);
+    }
+    answered = found.integration;
+  }
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
@@ -4720,6 +4779,7 @@ async function answerRunInHome(project, runId, actor, {
   }
   const appended = items.map(lineOf).filter((text) => !input.includes(text));
   writeJsonAtomic(inputFile, [...input, ...appended]);
+  if (answered.length) writeJsonAtomic(path.join(artifacts, ANSWERED_MERGES), { merges: answered });
   const occurrence = wait.pauseId;
   if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
   const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
@@ -4831,6 +4891,23 @@ export function inspectProposal(record) {
 export const proposalRouteLine = (by) => (by?.route === 'jev' ? `proposed by: jev ${by.model}` : `proposed by: agent (${by?.cause ?? 'unknown'})`);
 // DH-897: a gone worktree can show the stored verdict and note a build record, or retry an unfinished recording.
 export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ' (may show the stored verdict or verify and record again; a build record may be noted)' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
+
+// The adjudication receipt of a task that names a run, as { task, receipt, counted }, or null when none names it; counted
+// is false once a later reject or reopen set the receipt aside. Read-only: hb task history of that task alone.
+export function adjudicationReceipt(project, task, run, { fetch = true } = {}) {
+  const { history } = taskScript(project, ['history', '--task', task, ...(fetch ? [] : ['--no-fetch']), '--json']);
+  const row = history.findLast((h) => h.type === 'adjudication' && h.run === run);
+  return row ? { task, receipt: row.receipt, counted: row.counted !== false } : null;
+}
+
+// The receipt an inspected adjudication proposal is already recorded in, from the task the proposal names; a proposal
+// naming no task, or a failed ledger read, gives null, and the inspection then reads as before.
+function inspectedReceipt(project, record, proposal) {
+  try {
+    const task = JSON.parse(proposal.bytes).task;
+    return typeof task === 'string' && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) ? adjudicationReceipt(project, task, record.run) : null;
+  } catch { return null; }
+}
 
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');
@@ -5494,7 +5571,8 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
 
 // A passed hornbook-conflict run hands its merge to hb/task/<id> as a build's delivery does: fast-forward only, on the run's
 // route, while the task is claimed, and only with the host launch proof `hb run` recorded for this task and run branch on
-// that route. It records no receipt; a failed run delivers nothing and its conflict-handoff.json says why (DH-1360).
+// that route. It records no receipt; a failed run delivers nothing and its conflict-handoff.json says why (DH-1360). A
+// delivered run that left conflict-build.json carries `build`: the failed check and the build command (DH-1789).
 const CONFLICT_BRANCH = /^hb\/hornbook-conflict-\d+$/;
 export function conflictDelivery(project, record, trustedId) {
   if (!trustedId) return { skipped: `${CONFLICT} run names no task; nothing delivered` };
@@ -5509,7 +5587,13 @@ export function conflictDelivery(project, record, trustedId) {
   if (!cause && !resolved.ok) cause = 'run branch is missing';
   const head = cause ? null : resolved.stdout.trim();
   const status = cause ? {} : taskScript(project, ['status', trustedId, '--json']);
-  return { task: trustedId, delivery: deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route) };
+  const delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route);
+  // DH-1789: a delivered merge that still fails a check names the build that fixes it, which hb pump --land starts.
+  let failed = null;
+  // An unreadable file still names a build: the merge it describes was delivered.
+  if (delivery.outcome !== 'refused' && record.artifacts) try { failed = readJson(path.join(record.artifacts, 'conflict-build.json'), null); } catch { failed = {}; }
+  const build = failed && { check: failed.check?.name ?? null, next: `hb run hornbook-task --task ${trustedId} --as ${status.claim?.actor?.id ?? '<claimant>'}` };
+  return { task: trustedId, delivery, ...(build && { build }) };
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.
@@ -5653,11 +5737,15 @@ function withCostsLock(project, fn, waitMs = 60000) {
 }
 
 // The task sizes from the project's task script: null when the script is missing or is a release without `sizes`, which
-// answers an unknown command with its usage text and exit 1. Any other failure throws with its reason.
-function taskSizes(project) {
+// answers an unknown command with its usage text and exit 1. Any other failure throws with its reason. The delivered
+// counts are kept in the state folder's delivered-counts.json, so a check diffs only newly finished ranges (DH-1791); a
+// script that refuses --counts is asked again without it.
+export function taskSizes(project) {
   const script = statePath(project, 'bin/task.mjs');
   if (!fs.existsSync(script)) return null;
-  const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true, ...startEnv() });
+  const sizes = (extra) => run(process.execPath, [script, 'sizes', '--json', ...extra], { cwd: project, allowFail: true, ...startEnv() });
+  let res = sizes(['--counts', statePath(project, 'delivered-counts.json')]);
+  if (!res.ok) res = sizes([]);
   if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
   if (!res.ok) throw new Error(res.stderr.trim() || `task sizes exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
@@ -5671,7 +5759,7 @@ function taskSizes(project) {
 // The work runs under costs.lock, and each process writes its own temporary file per record and renames it, so a record is
 // never half-written. The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a
 // switch keeps its cost.
-export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend, { only, attribution = runAttribution, lockMs } = {}) {
+export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend, { only, attribution = runAttribution, lockMs, timing } = {}) {
   const wanted = only ? [only] : ['costs', 'profiles'];
   if (!wanted.some((k) => markedCostFile(project, COSTS_FILES[k]))) return { skipped: true };
   return withCostsLock(project, () => {
@@ -5682,7 +5770,7 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
     const refused = checkRunList(list);
     if (refused) return { error: refused };
     let sizes = null;
-    if (marked.costs) { try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; } }
+    if (marked.costs) { try { sizes = lap(timing, 'taskSizes', () => readSizes(project)); } catch (e) { return { error: `sizes: ${e.message}` }; } }
     let spent;
     try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
     let deepseek;
@@ -5713,10 +5801,21 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
   }, lockMs);
 }
 
-// DH-1503: the stderr line `hb run --check` prints under HB_CHECK_TIMING=1, from the milliseconds of its phases; a phase
-// the check did not reach is 0. Without the variable there is no line.
-export const checkTimingLine = ({ record = 0, costRecord = 0, retire = 0 }, env = process.env) => (env.HB_CHECK_TIMING === '1'
-  ? `check timing: record ${Math.round(record)} ms, cost record ${Math.round(costRecord)} ms, retire ${Math.round(retire)} ms` : null);
+// DH-1503, DH-1791: the stderr line `hb run --check` prints under HB_CHECK_TIMING=1, from the milliseconds of its phases
+// and of the parts of recording (verify, receipt, filing) and of the cost record (task sizes); a phase the check did not
+// reach is 0. Without the variable there is no line.
+export const checkTimingLine = ({ record = 0, verify = 0, receipt = 0, filing = 0, costRecord = 0, taskSizes = 0, retire = 0 }, env = process.env) => {
+  if (env.HB_CHECK_TIMING !== '1') return null;
+  const ms = (n) => `${Math.round(n)} ms`;
+  return `check timing: record ${ms(record)} (verify ${ms(verify)}, receipt ${ms(receipt)}, filing ${ms(filing)}), cost record ${ms(costRecord)} (task sizes ${ms(taskSizes)}), retire ${ms(retire)}`;
+};
+
+// Adds the milliseconds fn takes to timing[phase] when the caller keeps a timing object (DH-1791).
+function lap(timing, phase, fn) {
+  if (!timing) return fn();
+  const start = performance.now();
+  try { return fn(); } finally { timing[phase] = (timing[phase] ?? 0) + performance.now() - start; }
+}
 
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the
 // child window on Windows and is the call the static WindowsHide check audits. Every other option the caller gives,

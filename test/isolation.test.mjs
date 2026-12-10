@@ -9,14 +9,84 @@ import test from 'node:test';
 import { storeDir } from '../src/util.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { isolatedEnv, testRoot } from './run-suite.mjs';
+import { clearOldScratch, isolatedEnv, testRoot } from './run-suite.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const { test: testScript } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).scripts;
 
+// A machine with no RAM-backed temporary folder, so these cases keep checking the disk root.
+const NO_RAM = { platform: 'darwin' };
+
 test('testRoot uses HB_TEST_TMP when it is set, otherwise the test-tmp folder of the home', () => {
-  assert.equal(testRoot({ HB_TEST_TMP: 'relative-root' }, '/home/x'), path.resolve('relative-root'));
-  assert.equal(testRoot({}, '/home/x'), path.join('/home/x', '.dev-harness', 'test-tmp'));
+  assert.equal(testRoot({ HB_TEST_TMP: 'relative-root' }, '/home/x', NO_RAM), path.resolve('relative-root'));
+  assert.equal(testRoot({}, '/home/x', NO_RAM), path.join('/home/x', '.dev-harness', 'test-tmp'));
+});
+
+test('DH-1726: on Linux the test root is /dev/shm/hb-test-tmp-<uid> when that is safe, and the disk root otherwise', () => {
+  const safe = { platform: 'linux', uid: 1001, shmType: 0x01021994, shmFree: 16 * 1024 ** 3, shmNoexec: false, shmWritable: true, folder: null };
+  const disk = path.join('/home/x', '.dev-harness', 'test-tmp');
+  const own = { kind: 'directory', uid: 1001, mode: 0o700 };
+  const cases = [
+    ['safe, no folder yet', {}, safe, '/dev/shm/hb-test-tmp-1001'],
+    ['safe, its own 0700 folder', {}, { ...safe, folder: own }, '/dev/shm/hb-test-tmp-1001'],
+    ['HB_TEST_TMP empty', { HB_TEST_TMP: '' }, safe, '/dev/shm/hb-test-tmp-1001'],
+    ['HB_TEST_TMP set', { HB_TEST_TMP: '/chosen' }, safe, path.resolve('/chosen')],
+    ['not Linux', {}, { ...safe, platform: 'darwin' }, disk],
+    ['/dev/shm missing', {}, { ...safe, shmType: null, shmFree: 0 }, disk],
+    ['not tmpfs', {}, { ...safe, shmType: 0xef53 }, disk],
+    ['noexec', {}, { ...safe, shmNoexec: true }, disk],
+    ['not writable', {}, { ...safe, shmWritable: false }, disk],
+    ['under 2 GB free', {}, { ...safe, shmFree: 2 * 1024 ** 3 - 1 }, disk],
+    ['the folder is a symlink', {}, { ...safe, folder: { ...own, kind: 'symlink' } }, disk],
+    ['the folder is another user\'s', {}, { ...safe, folder: { ...own, uid: 0 } }, disk],
+    ['the folder has another mode', {}, { ...safe, folder: { ...own, mode: 0o755 } }, disk],
+  ];
+  for (const [name, env, facts, want] of cases) assert.equal(testRoot(env, '/home/x', facts), want, name);
+});
+
+test('DH-1726: the backlog fixture cache stays on disk when a test process has its scratch root in memory', () => {
+  const home = fs.mkdtempSync(path.join(TEST_TMP, 'fixtures-home-'));
+  const caller = path.join(TEST_TMP, 'fixtures-caller-root');
+  const script = `const t = await import(${JSON.stringify(new URL('./temp-root.mjs', import.meta.url).href)});
+const b = await import(${JSON.stringify(new URL('./backlog-helpers.mjs', import.meta.url).href)});
+console.log(JSON.stringify({ root: path.dirname(t.TEST_TMP), fixtures: b.fixturesRoot() }));`;
+  const probe = (extra) => {
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    for (const k of ['NODE_TEST_CONTEXT', 'HB_TEST_FIXTURES', 'HB_TEST_TMP']) delete env[k];
+    Object.assign(env, extra);
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import path from 'node:path';\n${script}`], { env, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, `status ${r.status}\n${r.stdout}\n${r.stderr}`);
+    return JSON.parse(r.stdout.trim().split('\n').pop());
+  };
+  const unset = probe({});
+  const ramSafe = testRoot({}, home) !== path.join(home, '.dev-harness', 'test-tmp');
+  if (process.platform === 'linux' && ramSafe) assert.match(unset.root, /^\/dev\/shm\/hb-test-tmp-\d+$/);
+  assert.equal(unset.fixtures, path.join(home, '.dev-harness', 'test-tmp', 'backlog-fixtures'));
+  assert.deepEqual(probe({ HB_TEST_TMP: caller }), { root: caller, fixtures: path.join(caller, 'backlog-fixtures') });
+});
+
+test('DH-1726: the start of a run on the RAM root removes day-old scratch and stand-in leftovers, and keeps the rest', () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ram-clear-'));
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const old = new Date(now - 25 * 3600000);
+  const fresh = new Date(now - 3600000);
+  const make = (rel, time, file = false) => {
+    const p = path.join(root, rel);
+    fs.mkdirSync(file ? path.dirname(p) : p, { recursive: true });
+    if (file) fs.writeFileSync(p, '');
+    fs.utimesSync(p, time, time);
+  };
+  make('stand-ins/current-key', old, true);
+  make('stand-ins/other-key', old, true);
+  make('stand-ins/current-key.123.tmp', old, true);
+  make('stand-ins/fresh-key', fresh, true);
+  make('run-old', old);
+  make('isolation-old', old);
+  make('run-fresh', fresh);
+  for (const kept of ['running-suites', 'stall-dumps', 'test-durations', 'stand-ins']) make(kept, old);
+  clearOldScratch(root, now, 'current-key');
+  assert.deepEqual(fs.readdirSync(root).sort(), ['run-fresh', 'running-suites', 'stall-dumps', 'stand-ins', 'test-durations']);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'stand-ins')).sort(), ['current-key', 'fresh-key']);
 });
 
 test('isolatedEnv puts the home, XDG and hb folders and an empty global Git config under the folder it is given', () => {

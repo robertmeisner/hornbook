@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { asker } from '../components/backlog/lib/state.mjs';
+import { asker, rangeReasons, refreshCover } from '../components/backlog/lib/state.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { makeLedgerFixture, gitRun } from './ledger-history-fixture.mjs';
 
@@ -77,12 +77,50 @@ test('AC #4 the history replay does not reuse a patch answer an earlier release 
     }),
   ]);
   const file = path.join(f.project, '.git', 'hb', 'cache', 'history-answers.json');
+  const own = path.join(f.project, '.git', 'hb', 'cache', 'history-answers-2.json');
   const key = `p:${f.baseCommit}:${head}`;
   const now = asker(f.project).patchId(f.baseCommit, head);
   assert.match(now, /^[0-9a-f]{40}$/);
   // The answers file as the release before DH-1781 wrote it, with a made-up id for the Markdown-only range.
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ format: 1, answers: { [key]: 'a'.repeat(40) } }));
+  const old = JSON.stringify({ format: 1, answers: { [key]: 'a'.repeat(40) } });
+  fs.writeFileSync(file, old);
   readLedgerHistory(f.project);
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).answers[key], now);
+  // DH-1809: the format-1 file stays the older release's; this release keeps its answer in its own file.
+  assert.equal(JSON.parse(fs.readFileSync(own, 'utf8')).answers[key], now);
+  assert.equal(fs.readFileSync(file, 'utf8'), old);
+});
+
+// Under -U0 git trims the common tail of both files in 1 KiB blocks before diffing, so the length of the closing
+// paragraph decides where an inserted blank line between two paragraphs lands (DH-636 on 2026-12-10).
+const slideDoc = (closing, task) => [
+  '# Doc', '', 'Intro.', '', 'After a full failure.', '', ...(task ? ['Full checks.', '', 'A waiter.', ''] : []),
+  '## Why', '', '- one', '- two', '', closing, '',
+].join('\n');
+
+test('a merge whose Markdown blank line slides elsewhere without context still counts as the reviewed patch', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'patch-md-slide-'));
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, 'config', 'user.email', 't@example.com');
+  sh(dir, 'config', 'user.name', 't');
+  const write = (closing, task) => fs.writeFileSync(path.join(dir, 'doc.md'), slideDoc(closing, task));
+  const commit = (msg) => { sh(dir, 'add', '-A'); sh(dir, 'commit', '-qm', msg); return sh(dir, 'rev-parse', 'HEAD'); };
+  write('x'.repeat(1001), false);
+  const base = commit('base');
+  sh(dir, 'checkout', '-qb', 'task');
+  write('x'.repeat(1001), true);
+  const reviewed = commit('task');
+  sh(dir, 'checkout', '-q', 'main');
+  write('x'.repeat(1000), false);
+  const tip = commit('closing paragraph');
+  sh(dir, 'checkout', '-q', 'task');
+  sh(dir, 'merge', '-q', '--no-edit', 'main');
+  const merge = sh(dir, 'rev-parse', 'HEAD');
+  assert.equal(fs.readFileSync(path.join(dir, 'doc.md'), 'utf8'), slideDoc('x'.repeat(1000), true));
+  const ask = asker(dir);
+  // The precondition: without context the two ids differ, so only the context-full comparison sees the match.
+  assert.notEqual(ask.patchId(tip, merge), ask.patchId(base, reviewed));
+  const ctx = { id: 'DH-1', ask: () => ask, batchBaseline: base, reviewedHead: reviewed, codeRechecks: [], codeAdjudications: [], implementers: new Set() };
+  assert.deepEqual(rangeReasons(ctx, { reviewedHead: reviewed, range: { base: tip, head: merge } }), { reasons: [], open: [], samePatch: true });
+  assert.deepEqual(refreshCover(ask, { reviewed, head: merge, integrationTip: tip, batchBaseline: base }), [merge]);
 });

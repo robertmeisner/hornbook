@@ -8,14 +8,14 @@ Not copied into a release: `hb tools` downloads each from its upstream release a
 
 - **archon** 0.17.2 (a6086a0e04f6be0bd73d596cb7923611f1cdea91), licence MIT, source https://github.com/coleam00/Archon
 - **rtk** 1.3.0 (b3693b49c56ce2bf8d6529600a8a586345a6f226), licence Apache-2.0, source https://github.com/rtk-ai/rtk
-- **pi** 1.8.0 (867444aa64f64a5dd69efe74a620530fa5fd37ea), licence MIT, source https://github.com/earendil-works/pi
+- **pi** 1.9.0 (1a6ac0bd5f435e21e35f1f9314ac24765664820d), licence MIT, source https://github.com/earendil-works/pi
 
 ## Components copied into a release
 
 Their files are copied into every release that enables them, each with its upstream licence text under `licenses/` and in `LICENSES.md`.
 
 - **ponytail** 5.3.3 (7801d061243d7b753bad0e0b3c057cd250b11755), licence MIT, source https://github.com/DietrichGebert/ponytail
-- **egm** 0.1.1 (dea7761de06ce5b51c177ebb9bba0469f24af5a4), licence Apache-2.0, source https://github.com/google/elephant-goldfish-model
+- **egm** 0.2.0 (95a088f4348798a1e0053d026d27d9b4b81ec613), licence Apache-2.0, source https://github.com/google/elephant-goldfish-model
 
 ## Components in the profile but not enabled
 

@@ -292,3 +292,32 @@ test('phone width: a why line holding a long unbreakable token keeps the outcome
   assert.ok(has((x) => x === 'details.more>summary', 'width:max-content'), 'a fold summary is as wide as its text by default');
   assert.ok(has((x) => /\.why-list\b.*summary$/.test(x), 'max-width:100%'), 'a why fold summary is capped at its box');
 });
+
+// DH-1794: a step link stays on the page: it names its step's card, which the page holds in the pinned panel.
+test('step details in place: every Flow, Time and phone step link is #card-<step>, whose card is in the pinned panel', async () => {
+  const body = await runPage(9);
+  const links = [...body.matchAll(/<a class="(flow-bar|time-bar|fl-step)[^"]*" (?:data-node|data-time-node|data-phone)="([^"]+)"[^>]*href="([^"]*)"/g)].map((m) => ({ kind: m[1], id: m[2], href: m[3] }));
+  for (const kind of ['flow-bar', 'time-bar', 'fl-step']) assert.ok(links.some((l) => l.kind === kind), `the page has ${kind} links`);
+  assert.ok(!/<(?:a|div) class="(?:flow-bar|time-bar|fl-step)[^>]*href="[^"#]/.test(body), 'no step link loads a page');
+  const panel = body.slice(body.indexOf('<div class="step-panel">')).split('</div><!--step-panel-->')[0];
+  assert.ok(panel.startsWith('<div class="step-panel">'), 'the page has a step panel');
+  for (const l of links) {
+    assert.equal(l.href, `#card-${l.id}`, `${l.kind} ${l.id} links its card on the page`);
+    assert.ok(panel.includes(`<aside class="step-card" data-card="${l.id}" id="card-${l.id}"`), `the panel holds ${l.id}'s card`);
+  }
+  const rules = [...styleRules(body)].map(([, sel, decl]) => [sel, decl]);
+  assert.ok(rules.some(([sel, decl]) => sel.trim() === '.step-panel>.step-card' && decl.includes('position:fixed')), 'a card in the panel is pinned to the window');
+  assert.ok(rules.some(([sel, decl]) => sel.includes('.step-panel>.step-card:target') && decl === 'display:block'), 'and shown while its link is followed');
+  assert.ok(panel.includes('href="#close"') && /<[a-z]+ id="close" hidden>/.test(panel), 'its close link targets an element with no box, so closing scrolls nothing');
+});
+
+// DH-1827: a tool line in the log never wraps, so a `1fr` last column grew to fit it and stretched the whole run page
+// to about 6,920 px. No browser runs here, so the served style is read: the entry body's column may shrink below its content.
+test('log width: every log entry grid ends in a minmax(0,1fr) column, so a long tool line stays inside the log', async () => {
+  const body = await runPage(1);
+  assert.ok(section(body, 'log').includes('<li class="e e-tool"'), 'the page shows a log with a tool line');
+  const tracks = [...styleRules(body)].filter(([, sel]) => sel.split(',').some((x) => x.trim() === '.log .e'))
+    .flatMap(([, , decl]) => decl.split(';').filter((x) => x.startsWith('grid-template-columns:')).map((x) => x.slice('grid-template-columns:'.length)));
+  assert.ok(tracks.length >= 2, 'a wide and a phone column rule');
+  for (const t of tracks) assert.equal(t.match(/minmax\([^()]*\)|\S+/g).at(-1), 'minmax(0,1fr)', `${t}: the last column cannot grow to fit a line`);
+});

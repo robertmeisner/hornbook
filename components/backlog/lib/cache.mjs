@@ -1,5 +1,5 @@
 // Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, the parsed store (DH-1513), answers about fixed
-// commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers.json (DH-1671). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
+// commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers-<format>.json (DH-1671, DH-1809). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -52,7 +52,7 @@ const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray
   && s.files.every((f) => Array.isArray(f) && f.length === 3 && typeof f[0] === 'string' && isId(f[1]) && typeof f[2] === 'string')
   && s.order.every((o) => Array.isArray(o) && o.length === 3 && typeof o[0] === 'string' && Number.isInteger(o[1]) && isId(o[2]));
 
-const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v),
+const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v), q: (v) => v === 'empty' || isId(v),
   f: (v) => Array.isArray(v) && v.every((l) => Array.isArray(l) && l.length > 0 && l.every(isId)),
   // The owner and the version of a task at a ledger commit (state.mjs, pointKey).
   o: (v) => typeof v === 'string', v: (v) => v === null || isId(v) };
@@ -81,16 +81,19 @@ export function readAnswers(common, scriptHash, route) {
 // only ancestry, merge bases, counts, first-parent lists and patch ids, which hold for fixed commits whatever the code
 // version. None in a shallow repository or without a common dir. The file is read once; remember saves every `saveEvery`
 // new answers, merged with the file's current ones, and save writes only when there are new answers.
-// Format 2 (DH-1781): patch ids leave out Markdown context lines, so a format-1 file's patch answers are not reused.
-const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p']);
+// Format 2 (DH-1781): patch ids leave out Markdown context lines, so a format-1 file's patch answers are not reused;
+// `q` answers are the context-full ids the comparison also accepts.
+// Each format has a file of its own (DH-1809): history-answers.json is format 1, an older release's, never read or written
+// here; format n from 2 on is history-answers-<n>.json, so two releases on one repository keep each other's answers.
+const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
 const HISTORY_FORMAT = 2;
 const historyAnswer = (k, v) => HISTORY_KINDS.has(k.split(':')[0]) && validAnswer(k, v);
 export function historyAnswers(common, saveEvery = 2000) {
-  const file = common && !fs.existsSync(path.join(common, 'shallow')) ? path.join(common, 'hb/cache/history-answers.json') : null;
+  const file = common && !fs.existsSync(path.join(common, 'shallow')) ? path.join(common, `hb/cache/history-answers-${HISTORY_FORMAT}.json`) : null;
   const stored = () => {
     const d = file && readJson(file);
-    return new Map((d?.format === 1 || d?.format === HISTORY_FORMAT) && d.answers && typeof d.answers === 'object' && !Array.isArray(d.answers)
-      ? Object.entries(d.answers).filter(([k, v]) => historyAnswer(k, v) && (d.format === HISTORY_FORMAT || !k.startsWith('p:'))) : []);
+    return new Map(d?.format === HISTORY_FORMAT && d.answers && typeof d.answers === 'object' && !Array.isArray(d.answers)
+      ? Object.entries(d.answers).filter(([k, v]) => historyAnswer(k, v)) : []);
   };
   const disk = stored();
   const added = new Map();

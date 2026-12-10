@@ -914,11 +914,12 @@ export function taskObservations(model, id) {
 
 // Open blocker findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
 // Should, nit and advice findings never block: they stay on their receipt and hb task findings lists them (DH-1282).
-function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set()) {
+// `severity` 'should' selects the undecided should findings in the same shape, for a groom's recheck only (DH-1719).
+function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set(), severity = 'blocker') {
   const last = new Map();
   for (const a of adjudications) for (const d of a.dispositions) last.set(`${d.receipt}#${d.finding}`, d.disposition);
   const seen = new Set();
-  return sources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'blocker').map((f) => ({
+  return sources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === severity).map((f) => ({
     receipt: r.file, hash: r.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null,
     deferred: last.get(`${r.file}#${f.id}`) === 'deferred',
   })).filter((e) => {
@@ -1269,8 +1270,11 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
   const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !settled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
     .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)));
-  // What a groom's reviewers recheck: every finding no adjudication decided, settled or not, as a new draft is a new version.
-  const toRecheck = materialUnresolved(findingSources, taskDecisions).map(({ deferred, ...e }) => {
+  // What a groom's reviewers recheck: every blocker finding no adjudication decided, settled or not, as a new draft is a
+  // new version; and every should finding still unsettled and undecided and not a question, carried for recheck only, so
+  // a reviewer who finds it repaired can name it and it leaves the advice list (DH-1719). It never blocks.
+  const advised = findingSources.map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => f.kind !== 'question' && !settled(r, f)) }));
+  const toRecheck = [...materialUnresolved(findingSources, taskDecisions), ...materialUnresolved(advised, taskDecisions, [], new Set(), 'should')].map(({ deferred, ...e }) => {
     const r = findingSources.find((x) => x.file === e.receipt);
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
   });

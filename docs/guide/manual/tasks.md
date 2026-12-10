@@ -90,7 +90,7 @@ An open finding says why a task is not moving. The coordinator repairs or decide
 
 ### What it shows
 
-The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items. An item longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all.
+The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items. An item longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all. A grill's should finding leaves this list once a later groom round's reviewer, shown it for recheck, names it resolved; it never keeps a round open and never enters the round-0 `synthesis.json`.
 
 ### The rule
 

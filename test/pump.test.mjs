@@ -806,13 +806,14 @@ test('a refresh that stops on a merge conflict names that task once and the next
     refreshes: { 'DH-10': new Error('task refresh: task: merging origin/main into hb/task/DH-10 conflicts in a.txt; nothing was pushed and hb/task/DH-10 is unchanged. Resolve it by hand:\ngit fetch origin') },
   });
   assert.deepEqual(await p.cycle(3, 0), { builds: 1, grooms: 0 });
-  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
-  assert.equal(p.needs().length, 1, p.lines.join('\n'));
-  assert.match(p.needs()[0], /DH-10 stays claimed by claude:coordinator without a build.*merging origin\/main into hb\/task\/DH-10 conflicts in a\.txt; hb task refresh DH-10/);
-  assert.ok(p.lines.includes('build of DH-11 started: run new-run-1'), p.lines.join('\n'));
-  // The conflict is said once, and the claimed task is not tried again.
+  // The conflict gets its repair run (DH-1790), which takes no build place, in place of a coordinator line.
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-conflict DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.deepEqual(p.needs(), [], p.lines.join('\n'));
+  assert.ok(p.lines.includes('conflict repair of DH-10 started: run new-run-1'), p.lines.join('\n'));
+  assert.ok(p.lines.includes('build of DH-11 started: run new-run-2'), p.lines.join('\n'));
+  // The claimed task is not tried again.
   await p.cycle(3, 0);
-  assert.equal(p.needs().length, 1);
+  assert.deepEqual(p.needs(), []);
   assert.equal(p.calls.filter((c) => c === 'refresh DH-10').length, 1);
 });
 

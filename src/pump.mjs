@@ -412,8 +412,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
   // integration branch into such a branch and does nothing for any other, so it is asked once after a failed start,
   // never while a run of the task is live (that run's own publish refuses a branch that moved). True when it pushed.
-  // A merge conflict concerns this task alone and is named once; every other refusal may concern every task, so the
-  // caller keeps its stop.
+  // A merge conflict concerns this task alone and gets its hornbook-conflict repair (DH-1790, startBuild); every other
+  // refusal may concern every task, so the caller keeps its stop.
   const refreshed = (task, deferredStart) => {
     if (busy(task)) return false;
     let r;
@@ -422,16 +422,26 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         tell(`refresh-deferred:${task}:${e.message}`, `deferred refresh of ${task}: ${e.message}`);
         return HELD;
       }
-      if (/conflicts in/.test(e.message)) {
-        conflicts.add(task);
-        const why = e.message.split('\n')[0].replace(/^(task [a-z]+: )+/, '').split(';')[0].slice(0, 300);
-        need(`conflict:${task}`, `${task} stays claimed by ${actor} without a build, and this pump goes on with the other READY tasks: ${why}; hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run hornbook-task --task ${task} --as ${actor}`);
-      }
+      if (/conflicts in/.test(e.message)) conflicts.add(task);
       return false;
     }
     if (r?.outcome !== 'pushed') return false;
     say(`${task} refreshed from harness ${r.release?.from} to ${r.release?.to} and pushed${deferredStart ? '' : '; starting its build again'}`);
     return true;
+  };
+  // A claimed task whose refresh stopped on a merge conflict (DH-1790): one hornbook-conflict run per claim receipt per
+  // pump, then one build under that receipt once the run is recorded passed. The entry { receipt, since, run, named }
+  // belongs to the claim with that actor and since; the repair takes no build place.
+  const claimRepairs = (memo.claimRepairs ??= new Map());
+  const handSteps = (task) => `hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run hornbook-task --task ${task} --as ${actor}`;
+  const startRepair = async (task, entry) => {
+    if (heldRoutes(CONFLICT_RUN).length) return;
+    const result = await started('conflict repair', CONFLICT_RUN, task, undefined, undefined, true);
+    if (result === true) entry.run = runs[runs.length - 1].id;
+    // A deferred, paced, held or placeless start is tried again in a later cycle.
+    if (result !== false) return;
+    entry.named = true;
+    need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: its branch conflicts with main and the ${CONFLICT_RUN} repair did not start: ${String(startError ?? 'no work').slice(0, 300)}; ${handSteps(task)}`);
   };
   const startBuild = async (task, attempt, retrying = false) => {
     const refreshHeld = () => retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'));
@@ -458,7 +468,15 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       return result;
     }
     deferred.delete(task);
-    if (attempt.fromReady && result === false && !conflicts.has(task)) {
+    if (result === false && conflicts.has(task)) {
+      if (once(`claim-repair:${task}:${attempt.receipt}`)) {
+        const entry = { receipt: attempt.receipt, since: claims.get(task)?.since ?? readStatus(task)?.claim?.at, run: null, named: false };
+        claimRepairs.set(task, entry);
+        await startRepair(task, entry);
+      }
+      return result;
+    }
+    if (attempt.fromReady && result === false) {
       // A start that fails may fail for every task, so this pump claims no further task.
       memo.tried.add('build-start-failed');
       need(`claimed:${task}`, `${task} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run hornbook-task --task ${task} --as ${actor}, then start the pump again`);
@@ -583,8 +601,32 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       }
     }
   }
+  // The claim repairs (DH-1790), with or without --land: an entry ends when the brief shows another claim or the task
+  // left IMPLEMENTING, or once the build after a passed repair started; a repair that failed is named once and kept, so
+  // nothing more starts for that claim.
+  for (const [task, entry] of claimRepairs) {
+    const claim = claims.get(task), row = (brief.next ?? []).find((n) => n.id === task);
+    if (claim?.actor?.id !== actor || (entry.since && claim.since !== entry.since) || (row && row.stage !== 'IMPLEMENTING')) { claimRepairs.delete(task); continue; }
+    entry.since ??= claim.since;
+    if (entry.named) continue;
+    if (!entry.run) { if (!busy(task)) await startRepair(task, entry); continue; }
+    const r = runs.find((x) => x.id === entry.run);
+    if (!r || r.live || r.stale || r.status === 'paused') continue;
+    const verdict = recorded.get(r.id);
+    if (verdict === 'passed') {
+      if (busy(task) || live('hornbook-task').length >= builds || !mine(task, 'its build after the conflict repair') || held(task, 'build') || heldRoutes('hornbook-task').length) continue;
+      const result = await started('build', 'hornbook-task', task, undefined, entry.receipt);
+      // A refused start has said its line; a deferred, paced or placeless one is tried again in a later cycle.
+      if (result === true || result === false || result === CLAIM_CHANGED) claimRepairs.delete(task);
+    } else if (['failed', 'cancelled'].includes(r.status) || verdict === 'blocked') {
+      entry.named = true;
+      need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: the ${CONFLICT_RUN} run ${r.id} of its conflict with main ${verdict === 'blocked' ? 'was recorded blocked' : r.status}, its conflict-handoff.json says why, and this pump starts nothing more for this claim; ${handSteps(task)}`);
+    }
+  }
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
+    // A claim whose conflict repair this pump follows is left to that repair.
+    if (claimRepairs.has(n.id)) continue;
     // Under --land the landing step below takes the tasks at VERIFY and names what it cannot land.
     if (land && n.stage === 'VERIFY') continue;
     // Another actor's claimed work is that actor's to run.

@@ -11,7 +11,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
+import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
@@ -396,7 +396,7 @@ function localOrientationGate(projectDir, name, rest, flags, called, personOnly,
   // The way out of gate 1 passes gate 2 too (there the hb run forms that wait for, check or cancel a run count as reads),
   // or an agent could neither update the project nor orient.
   if (name !== 'run' && wayOut(name, rest, flags)) return;
-  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), session });
+  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), as: flags.as, session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
   return { state: gate.state, active: JSON.stringify(active) };
@@ -557,7 +557,7 @@ const EXAMPLE = {
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
   release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
-  diff: 'hb diff {state}/releases/<release-a> {state}/releases/<release-b>',
+  diff: 'hb diff <release-a> <release-b> (release ids under {state}/releases, or release directory paths)',
   validate: 'hb validate {state}/build/<release-id>',
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
@@ -1189,10 +1189,15 @@ const commands = {
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');
-    const dirs = args.map((arg) => path.resolve(arg));
-    if (dirs.some((dir) => !exists(path.join(dir, 'release.json')))) {
-      throw new Error('release history unavailable: a release directory is missing; read the current hb guide and available history');
-    }
+    // Each argument is a release directory path, else a bare release id under the project's releases folder.
+    const dirs = args.map((arg) => {
+      const dir = path.resolve(arg);
+      if (exists(path.join(dir, 'release.json'))) return dir;
+      const id = path.basename(arg) === arg && arg !== '.' && arg !== '..' ? releasePath(project, arg) : null;
+      if (id && exists(path.join(id, 'release.json'))) return id;
+      const releases = stateRel(project, 'releases');
+      throw new Error(`${arg} is neither a release id nor a release directory: hb diff takes a release id from ${releases} or a release directory path, for example hb diff ${releases}/<old> ${releases}/<new>; read the current hb guide and available history`);
+    });
     const result = diffReleases(dirs[0], dirs[1], readActive(project).history ?? []);
     if (opts.json) show(result);
     else printDiff(result);
@@ -1930,7 +1935,12 @@ if (asked) {
           }
           // A run Archon failed at launch is recorded once and reported; every other run keeps the refusal.
           const report = err.detail && err.starting === undefined && await recordLaunchFailure(project, runId, err.detail, actor);
-          throw report ? Object.assign(new Error(report), { exitCode: 1 }) : err;
+          if (report) throw Object.assign(new Error(report), { exitCode: 1 });
+          // An ended run with no provenance whose verdict is already recorded is reported as recorded, and nothing is written (DH-1702).
+          const settled = opts.check !== undefined && err.detail && err.starting === undefined
+            && await withRecordLock(project, runId, () => journalLines(project).filter((row) => row.run === runId).map(settledRunLine).filter(Boolean).at(-1));
+          if (settled) throw Object.assign(err, { recordedResult: { run: runId, status: err.detail.status ?? null, verdict: settled.verdict, problems: [], recorded: { unchanged: true } } });
+          throw err;
         }
         retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
@@ -2033,7 +2043,11 @@ if (asked) {
     } else await handler();
   } catch (err) {
     if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
-    else {
+    else if (err.recordedResult) {
+      if (opts.json) show(err.recordedResult);
+      else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
+      console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
+    } else {
       if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;

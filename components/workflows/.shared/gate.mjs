@@ -2605,6 +2605,24 @@ async function proposal(outDir, raw) {
   for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
 
+// Advisory (DH-1623): the tokens of a step's own output that cite a path in the OS temporary folder, outside the run's
+// artifacts folder and the checkout. OS cleanup deletes such evidence after the run, so each one is named on stderr.
+function tempCitations(outDir, text) {
+  const norm = (p) => { const s = p.replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s; };
+  const under = (t, dir) => !!dir && (t === dir || t.startsWith(`${dir}/`));
+  const temps = [os.tmpdir(), process.env.TMPDIR, process.env.TEMP, process.env.TMP].filter(Boolean).map(norm);
+  const inside = [path.resolve(outDir), process.cwd()].map(norm);
+  const vars = ['%TEMP%', '%TMP%', '$TMPDIR', '$TEMP'].map((v) => `${norm(v)}/`);
+  return String(text ?? '').split(/\s+/).map((tok) => tok.replace(/^[`'"([{<]+/, '').replace(/[`'"\])}>.,;:]+$/, '')).filter((tok) => {
+    const t = norm(tok);
+    return !!t && !inside.some((d) => under(t, d)) && (temps.some((d) => under(t, d)) || vars.some((v) => t.startsWith(v)));
+  });
+}
+
+function warnTempCitations(outDir, label, items) {
+  for (const [what, text] of items) for (const tok of tempCitations(outDir, text)) console.error(`warning: ${label}: ${what} cites ${tok} in the OS temporary folder, which cleanup deletes; keep cited evidence under $ARTIFACTS_DIR/step-evidence/`);
+}
+
 async function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const input = stdin();
@@ -2652,6 +2670,7 @@ async function saveGrill(outDir, node, raw) {
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
+  warnTempCitations(outDir, `${node} round ${round.n}`, [...out.findings.map((f) => [`finding ${f.id}`, f.text]), ...observations.map((o) => [`observation "${o.criterion}"`, o.evidence])]);
   writeQuestions(outDir, round.n);
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
@@ -2719,6 +2738,7 @@ async function saveSynthesis(outDir, raw) {
   if (!input.trim() && !quiet) die(`round ${round.n}: the synthesize step left no output, and the round is not a quiet one`);
   const out = quiet ? { findings: quiet } : JSON.parse(input);
   checkFindings(out.findings, 'synthesize');
+  if (!quiet) warnTempCitations(outDir, `save-synthesis round ${round.n}`, out.findings.map((f) => [`finding ${f.id}`, f.text]));
   // Only the gate marks a finding as a listed earlier one, with its ref.
   const data = { round: round.n, version: round.version, findings: notGate(out.findings).map(({ ref, ...f }) => asQuestion(f)) };
   const task = readJson(path.join(outDir, 'task.json'));
@@ -3384,8 +3404,15 @@ async function resumedStop(outDir, file, stop) {
   console.log(`resumed after a coordinator stop: the stop was judged again from the current state\n${`${again.stdout ?? ''}${again.stderr ?? ''}`.trim()}`);
   const result = diagnostic(outDir);
   if (result.ok || result.blocked) return result;
-  const still = { ...result, blocked: true, coordinatorItems: items,
-    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`, 'hb run --resume does not run the implement step again: when work is left for it, continue with hb run --adopt <run-id> or a new run'].join('; ') };
+  // A failed commits gate means the implement step has work left, which no resume runs and --adopt refuses once the
+  // items are answered: only a fresh run gets it moving. Any other failure can pass once its cause is resolved.
+  let id = '<ID>';
+  try { id = readJson(path.join(outDir, 'provenance.json')).criteriaSnapshot.id || id; } catch { /* the placeholder names it */ }
+  const fresh = `start a fresh run, which runs the implement step and pins every recorded answer: hb run hornbook-task --task ${id} --as <claimant>`;
+  const implementLeft = /(^|; )run: commits gate:/.test(result.message ?? '');
+  const still = { ...result, blocked: true, coordinatorItems: items, ...(implementLeft && { implementLeft: true }),
+    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`,
+      implementLeft ? `hb run --resume does not run the implement step again; ${fresh}` : `resolve the cause and resume again, or ${fresh}`].join('; ') };
   writeJson(path.join(outDir, 'implement-diagnostic.json'), still);
   return still;
 }

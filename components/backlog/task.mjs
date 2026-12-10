@@ -788,7 +788,15 @@ function intakeProblem(e) {
 // notes by hand (hb task save) does not count, and hb task lesson refuses a line that starts with the marker.
 const GOAL_FIT_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\):/i;
 const PO_ANSWER_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?PO answer to\b/i;
-const hasGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
+// A child with no record of its own counts its parent's while both name the same coordinator, so a split needs no new
+// record per child; a link to a task that does not exist counts as no record.
+const ownGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
+const hasGoalFit = (model, id) => {
+  if (ownGoalFit(model, id)) return true;
+  const meta = model.tasks.get(id)?.meta ?? {};
+  const parent = model.tasks.get(String(meta.parent_task_id ?? '').trim());
+  return Boolean(parent) && (parent.meta.coordinator ?? '') === (meta.coordinator ?? '') && ownGoalFit(model, parent.meta.id);
+};
 const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
 const goalFitMissingText = (id) => `${id} has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${goalFitHow(id)}`;
 
@@ -2030,9 +2038,9 @@ const commands = {
         ownerWrite(actor, child.id, before, ownerOf(model, parseTask(child.text)));
       }
       const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
-      for (const child of children) {
+      for (const [i, child] of children.entries()) {
         changes.push([`tasks/${child.file}`, child.text]);
-        for (const r of childReceipts(record, n, child.reviewedVersion, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
+        for (const r of childReceipts(record, n, child.reviewedVersion, grills, i + 1, children.length)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
       }
       return { message: `Split ${id} from run ${run.slice(0, 8)} into ${ids.join(', ')}`, result: ids, changes };
     });

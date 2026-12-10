@@ -721,3 +721,10 @@ test('the lane is filled highest priority first, in the ledger\'s order within o
   await p.cycle(true);
   assert.deepEqual(p.lanes()[0], 'lane prep DH-6 DH-1 DH-2 DH-3 DH-4');
 });
+
+// DH-1665: low comes last, and a task with no priority ranks as medium, in the ledger's order.
+test('the lane ranks high, then medium or unset, then low, in the ledger\'s order within one rank', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6'], priorities: { 'DH-1': 'low', 'DH-2': 'low', 'DH-4': 'medium', 'DH-5': 'high', 'DH-6': 'medium' } });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes()[0], 'lane prep DH-5 DH-3 DH-4 DH-6 DH-1');
+});

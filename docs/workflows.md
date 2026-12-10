@@ -1058,7 +1058,7 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks the harness files and writes `provenance.json`. |
-| `required-check` | gate | Fails with `deliberate failure requested` when the message contains `FAIL`. Otherwise it runs the project's checks from `hornbook.json`, with the same `checks.json` fields and `slow` lines as hornbook-task's `verify`. Before real checks it runs optional `checkSetup` and records `check-setup.json` and `check-setup.log`. On a release that declares `checks: none` it records the gate not applicable in `checks-not-applicable.json` and runs nothing. |
+| `required-check` | gate | Fails with `deliberate failure requested` when the message contains `FAIL`. Otherwise it runs the project's checks from `hornbook.json`: the `quick` tier in a project with `checkTiers` (the lane check has already run the whole suite on the released head), else its `checks`; a `quick` failure still blocks the run. It records them with the same `checks.json` fields and `slow` lines as hornbook-task's `verify`. Before real checks it runs optional `checkSetup` and records `check-setup.json` and `check-setup.log`. On a release that declares `checks: none` it records the gate not applicable in `checks-not-applicable.json` and runs nothing. |
 | `structured` | script | Prints a verdict as structured output: `reject` when the message contains `REJECT`, `approve` otherwise. |
 | `verdict-gate` | gate | Passes only when the verdict is `approve`. |
 | `final-gate` | gate | Checks the harness files again. It runs only when everything before it completed. |
@@ -1075,7 +1075,7 @@ Nothing on the backlog. Its result is only in `run-record.json` and in its line 
 
 | Outcome | What you see | Next action |
 |---|---|---|
-| Passed | No `FAIL` or `REJECT` in the message, and the checks pass. All five nodes completed. Verdict `passed`. | The gates and the project's checks work. Nothing else to do. |
+| Passed | No `FAIL` or `REJECT` in the message, and the checks pass (the `quick` tier in a project with check tiers, else its `checks`). All five nodes completed. Verdict `passed`. | The gates and the project's checks work. Nothing else to do. |
 | Blocked at `required-check` | The message contains `FAIL`. `required-check` failed, and `structured`, `verdict-gate` and `final-gate` are skipped. Problems `gate required-check is failed`, `gate verdict-gate is skipped`, `gate final-gate is skipped`. | This is the expected result: the gate blocks. If the verdict was `passed` instead, the gates are broken. Do not trust runs from this release; run `hb doctor` and report it. |
 | Blocked at `verdict-gate` | The message contains `REJECT`. `verdict-gate` failed, and `final-gate` is skipped. Problems `gate verdict-gate is failed`, `gate final-gate is skipped`. | Expected, as above. A `passed` verdict here means the gates are broken. |
 | Blocked: project checks fail | No `FAIL` in the message, but `required-check` failed with a `FAIL <name>` line. The same nodes are skipped as for `FAIL`. | Fix the project's checks, or the `checks` in `hornbook.json`, then run again. |

@@ -739,7 +739,7 @@ test('DH-1481: Fit with a task selected frames that task\'s lit path, not the fi
   nearAll(preset.box(), start, 'a chosen task: Fit frames its path as the first view did');
   fire(svg, 'click');
   fire(button('fit'), 'click');
-  assert.equal(svg.getAttribute('viewBox'), first, 'with nothing highlighted Fit shows the diagram as it first opened');
+  wholeWidth(page, 'DH-1751: with nothing highlighted Fit shows the whole diagram width');
 });
 
 // DH-1680: the person's zoom and pan.

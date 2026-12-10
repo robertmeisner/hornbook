@@ -171,9 +171,10 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
   + '<p class="conn-selection" aria-live="polite" hidden><span class="conn-name"></span> <a class="conn-open"></a></p>';
 
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
-// by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view and Fit size the SVG to the box's
+// by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view sizes the SVG to the box's
 // inner width, never below 11/12 of natural size so 12-unit card text stays 11 px or more (DH-1481), and the box clips
-// the rest with a note that the diagram continues; the height is scaled alike, never fitted, so a project of hundreds of
+// the rest with a note that the diagram continues; Fit with nothing selected widens the viewBox past that floor until the
+// whole width shows (DH-1751); the height is scaled alike, never fitted, so a project of hundreds of
 // tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
 // the view; Fit frames the lit tasks while a task is selected (DH-1680). The view is kept per project in the tab's
 // sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
@@ -205,8 +206,9 @@ function fitTo(lit, view, r, base, focus = lit) {
   return [c[0] + c[2] / 2 - (view.left + view.width / 2 - r.left - r.width / 2) * s - w / 2,
     c[1] + c[3] / 2 - (view.top + view.height / 2 - r.top - r.height / 2) * s - h / 2, w, h];
 }
-function zoomAbout(box, factor, px, py, base) {
-  const w = Math.min(base[2] * 4, Math.max(base[2] / 4, box[2] / factor)), k = w / box[2];
+// \`most\` is the widest viewBox zoom out reaches: four times the first, or the whole-width Fit view when wider (DH-1751).
+function zoomAbout(box, factor, px, py, base, most = base[2] * 4) {
+  const w = Math.min(most, Math.max(base[2] / 4, box[2] / factor)), k = w / box[2];
   return [px - (px - box[0]) * k, py - (py - box[1]) * k, w, box[3] * k];
 }
 function pan(box, dx, dy, scale) {
@@ -232,13 +234,19 @@ function pan(box, dx, dy, scale) {
     svg.setAttribute('height', Math.ceil(base[3] * k));
     more.hidden = w <= inner;
   };
+  // DH-1751: the viewBox that draws the whole diagram width inside the box's inner width from its left edge, below the
+  // floor, at the SVG's own aspect so the width fills the box exactly; null when the SVG already fits the box.
+  const whole = () => {
+    const inner = scroll.getBoundingClientRect().width - 34, w = Number(svg.getAttribute('width')), u = base[2] / inner;
+    return w > inner ? [0, 0, w * u, Number(svg.getAttribute('height')) * u] : null;
+  };
   // DH-1481: the box reaches the window's bottom less a 16-pixel margin, at least 320 pixels high.
   const fill = () => { scroll.style.height = Math.max(320, innerHeight - scroll.getBoundingClientRect().top - scrollY - 16) + 'px'; };
   // Diagram units per pixel, and the diagram point under a client point, as the default xMidYMid meet maps them.
   const scale = (b) => { const r = svg.getBoundingClientRect(); return Math.max(b[2] / r.width, b[3] / r.height); };
   const zoom = (factor, x, y) => {
-    const b = box(), r = svg.getBoundingClientRect(), s = scale(b);
-    set(zoomAbout(b, factor, b[0] + b[2] / 2 + (x - r.left - r.width / 2) * s, b[1] + b[3] / 2 + (y - r.top - r.height / 2) * s, base));
+    const b = box(), r = svg.getBoundingClientRect(), s = scale(b), all = whole();
+    set(zoomAbout(b, factor, b[0] + b[2] / 2 + (x - r.left - r.width / 2) * s, b[1] + b[3] / 2 + (y - r.top - r.height / 2) * s, base, Math.max(base[2] * 4, all ? all[2] : 0)));
   };
   const down = new Map();
   let start = null, moved = false, spread = 0, chosen = null;
@@ -282,7 +290,12 @@ function pan(box, dx, dy, scale) {
   for (const b of bar.querySelectorAll('.conn-zoom')) {
     b.addEventListener('click', () => {
       const v = b.getAttribute('data-zoom'), r = scroll.getBoundingClientRect();
-      if (v === 'fit') { set(base); fitSize(); if (chosen) frame(); }
+      if (v === 'fit') {
+        set(base); fitSize();
+        const all = whole();
+        if (chosen) frame();
+        else if (all) { set(all); more.hidden = true; }
+      }
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }

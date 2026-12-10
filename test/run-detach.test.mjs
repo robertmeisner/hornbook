@@ -1145,8 +1145,13 @@ test('the printed detached summary carries the time of each launch phase', async
   t.after(cleanup);
   const { result } = await sessionLaunch(t);
   assert.equal(result.run, UUID, JSON.stringify(result));
-  assert.deepEqual(Object.keys(result.timing ?? {}).sort(), ['confirmMs', 'nameMs', 'prepareMs']);
-  for (const [key, ms] of Object.entries(result.timing)) assert.ok(Number.isSafeInteger(ms) && ms >= 0, `${key}: ${ms}`);
+  assert.deepEqual(Object.keys(result.timing ?? {}).sort(), ['confirmMs', 'nameMs', 'prepareMs', 'prepareSteps']);
+  for (const key of ['confirmMs', 'nameMs', 'prepareMs']) assert.ok(Number.isSafeInteger(result.timing[key]) && result.timing[key] >= 0, `${key}: ${result.timing[key]}`);
+  // DH-1611 AC3: the preparation's named steps, in the summary and as the run log's first line.
+  const steps = result.timing.prepareSteps;
+  assert.ok(Array.isArray(steps) && steps.length > 0 && steps[0].step === 'start', JSON.stringify(steps));
+  for (const { step, ms } of steps) assert.ok(Number.isSafeInteger(ms) && ms >= 0, `${step}: ${ms}`);
+  assert.match(fs.readFileSync(result.log, 'utf8').split('\n')[0], /^prepare \d+ ms: start \d+ ms/);
 });
 
 // DH-1493 AC2: a detached task launch asks Archon for each run list once before it starts the run.

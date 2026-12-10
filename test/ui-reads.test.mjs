@@ -7,7 +7,7 @@ import test from 'node:test';
 import { git, setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi, until } from './ui-page-helpers.mjs';
 import { readProject } from '../src/ui-project.mjs';
-import { pageReader, runScript } from '../src/ui-reads.mjs';
+import { pageReader, runScript, spawnScript } from '../src/ui-reads.mjs';
 
 const fixture = () => snapshot('ui-reads', () => setup(2));
 
@@ -86,13 +86,15 @@ test('DH-1324: the page sends the Backlog list read to its reader while the star
   const dir = install(fixture(), { name: 'reads' });
   const out = output();
   const signals = new EventEmitter();
-  // Each read with whether the project had its pinned revision yet: the start report read sets it.
+  // Each read with whether the start report had answered yet. DH-1578: the page pins the fetched tip before that report.
   const asked = [];
-  const taskRead = (project, args, opts) => { asked.push([args.join(' '), project.ledger !== undefined]); return runScript(project, args, opts); };
-  startUi(t, [dir], optionsFor(boxFor('reads-warm'), out, { signals, extra: { taskRead } }));
+  let reported = false;
+  const reportRead = (project, args, opts) => spawnScript(project, args, opts).then((report) => { reported = true; return report; });
+  const taskRead = (project, args, opts) => { asked.push([args.join(' '), reported]); return runScript(project, args, opts); };
+  startUi(t, [dir], optionsFor(boxFor('reads-warm'), out, { signals, extra: { taskRead, reportRead } }));
   const url = await pageUrl(out);
   const list = `list --ref ${readProject(dir).ledger} --no-fetch`;
-  assert.deepEqual(asked[0], [list, false], 'the first read is the Backlog list, sent before the report pinned the revision');
+  assert.deepEqual(asked[0], [list, false], 'the first read is the Backlog list at the pinned revision, sent before the start report answered');
   assert.match(await readAt(new URL('/p/reads/backlog', url).toString()), /DH-2/);
   await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 30000);
   assert.equal(asked.filter(([args]) => args === list).length, 1, 'the Backlog answered from that one read');

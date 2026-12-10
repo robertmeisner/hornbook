@@ -1,6 +1,7 @@
 export function parseTaskArgs(argv) {
   const opts = parse(argv, {});
-  // Only goals takes --answer and --add-to many times; interpret --answer stays one value.
+  // Only goals takes --answer and --add-to many times, and evidence --file; interpret --answer stays one value.
+  if (opts._[0] === 'evidence') return parse(argv, { file: [] });
   return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }) : opts;
 }
 
@@ -10,7 +11,7 @@ function parse(argv, lists) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -40,5 +41,6 @@ export function taskWritesWorkflowRefs(args) {
   if (cmd === 'decision') return sub === 'record';
   if (cmd === 'docs') return sub === 'refresh';
   if (cmd === 'goals') return sub === 'review';
+  if (cmd === 'evidence') return opts.file.length > 0;
   return LEDGER_WRITES.has(cmd);
 }

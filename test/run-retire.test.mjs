@@ -12,6 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { retireSettledRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
+import { projectRuns } from '../src/pump.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -65,6 +66,22 @@ describe('a paused run of a finished task', () => {
     assert.ok(!('verdict' in written), 'no verdict is invented');
     assert.throws(() => retireSettledRun(project, { runId: RUN, actor: BY, reason: 'again', runs }), /already retired/);
     assert.equal(lines(project).length, 1);
+  });
+
+  // hb run --retire passes listRuns rows (projectRuns): the task is `task`, with no user_message (issue #189).
+  test('retires a paused run of a finished task from a listRuns row', () => {
+    const project = taskProject({ 'DH-4': 'DONE' });
+    const runs = projectRuns([pausedRow(RUN, 'DH-4')], project);
+    const line = retireSettledRun(project, { runId: RUN, actor: BY, reason: 'its task is done', runs });
+    assert.equal(line.retired, true);
+    assert.deepEqual(lines(project), [line], 'runs.jsonl holds exactly that one line');
+  });
+
+  test('refuses a paused run of an open task from a listRuns row, naming its task', () => {
+    const project = taskProject({ 'DH-5': 'IMPLEMENTING' });
+    const runs = projectRuns([pausedRow(RUN, 'DH-5')], project);
+    assert.throws(() => retireSettledRun(project, { runId: RUN, actor: BY, reason: 'its task is done', runs }), /its task DH-5 is IMPLEMENTING/);
+    assert.deepEqual(lines(project), [], 'nothing is written');
   });
 
   test('reads as stale in the brief naming hb run --retire, while an open task keeps its decision, and leaves once retired', () => {

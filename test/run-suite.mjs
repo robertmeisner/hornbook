@@ -64,6 +64,8 @@ const QUICK_NAMES = [
   'dh-31-apply', 'dh-829-untracked-release-files',
   // DH-1007's usage-line test starts three hb processes in empty folders and ran in 0.4 s solo on 2026-11-19.
   'dh-849-cli-usage',
+  // DH-1626's Claude Code executable check starts only stand-in scripts and ran in 0.3 s solo on 2026-12-08.
+  'dh-1626-claude-bin-path',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto', 'groom-budget',
@@ -138,6 +140,8 @@ const TEXT_READERS = [
   [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton check-setup deepseek dh-29-guide ' +
     'dh-509-workflow-skill-component dh-51-brief dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning groom-rounds ' +
     'guide-architecture guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
+  // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
+  [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
   [/^components\/(?!\.)(?!workflows\/\.)[^/]+\//, 'guide-architecture'],
   // guide-links reads the README and top-level Markdown and checks every entry in the guide directory.
@@ -450,6 +454,9 @@ export function isolatedEnv(env, dir) {
     // A launch, a preflight or a check prints a still-working line after ten seconds; at load 30 to 60 a fixture command can pass that,
     // and a test that compares hb's stderr would gain a line. A day is a value no test reaches; the test of the line sets its own (DH-995).
     HB_STILL_WORKING_MS: '86400000',
+    // A launch checks the Claude Code executable Archon starts (DH-1626). Node prints a version on every platform, so a launch
+    // test passes the check whatever the caller's Claude setup; a test of the check sets its own.
+    CLAUDE_BIN_PATH: process.execPath,
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
     // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
     HB_TEST_IN_SUITE: '1',
@@ -502,7 +509,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let slot = null;
   let admitted = false;
   if (admission) {
-    try { limit = admission.heavyCheckSettings(process.env).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
+    try { limit = admission.heavyCheckSettings(process.env, process.cwd()).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
     admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
     if (!admitted && limit > 0) {
       try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env }); }

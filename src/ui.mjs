@@ -21,6 +21,7 @@ import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } fro
 import { listArgs } from './ui-backlog.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
+import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
@@ -234,7 +235,7 @@ async function notFound(state, res, method, project, parts, what, counting = nul
 
 // The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the
 // project's Overview; `/overview` and `/p/<key>/<view>...` are answered by the first view whose route returns a body.
-// No path is read from disk.
+// No request path is read from disk: a photo is answered from the files read at start (src/ui-photos.mjs).
 function handler(state) {
   const { projects, byKey } = state;
   return async (req, res) => {
@@ -254,6 +255,12 @@ function handler(state) {
       if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return send(res, 403, '<!doctype html><p>Unrecognized Host.</p>', method);
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
       if (url.pathname === '/hb-ui/release') return send(res, 200, JSON.stringify({ boot: state.boot, release: activeRelease(state) }), method, 'application/json; charset=utf-8');
+      // DH-1858: a bundled photo by its name, cached for a day; any other name falls through to the missing page.
+      const photo = url.pathname.startsWith(PHOTO_PATH) ? PHOTOS.get(url.pathname.slice(PHOTO_PATH.length)) : null;
+      if (photo) {
+        res.writeHead(200, { ...HEADERS, 'content-type': 'image/webp', 'cache-control': 'public, max-age=86400', 'content-length': photo.length });
+        return res.end(method === 'HEAD' ? undefined : photo);
+      }
       parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
       if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);

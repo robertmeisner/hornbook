@@ -11,6 +11,7 @@ import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl
 import { age } from '../src/ui-backlog.mjs';
 import { BOARD_STYLE, boardView, runsByTask } from '../src/ui-board.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
+import { CREDITS } from '../src/ui-photos.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
 import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -90,11 +91,13 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
   assert.ok(!/<\/svg> (?:Board|Backlog)<\/a>/.test(nav), 'the nav has no Board or Backlog entry');
   const help = await readAt(new URL('/p/shop/help', url).toString());
   assert.match(help, /<strong>Tasks<\/strong> opens as the stage board: every task as a compact card in a column for its stage/, 'Help describes the board');
-  // One self-contained document: every address is local, and nothing is loaded from outside.
+  // One self-contained document: every address is local, and nothing is loaded from outside. DH-1858: Help's Photos part
+  // links each photo's page, its photographer and the licence, which are links a person follows, not loads.
+  const credits = new Set([CREDITS.licenceUrl, ...CREDITS.files.flatMap((f) => [f.photo, f.profile])]);
   for (const page of [board, help].map(withoutBrand)) {
     assert.equal((page.match(/<html/g) ?? []).length, 1);
     assert.ok(!/<link\b|<script\b[^>]*\ssrc=|<img\b|@import|url\(/i.test(page), 'no outside asset');
-    for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|#stage-|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
+    for (const [, attr, href] of page.matchAll(/(href|src)="([^"]*)"/g)) if (!(attr === 'href' && credits.has(href))) assert.match(href, /^(?:\/|#stage-|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
   }
   const css = board.slice(board.indexOf('<style>'), board.indexOf('</style>'));
   assert.match(css, /\.stage-board\{display:flex;flex-wrap:nowrap;/, 'the columns sit in one row');

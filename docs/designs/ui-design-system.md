@@ -8,7 +8,8 @@ token table below and the shell agree, and that the colour pairs reach WCAG AA i
 
 A view's own style uses these tokens (`var(--accent)`, `var(--space-4)`) and never a raw colour, size or shadow. A view
 rebuilt by a later task replaces its hard-coded colours with tokens as it goes; the stage dots keep their own colours
-until a view task recolours them. The page fetches nothing: no web font, image or URL (DH-1017). Faces are font stacks
+until a view task recolours them. The page fetches nothing from outside (DH-1017): no web font, and its only images are the embedded logo and the photos
+that hb ui serves itself from `src/ui-assets/` (DH-1858). Faces are font stacks
 that use Inter Tight or Inter only where the computer already has them, and every glyph is inline SVG.
 
 ## Colour

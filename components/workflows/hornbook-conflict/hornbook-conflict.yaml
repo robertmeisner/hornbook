@@ -8,7 +8,7 @@ nodes:
   # A task branch one release behind holds older gate scripts than this workflow (DH-1701): the integration head's own
   # .shared folder, extracted under $ARTIFACTS_DIR, checks the release that head holds and records it as integrationHead.
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release the run started on (on a task branch one release behind, the release the integration head holds) and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness files match the run release (on a branch one release behind, the one the integration head holds) and records it in provenance.json, so the run can be traced.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
@@ -26,7 +26,7 @@ nodes:
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files, the carried files and the task's changed files (taskChanged).
   - id: prepare
-    # hb:about Fetches the integration branch, refuses a dirty worktree or a branch that already holds it, starts the merge of the integration head provenance recorded (else the fetched tip) and lists the conflicted, carried and task-changed files.
+    # hb:about Fetches the integration branch, refuses a dirty worktree or a branch that holds it, starts merging the head provenance names (else the tip) and lists the conflicted, carried and task-changed files.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |

@@ -1,0 +1,120 @@
+{
+  "licence": "Unsplash License",
+  "licenceUrl": "https://unsplash.com/license",
+  "grade": "Cropped to 1600x560 and colour-graded for hb ui (a soft-light wash of a magenta, violet and cyan gradient, then a dark or a light tone curve and a slight blur).",
+  "recipe": {
+    "dark": {
+      "command": "ffmpeg -i <photo> -f lavfi -i \"gradients=s=1600x560:c0=0xff2e88:c1=0x7c5cff:c2=0x22d3ee:nb_colors=3:x0=0:y0=560:x1=1600:y1=0:d=1\" -filter_complex \"[0]scale=1600:560:force_original_aspect_ratio=increase,crop=1600:560,format=gbrp[p];[1]trim=end_frame=1,format=gbrp[g];[p][g]blend=all_mode=softlight:all_opacity=0.42,format=yuv444p,<tone>,gblur=sigma=1.1,format=yuv420p\" -frames:v 1 -c:v libwebp -quality 60 -compression_level 6 <out.webp>",
+      "tone": "eq=contrast=1.08:saturation=1.25:brightness=-0.03,curves=all='0/0 0.45/0.33 1/0.74',colorbalance=rs=-0.03:bs=0.08:rh=0.04:bh=0.02"
+    },
+    "deepDark": {
+      "files": [
+        "figure-dark.webp"
+      ],
+      "command": "ffmpeg -i <photo> -f lavfi -i \"gradients=s=1600x560:c0=0xff2e88:c1=0x7c5cff:c2=0x22d3ee:nb_colors=3:x0=0:y0=560:x1=1600:y1=0:d=1\" -filter_complex \"[0]scale=1600:560:force_original_aspect_ratio=increase,crop=1600:560,format=gbrp[p];[1]trim=end_frame=1,format=gbrp[g];[p][g]blend=all_mode=softlight:all_opacity=0.42,format=yuv444p,<tone>,gblur=sigma=1.1,format=yuv420p\" -frames:v 1 -c:v libwebp -quality 60 -compression_level 6 <out.webp>",
+      "tone": "eq=contrast=1.08:saturation=1.25:brightness=-0.03,curves=all='0/0 0.45/0.24 1/0.58',colorbalance=rs=-0.03:bs=0.08:rh=0.04:bh=0.02"
+    },
+    "light": {
+      "command": "ffmpeg -i <photo> -f lavfi -i \"gradients=s=1600x560:c0=0xff2e88:c1=0x7c5cff:c2=0x22d3ee:nb_colors=3:x0=0:y0=560:x1=1600:y1=0:d=1\" -filter_complex \"[0]scale=1600:560:force_original_aspect_ratio=increase,crop=1600:560,format=gbrp[p];[1]trim=end_frame=1,format=gbrp[g];[p][g]blend=all_mode=softlight:all_opacity=0.3,format=yuv444p,<tone>,gblur=sigma=1.1,format=yuv420p\" -frames:v 1 -c:v libwebp -quality 60 -compression_level 6 <out.webp>",
+      "tone": "eq=contrast=0.80:saturation=1.10:brightness=0.05,curves=all='0/0.34 0.5/0.76 1/0.99',colorbalance=rs=0.02:bs=0.05:rh=0.02:bh=0.03"
+    }
+  },
+  "files": [
+    {
+      "file": "figure-dark.webp",
+      "family": "Overview and Pipeline",
+      "photo": "https://unsplash.com/photos/a-blurry-image-of-a-person-holding-a-cell-phone-EmMtpJYoHK4",
+      "photographer": "Vladyslav Tobolenko",
+      "profile": "https://unsplash.com/@tobolenkoph",
+      "subject": "a blurry image of a person holding a cell phone"
+    },
+    {
+      "file": "figure-light.webp",
+      "family": "Overview and Pipeline",
+      "photo": "https://unsplash.com/photos/a-blurry-image-of-a-person-holding-a-cell-phone-EmMtpJYoHK4",
+      "photographer": "Vladyslav Tobolenko",
+      "profile": "https://unsplash.com/@tobolenkoph",
+      "subject": "a blurry image of a person holding a cell phone"
+    },
+    {
+      "file": "trails-dark.webp",
+      "family": "Tasks and Decisions",
+      "photo": "https://unsplash.com/photos/gray-suspension-bridge-with-streaks-of-light-time-lapse-photography-SWGW-rW0zeE",
+      "photographer": "Anders Jildén",
+      "profile": "https://unsplash.com/@andersjilden",
+      "subject": "gray suspension bridge with streaks of light time lapse photography"
+    },
+    {
+      "file": "trails-light.webp",
+      "family": "Tasks and Decisions",
+      "photo": "https://unsplash.com/photos/a-blurry-photo-of-a-train-on-a-track-rQiwf0nVjlY",
+      "photographer": "Freddy Kearney",
+      "profile": "https://unsplash.com/@fredasem",
+      "subject": "a blurry photo of a train on a track"
+    },
+    {
+      "file": "tunnel-dark.webp",
+      "family": "Workflows and runs",
+      "photo": "https://unsplash.com/photos/time-lapse-photo-of-lights-5RHbXOXNd5w",
+      "photographer": "Mathew Schwartz",
+      "profile": "https://unsplash.com/@cadop",
+      "subject": "time lapse photo of lights"
+    },
+    {
+      "file": "tunnel-light.webp",
+      "family": "Workflows and runs",
+      "photo": "https://unsplash.com/photos/a-blurry-image-of-a-rainbow-colored-background-C_NJKfnTR5A",
+      "photographer": "Sean Sinclair",
+      "profile": "https://unsplash.com/@seanwsinclair",
+      "subject": "a blurry image of a rainbow colored background"
+    },
+    {
+      "file": "prism-dark.webp",
+      "family": "Metrics and Improvements",
+      "photo": "https://unsplash.com/photos/purple-and-blue-light-digital-wallpaper-51DFzesAY-s",
+      "photographer": "Nikolay Trebukhin",
+      "profile": "https://unsplash.com/@yo_hoho",
+      "subject": "purple and blue light digital wallpaper"
+    },
+    {
+      "file": "prism-light.webp",
+      "family": "Metrics and Improvements",
+      "photo": "https://unsplash.com/photos/abstract-rainbow-color-blur-cZgVpseeazg",
+      "photographer": "Sean Sinclair",
+      "profile": "https://unsplash.com/@seanwsinclair",
+      "subject": "A soft abstract blur of rainbow colors including yellow, orange, and blue"
+    },
+    {
+      "file": "dancer-dark.webp",
+      "family": "Documents, Manual and Help",
+      "photo": "https://unsplash.com/photos/woman-dancing-time-lapse-photography-lVNjROfGm8Q",
+      "photographer": "Ahmad Odeh",
+      "profile": "https://unsplash.com/@aoddeh",
+      "subject": "woman dancing time lapse photography"
+    },
+    {
+      "file": "dancer-light.webp",
+      "family": "Documents, Manual and Help",
+      "photo": "https://unsplash.com/photos/woman-in-flowing-dress-walking-3DpaBpxenGE",
+      "photographer": "Tristan Davison",
+      "profile": "https://unsplash.com/@tristandavison",
+      "subject": "A silhouette of a woman in a flowing dress walking across a bright space"
+    },
+    {
+      "file": "horizon-dark.webp",
+      "family": "Setup and All projects",
+      "photo": "https://unsplash.com/photos/a-blurry-photo-of-a-sunset-over-the-ocean-PBKWzc7JWVI",
+      "photographer": "Chelsea Audibert",
+      "profile": "https://unsplash.com/@chelseaaudibert",
+      "subject": "a blurry photo of a sunset over the ocean"
+    },
+    {
+      "file": "horizon-light.webp",
+      "family": "Setup and All projects",
+      "photo": "https://unsplash.com/photos/a-blurry-photo-of-a-sunset-over-the-ocean-PBKWzc7JWVI",
+      "photographer": "Chelsea Audibert",
+      "profile": "https://unsplash.com/@chelseaaudibert",
+      "subject": "a blurry photo of a sunset over the ocean"
+    }
+  ]
+}

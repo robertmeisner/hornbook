@@ -6,6 +6,7 @@ import path from 'node:path';
 import { details, escapeHtml as escape, howLink } from './ui-components.mjs';
 import { slug } from './ui-documents.mjs';
 import { MANUAL_DIR } from './ui-manual.mjs';
+import { CREDITS } from './ui-photos.mjs';
 
 // DH-1018: what a person can do from a project checkout, each with one plain line.
 const HELP_COMMANDS = [
@@ -46,6 +47,16 @@ function viewCard(key, view) {
 <p>${view.help.slice(0, at)}</p>${points.length ? details('More', `<ul class="help-points">${points.join('')}</ul>`) : ''}</article>`;
 }
 
+// DH-1858: the photos behind the view titles, folded at the end: each photo once (a scene may use one photo for both
+// themes), linked to its page, with its photographer linked to their profile, and the licence linked once; none
+// when the credits file is missing, as then no photo shows.
+function photoCredits() {
+  if (!CREDITS.files.length) return '';
+  const photos = [...new Map(CREDITS.files.map((f) => [f.photo, f])).values()];
+  const item = (f) => `<li><a href="${escape(f.photo)}">${escape(f.subject.charAt(0).toUpperCase() + f.subject.slice(1))}</a> by <a href="${escape(f.profile)}">${escape(f.photographer)}</a></li>`;
+  return `<details class="more photo-credits"><summary>Photos</summary><p>The photo behind each view's title is a free photo from Unsplash, used under the <a href="${escape(CREDITS.licenceUrl)}">${escape(CREDITS.licence)}</a>. ${escape(CREDITS.grade)}</p><ul>${photos.map(item).join('')}</ul></details>`;
+}
+
 function helpPane({ project, named, views }) {
   const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
@@ -83,6 +94,7 @@ ${views.map((view) => viewCard(project.key, view)).join('\n')}
 <article class="help-box"><h2>Commands for a project checkout</h2>
 <dl>${commands}</dl></article>
 </section>
+${photoCredits()}
 </div>`;
 }
 
@@ -95,6 +107,8 @@ export const HELP_VIEW = {
     + '.help-card,.help-box{min-width:0;padding:14px 16px;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius)}'
     + '.help-card>:last-child,.help-box>:last-child{margin-bottom:0}.help-card h3{margin:0 0 6px;font-size:15px}'
     + '.help-card h3>a{color:var(--text);text-decoration:none}.help-box h2{margin:0 0 6px}.help-wide{grid-column:1/-1}'
-    + '.help-points{margin:0;padding-left:18px;font-size:14px}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',
+    + '.help-points{margin:0;padding-left:18px;font-size:14px}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}'
+    + '.photo-credits{margin:18px 0 0}.photo-credits ul{margin:6px 0 0;padding-left:18px;columns:2 300px;column-gap:28px;font-size:13px}.photo-credits li{margin:0 0 4px;break-inside:avoid}'
+    + '@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',
   route: ({ project, parts, named, views }) => (parts[2] === 'help' && parts.length === 3 ? helpPane({ project, named, views }) : null),
 };

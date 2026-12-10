@@ -11,6 +11,7 @@ import test from 'node:test';
 import { setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
+import { dateText } from '../src/ui-components.mjs';
 import { HARNESS_GITIGNORE, readJson, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
@@ -177,7 +178,7 @@ test('release case: each project names only its own release, builder and compone
   });
 });
 
-test('accounts case: each account and key is present or missing by name with the reset, and no response or log holds the key value', async (t) => {
+test('accounts case: accounts and keys sit in two tables, each account signed in or out with its usage left, each key present or missing by name, and no response or log holds the key value', async (t) => {
   const archon = RELEASES.shop.archon;
   const verify = { provider: 'pi', model: 'openai/gpt-6.2-sol', effort: 'high', key: 'OPENAI_API_KEY' };
   const release = { ...RELEASES.shop, archon: { ...archon, modelSource: 'set:work-claude', models: { 'hornbook-task': { ...archon.models['hornbook-task'], verify } } } };
@@ -185,13 +186,17 @@ test('accounts case: each account and key is present or missing by name with the
   await withPage(t, [shop], async ({ at, out }) => {
     const res = await settled(at('/p/shop/setup'));
     const accounts = partOf(main(res.body), 'accounts');
-    assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
-    assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);
-    assert.match(text(rowOf(accounts, 'pi (google)')), /^pi \(google\) key GEMINI_API_KEY present —$/);
-    assert.match(text(rowOf(accounts, 'pi (mistral)')), /^pi \(mistral\) key MISTRAL_API_KEY missing —$/);
-    assert.match(text(rowOf(accounts, 'profile thrifty')), /^profile thrifty key DEEPSEEK_API_KEY missing —$/, "a key the release's profiles need is named");
-    assert.match(text(rowOf(accounts, 'OPENAI_API_KEY')), /^needed by hornbook-task\.verify key OPENAI_API_KEY missing —$/, "a key a step's pick carries is named");
-    assert.match(text(rowOf(accounts, 'ANTHROPIC_API_KEY')), /^needed by set:work-claude key ANTHROPIC_API_KEY missing —$/, "a model set's route key is named");
+    const [accountTable, keyTable] = accounts.split('<h3>Keys</h3>');
+    assert.ok(accountTable.includes('<h3>Accounts</h3>') && keyTable, 'accounts and keys sit under their own headings');
+    assert.equal((accountTable.match(/<table/g) ?? []).length, 1, 'one accounts table');
+    assert.equal((keyTable.match(/<table/g) ?? []).length, 1, 'one keys table');
+    assert.equal(text(rowOf(accountTable, '<strong>claude</strong>')), 'claude the usual sign-in signed in none left; resets 1 Dec 2026, 18:00 UTC');
+    assert.equal(text(rowOf(accountTable, '<strong>codex</strong>')), 'codex the usual sign-in signed out no recent limit reading');
+    assert.equal(text(rowOf(keyTable, 'GEMINI_API_KEY')), 'GEMINI_API_KEY pi (google) present');
+    assert.equal(text(rowOf(keyTable, 'MISTRAL_API_KEY')), 'MISTRAL_API_KEY pi (mistral) missing');
+    assert.equal(text(rowOf(keyTable, 'DEEPSEEK_API_KEY')), 'DEEPSEEK_API_KEY profile thrifty missing', "a key the release's profiles need is named");
+    assert.equal(text(rowOf(keyTable, 'OPENAI_API_KEY')), 'OPENAI_API_KEY the step hornbook-task.verify missing', "a key a step's pick carries is named");
+    assert.equal(text(rowOf(keyTable, 'ANTHROPIC_API_KEY')), 'ANTHROPIC_API_KEY the model set work-claude missing', "a model set's route key is named");
     const head = await fetch(at('/p/shop/setup'), { method: 'HEAD' });
     assert.equal(head.status, 200);
     const bodies = [res.body, (await get(at('/p/shop/help'))).body, (await get(at('/p/shop/backlog'))).body];
@@ -209,10 +214,14 @@ test('settings case: the step mapping, efforts, profiles and each setting match 
     const body = main((await settled(at('/p/shop/setup'))).body);
     const models = partOf(body, 'models');
     const settings = partOf(body, 'settings');
+    assert.equal(text(rowOf(models, '<strong>Building</strong>')), 'Building claude opus high', 'the jobs come first');
+    assert.ok(models.indexOf('<strong>Building</strong>') < models.indexOf('<details'), 'the step table is folded after the jobs');
+    assert.match(text(models), /Default, for steps not listed claude opus high/);
     assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     assert.match(text(rowOf(models, '<strong>review</strong>')), /^hornbook-task review codex gpt-6\.2-sol medium$/);
     assert.match(text(models), /Model source set:mixed/);
-    assert.match(text(models), /Allowed: steady \(default\) thrifty ; a run may select one\./);
+    assert.match(text(models), /Every step, from the release's mapping/, 'the folded table names its mapping');
+    assert.match(text(partOf(body, 'profiles')), /Allowed: steady \(default\) thrifty ; a run may select one\./);
     const manifest = 'harness.json';
     const ledger = /the ledger's hb\.json at [0-9a-f]{12}/;
     const setting = (name) => text(rowOf(settings, `<strong>${name}</strong>`));
@@ -242,8 +251,9 @@ test('roles case: every role holder and delegation matches the ledger with its r
     assert.equal(holders('implementer'), 'implementer pool:agents pool:builders', "the task's field and the ledger's role default");
     const delegations = roles.slice(roles.indexOf('Delegations'));
     assert.match(text(delegations), /^Delegations 2 /);
-    assert.match(text(rowOf(delegations, 'claude:deputy')), /^owner claude:deputy human:robert DH-1 \d{4}-/);
-    assert.match(text(rowOf(delegations, 'claude:po')), /^po claude:po human:robert \* \d{4}-/);
+    assert.match(delegations, /^Delegations <span class="badge">2<\/span><\/summary>/, 'the delegations fold behind their count');
+    assert.match(text(rowOf(delegations, 'claude:deputy')), /^owner claude:deputy human:robert DH-1 \d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d UTC$/);
+    assert.match(text(rowOf(delegations, 'claude:po')), /^po claude:po human:robert \* \d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d UTC$/);
     assert.ok(delegations.indexOf('claude:po') < delegations.indexOf('claude:deputy'), 'the newest delegation comes first');
   });
 });
@@ -291,11 +301,12 @@ test('table wrap case: Setup table cells and headers wrap at word boundaries, ne
   });
 });
 
-// DH-1475: Setup opens with a contents bar over its six sections, each component is one row with its texts folded, and
-// the long tables scroll under a sticky header.
-const SECTIONS = ['release', 'accounts', 'components', 'models', 'settings', 'roles'];
+// DH-1475: Setup opens with a contents bar over its sections. DH-1752: the page opens with how your work runs, then
+// accounts and keys, models and run profiles, each opening with its one-line definition.
+const SECTIONS = ['work', 'accounts', 'models', 'profiles', 'release', 'components', 'settings', 'roles'];
+const TITLES = ['How your work runs', 'Accounts and keys', 'Models', 'Run profiles', 'Release and builder', 'Components', 'Settings', 'Roles and delegations'];
 
-test('contents case: a contents bar links each of the six sections, and each anchor is a section of the page', async (t) => {
+test('contents case: a contents bar links each section, and each anchor is a section of the page', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at }) => {
     const body = main((await settled(at('/p/shop/setup'))).body);
@@ -305,6 +316,25 @@ test('contents case: a contents bar links each of the six sections, and each anc
     assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)"/g)].map((m) => m[1]), SECTIONS, 'one link to each section, in page order');
     const ids = [...body.matchAll(/<section class="setup-part[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(ids, SECTIONS, 'each anchor is the id of a section on the page');
+  });
+});
+
+test('parts case: the part titles read in order, accounts and keys sit in separate tables, profile routes only under Run profiles, and the first four parts open with a one-sentence definition', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    assert.deepEqual([...body.matchAll(/<h2 id="[^"]+-title">([^<]+)<\/h2>/g)].map((m) => m[1]), TITLES);
+    const accounts = partOf(body, 'accounts');
+    assert.equal((accounts.match(/<table/g) ?? []).length, 2, 'an accounts table and a keys table');
+    for (const id of SECTIONS) {
+      const has = partOf(body, id).includes('class="route-ref"');
+      assert.equal(has, id === 'profiles', `the profile routes table is ${id === 'profiles' ? '' : 'not '}in the ${id} part`);
+    }
+    for (const id of SECTIONS.slice(0, 4)) {
+      const m = /<\/div><\/div>\s*<p class="part-def">([^<]+)<\/p>/.exec(partOf(body, id));
+      assert.ok(m, `the ${id} part opens with its definition`);
+      assert.match(m[1], /^[A-Z][^.]+\.$/, `the ${id} definition is one sentence: ${m?.[1]}`);
+    }
   });
 });
 
@@ -327,17 +357,74 @@ test('components case: each component is exactly one table row with its three ex
   });
 });
 
-test('header case: the components and settings tables scroll in a tall wrapper under the sticky header rule', async (t) => {
+// DH-1752: nothing is hidden: no Setup table sits in a fixed-height box, every table turns into cards on a narrow window,
+// the delegations fold behind their count, and an update lookup that needs sign-in says how to check by hand.
+const SIGN_IN = { url: 'https://github.com/acme/hb', entry: { checkedAt: '2026-12-08T07:05:00.000Z', result: { reason: 'needs sign-in (a private repository or no access)' } } };
+test('nothing hidden case: no fixed height, a narrow card rule on every table, folded delegations and the hand check for a lookup that needs sign-in', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at }) => {
     const page = (await settled(at('/p/shop/setup'))).body;
     const body = main(page);
-    for (const id of ['components', 'settings']) assert.match(partOf(body, id), /<div class="setup-table-wrap tall"><table class="setup-table">/, `the ${id} table sits in a tall wrapper`);
     const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
-    const sticky = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.split(',').map((x) => x.trim()).includes('table.setup-table thead th'));
-    assert.ok(sticky && /(^|;)position:sticky(;|$)/.test(sticky[2]) && /(^|;)top:0(;|$)/.test(sticky[2]), 'the stylesheet keeps the sticky header rule');
-    assert.match(css, /\.setup-table-wrap\.tall\{[^}]*max-height:[^}]*overflow-y:auto/, 'the tall wrapper scrolls');
-  });
+    const style = css.slice(css.indexOf('.setup{'));
+    assert.ok(!/max-height/.test(style), 'no Setup rule sets a fixed height');
+    assert.ok(!body.includes('setup-table-wrap tall'), 'no tall wrapper');
+    assert.match(style, /\.setup-table-wrap\{[^}]*container-type:inline-size/, 'every table wrapper is a size container');
+    assert.match(style, /@container \(max-width:\d+px\)\{[^@]*table\.setup-table thead\{display:none\}/, 'a narrow wrapper hides the header row');
+    assert.match(style, /@container \(max-width:\d+px\)\{[^@]*table\.setup-table td\{[^}]*display:block/, 'and shows each cell as a line of a card');
+    const tables = body.match(/<table/g) ?? [];
+    assert.ok(tables.length >= 8, `the page has its tables: ${tables.length}`);
+    assert.equal((body.match(/<div class="setup-table-wrap[^"]*"><table class="setup-table">/g) ?? []).length, tables.length, 'every table sits in a wrapper the card rule reads');
+    assert.ok(!body.includes('<td>'), 'every cell carries its column label for the card');
+    const roles = partOf(body, 'roles');
+    assert.match(roles, /<details class="setup-fold"><summary>Delegations <span class="badge">2<\/span><\/summary><div class="setup-table-wrap/, 'the delegations fold, closed, behind their count');
+    const update = text(/<dt>Updates on GitHub<\/dt><dd>([\s\S]*?)<\/dd>/.exec(partOf(body, 'release'))?.[1] ?? '');
+    assert.equal(update, 'unavailable The hb source repository could not be read without sign-in; to check by hand, run git ls-remote https://github.com/acme/hb HEAD where you are signed in to GitHub. checked 8 Dec 2026, 07:05 UTC');
+  }, { updates: async () => SIGN_IN });
+});
+
+// DH-1752: every date on the page reads like "1 Dec 2026, 18:00 UTC", never as an ISO date.
+test('dates case: the page text holds no YYYY-MM-DD date, and the fixture reset reads 1 Dec 2026, 18:00 UTC', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    assert.doesNotMatch(text(body), /\d{4}-\d{2}-\d{2}/);
+    assert.match(text(partOf(body, 'accounts')), /resets 1 Dec 2026, 18:00 UTC/);
+    assert.match(text(partOf(body, 'release')), /hb doctor --json, read at \d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d UTC/);
+  }, { updates: async () => SIGN_IN });
+});
+
+// DH-1752: the How your work runs part, over a release that holds provider profiles and a run journal whose newest
+// profile line names claude-subscription, while the roster's default claude-api has no key in the UI process.
+const SUBSCRIPTION = { provider: 'claude', model: 'opus', effort: 'high' };
+const PROVIDER_PROFILES = { runtime: 'profile-selection', profiles: [
+  { id: 'claude-api', models: { 'hornbook-task': { implement: SUBSCRIPTION } } },
+  { id: 'claude-subscription', models: { 'hornbook-task': { implement: SUBSCRIPTION, review: SUBSCRIPTION, fix: SUBSCRIPTION }, 'hornbook-groom': { draft: SUBSCRIPTION }, 'hornbook-adjudicate': { propose: SUBSCRIPTION } } },
+] };
+const subscriptionDoctor = (name) => ({ ...doctorOf(name), profiles: { status: 'ok', release: 'rel-shop-7', selectable: true, default: 'claude-api', allowed: ['claude-api', 'claude-subscription'], profiles: [
+  { id: 'claude-api', default: true, routes: [{ provider: 'claude', mode: 'api-key', reference: 'CORI_CLAUDE_API_KEY', state: 'unavailable', detail: 'CORI_CLAUDE_API_KEY is not set', reset: null }] },
+  { id: 'claude-subscription', default: false, routes: [{ provider: 'claude', mode: 'config-dir', reference: '/home/x/.claude-work', state: 'ready', detail: 'signed in', reset: null }] },
+] } });
+
+test('problems case: the first part names the default that cannot run with its key, says runs use claude-subscription and shows each job on it', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  writeJson(statePath(shop, 'releases', RELEASES.shop.id, 'provider-profiles.json'), PROVIDER_PROFILES);
+  const line = (run, profile) => JSON.stringify({ run, workflow: 'hornbook-task', ...(profile && { profile: { id: profile } }), at: '2026-12-09T10:00:00.000Z' });
+  fs.writeFileSync(statePath(shop, 'runs.jsonl'), `${[line('r1', 'claude-api'), line('r2', 'claude-subscription'), line('r3'), 'not json'].join('\n')}\n`);
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    const work = partOf(body, 'work');
+    const problems = /<ul class="setup-problems">([\s\S]*?)<\/ul>/.exec(work)?.[1];
+    assert.ok(problems && work.indexOf(problems) < work.indexOf('<table'), 'the problems sit under the title, before the job lines');
+    assert.match(text(problems), /^The default profile claude-api cannot run: its key CORI_CLAUDE_API_KEY is not set\. Runs use claude-subscription\./);
+    assert.match(text(work), /Runs use the profile claude-subscription, named by the newest run in the run journal\./);
+    assert.equal(text(rowOf(work, '<strong>Building</strong>')), 'Building claude opus high claude account /home/x/.claude-work ready');
+    assert.equal(text(rowOf(work, '<strong>Grooming</strong>')), 'Grooming claude opus high claude account /home/x/.claude-work ready');
+    assert.match(text(partOf(body, 'models')), /Every step, from the profile claude-subscription/);
+    const profiles = partOf(body, 'profiles');
+    assert.match(text(rowOf(profiles, '/home/x/.claude-work')), /^claude-subscription Used by recent runs CLI sign-in/);
+    assert.match(text(rowOf(profiles, 'CORI_CLAUDE_API_KEY')), /^claude-api Default API key/);
+  }, { doctor: async (p) => subscriptionDoctor(p.name) });
 });
 
 // DH-1370: a read the test settles by hand; the page must not wait for it. `signal` is the stop signal it was given.
@@ -362,7 +449,7 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     const body = main(pending.body);
     assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
     assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
-    for (const id of ['release', 'components', 'accounts', 'models']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
+    for (const id of ['work', 'accounts', 'models', 'profiles', 'release', 'components']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
     assert.ok(body.includes(REFRESH_TAG), 'the pending view refreshes itself');
     assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
     for (const value of ['signed in', 'signed out', 'rel-shop-6', '0.12.301', 'resets', 'claude: hook current']) assert.ok(!body.includes(value), `no doctor value is shown while it is pending (${value})`);
@@ -373,10 +460,11 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     assert.match(text(partOf(done, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
     assert.equal(text(rowOf(partOf(done, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 true claude: hook current 1.3.0, codex: hook installed —`);
     const accounts = partOf(done, 'accounts');
-    assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
-    assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);
-    assert.match(text(rowOf(accounts, 'profile thrifty')), /^profile thrifty key DEEPSEEK_API_KEY missing —$/);
-    assert.match(text(partOf(done, 'models')), /Allowed: steady \(default\) thrifty/);
+    assert.equal(text(rowOf(accounts, '<strong>claude</strong>')), 'claude the usual sign-in signed in none left; resets 1 Dec 2026, 18:00 UTC');
+    assert.equal(text(rowOf(accounts, '<strong>codex</strong>')), 'codex the usual sign-in signed out no recent limit reading');
+    assert.equal(text(rowOf(accounts, 'DEEPSEEK_API_KEY')), 'DEEPSEEK_API_KEY profile thrifty missing');
+    assert.match(text(partOf(done, 'profiles')), /Allowed: steady \(default\) thrifty/);
+    assert.equal(text(rowOf(partOf(done, 'work'), '<strong>Building</strong>')), 'Building claude opus high claude account ready');
     assert.ok(!done.includes(REFRESH_TAG), 'a settled view does not refresh itself');
     assert.ok(!done.includes('being computed'), 'nothing is being computed once the doctor settles');
     assert.equal(doctor.calls, 1, 'the doctor is read once');
@@ -397,8 +485,7 @@ test('pending doctor places: the top line and each place that waits for hb docto
     const sign = /^<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="note">[^<]*: <time class="ticking" datetime="2026-12-10T09:00:00\.000Z">42s<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>\.<\/p><\/div>$/;
     assert.match(places[0] ?? '', /Some parts are still being computed/, `the top line comes first: ${body}`);
     for (const place of places) assert.match(place, sign, 'the sliding bar, the clock from the read\'s start and the countdown');
-    assert.match(partOf(body, 'accounts'), /<h3>Workflow authentication<\/h3><div class="waiting"[^>]*>[\s\S]*?hb doctor is being computed/, 'the Workflow authentication place');
-    assert.match(partOf(body, 'models'), /<h3>Provider profiles<\/h3><div class="waiting"[^>]*>[\s\S]*?hb doctor is being computed/, 'the Provider profiles place');
+    assert.match(partOf(body, 'profiles'), /<p class="part-def">[^<]*<\/p><div class="waiting"[^>]*>[\s\S]*?hb doctor is being computed/, 'the Run profiles place');
     assert.ok(body.includes(REFRESH_TAG), 'the page still reloads every 5 seconds');
     doctor.resolve(doctorOf('shop'));
     await turn();
@@ -415,7 +502,7 @@ test('failed doctor case: a doctor read that fails is named in each part that us
     doctor.reject(new Error('doctor exploded\nhb doctor stopped: no Archon home'));
     await turn();
     const body = main((await settled(at('/p/shop/setup'))).body);
-    for (const id of ['release', 'components', 'accounts', 'models']) {
+    for (const id of ['work', 'accounts', 'models', 'profiles', 'release', 'components']) {
       assert.match(text(partOf(body, id)), /hb doctor --json cannot be read: hb doctor stopped: no Archon home/, `the ${id} part names the failed doctor read`);
     }
     assert.ok(!body.includes(REFRESH_TAG), 'a failed doctor read stops the refresh');
@@ -452,7 +539,7 @@ test('first screen case: the Setup view answers at once from the release record,
     const body = main(first.body);
     assert.match(text(partOf(body, 'release')), /^Release and builder .*Active release rel-shop-7 Release version 1\.4\.0 Built by hb 0\.12\.300 /);
     assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
-    assert.match(text(rowOf(partOf(body, 'accounts'), 'pi (google)')), /^pi \(google\) key GEMINI_API_KEY present —$/);
+    assert.equal(text(rowOf(partOf(body, 'accounts'), 'GEMINI_API_KEY')), 'GEMINI_API_KEY pi (google) present');
     const models = partOf(body, 'models');
     assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     const settings = partOf(body, 'settings');
@@ -504,10 +591,10 @@ test('doctor cache case: a restart reuses the stored doctor result, names when i
   assert.match(HARNESS_GITIGNORE, /^ui-doctor\.json$/m, 'a project state folder ignores the stored doctor result, so the checkout stays clean');
   const { first } = await startOnce(t, shop, counting(state).readers);
   assert.equal(state.doctor, 1, 'the restart reads no doctor');
-  for (const id of ['release', 'components', 'accounts']) assert.ok(!text(partOf(first, id)).includes('being computed'), `the ${id} part has its doctor places at once`);
+  for (const id of ['work', 'release', 'components', 'accounts', 'profiles']) assert.ok(!text(partOf(first, id)).includes('being computed'), `the ${id} part has its doctor places at once`);
   assert.match(text(partOf(first, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
-  assert.match(text(rowOf(partOf(first, 'accounts'), '<strong>claude</strong>')), /^claude account signed in at its limit/);
-  assert.ok(text(partOf(first, 'release')).includes(`hb doctor --json, read at ${kept.at}`), 'the view names when the doctor was read');
+  assert.match(text(rowOf(partOf(first, 'accounts'), '<strong>claude</strong>')), /^claude the usual sign-in signed in none left/);
+  assert.ok(text(partOf(first, 'release')).includes(`hb doctor --json, read at ${dateText(kept.at)} UTC`), 'the view names when the doctor was read');
 });
 
 test('cache bounds case: a changed lock file or release record, an old entry and a failed read each make the next start read doctor again', async (t) => {
@@ -560,11 +647,8 @@ const ROUTES = [
   ] },
 ];
 const routesDoctor = (name, profiles = {}) => ({ ...doctorOf(name), profiles: { status: 'ok', release: 'rel-shop-7', selectable: true, default: 'work', allowed: ['work', 'spare', 'lab'], token: SENTINEL, profiles: ROUTES, ...profiles } });
-const authOf = (accounts) => {
-  const at = accounts.indexOf('<h3>Workflow authentication</h3>');
-  assert.ok(at >= 0, 'the Providers part has the Workflow authentication block');
-  return accounts.slice(at);
-};
+// DH-1752: the profile routes sit in the Run profiles part.
+const authOf = (body) => partOf(body, 'profiles');
 const bodyRows = (html) => (/<tbody>([\s\S]*?)<\/tbody>/.exec(html)?.[1] ?? '').split('</tr>').filter((r) => r.includes('<tr>'));
 // DoD 3: the sentinel is in no response body, captured log line or stored doctor file.
 function assertHidden(bodies, out, dirs) {
@@ -573,25 +657,25 @@ function assertHidden(bodies, out, dirs) {
   for (const dir of dirs) if (fs.existsSync(stored(dir))) assert.ok(!fs.readFileSync(stored(dir), 'utf8').includes(SENTINEL), 'the stored doctor file holds no sentinel');
 }
 
-test('authentication case: one row per profile route with its type, reference and readiness, the default for fresh runs named on the default profile only', async (t) => {
+test('authentication case: one row per profile route with its type, reference and readiness under Run profiles, the default named on the default profile only', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at, out }) => {
     const res = await settled(at('/p/shop/setup'));
-    const accounts = partOf(main(res.body), 'accounts');
-    const auth = authOf(accounts);
+    const auth = authOf(main(res.body));
     const rows = bodyRows(auth).map(text);
     assert.deepEqual(rows, [
-      `work Default for fresh runs CLI sign-in claude ${LONG_DIR} signed in resets 2026-12-05T20:00:00.000Z`,
-      'work Default for fresh runs CLI sign-in codex /home/x/.codex-work signed out',
+      `work Default CLI sign-in claude ${LONG_DIR} signed in resets 5 Dec 2026, 20:00 UTC`,
+      'work Default CLI sign-in codex /home/x/.codex-work signed out',
       'spare API key claude ANTHROPIC_WORK_KEY not set in the UI process',
       'spare API key pi google GEMINI_API_KEY set in the UI process Pi runtime not probed',
       'lab CLI sign-in claude /home/x/.claude-lab unknown the claude probe did not answer',
       'lab Keyless pi ollama Pi runtime ready',
     ], 'one row per route: profile, type, reference and readiness; an API key is read from the UI process, not from the stored doctor state');
-    assert.equal(auth.split('Default for fresh runs').length - 1, 2, 'the label sits only on the default profile\'s rows');
+    assert.equal(auth.split('>Default</span>').length - 1, 2, 'the label sits only on the default profile\'s rows');
+    assert.ok(!auth.includes('Used by recent runs'), 'with no run journal no profile is marked as the one recent runs use');
     assert.ok(text(auth).includes("A key's presence in the UI process is configuration only; it does not prove API access."), 'the note says presence does not prove API access');
     assert.ok(text(auth).includes('Next ready fallback: none. Skipped: spare (unavailable), lab (unverified).'), 'DH-1565: the block names no ready fallback and why each profile after the default was skipped');
-    for (const word of ['subscription', 'fall back', 'falls back']) assert.ok(!text(accounts).toLowerCase().includes(word), `the part never says "${word}"`);
+    for (const word of ['subscription', 'fall back', 'falls back']) assert.ok(!text(auth).toLowerCase().includes(word), `the part never says "${word}"`);
     assert.ok(auth.includes('<div class="setup-table-wrap auth"><table class="setup-table">'), 'the block is a Setup table');
     assert.ok(rowOf(auth, LONG_DIR).includes(`<code class="route-ref">${LONG_DIR}</code>`), 'the reference is wrappable code');
     assertHidden([res.body, (await get(at('/p/shop/help'))).body], out, [shop]);
@@ -610,18 +694,18 @@ test('no roster case: no profiles name the conventional route, an unavailable ro
   };
   await withPage(t, Object.values(dirs), async ({ at, out }) => {
     const bodies = [];
-    const accountsOf = async (name) => { const res = await settled(at(`/p/${name}/setup`)); bodies.push(res.body); return partOf(main(res.body), 'accounts'); };
+    const accountsOf = async (name) => { const res = await settled(at(`/p/${name}/setup`)); bodies.push(res.body); return main(res.body); };
     const bare = authOf(await accountsOf('bare'));
-    assert.match(text(bare), /No provider profile roster: runs use the conventional route, the accounts and keys above\./);
+    assert.match(text(bare), /No provider profile roster: runs use the release's own mapping and the accounts and keys under Accounts and keys\./);
     assert.ok(!bare.includes('<table'), 'no authentication table without a roster');
     assert.match(text(authOf(await accountsOf('down'))), /Provider profiles unavailable: release rel-shop-7 does not match its content hash/);
     const extra = text(authOf(await accountsOf('extra')));
     assert.match(extra, /In the manifest, not in the active release: nightly\b/);
     assert.ok(!/not in the active release: [^.]*\bwork\b/.test(extra), 'the verified default is not listed as manifest-only');
-    assert.match(extra, /work Default for fresh runs CLI sign-in/);
+    assert.match(extra, /work Default CLI sign-in/);
     const roster = authOf(await accountsOf('roster'));
-    assert.match(text(roster), /This release's profiles are a roster only: fresh runs use the conventional route, the accounts and keys above\./);
-    assert.ok(!roster.includes('Default for fresh runs'), 'a roster-only release names no default for fresh runs');
+    assert.match(text(roster), /This release's profiles are a roster only: runs use the release's own mapping and the accounts and keys under Accounts and keys\./);
+    assert.ok(!roster.includes('>Default</span>'), 'a roster-only release names no default');
     assert.equal(bodyRows(roster).length, 6, 'its routes are still listed');
     assert.ok(!roster.includes('Next ready fallback'), 'DH-1565: a roster-only release names no fallback');
     assertHidden(bodies, out, Object.values(dirs));
@@ -647,7 +731,7 @@ test('redaction and cache case: only the plain route fields are stored, and a st
   assert.deepEqual(Object.keys(profiles.profiles[1].routes[1]).sort(), ['detail', 'mode', 'provider', 'reference', 'state', 'vendor'], 'a Pi route keeps its vendor; an unknown (null) reset is not kept');
   const second = await startLogged();
   assert.equal(calls.doctor, 1, 'control: a current stored entry is reused');
-  assert.equal(text(bodyRows(authOf(partOf(main(second), 'accounts')))[0]), `work Default for fresh runs CLI sign-in claude ${LONG_DIR} signed in resets 2026-12-05T20:00:00.000Z`, 'the reused entry shows the routes');
+  assert.equal(text(bodyRows(authOf(main(second)))[0]), `work Default CLI sign-in claude ${LONG_DIR} signed in resets 5 Dec 2026, 20:00 UTC`, 'the reused entry shows the routes');
   const old = { ...kept, result: { ...kept.result, profiles: { ...profiles, profiles: profiles.profiles.map((p) => ({ id: p.id, routes: p.routes.map((r) => ({ mode: r.mode, reference: r.reference })) })) } } };
   writeJson(stored(shop), old);
   await startLogged();

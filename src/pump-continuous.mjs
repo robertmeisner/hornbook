@@ -7,9 +7,9 @@ import { observePump } from './pump-status.mjs';
 
 // Hands over to `hb pump --continuous` on the hb now on disk, as reexecPump does for a finite pump, with no --cycles,
 // and with the release, hb and session the successor must find (DH-1606).
-export async function reexecContinuous(project, { actor, builds, grooms, profile, land, expectRelease, expectHb, carried }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
+export async function reexecContinuous(project, { actor, builds, grooms, profile, land, lane, expectRelease, expectHb, carried }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
   const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--continuous',
-    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), '--project', project,
+    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project,
     ...(expectRelease === undefined ? [] : ['--expect-release', expectRelease]), ...(expectHb === undefined ? [] : ['--expect-hb', expectHb]),
     ...(sessionArg(carried) ? ['--carry-session', sessionArg(carried)] : [])], { stdio: 'inherit' });
   await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)

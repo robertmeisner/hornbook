@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import * as pumpModule from '../src/pump.mjs';
+import { spawnSync } from 'node:child_process';
 import { pump, pumpCycle, reexecPump } from '../src/pump.mjs';
+import { reexecContinuous } from '../src/pump-continuous.mjs';
 import * as laneApi from '../src/lane.mjs';
 import { git } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -625,4 +627,85 @@ test('syncIntegration fast-forwards a clone whose origin is ahead, and throws on
   const before = ok(git(a, 'rev-parse', 'HEAD'));
   assert.throws(() => pumpModule.syncIntegration(a, 'main'), /ff-only|fast-forward/i);
   assert.equal(ok(git(a, 'rev-parse', 'HEAD')), before, 'a diverged clone is left as it was');
+});
+
+// DH-1725: the landing batch size comes from --lane, else pump.lane in the project's hornbook.json read at each landing,
+// else 5. The fake lane records each prep's tasks; the setting is read through projectIo's own laneSetting.
+const fifteen = Array.from({ length: 15 }, (_, i) => `DH-${i + 1}`);
+const preps = (p) => p.lanes().filter((c) => c.startsWith('lane prep ')).map((c) => c.split(' ').slice(2));
+function sized(lane) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'lane-size-'));
+  const write = (value) => fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify(value === undefined ? {} : { pump: { lane: value } }));
+  write(lane);
+  const p = project({ verify: fifteen });
+  p.io.laneSetting = pumpModule.projectIo(dir, PO).laneSetting;
+  return { ...p, write };
+}
+const quiet = { env: {}, lock: async () => async () => {}, sleep: async () => {}, drift: () => null, builds: 0, grooms: 0, land: true };
+
+test('pump.lane 12 preps 12 of 15 tasks at VERIFY, and a change to 8 is read at the next landing without a restart', async () => {
+  const p = sized(12);
+  await p.cycle(true);
+  p.write(8);
+  await p.cycle(true);
+  assert.deepEqual(preps(p).map((t) => t.length), [12, 8]);
+  assert.deepEqual(preps(p)[0], fifteen.slice(0, 12));
+  assert.deepEqual(p.needs(), []);
+});
+
+test('without pump.lane a lane takes at most five tasks, and --lane 3 takes three over pump.lane 12', async () => {
+  const plain = sized(undefined);
+  await plain.cycle(true);
+  assert.deepEqual(preps(plain).map((t) => t.length), [5]);
+  const over = sized(12);
+  await pump('unused', PO, { ...quiet, io: over.io, once: true, lane: 3, say: (l) => over.lines.push(l) });
+  assert.deepEqual(preps(over), [['DH-1', 'DH-2', 'DH-3']]);
+});
+
+test('a pump.lane of 0, 31 or "x" gives one NEEDS COORDINATOR line naming pump.lane and 1 to 30, preps nothing, and the pump runs on', async () => {
+  for (const bad of [0, 31, 'x']) {
+    const p = sized(bad);
+    const places = await pump('unused', PO, { ...quiet, io: p.io, cycles: 2, say: (l) => p.lines.push(l) });
+    assert.deepEqual([places.builds, places.grooms], [0, 0], `${bad}: the pump ran both cycles`);
+    assert.deepEqual(preps(p), [], `${bad}: nothing is prepped`);
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    assert.match(p.needs()[0], new RegExp(`pump\\.lane in hornbook\\.json is ${JSON.stringify(bad)}, not a whole number from 1 to 30`));
+    assert.match(p.lines.at(-1), /^pump ended after its limit of 2 cycles/);
+  }
+});
+
+test('hb pump refuses --lane 0, 31, x and --lane without --land before the pump starts', () => {
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const hb = (...args) => spawnSync(process.execPath, [cli, 'pump', '--as', PO, ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
+  for (const value of ['0', '31', 'x']) {
+    const r = hb('--land', '--lane', value);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stderr, `hb: --lane needs a whole number from 1 to 30, not "${value}"\n`);
+  }
+  const alone = hb('--lane', '3');
+  assert.equal(alone.status, 1, alone.stderr);
+  assert.match(alone.stderr, /^hb: --lane goes only with --land/);
+});
+
+test('a pump that re-executes on a new hb passes --lane on, and a pump without it passes none', async () => {
+  const argv = [];
+  const spawn = (cmd, args) => {
+    argv.push(args);
+    const child = new EventEmitter();
+    child.unref = () => {};
+    setImmediate(() => child.emit('spawn'));
+    return child;
+  };
+  const after = (a) => (a.includes('--lane') ? a[a.indexOf('--lane') + 1] : null);
+  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true, lane: 12 }, spawn);
+  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
+  await reexecContinuous('/p', { actor: PO, builds: 1, grooms: 1, land: true, lane: 7 }, spawn);
+  await reexecContinuous('/p', { actor: PO, builds: 1, grooms: 1, land: true }, spawn);
+  assert.deepEqual(argv.map(after), ['12', null, '7', null]);
+  // pump() itself hands its --lane to the re-execution.
+  const p = sized(undefined);
+  const handed = [];
+  let reads = 0;
+  await pump('unused', PO, { ...quiet, io: p.io, cycles: 3, lane: 3, say: (l) => p.lines.push(l), drift: () => ({ release: reads++ === 0 ? 'r1' : 'r2', fingerprint: null }), reexec: async (args) => { handed.push(args); } });
+  assert.deepEqual(handed.map((a) => [a.land, a.lane]), [[true, 3]]);
 });

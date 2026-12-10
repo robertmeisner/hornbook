@@ -1119,6 +1119,10 @@ function chatResume(model, id) {
     ? ` When ${person} says in the chat to resume it, its coordinator records it: \`hb task resume ${id} ${wordsForm(person, coordinator)}\`.` : '';
 }
 
+// The repair build is named first only at REVIEW, where branch findings are owed; findings owed later are integration
+// findings, which keep the adjudication route alone (DH-1705).
+const repairBuild = (d) => d.stage === 'REVIEW' ? `, repair it with hb run hornbook-task --task ${d.id} --as <claimant>; if its repair is not code` : ' whose repair is not code';
+
 function actionableTask(model, d) {
   const receipts = model.receipts.get(d.id) ?? [];
   const ref = (file) => model.files.has(file) ? [{ kind: 'ledger', value: `${model.commit}:${file}` }] : [];
@@ -1143,7 +1147,7 @@ function actionableTask(model, d) {
   const gate = d.gates.find((g) => !g.ok);
   const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${chatResume(model, d.id)}${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
-      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding, repair it with hb run hornbook-task --task ${d.id} --as <claimant>; if its repair is not code, run hb run hornbook-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
+      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding${repairBuild(d)}, run hb run hornbook-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
   return { blockers, next_action, references };
 }

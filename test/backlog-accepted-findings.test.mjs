@@ -165,7 +165,13 @@ test('integration coverage supersedes branch repair for acceptance, including le
     assert.equal(state.stage, 'VERIFY');
     assert.equal(state.repairs.find((r) => r.receipt === source && r.finding === 'F1').repair, null);
     assert.match(JSON.stringify(state.gates), /accepted integration findings need independent repair evidence/);
+    // An integration finding keeps the adjudication route alone: its repair is no build of the task branch (DH-1705).
+    const acceptance = state.gates.find((g) => g.into === 'ACCEPTANCE').reasons.join(' ');
+    assert.match(acceptance, /hb run hornbook-adjudicate --task DH-1 --subject code/);
+    assert.doesNotMatch(acceptance, /hb run hornbook-task/);
   }
+  assert.match(status().actionable.next_action, /hb run hornbook-adjudicate --task DH-1 --subject code/);
+  assert.doesNotMatch(status().actionable.next_action, /hb run hornbook-task/);
   const repaired = advanceIntegration('resolved');
   recheck(repaired, 'resolved');
   for (const state of [status(), ledgerState()]) {

@@ -1,14 +1,15 @@
 // DH-804: the old state folder name .harness is in code only in the names.mjs copies and the hook inline lookup.
-// DH-1778 moved this tree-wide rule out of hornbook-state-folder.test.mjs into a fast file of its own in QUICK, so a build
+// DH-1778 moved this tree-wide rule out of hornbook-state-folder.test.mjs into a fast file of its own, so a build
 // whose change adds a code file holding the name fails its own quick checks; no single changed file selects a rule that reads every file.
+// DH-1784 moved it into test/scan/, whose files every quick and changed tier runs by path, with no list entry.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { STATE_DIRS } from '../src/names.mjs';
-import { walk } from '../src/util.mjs';
+import { STATE_DIRS } from '../../src/names.mjs';
+import { walk } from '../../src/util.mjs';
 
-const root = path.resolve(import.meta.dirname, '..');
+const root = path.resolve(import.meta.dirname, '..', '..');
 
 test('DoD: the literal .harness is in code only in the names.mjs copies and the hook inline lookup', () => {
   const allowed = ['src/names.mjs', 'components/backlog/lib/names.mjs', 'components/workflows/.shared/names.mjs', 'components/core/hooks/session-start.mjs'];

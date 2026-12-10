@@ -217,6 +217,9 @@ export function clearAbortedMerge(lane, task) {
   return rest.map((e) => e.slice(3));
 }
 
+// Why a fast-lane task cannot join, naming the command that attests its diff where one would (DH-1717).
+const fastLaneWhy = (f) => (f.next ? `${f.reason}; inspect the diff and attest it with ${f.next}` : f.reason);
+
 // Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder. `earlier` holds
 // the steps of the lane this one replaces: a step with the same base and reviewed head is fast-forwarded to, not merged
 // again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
@@ -230,7 +233,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: lfs });
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
   if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
-  if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
+  if (d.fastLane && !d.fastLane.eligible) return skip(fastLaneWhy(d.fastLane));
   if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
   const open = openIntegration(project, task);
   if (open) return skip(`it has an unfinished integration ${open.j.run ?? open.j.launch}; finish or close that first`);
@@ -687,7 +690,7 @@ export function laneLand(project, { actor }) {
         const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
           : integrationOf(show) !== lane.integration ? `${s.task} integrates into ${integrationOf(show)}, not ${lane.integration}`
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
-              : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${d.fastLane.reason}` : null));
+              : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${fastLaneWhy(d.fastLane)}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));
         owed.forEach(({ s, i }, k) => {
           if (again.includes(i)) ranges[i] = faults[k] ? null : readLedgerOf(['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);

@@ -3976,8 +3976,9 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 
 // The recording pass alone: verify, write the receipts and collect suggestions under the run's record lock. The
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
-// retrospective's filing call, which may take minutes.
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail } = {}) {
+// retrospective's filing call, which may take minutes. A caller's timing object gets the milliseconds of the verification,
+// the receipts and the filing (DH-1791).
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail, timing } = {}) {
   const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, async () => {
@@ -3985,7 +3986,7 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     // A verified quota stop is recorded before the verdict is read, so the run record the verdict writes carries it. A
     // failure to observe never changes the run's verdict or receipts.
     await observeQuotaStopLocked(project, runId, { read: recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson, detail }).catch((e) => { if (e.recoveryBinding) throw e; });
-    const record = verifyRun(project, runId, workflow, { actor, recovery, recordStops: true, deferVerdict: deferred });
+    const record = lap(timing, 'verify', () => verifyRun(project, runId, workflow, { actor, recovery, recordStops: true, deferVerdict: deferred }));
     // The verdict line goes down once the receipts are in: a recording killed before then leaves the run unrecorded, so
     // the next check or pump finishes it. A repeated plain check adds no second line for the same verdict, because the
     // line already describes that completion; --reverify records the fresh verification again.
@@ -3999,10 +4000,12 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     if (kind === ADJUDICATE || kind === RECHECK) {
       writeVerdict();
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
-      const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
-      const recorded = kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
-      return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
-        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
+      const recorded = lap(timing, 'receipt', () => {
+        const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
+        return kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
+      });
+      return { result: { ...record, recorded }, record, retro: true, stepsError: lap(timing, 'filing', () => stepRows(project, record)),
+        suggestions: finalRun(record) ? lap(timing, 'filing', () => fileSuggestions(project, record, { runTask: filer(project, filingExec) })) : null };
     }
     // A passed record is read as it stands only once its delivery and receipts are recorded; an unfinished one is marked, so
     // the plain check that the delivery refusal names still retries it.
@@ -4011,18 +4014,18 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     recovery?.verify();
     // An outstanding quota custody hold defers settlement before any checkout, index or ref write: the run is reported with
     // its evidence and the hold, and its delivery stays pending (DH-1173).
-    const custody = !records || record.status === 'paused' ? null : quotaCustodyRefusal(project, runId, { settlement: true });
+    const custody = !records || record.status === 'paused' ? null : lap(timing, 'receipt', () => quotaCustodyRefusal(project, runId, { settlement: true }));
     if (custody) recorded = { held: custody, custody: true, delivery: { outcome: 'pending', reason: custody } };
-    else try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message, recovery); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
+    else try { recorded = !records || record.status === 'paused' ? null : lap(timing, 'receipt', () => recordRun(project, record, actor, trustedId, message, recovery)); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
     // A held run is not settled: its verdict line waits for the recording that preserves its work.
     if (!custody) writeVerdict();
     if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
     recovery?.verify();
-    const stepsError = stepRows(project, record);
+    const stepsError = lap(timing, 'filing', () => stepRows(project, record));
     recovery?.verify();
     return { result: { ...record, recorded }, record, retro: true, stepsError,
-        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
-        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null,
+        suggestions: finalRun(record) ? lap(timing, 'filing', () => fileSuggestions(project, record, { runTask: filer(project, filingExec) })) : null,
+        taskRecord: finalRun(record) ? lap(timing, 'filing', () => noteTaskRecord(record, { runTask: filer(project, filingExec) })) : null,
         deliverables: finalRun(record) ? preserveDeliverables(record, { project }) : null };
   }, lock);
 }
@@ -4030,11 +4033,11 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord, deliverables }, filingExec, recovery) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord, deliverables }, filingExec, recovery, timing) {
   recovery?.verify();
   return retro ? {
     ...result,
-    retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
+    retrospective: stepsError ? failedRetrospective(stepsError) : lap(timing, 'filing', () => afterRun(project, { record, runTask: filer(project, filingExec) })),
     suggestions,
     taskRecord,
     deliverables,
@@ -4121,7 +4124,7 @@ export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, c
     ? { ...stored, recorded: null, readOnly: true } : null;
 }
 
-async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
+async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery, timing } = {}) {
   const protectedRun = protectedLaunchOf(project, runId);
   if (protectedRun) {
     if (recovery || reconcile || close) throw new Error('protected rechecks cannot use recovery, reconciliation or closing');
@@ -4172,16 +4175,16 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       const stored = storedRunVerdict({ ...detail, transcript_path: verbose.transcript_path }, runId);
       if (stored) {
         // A pending or changed build record can still be noted; an already noted text adds no line.
-        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null,
+        return { result: { ...stored, taskRecord: finalRun(stored) ? lap(timing, 'filing', () => noteTaskRecord(stored, { runTask: filer(project, filingExec) })) : null,
           deliverables: finalRun(stored) ? preserveDeliverables(stored, { project }) : null } };
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = currentWorkflow(detail.workflow_name) === CONFLICT ? leadingTaskId(detail.user_message)
       : String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail }) };
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail, timing }) };
   }, lock);
-  return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
+  return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery, timing) : settled.result;
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from the state folder's runs.jsonl: the last one that matches.
@@ -5653,11 +5656,15 @@ function withCostsLock(project, fn, waitMs = 60000) {
 }
 
 // The task sizes from the project's task script: null when the script is missing or is a release without `sizes`, which
-// answers an unknown command with its usage text and exit 1. Any other failure throws with its reason.
-function taskSizes(project) {
+// answers an unknown command with its usage text and exit 1. Any other failure throws with its reason. The delivered
+// counts are kept in the state folder's delivered-counts.json, so a check diffs only newly finished ranges (DH-1791); a
+// script that refuses --counts is asked again without it.
+export function taskSizes(project) {
   const script = statePath(project, 'bin/task.mjs');
   if (!fs.existsSync(script)) return null;
-  const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true, ...startEnv() });
+  const sizes = (extra) => run(process.execPath, [script, 'sizes', '--json', ...extra], { cwd: project, allowFail: true, ...startEnv() });
+  let res = sizes(['--counts', statePath(project, 'delivered-counts.json')]);
+  if (!res.ok) res = sizes([]);
   if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
   if (!res.ok) throw new Error(res.stderr.trim() || `task sizes exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
@@ -5671,7 +5678,7 @@ function taskSizes(project) {
 // The work runs under costs.lock, and each process writes its own temporary file per record and renames it, so a record is
 // never half-written. The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a
 // switch keeps its cost.
-export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend, { only, attribution = runAttribution, lockMs } = {}) {
+export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend, { only, attribution = runAttribution, lockMs, timing } = {}) {
   const wanted = only ? [only] : ['costs', 'profiles'];
   if (!wanted.some((k) => markedCostFile(project, COSTS_FILES[k]))) return { skipped: true };
   return withCostsLock(project, () => {
@@ -5682,7 +5689,7 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
     const refused = checkRunList(list);
     if (refused) return { error: refused };
     let sizes = null;
-    if (marked.costs) { try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; } }
+    if (marked.costs) { try { sizes = lap(timing, 'taskSizes', () => readSizes(project)); } catch (e) { return { error: `sizes: ${e.message}` }; } }
     let spent;
     try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
     let deepseek;
@@ -5713,10 +5720,21 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
   }, lockMs);
 }
 
-// DH-1503: the stderr line `hb run --check` prints under HB_CHECK_TIMING=1, from the milliseconds of its phases; a phase
-// the check did not reach is 0. Without the variable there is no line.
-export const checkTimingLine = ({ record = 0, costRecord = 0, retire = 0 }, env = process.env) => (env.HB_CHECK_TIMING === '1'
-  ? `check timing: record ${Math.round(record)} ms, cost record ${Math.round(costRecord)} ms, retire ${Math.round(retire)} ms` : null);
+// DH-1503, DH-1791: the stderr line `hb run --check` prints under HB_CHECK_TIMING=1, from the milliseconds of its phases
+// and of the parts of recording (verify, receipt, filing) and of the cost record (task sizes); a phase the check did not
+// reach is 0. Without the variable there is no line.
+export const checkTimingLine = ({ record = 0, verify = 0, receipt = 0, filing = 0, costRecord = 0, taskSizes = 0, retire = 0 }, env = process.env) => {
+  if (env.HB_CHECK_TIMING !== '1') return null;
+  const ms = (n) => `${Math.round(n)} ms`;
+  return `check timing: record ${ms(record)} (verify ${ms(verify)}, receipt ${ms(receipt)}, filing ${ms(filing)}), cost record ${ms(costRecord)} (task sizes ${ms(taskSizes)}), retire ${ms(retire)}`;
+};
+
+// Adds the milliseconds fn takes to timing[phase] when the caller keeps a timing object (DH-1791).
+function lap(timing, phase, fn) {
+  if (!timing) return fn();
+  const start = performance.now();
+  try { return fn(); } finally { timing[phase] = (timing[phase] ?? 0) + performance.now() - start; }
+}
 
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the
 // child window on Windows and is the call the static WindowsHide check audits. Every other option the caller gives,

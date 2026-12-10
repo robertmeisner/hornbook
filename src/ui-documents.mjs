@@ -292,6 +292,10 @@ function uncomment(lines) {
 }
 
 // `ctx.address`, optional `(key, file)` -> the address a resolved relative link opens; Documents leaves it unset (addressOf).
+// DH-1831: a document's text without the YAML front matter block at its very top, which no view shows.
+const FRONT_MATTER = /^---\n[\s\S]*?\n---(?:\n|$)/;
+const withoutFrontMatter = (text) => String(text ?? '').replace(/\r\n?/g, '\n').replace(FRONT_MATTER, '');
+
 export function renderMarkdown(text, ctx) {
   return blocks(uncomment(text.replace(/\r\n?/g, '\n').split('\n')), { ...ctx, ids: new Map() });
 }
@@ -302,7 +306,7 @@ export function headingIds(docs, file) {
   const entry = docs.files.get(file);
   if (!entry) return null;
   const [text] = readBlobs(docs, [entry.sha]);
-  return new Set([...renderMarkdown(text, { docs, key: '', file }).matchAll(/<h[1-6] id="([^"]*)"/g)].map((m) => m[1]));
+  return new Set([...renderMarkdown(withoutFrontMatter(text), { docs, key: '', file }).matchAll(/<h[1-6] id="([^"]*)"/g)].map((m) => m[1]));
 }
 
 // ---- Titles and summaries (DH-1477) -------------------------------------------------------------------------------
@@ -326,7 +330,7 @@ const sentence = (text, cap = SUMMARY_CHARS) => {
 // none follows a heading), as plain text; '' when it has none. Front matter, comments, fences, headings, rules, tables,
 // lists, quotes and lines of only images are skipped; a line led by a presentational tag loses its tags, as in the reader.
 function outline(text, cap) {
-  const lines = uncomment(String(text ?? '').replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '').split('\n'));
+  const lines = uncomment(withoutFrontMatter(text).split('\n'));
   let title = '';
   let first = '';
   let para = [];
@@ -402,7 +406,7 @@ const sectionsOf = (html) => html.split(/(?=<h[1-6] id=")/).map((part) => {
 // A document's sections, rendered once per page from the pinned blob and kept on its index.
 function sections(docs, file, text) {
   docs.sections ??= new Map();
-  if (!docs.sections.has(file)) docs.sections.set(file, sectionsOf(renderMarkdown(text, { docs, key: '', file })));
+  if (!docs.sections.has(file)) docs.sections.set(file, sectionsOf(renderMarkdown(withoutFrontMatter(text), { docs, key: '', file })));
   return docs.sections.get(file);
 }
 
@@ -457,7 +461,8 @@ export const DOCS_STYLE = `
 .docs-hit a{font-weight:600;text-decoration:none}
 .docs-hit p{margin:4px 0 0;color:var(--muted);font-size:13px}
 .docs-hit-section{color:var(--muted);font-weight:500}
-.docs-hit mark{background:var(--warn-bg);color:var(--text);border-radius:3px;padding:0 2px}
+.docs-hit .doc-path{display:block;font-weight:400}
+.docs-hit mark{background:var(--warn-bg);color:var(--text);border-radius:3px}
 .reader{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);gap:20px;align-items:start}
 .reader>.doc-nav{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding:10px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);font-size:13px}
 @media (max-width:900px){.reader{grid-template-columns:minmax(0,1fr);gap:12px}.reader>.doc-nav{position:static;max-height:none;padding:4px 8px}}
@@ -499,7 +504,8 @@ export const DOCS_STYLE = `
 
 const GROUPS = [
   ['Start here', (p) => p === 'README.md' || p === 'docs/guide.md'],
-  ['Guide topics', (p) => p.startsWith('docs/guide/')],
+  ['Guide topics', (p) => p.startsWith('docs/guide/') && !p.startsWith('docs/guide/manual/')],
+  ['Manual', (p) => p.startsWith('docs/guide/manual/')],
   ['Other documents in docs/', (p) => p.startsWith('docs/')],
   ['Root documents', () => true],
 ];
@@ -511,6 +517,28 @@ const TASK_BOUND = (p) => /^docs\/(?:upstream|investigations|incidents|designs)\
 const groupOf = (file) => GROUPS.findIndex(([, take]) => take(file));
 const inGroup = (docs, n) => [...docs.files.keys()].filter((f) => groupOf(f) === n).sort();
 
+// DH-1831: a group's files in the order of the titles they are shown by, with those titles. A ": "-ended prefix that two
+// or more titles of the group share (task-bound ones counted, so the index, the reader and search agree) is dropped and
+// the rest capitalised, except a leading `hb`; a title that cannot be read is the file name. Start here keeps its order.
+function shownGroup(docs, n) {
+  const files = inGroup(docs, n);
+  let known = new Map();
+  // A read failure leaves the file names, and the next request reads again.
+  try { known = outlines(docs, files); } catch {}
+  const full = new Map(files.map((f) => [f, known.get(f)?.title || path.posix.basename(f)]));
+  const prefixOf = (title) => /^.+?: /.exec(title)?.[0];
+  const shared = new Map();
+  for (const title of full.values()) if (prefixOf(title)) shared.set(prefixOf(title), (shared.get(prefixOf(title)) ?? 0) + 1);
+  const titles = new Map([...full].map(([f, title]) => {
+    const prefix = prefixOf(title);
+    if (!(shared.get(prefix) > 1)) return [f, title];
+    const rest = title.slice(prefix.length);
+    return [f, /^hb\b/.test(rest) ? rest : rest.charAt(0).toUpperCase() + rest.slice(1)];
+  }));
+  if (n) files.sort((a, b) => titles.get(a).localeCompare(titles.get(b), undefined, { sensitivity: 'base' }) || (a < b ? -1 : 1));
+  return { files, titles, known };
+}
+
 function notice(docs, bound) {
   const left = `${docs.omitted ? `${docs.omitted} larger or surplus documents are left out. ` : ''}${bound ? `${bound} task- and issue-bound documents are left out of this list; search and each document's address still reach them.` : ''}`.trim();
   return `<p class="lead">The project's committed Markdown, read-only.</p>
@@ -521,7 +549,7 @@ const unavailable = (project, docs) => `<h1>Documents</h1>
 <div class="needs-you"><h2>Documents unavailable</h2><p>${escape(project.name)}'s committed documents cannot be read: ${escape(docs.error)}</p><p class="chat-note">The Backlog and the other views stay served.</p></div>`;
 
 function searchForm(project, query) {
-  return `<form class="docs-search" method="get" action="/p/${encodeURIComponent(project.key)}/docs" role="search"><input type="search" name="q" value="${escape(query)}" maxlength="${LIMITS.query}" placeholder="Search document names and text" aria-label="Search documents" class="control"><button type="submit" class="control">Search</button></form>`;
+  return `<form class="docs-search" method="get" action="/p/${encodeURIComponent(project.key)}/docs" role="search"><input type="search" name="q" value="${escape(query)}" maxlength="${LIMITS.query}" placeholder="Search documents" aria-label="Search documents" class="control"><button type="submit" class="control">Search</button></form>`;
 }
 
 function hits(project, docs, query) {
@@ -529,6 +557,7 @@ function hits(project, docs, query) {
   const files = [...docs.files.keys()].sort();
   const texts = readBlobs(docs, files.map((f) => docs.files.get(f).sha));
   const found = [];
+  const groups = new Map();
   files.forEach((file, n) => {
     const body = re.test(texts[n]);
     if (!body && !re.test(file)) return;
@@ -538,8 +567,12 @@ function hits(project, docs, query) {
     let hit = null;
     if (body) shown = sections(docs, file, texts[n]).find((part) => (hit = re.exec(part.text)));
     const at = shown?.id ? `#${escape(encodeURIComponent(unescapeHtml(shown.id)))}` : '';
-    const section = shown?.title ? ` <span class="docs-hit-section">› ${escape(shown.title)}</span>` : '';
-    found.push(`<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(file)}${section}</a>${shown ? `<p>${snippet(shown.text, hit)}</p>` : ''}</li>`);
+    const group = groupOf(file);
+    if (!groups.has(group)) groups.set(group, shownGroup(docs, group));
+    const { titles, known } = groups.get(group);
+    // The document's own title heading is not named again as its section: the shown title stands for it.
+    const section = shown?.title && shown.title !== known.get(file)?.title ? ` <span class="docs-hit-section">› ${escape(shown.title)}</span>` : '';
+    found.push(`<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(titles.get(file))}${section}<span class="doc-path">${escape(file)}</span></a>${shown ? `<p>${snippet(shown.text, hit)}</p>` : ''}</li>`);
   });
   return found;
 }
@@ -560,15 +593,16 @@ export function documentsView(project, query = '') {
     return `${head}<p class="lead">${found.length} ${found.length === 1 ? 'document matches' : 'documents match'} &ldquo;${escape(q)}&rdquo;${found.length > shown.length ? `; the first ${shown.length} are shown` : ''}.</p>\n<ul class="docs-hits">${shown.join('')}</ul>`;
   }
   if (!docs.files.size) return `${head}<p class="empty">This commit holds no Markdown documents.</p>`;
-  const listed = GROUPS.map((_, n) => inGroup(docs, n).filter((f) => !TASK_BOUND(f)));
-  let known = new Map();
   // A read failure leaves the rows with their file name and path, and the next request reads again.
-  try { known = outlines(docs, listed.flat()); } catch {}
-  const docRow = (f) => {
-    const { title, summary } = known.get(f) ?? {};
-    return `<li class="doc-row"><a href="${escape(addressOf(project.key, f))}"><span class="doc-title">${escape(title || path.posix.basename(f))}</span>${summary ? `<span class="doc-summary">${escape(summary)}</span>` : ''}<span class="doc-path">${escape(f)}</span></a></li>`;
-  };
-  const groups = GROUPS.map(([title], n) => (listed[n].length ? `<section class="docs-group"><h2>${title}</h2><ul class="docs-list">${listed[n].map(docRow).join('')}</ul></section>` : '')).join('');
+  try { outlines(docs, [...docs.files.keys()]); } catch {}
+  const groups = GROUPS.map(([heading], n) => {
+    const { files, titles, known } = shownGroup(docs, n);
+    const rows = files.filter((f) => !TASK_BOUND(f)).map((f) => {
+      const summary = known.get(f)?.summary;
+      return `<li class="doc-row"><a href="${escape(addressOf(project.key, f))}"><span class="doc-title">${escape(titles.get(f))}</span>${summary ? `<span class="doc-summary">${escape(summary)}</span>` : ''}<span class="doc-path">${escape(f)}</span></a></li>`;
+    });
+    return rows.length ? `<section class="docs-group"><h2>${heading}</h2><ul class="docs-list">${rows.join('')}</ul></section>` : '';
+  }).join('');
   return `${head}\n${groups}`;
 }
 
@@ -585,15 +619,13 @@ export function documentView(project, file) {
   // The reader lists only the open document's group, so the page does not grow with the whole index. DH-1736: the list
   // is folded so a phone shows the document first; a wide window unfolds it (DOCS_STYLE). Rows show titles.
   const group = groupOf(file);
-  const listed = inGroup(docs, group);
-  let known = new Map();
-  try { known = outlines(docs, listed); } catch {}
-  const rows = listed.map((f) => `<li><a href="${escape(addressOf(project.key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(known.get(f)?.title || path.posix.basename(f))}</a></li>`).join('');
+  const { files: listed, titles } = shownGroup(docs, group);
+  const rows = listed.map((f) => `<li><a href="${escape(addressOf(project.key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(titles.get(f))}</a></li>`).join('');
   const nav = `<nav class="doc-nav" aria-label="Documents"><details class="doc-nav-fold"><summary>${GROUPS[group][0]} ${badge(listed.length)}</summary><a class="doc-nav-all" href="/p/${key}/docs">All documents</a><ul>${rows}</ul></details></nav>`;
   return `${crumb}
 ${details('Link and commit', `<p class="stable">Stable link: <a class="stable-link" href="${escape(addressOf(project.key, file))}">${escape(addressOf(project.key, file))}</a> &middot; committed at ${escape(docs.commit.slice(0, 12))}</p>`)}
 <div class="reader">${nav}
-<article class="doc">${withContents(renderMarkdown(text, { docs, key: project.key, file }))}</article></div>`;
+<article class="doc">${withContents(renderMarkdown(withoutFrontMatter(text), { docs, key: project.key, file }))}</article></div>`;
 }
 
 // DH-1256: the Documents view's descriptor, which src/ui-views.mjs registers.

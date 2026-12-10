@@ -14,6 +14,7 @@ import { noMetrics, noRuns, noSetup } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
+import { headingIds, loadDocuments } from '../src/ui-documents.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -263,7 +264,7 @@ test('the search finds a document by body or name in either letter case and says
   assert.equal(none.status, 200);
   assert.match(none.body, /No document matches &ldquo;no-such-phrase-&lt;b&gt;&rdquo;\./, 'no match is a clear empty result, with the query escaped');
   assert.deepEqual(docLinks(none.body), []);
-  assert.ok(!(await page.get('/p/shop/docs?q=Uncommitted-Search-Phrase')).body.includes('README.md</a>'), 'the worktree text is not searched');
+  assert.deepEqual(docLinks((await page.get('/p/shop/docs?q=Uncommitted-Search-Phrase')).body), [], 'the worktree text is not searched');
   assert.match((await page.get('/p/shop/docs?q=' + 'x'.repeat(201))).body, /limited to 200 characters/, 'the query is bounded');
   assert.deepEqual(docLinks((await page.get('/p/shop/docs?q=zebra')).body, 'lab'), [], 'a project searches only its own documents');
   assert.ok((await page.get('/p/lab/docs')).body.includes('<option value="/p/shop/docs">'), 'the switcher moves the Documents view to the chosen project');
@@ -577,4 +578,97 @@ test('DH-1736: the README shows its committed images and renders a note box, whi
   assert.match(svg.headers.get('content-security-policy'), /default-src 'none'.*sandbox/, 'an opened image runs no script');
   await svg.arrayBuffer();
   assert.equal((await page.get('/p/shop/docs/src/pic.png')).status, 404, 'an image outside the document set is not served');
+});
+
+// DH-1831: the index, the reader's list and search show plain titles in the order they are read, the manual pages have
+// their own group, and a document's front matter is not shown.
+const titlesIn = (html) => [...html.matchAll(/<span class="doc-title">([^<]*)<\/span>/g)].map((m) => m[1]);
+const navNames = (body) => [...body.match(/<nav class="doc-nav" aria-label="Documents">([\s\S]*?)<\/nav>/)[1].matchAll(/<li><a [^>]*>([^<]*)<\/a><\/li>/g)].map((m) => m[1]);
+const section = (html, heading) => {
+  const from = html.indexOf(`<h2>${heading}</h2>`);
+  return from < 0 ? '' : html.slice(from, html.indexOf('</section>', from));
+};
+
+test('DH-1831: titles drop a shared prefix', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': '# Readme\n',
+    'docs/guide/runs.md': '# Hornbook guide: runs\n\nRuns text.\n',
+    'docs/guide/models.md': '# Hornbook guide: models\n',
+    'docs/guide/ui-tasks.md': '# Hornbook guide: hb ui Tasks view\n',
+    'docs/notes.md': '# Notes: one\n',
+  });
+  const page = await start(t, [dir], box());
+  const list = (await page.get('/p/shop/docs')).body;
+  const topics = section(list, 'Guide topics');
+  assert.deepEqual(titlesIn(topics).sort(), ['Models', 'Runs', 'hb ui Tasks view'].sort(), 'the rows show the plain titles, `hb` kept lower case');
+  assert.ok(!titlesIn(list).some((title) => title.includes('Hornbook guide:')), 'no index row keeps the shared prefix');
+  assert.deepEqual(titlesIn(section(list, 'Other documents in docs/')), ['Notes: one'], 'a prefix no other title of the group shares stays');
+  const reader = (await page.get('/p/shop/docs/docs/guide/runs.md')).body;
+  assert.deepEqual(navNames(reader).sort(), ['Models', 'Runs', 'hb ui Tasks view'].sort(), 'the reader\'s list shows the plain titles');
+  assert.match(article(reader), /<h1 id="[^"]*">Hornbook guide: runs<\/h1>/, 'the document\'s own heading keeps its full text');
+});
+
+test('DH-1831: rows follow the shown titles', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': '# Zulu readme\n',
+    'docs/guide.md': '# Alpha guide\n',
+    'docs/guide/a-zeta.md': '# Zeta\n',
+    'docs/guide/b-alpha.md': '# Alpha\n',
+    'docs/guide/c-mid.md': '# middle\n',
+  });
+  const page = await start(t, [dir], box());
+  const list = (await page.get('/p/shop/docs')).body;
+  assert.deepEqual(titlesIn(section(list, 'Guide topics')), ['Alpha', 'middle', 'Zeta'], 'the index sorts a group by its shown titles, in either case');
+  assert.deepEqual(titlesIn(section(list, 'Start here')), ['Zulu readme', 'Alpha guide'], 'Start here keeps the README first and the guide second');
+  assert.deepEqual(navNames((await page.get('/p/shop/docs/docs/guide/a-zeta.md')).body), ['Alpha', 'middle', 'Zeta'], 'the reader\'s list follows the same order');
+});
+
+test('DH-1831: the manual pages have their own group', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n', 'docs/guide/runs.md': '# Runs\n', 'docs/guide/manual/tasks.md': '# Tasks page\n', 'docs/other.md': '# Other\n' });
+  const page = await start(t, [dir], box());
+  const list = (await page.get('/p/shop/docs')).body;
+  const topics = list.indexOf('<h2>Guide topics</h2>');
+  const manual = list.indexOf('<h2>Manual</h2>');
+  const other = list.indexOf('<h2>Other documents in docs/</h2>');
+  assert.ok(topics >= 0 && manual > topics && other > manual, 'the Manual group comes after Guide topics');
+  assert.deepEqual(docLinks(section(list, 'Manual')), ['docs/guide/manual/tasks.md'], 'the manual page is listed under Manual');
+  assert.deepEqual(docLinks(section(list, 'Guide topics')), ['docs/guide/runs.md'], 'and not under Guide topics');
+  assert.deepEqual(navNames((await page.get('/p/shop/docs/docs/guide/manual/tasks.md')).body), ['Tasks page'], 'the reader lists the Manual group');
+});
+
+test('DH-1831: search results show title and path', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': '# Readme\n',
+    'docs/guide/runs.md': '# Hornbook guide: runs\n\nThe Zebra word lives here.\n',
+    'docs/guide/models.md': '# Hornbook guide: models\n',
+  });
+  const page = await start(t, [dir], box());
+  const html = (await page.get('/p/shop/docs?q=zebra')).body;
+  const links = [...html.matchAll(/<li class="docs-hit"><a href="([^"]*)">([\s\S]*?)<\/a>/g)];
+  assert.deepEqual(links.map((m) => m[1]), ['/p/shop/docs/docs/guide/runs.md#hornbook-guide-runs']);
+  const text = links[0][2];
+  assert.match(text, /^Runs\b/, `the link leads with the shown title: ${text}`);
+  assert.ok(!text.includes('Hornbook guide:'), `the link drops the shared prefix: ${text}`);
+  assert.match(text, /<span class="doc-path">docs\/guide\/runs\.md<\/span>$/, 'the path closes the link, in small muted text');
+  const style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert.ok(ruleOf(style, '.docs-hit mark'), 'the highlight has its rule');
+  assert.doesNotMatch(ruleOf(style, '.docs-hit mark'), /padding/, 'the highlight has no padding');
+  assert.match(html, /<input type="search"[^>]* placeholder="Search documents"/, 'the hint fits a phone');
+});
+
+test('DH-1831: front matter is not shown', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n', 'docs/fm.md': '---\nname: x\ndescription: y\n---\n# Title\n\nBody words.\n' });
+  const page = await start(t, [dir], box());
+  const doc = article((await page.get('/p/shop/docs/docs/fm.md')).body);
+  assert.ok(!doc.includes('description: y'), `the reader leaves the front matter out: ${doc}`);
+  assert.match(doc, /^<article class="doc"><h1 id="title">Title<\/h1>/, 'the first heading is the document\'s title');
+  const found = (await page.get('/p/shop/docs?q=description%3A%20y')).body;
+  assert.deepEqual(docLinks(found), ['docs/fm.md'], 'the source text still finds the document');
+  assert.doesNotMatch(found, /<li class="docs-hit">[\s\S]*?<\/a><p>/, 'with no snippet from the front matter');
+  assert.deepEqual([...headingIds(loadDocuments(dir), 'docs/fm.md')], ['title'], 'other views link only to the headings the reader shows');
 });

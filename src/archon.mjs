@@ -27,6 +27,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { preserveDeliverables } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
@@ -3968,20 +3969,22 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     recovery?.verify();
     return { result: { ...record, recorded }, record, retro: true, stepsError,
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
-        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null };
+        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null,
+        deliverables: finalRun(record) ? preserveDeliverables(record, { project }) : null };
   }, lock);
 }
 
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord }, filingExec, recovery) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord, deliverables }, filingExec, recovery) {
   recovery?.verify();
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
     suggestions,
     taskRecord,
+    deliverables,
   } : result;
 }
 
@@ -4116,7 +4119,8 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       const stored = storedRunVerdict({ ...detail, transcript_path: verbose.transcript_path }, runId);
       if (stored) {
         // A pending or changed build record can still be noted; an already noted text adds no line.
-        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
+        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null,
+          deliverables: finalRun(stored) ? preserveDeliverables(stored, { project }) : null } };
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.

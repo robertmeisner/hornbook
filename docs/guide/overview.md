@@ -4,7 +4,7 @@
 
 The user store holds shared tools, caches and records, separate from a project’s `.hornbook/` (or legacy `.harness/`) state. Its parent is `HB_HOME` when set, otherwise the OS home. If `.hornbook` exists it is selected, including when both names exist; if only `.dev-harness` exists it is reused, and if neither exists `.hornbook` is selected. Selection never copies, moves or deletes either store; an unusable selected path is not replaced by the other store. Writes and record deletion refuse when the selected or prospectively selected store overlaps project state, including through links. Read-only global commands (`hb version`, `hb projects`, `hb suggestions`, plain help) do not refuse in a home folder that holds no hb project (a settings file or state contents), even when that folder is a Git repository; the session hook's removal of its own orientation mark refuses there only when the folder holds project state. Record deletion checks the store's links by their targets, without following them, and refuses when it cannot read a store folder or resolve a link. Do not create `.hornbook` beside an old store while older-release runs are in flight: older releases use the old store, so locks in different stores are not shared and hosts in the unselected store are not found.
 
-The independent test scratch default remains `~/.dev-harness/test-tmp`, even when the user store is `.hornbook`.
+Test scratch does not follow the user store: on Linux it lives in memory at `/dev/shm/hb-test-tmp-<uid>` where that is safe, and otherwise on disk at `~/.dev-harness/test-tmp`, even when the user store is `.hornbook`. `HB_TEST_TMP` chooses another folder, and the backlog fixture cache stays on disk (docs/testing.md, Helpers).
 
 ## Fast lane for small changes
 
@@ -71,6 +71,7 @@ flowchart TD
       conflict["hornbook-conflict"]
       integrate["hornbook-integrate"]
       retro["hornbook-retro"]
+      maintain["hornbook-maintain"]
       selftest["hornbook-selftest"]
     end
   end
@@ -124,6 +125,7 @@ flowchart TD
 - **hornbook-conflict:** exists to merge the integration branch into a task branch that conflicts with it, with an agent resolving the conflicted files and the `carried` files the other side moved their code into.
 - **hornbook-integrate:** exists to merge checked work into the integration branch and record that it was verified.
 - **hornbook-retro:** exists to write a read-only delivery retrospective of the last seven days against the seven before, with proposals the coordinator decides on; see [delivery retrospective](retro.md).
+- **hornbook-maintain:** exists to find what fills the disk and which upkeep is overdue, and to propose fixes that pass their proofs, which the coordinator applies; see [maintenance](maintain.md).
 - **hornbook-selftest:** exists to check that the installed release and its workflows still run.
 - **Claude Code** and **Codex:** are the hosts where people and agents work, and both get the same policy and skills.
 - **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.

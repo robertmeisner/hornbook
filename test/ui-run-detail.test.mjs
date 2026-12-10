@@ -310,3 +310,14 @@ test('step details in place: every Flow, Time and phone step link is #card-<step
   assert.ok(rules.some(([sel, decl]) => sel.includes('.step-panel>.step-card:target') && decl === 'display:block'), 'and shown while its link is followed');
   assert.ok(panel.includes('href="#close"') && /<[a-z]+ id="close" hidden>/.test(panel), 'its close link targets an element with no box, so closing scrolls nothing');
 });
+
+// DH-1827: a tool line in the log never wraps, so a `1fr` last column grew to fit it and stretched the whole run page
+// to about 6,920 px. No browser runs here, so the served style is read: the entry body's column may shrink below its content.
+test('log width: every log entry grid ends in a minmax(0,1fr) column, so a long tool line stays inside the log', async () => {
+  const body = await runPage(1);
+  assert.ok(section(body, 'log').includes('<li class="e e-tool"'), 'the page shows a log with a tool line');
+  const tracks = [...styleRules(body)].filter(([, sel]) => sel.split(',').some((x) => x.trim() === '.log .e'))
+    .flatMap(([, , decl]) => decl.split(';').filter((x) => x.startsWith('grid-template-columns:')).map((x) => x.slice('grid-template-columns:'.length)));
+  assert.ok(tracks.length >= 2, 'a wide and a phone column rule');
+  for (const t of tracks) assert.equal(t.match(/minmax\([^()]*\)|\S+/g).at(-1), 'minmax(0,1fr)', `${t}: the last column cannot grow to fit a line`);
+});

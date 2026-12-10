@@ -2,7 +2,7 @@
 
 `<store>` is the [selected user store](guide/overview.md#user-store), separate from project state.
 
-The harness ships eight workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships nine workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 On a release compiled from a `providerProfiles` policy, a fresh run of a model-bearing workflow selects one approved account and model with `hb run <workflow> --profile <id>`; an omitted option takes the first allowed profile. The run executes that profile's compiled variant, and its settlement and continuation stay bound to it. A roster-only release, a model-free workflow and a protected recheck refuse an explicit profile. See [provider profiles](guide/models.md#provider-profiles).
 
@@ -129,7 +129,8 @@ When a run ends, `hb run` prints a summary with these fields:
   - `gate verify is skipped` or `gate final-gate is failed`: a gate that did not complete, with its state;
   - `paused for a coordinator decision: <items>; record each answer, then continue with hb run --answer <run-id> --as <you>` (`hornbook-task`): the run is paused at the decision wait, and nothing is recorded yet;
   - `review not started: <message>` (`hornbook-task`): a failed run's implement step stopped on a coordinator item, so no review round began. `<message>` is the cause the implement stop check recorded in `implement-diagnostic.json`, for example `coordinator-owned work stops retries; coordinator: <reason>`. A run paused at the decision wait is not this outcome. The gate problems for the skipped review stay as they are, and Archon's original node output, including `review-cycle`'s limit message, stays in the record;
-  - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the release the run started on;
+  - `conflict hand-off: <reason>` (`hornbook-conflict`): the run handed the merge back to the coordinator; `<reason>` is the one in its `conflict-handoff.json`. It leads the list, and it is written only when the run's `conflict.json` names Archon's recorded start commit as `head` and the worktree is still at that commit;
+  - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the release the run started on. On a `hornbook-conflict` run a file that matches the merged integration commit (`theirs`) is not listed, and on a run that handed off, neither is one that matches its task head (`head`), since the hand-off leaves the worktree as the task branch had it;
   - `release <id> named in provenance.json is not installed in .hornbook/releases; not verified against another release`: the run started on a release this checkout no longer has, so its gates, surfaces, model bindings and sessions are not checked;
   - `release <id> named in provenance.json does not match its content hash; not verified against another release`: that release's folder in `.hornbook/releases` was changed;
   - `provenance.json names release <id> but the run's baseline <base> holds <other>`: the commit the run started from (first 12 characters) holds another release than its provenance says;
@@ -295,6 +296,7 @@ Some steps use a full AI agent only to pick one answer from a few, such as wheth
 | `hornbook-conflict.resolve` | edited conflicted files that the finish gate commits | agent | prose and code |
 | `hornbook-conflict.repair` | the resolution, repaired once from the failed check's output, that the final gate checks again and commits | agent | prose and code |
 | `hornbook-retro.report` | the retrospective report and its proposals, which the coordinator reads | agent | prose |
+| `hornbook-maintain.report` | draft maintenance proposals and source-fix task proposals, which the guard checks and the report quotes | agent | prose |
 | `hornbook-adjudicate.propose` | one disposition and its cited evidence references per finding | Jev | a choice and yes/no questions over handed evidence |
 | `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
 | `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the task, the summary and each criterion's evidence |
@@ -526,7 +528,7 @@ The open findings on the ledger and their source receipts, the task, and the cod
 
 It never records anything by itself, not even at the end of `hb run --task`.
 
-- The end of the run, and `hb run --check <run-id> --as <coordinator>`, print the exact proposal bytes on stdout and their sha256 on stderr, followed by `nothing recorded; to confirm: hb run --check <run> --as <coordinator> --digest <sha256>`.
+- The end of the run, and `hb run --check <run-id> --as <coordinator>`, print the exact proposal bytes on stdout and their sha256 on stderr, followed by `nothing recorded; to confirm: hb run --check <run> --as <coordinator> --digest <sha256>`. When an adjudication receipt already names the run, stderr says `already recorded in <receipt>` instead, and `--json` gives an `adjudicated` object and an `actionable.next_action` with no `--digest`; when a later reject or reopen set that receipt aside, it adds that a new `--digest` is refused as stale and that the task is groomed again.
 - `hb run --check <run-id> --as <coordinator> --digest <sha256>` records the coordinator's adjudication. The host hashes `proposal.json` again and refuses a missing, malformed or different digest.
 - Only a completed passing run can be confirmed, and only by the task's coordinator or a coordinator delegate named by a human coordinator.
 - On every write attempt, the task script checks again that the task is not paused, that the actor holds the role, and that the task version, the open findings and their receipt hashes are unchanged.
@@ -540,7 +542,7 @@ It never records anything by itself, not even at the end of `hb run --task`.
 |---|---|---|
 | No work | No Archon run. `hb run` prints `<ID> has no open material <subject> findings; nothing to adjudicate`. | Nothing to decide. Go on to the next stage. |
 | Refused: task paused | No Archon run. `hb run` fails with `<ID> is paused; nothing to adjudicate`. | Resume the task with `hb task resume` if it should go on, then run again. |
-| Passed | All five nodes completed, or seven with `jev: true`. Verdict `passed`. The proposal is printed with its sha256, `nothing recorded; to confirm: …` and, when the release has Jev, `proposed by: jev <model>` or `proposed by: agent (<cause>)`. | Read the proposal. If you agree, confirm it with `hb run --check <run-id> --as <coordinator> --digest <sha256>`. Then repair the accepted findings, and have them rechecked. If you disagree, do not confirm; nothing is recorded. |
+| Passed | All five nodes completed, or seven with `jev: true`. Verdict `passed`. The proposal is printed with its sha256, `nothing recorded; to confirm: …` (or `already recorded in <receipt>` when a receipt names the run) and, when the release has Jev, `proposed by: jev <model>` or `proposed by: agent (<cause>)`. | Read the proposal. If you agree, confirm it with `hb run --check <run-id> --as <coordinator> --digest <sha256>`. Then repair the accepted findings, and have them rechecked. If you disagree, do not confirm; nothing is recorded. When it is already recorded there is nothing to confirm; if that receipt was set aside by a reject or reopen, groom the task again or approve READY. |
 | Blocked: proposal refused | `save-proposal` (or `save-proposal-jev`) failed with `GATE FAILED: proposal refused: <problems>`, for a missing, duplicate or extra finding, an empty reason, or evidence that does not resolve. `final-gate` failed with `GATE FAILED: no proposal.json`. Status `failed`, problems `gate final-gate is failed`. | Nothing was recorded. Run it again, or clear the cause in `jev/route.json` if the Jev path was taken. |
 | Blocked: findings or task changed | `final-gate` failed with `GATE FAILED: <ID> <subject> findings changed since the run loaded them: added/removed/changed source hash <receipt>#<finding>`, `GATE FAILED: <ID> changed since the run loaded it: task version … is now …`, `GATE FAILED: <ID> is paused` or a fetch or read failure. Status `failed`, problems `gate final-gate is failed`. | Nothing was recorded. Run `hb run hornbook-adjudicate --task <ID>` again and confirm the new proposal; resume a paused task first. A change after this gate is refused at confirmation as stale. |
 | Blocked: `load` failed | `load` failed, for example with `GATE FAILED: source receipt <file> does not match its hash`. `propose-jev`, `propose` and the save nodes are skipped, and `final-gate` fails. | Check the ledger with `hb doctor`, then run again. An unavailable or invalid reviewed commit is not a load failure: `propose-jev` records it and the run falls back to the agent. |
@@ -784,6 +786,69 @@ In the run's artifacts folder: `provenance.json`, `evidence.json`, `retro-report
 ### Time and tokens
 
 Not yet measured: no `hornbook-retro` run has been recorded in a release that contains it.
+
+## `hornbook-maintain`: Propose disk and upkeep maintenance
+
+### What it is for
+
+It finds what fills the disk and which upkeep is overdue: leftover worktrees and temporary folders, git temporary files, old releases, run records, left-over processes, idle claims, overdue optimisation entries and overlapping tasks. It proposes a fix for each, keeps only the proposals whose proofs pass, and writes a report that leads with free disk, hours until full and the bytes the kept proposals would free. It changes no file, task, process, branch or remote; the coordinator applies what it accepts. The guide's [maintenance page](guide/maintain.md) says what it reads, the proofs and tiers, and how to read the report.
+
+### Commands
+
+```bash
+hb run hornbook-maintain --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+- It needs no `--task` and no message.
+
+### Checks before it starts
+
+Only the general ones: an active release, Archon installed, and a sign-in or key for the `report` step.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> evidence["evidence<br/>read-only reads of disk, git, /proc and the ledger"]
+  evidence --> report["report<br/>model, fresh, read-only"]
+  report --> save["save"]
+  save --> guard["guard<br/>proofs per kind"]
+  guard --> render["render<br/>maintenance-report.md"]
+  render --> final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
+| `evidence` | script | Runs `maintain-evidence.mjs gather`: measures free disk and the folders that grew in the last day, and lists each kind of leftover and overdue item with read-only file system, git, `/proc` and ledger reads, into `evidence.json`. A kind it cannot read is marked unavailable; the step still passes. |
+| `report` | model | One fresh agent reads `evidence.json` as leads, may read the checkout, and returns draft proposals (kind, target, apply command, reason) and source-fix task proposals for the top writers. It changes nothing. |
+| `save` | script | Writes the agent's output as `draft-proposals.json`. |
+| `guard` | script | Runs `maintain-guard.mjs guard`: measures every draft again, keeps it only when the proofs of its kind pass, sets its tier from the kind, and writes `proposals.json` with the kept and dropped proposals. |
+| `render` | script | Runs `maintain-report.mjs render`: writes `maintenance-report.md` from `evidence.json` and the kept proposals. |
+| `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, a well-formed `proposals.json` (`maintain-guard.mjs check`) and a clean worktree. |
+
+### What it records
+
+Nothing on the ledger and nothing on a remote. The result is the files in the run's artifacts.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed | `maintenance-report.md` and `proposals.json` in the artifacts. | Read the report and apply the proposals you accept, batch tiers first. |
+| Refused: shape | `final-gate` failed with `maintain-guard check: <entry>: missing <field>`. | Run it again; if it repeats, read the `guard` step's log in hb ui. |
+| Failed Archon run | Status `failed` for another reason, such as a provider error or a `save` that found no proposals list. | Read the failed node's log in hb ui, fix the cause, and run again. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `evidence.json`, `draft-proposals.json`, `proposals.json` and `maintenance-report.md`. In hb ui, the run is listed as `hornbook-maintain`, with seven nodes.
+
+### Time and tokens
+
+Not yet measured: no `hornbook-maintain` run has been recorded in a release that contains it.
 
 ## `hornbook-task`: Implement and review a task
 

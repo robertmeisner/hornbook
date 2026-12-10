@@ -6,7 +6,7 @@ The Documents view lists the project's committed Markdown, searches it and opens
 
 ### What it shows
 
-The project's reference documents in four groups: Start here (the README and the guide), Guide topics, Other documents in docs/ and Root documents. Each row shows the document's title, the first sentence under it and its path; the badge counts the listed documents.
+The project's reference documents in five groups: Start here (the README and the guide), Guide topics, Manual, Other documents in docs/ and Root documents. Each group lists its documents by title, in the order of those titles; words that several titles of a group start with, such as "Hornbook guide: ", are left out. Each row shows the document's title, the first sentence under it and its path; the badge counts the listed documents.
 
 ### The rule
 
@@ -20,7 +20,7 @@ Start with the Start here group, then open a row to read it. To see an edit you 
 
 ### What it shows
 
-The documents whose path or text holds the words you typed, each with its path, the heading of the section where the words were found and a short extract of that section's text with the match marked. The first 50 matches show.
+The documents whose path or text holds the words you typed, each with its title and path, the heading of the section where the words were found and a short extract of that section's text with the match marked. The first 50 matches show.
 
 ### The rule
 

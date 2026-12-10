@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.418.
+Applies to builder 0.12.420.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -148,13 +148,16 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/ui-pipeline.md`](guide/ui-pipeline.md): the Pipeline view at `/p/<project>/pipeline`: tasks per stage and where work piles up, the open lane's tasks on one track, and the reviewed tasks waiting at VERIFY, ready or in conflict groups.
 - [`guide/ui-manual.md`](guide/ui-manual.md): the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
 - [`guide/ui-signs.md`](guide/ui-signs.md): the signs every hb ui view can use to show work happening now (a pulsing dot, counting clocks, an attention highlight and a waiting bar), and how reduced motion stops their animation.
+- [`guide/ui-not-found.md`](guide/ui-not-found.md): what a stale link to a missing run, task, decision, workflow, project or page shows: a 404 inside the frame that names what is missing and links back to its view.
 - [`guide/monitor.md`](guide/monitor.md): the project event feed, which each chat reads and waits on from its own bookmark with `hb events read` and `hb events wait`, and `hb monitor`, which watches the pump and writes its state changes to that feed.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)
   - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
   - [Hand-over](guide/pump-continuous.md#hand-over)
+- [`guide/pump-total.md`](guide/pump-total.md): `hb pump --total N`, one limit on all the workflows the pump starts: what takes a place, held answers, and why `--land` refuses it.
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
+- [`guide/run-memory-tmp.md`](guide/run-memory-tmp.md): on Linux a fresh workflow run's temp folder lives in memory under `/dev/shm`: [The folder](guide/run-memory-tmp.md#the-folder), [When a run keeps its usual temp folder](guide/run-memory-tmp.md#when-a-run-keeps-its-usual-temp-folder), [Cleanup](guide/run-memory-tmp.md#cleanup), [Turning it off](guide/run-memory-tmp.md#turning-it-off) and [Risks](guide/run-memory-tmp.md#risks).
 - [`guide/groom-hold.md`](guide/groom-hold.md): `hb task groom-hold`, holding a REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
   - [The command](guide/groom-hold.md#the-command)
   - [What it shows](guide/groom-hold.md#what-it-shows)
@@ -185,6 +188,13 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [The report and the proposals](guide/retro.md#the-report-and-the-proposals)
   - [Filing](guide/retro.md#filing): `hb retro <run-id>` lists the proposals and `--file <n>` files one as an idea task; it never publishes
   - [What it never does](guide/retro.md#what-it-never-does)
+- [`guide/maintain.md`](guide/maintain.md): the read-only `hornbook-maintain` workflow, started by hand with `hb run hornbook-maintain --as <you>`, which proposes fixes for what fills the disk and for overdue upkeep, keeps those whose proofs pass and writes `maintenance-report.md`; it changes nothing.
+  - [Running it](guide/maintain.md#running-it)
+  - [What it reads](guide/maintain.md#what-it-reads)
+  - [Proofs and tiers](guide/maintain.md#proofs-and-tiers)
+  - [Keeping a folder](guide/maintain.md#keeping-a-folder): an empty `.hb-keep` file keeps a folder and everything below it out of every proposal
+  - [The report](guide/maintain.md#the-report)
+  - [What it never does](guide/maintain.md#what-it-never-does)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
   - [A task branch built on an older release](guide/updating.md#keeping-the-harness-up-to-date): `hb run` and `hb deliver` bring it to the active release themselves when the merge is clean; a conflict stops with the files named, and `hb pump`'s failed-start refresh remains the fallback.
@@ -198,6 +208,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Taking it out again](guide/uninstall.md#taking-it-out-again)
     - [Legacy uninstall transcript](guide/uninstall.md#legacy-uninstall-transcript)
   - [Removing it](guide/uninstall.md#removing-it)
+- [`guide/run-records.md`](guide/run-records.md): how much disk the project's run records use, as `hb doctor` shows it.
+  - [The run records line](guide/run-records.md#the-run-records-line)
+  - [The archon.db lines](guide/run-records.md#the-archondb-lines)
+  - [In hb doctor --json](guide/run-records.md#in-hb-doctor---json)
 - [`guide/customising.md`](guide/customising.md): your own workflows and skills, guards, Archon projects and domain harnesses.
   - [Making it yours](guide/customising.md#making-it-yours)
     - [Your own version of a workflow skill](guide/customising.md#your-own-version-of-a-workflow-skill)
@@ -218,6 +232,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Restoring only the media a check needs](guide/media-storage.md#restoring-only-the-media-a-check-needs)
   - [Keeping evidence citable](guide/media-storage.md#keeping-evidence-citable)
   - [Sparse run worktrees](guide/media-storage.md#sparse-run-worktrees)
+  - [Artifact store](guide/media-storage.md#artifact-store): `hb store put`, `get` and `verify` keep a large file once by its SHA-256 for every worktree of the clone
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.2, gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits), including provider-route holds and when the Claude API and subscription holds are separate

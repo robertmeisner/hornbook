@@ -99,7 +99,8 @@ function archiveOne(dir, r, archiver) {
   }
   const data = fs.readFileSync(file);
   fs.appendFileSync(path.join(dir, 'index.jsonl'), `${JSON.stringify({ run: r.run, task: r.task, workflow: r.workflow, verdict: r.verdict, at: r.at, archive: file, sha256: sha256(data), bytes: data.length })}\n`);
-  for (const p of r.parts) fs.rmSync(path.join(p.cwd, p.name), { recursive: true });
+  try { for (const p of r.parts) fs.rmSync(path.join(p.cwd, p.name), { recursive: true }); }
+  catch (e) { throw new Error(`archived to ${file}, but removing its originals failed: ${e.message}`); }
   return file;
 }
 
@@ -124,7 +125,7 @@ export const publicRuns = (r) => ({ ...r, runs: r.runs.map(({ parts, ...rest }) 
 export function formatRecords(r) {
   const lines = r.runs.map((x) => `${x.run}  ${x.task}  ${x.workflow ?? '-'}  ${x.verdict}  ${x.days} days  ${sizeText(x.bytes)}`);
   lines.push(`total: ${r.runs.length} run${r.runs.length === 1 ? '' : 's'}, ${sizeText(r.bytes)}`);
-  if (r.archived) lines.push(...r.archived.map((a) => `archived ${a.run} -> ${a.archive}`), ...r.failed.map((f) => `failed ${f.run}: ${f.error}; its records stay`));
+  if (r.archived) lines.push(...r.archived.map((a) => `archived ${a.run} -> ${a.archive}`), ...r.failed.map((f) => `failed ${f.run}: ${f.error}`));
   else if (r.runs.length) lines.push('the same command with --yes archives them');
   return lines.join('\n');
 }

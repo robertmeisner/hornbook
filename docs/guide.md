@@ -171,6 +171,8 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Working in parallel](guide/parallel.md#working-in-parallel)
   - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch)
   - [Keeping the places full](guide/parallel.md#keeping-the-places-full)
+- [`guide/project-shape.md`](guide/project-shape.md): `hb shape`, the files that keep agents from working at once.
+  - [Finding the files that keep agents apart](guide/project-shape.md#finding-the-files-that-keep-agents-apart)
 - [`guide/roles.md`](guide/roles.md): This page covers guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)
   - [Instructions planted in content](guide/roles.md#instructions-planted-in-content)

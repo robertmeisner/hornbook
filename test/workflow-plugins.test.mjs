@@ -12,6 +12,7 @@ import { parseNodes } from '../src/models.mjs';
 import { readJson, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { pinnedEngine, preparedProviderHome, requirePrepared } from './archon-fixtures.mjs';
+import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -162,7 +163,7 @@ const make = (own = {}, drop = {}) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-default-'));
   writeJson(path.join(dir, 'harness.json'), {
     name: 'wp-default', version: '1.0.0', extends: 'hb:default', ...own,
-    components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'fixture-skills': skillsComponent(path.join(dir, 'skills')), ...drop },
+    components: { ...OFFLINE_COMPONENTS, workflows: { shared: {} }, 'fixture-skills': skillsComponent(path.join(dir, 'skills')), ...drop },
   });
   return dir;
 };

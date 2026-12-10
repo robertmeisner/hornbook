@@ -1,0 +1,47 @@
+# Pipeline
+
+The Pipeline view draws where the project's tasks stand and how they move toward landing, in one picture. It opens at `/p/<project>/pipeline`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+
+The view only reads: it reads the task list and the lane state files under the project's state folder, starts no process and offers no action. Decisions are made in the chat.
+
+## Stages
+
+### What it shows
+
+One block per [stage](glossary.md#stage) from IDEA to DONE with its task count; closed tasks are left out. The stages where work is in flight, REFINING to ACCEPTANCE, each carry a bar scaled to the largest of their counts, and the fullest of them says `piles up here`.
+
+### The rule
+
+The counts come from the task list at the page's ledger revision, the same list the Tasks view shows. On a tie for the fullest stage, the later stage piles up, since it is closer to landing.
+
+### How to use it
+
+Look at the stage that piles up first: work waiting there holds up what comes after it. Open the Tasks view for the tasks behind a count.
+
+## Open lane
+
+### What it shows
+
+The open lane is the batch of reviewed tasks `hb lane` merges and checks together before it lands them in one push. Each task in the lane is a node on one track, in lane order, labelled `merged cleanly` when its merged patch is the one that was reviewed, or `patch differs, land needs its recheck` when it is not. Each task the lane left out is drawn beside the track with the files it conflicted on and when. Under the track come the lane check's state with the time it was reached, and the lane's next step. With no open lane the panel says so in one line.
+
+### The rule
+
+Everything here is read from the open lane's state file (`integration/lane/current.json` in the project's state folder), as `hb lane status` reads it, and the next step is worded as `hb lane status` words it. Nothing is fetched or run, so the panel does not say whether a differing patch's recheck is already recorded: `hb lane status` does.
+
+### How to use it
+
+The next step names the command the coordinator runs. A task marked `patch differs` needs an independent recheck of its merge before the lane can land it; a task left out goes to its claimant to resolve the conflict.
+
+## Waiting at VERIFY
+
+### What it shows
+
+The reviewed tasks at VERIFY that are not steps of the open lane. `Ready for the next lane` lists those with no recorded conflict. The others form conflict groups: each group lists the files its tasks conflict on and its tasks, with the task to repair first marked, and when each was left out of a lane. With no task waiting the panel says so in one line.
+
+### The rule
+
+A recorded conflict is one in the open lane's state, or one a closed lane recorded whose own time is within the last 24 hours; the newest per task counts. Tasks join one group when their conflicting files share a file. The task to repair first is the one with the highest priority, then the lowest id number. A conflict is evidence from a lane attempt, not a live merge test: a task repaired since then stays in its group until a lane takes it or the 24 hours pass, and a task never put in a lane counts as ready.
+
+### How to use it
+
+Repair the marked task of each group first: once it lands, the others in its group often merge cleanly. Put the ready tasks in the next lane.

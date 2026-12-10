@@ -13,6 +13,8 @@ import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { noMetrics, noRuns, outsideDetails } from './ui-page-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
+// DH-1694: Started is drawn in the machine's time zone; a fixed one that is not UTC makes the rendered times known.
+process.env.TZ = 'Europe/Warsaw';
 const DAY = 86400000;
 const QUESTION = 'material: owner: Question-Text-Marker';
 
@@ -65,7 +67,9 @@ const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-ca
 const rows = (html) => [...html.matchAll(/<tr>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
 const text = (html) => html.replace(/<[^>]+>/g, '');
 const head = (html) => [...html.matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
-const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Elapsed'];
+const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
+// A Started cell's <time> element: its datetime, hover title and text.
+const timeOf = (cell) => { const m = /^<time datetime="([^"]+)" title="([^"]+)">([^<]+)<\/time>$/.exec(cell); assert.ok(m, `a <time> element: ${cell}`); return { datetime: m[1], title: m[2], text: m[3] }; };
 
 test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, several on /overview', async (t) => {
   const one = await start(t, [{ dir: fixture(), name: 'shop' }]);
@@ -133,9 +137,11 @@ test('Running now lists the active runs of this checkout with task, title, workf
   // DH-1679: a Title column after Task holds each running task's title.
   assert.deepEqual(head(running), COLUMNS, 'the header row');
   assert.deepEqual(rows(running).map((r) => r.map(text)), [
-    ['DH-3', 'Task 3', 'hornbook-groom', 'grill-risk', '10m 00s'],
-    ['DH-4', 'Task 4', 'hornbook-task', 'implement', '12m 00s'],
+    ['DH-3', 'Task 3', 'hornbook-groom', 'grill-risk', '1 Dec 11:02', '10m 00s'],
+    ['DH-4', 'Task 4', 'hornbook-task', 'implement', '1 Dec 11:00', '12m 00s'],
   ], 'the two runs of this checkout, newest start first, with the fixed clock');
+  // DH-1694: hovering Started shows the full date, time and time zone; datetime is the ISO start.
+  assert.deepEqual(timeOf(rows(running)[1][4]), { datetime: '2026-12-01T10:00:00.000Z', title: '1 Dec 2026, 11:00:00 CET', text: '1 Dec 11:00' });
   assert.ok(running.includes('href="/p/shop/task/DH-4"'), 'the task links its page');
   assert.ok(!body.includes('elsewhere-flow') && !body.includes('DH-9'), 'the run of another checkout is not listed');
   // DH-1469: with no console started and an empty run list, the counter reads 0 and Running now is one line, not a warning.
@@ -167,8 +173,8 @@ test('with no console, the counter and Running now list the runs in progress fro
   assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'), 'the counter counts the two runs in progress of this checkout');
   const running = section(body, 'ov-running');
   assert.deepEqual(rows(running).map((r) => r.map(text)), [
-    ['DH-3', 'Task 3', 'hornbook-groom', 'grill-risk', '10m 00s'],
-    ['DH-4', 'Task 4', 'hornbook-task', 'implement', '12m 00s'],
+    ['DH-3', 'Task 3', 'hornbook-groom', 'grill-risk', '1 Dec 11:02', '10m 00s'],
+    ['DH-4', 'Task 4', 'hornbook-task', 'implement', '1 Dec 11:00', '12m 00s'],
   ], 'the two runs, newest start first, with the fixed clock');
   for (const n of [1, 2]) assert.ok(running.includes(`href="/p/shop/workflows/run/${ID(n)}"`), `the workflow links run ${n}'s page`);
   assert.ok(!running.includes('No console is running') && !body.includes('elsewhere-flow') && !body.includes('DH-9'), 'no console notice; another checkout is left out');
@@ -179,7 +185,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   const withPaused = await read(p2.url, '/p/shop/overview');
   assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
-  assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '8m 00s']);
+  assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '1 Dec 11:04', '8m 00s']);
   assert.match(first[2], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
 });
 
@@ -187,20 +193,27 @@ test('Done, last 24 hours lists the tasks accepted in the report window in the R
   const dir = fixture();
   const first = acceptedAt(dir, 'DH-4'), second = acceptedAt(dir, 'DH-5');
   assert.ok(first < second, 'DH-4 was accepted before DH-5');
-  // DH-1679: DH-5 has one recorded build run, started 42 minutes before its acceptance; a groom run that started earlier
-  // is no build and does not count.
+  // DH-1679: DH-5's first recorded build run started 42 minutes before its acceptance; a groom run that started earlier
+  // is no build and does not count. DH-1694: its last build run, started 20 minutes before, gives Started.
   const iso = (ms) => new Date(ms).toISOString();
-  const BUILD = `${'5'.padStart(8, '0')}-0000-4000-8000-${'5'.padStart(12, '0')}`, GROOM = `${'6'.padStart(8, '0')}-0000-4000-8000-${'6'.padStart(12, '0')}`;
+  const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const FIRST = runId(4), BUILD = runId(5), GROOM = runId(6);
   writeJournal(dir, box('journal'), [
     { run: GROOM, task: 'DH-5', workflow: 'hornbook-groom', verdict: 'passed', startedAt: iso(second - 90 * MIN), completedAt: iso(second - 80 * MIN), at: iso(second - 80 * MIN) },
-    { run: BUILD, task: 'DH-5', verdict: 'passed', startedAt: iso(second - 42 * MIN), completedAt: iso(second - 10 * MIN), at: iso(second - 10 * MIN) },
+    { run: FIRST, task: 'DH-5', verdict: 'failed', startedAt: iso(second - 42 * MIN), completedAt: iso(second - 30 * MIN), at: iso(second - 30 * MIN) },
+    { run: BUILD, task: 'DH-5', verdict: 'passed', startedAt: iso(second - 20 * MIN), completedAt: iso(second - 10 * MIN), at: iso(second - 10 * MIN) },
   ]);
+  // The last build's start in this file's time zone (Europe/Warsaw), as Started shows it.
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const lastStart = new Date(second - 20 * MIN), two = (n) => String(n).padStart(2, '0');
+  const shown = `${lastStart.getDate()} ${MONTHS[lastStart.getMonth()]} ${two(lastStart.getHours())}:${two(lastStart.getMinutes())}`;
   // The window opens exactly at DH-5's acceptance, so DH-4 falls outside it.
   const s = await start(t, [{ dir, name: 'shop' }], { now: second + DAY, up: false });
   const landed = section(await read(s.url, '/p/shop/overview'), 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><\/h2>/, 'the badge counts the accepted tasks');
   assert.deepEqual(head(landed), COLUMNS, 'the header row is that of Running now');
-  assert.deepEqual(rows(landed).map((r) => r.map(text)), [['DH-5', 'Task 5', 'hornbook-task', 'accepted', '42m 00s']], 'the build run, how it ended and the time from its start to the acceptance');
+  assert.deepEqual(rows(landed).map((r) => r.map(text)), [['DH-5', 'Task 5', 'hornbook-task', 'accepted', shown, '42m 00s']], 'the build run, how it ended, its start and the time from the first build start to the acceptance');
+  assert.equal(timeOf(rows(landed)[0][4]).datetime, iso(second - 20 * MIN), 'Started is the last build start');
   assert.ok(landed.includes('href="/p/shop/task/DH-5"'));
   assert.ok(rows(landed)[0][2].includes(`href="/p/shop/workflows/run/${BUILD}"`), 'the Workflow cell links the build run');
   const later = await start(t, [{ dir: fixture(), name: 'shop' }], { now: second + 3 * DAY });
@@ -246,8 +259,10 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   assert.equal((landed.match(/<td class="ov-title">Title DH-\d+<\/td>/g) ?? []).length, 12, 'every title sits in a wrapping cell');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-title\{(?:[^}]*;)?overflow-wrap:anywhere[;}]/m, 'the cell wraps');
   assert.doesNotMatch(OVERVIEW_VIEW.style, /white-space:nowrap|text-overflow/, 'no cell is cut to one line');
-  // DH-1679: with no recorded run of the task, Workflow and Elapsed are a dash.
-  for (const r of rows(landed)) assert.deepEqual([r[2], r[3], r[4]].map(text), ['—', 'accepted', '—']);
+  // DH-1679, DH-1694: with no recorded run of the task, Workflow, Started and Elapsed are a dash.
+  assert.deepEqual(head(outsideDetails(landed)), COLUMNS, 'the Started column follows Step');
+  for (const r of rows(landed)) assert.deepEqual([r[2], r[3], r[4], r[5]].map(text), ['—', 'accepted', '—', '—']);
+  assert.match(rows(landed)[0][4], /title="the run journal records no build run of this task"/, 'the Started dash says why');
 });
 
 // ---- DH-1438: the trend, in the Quality and cost section opened by ?quality=1 (DH-1603), from an injected metrics reader---------------------------------------------------

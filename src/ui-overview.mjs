@@ -5,7 +5,7 @@
 // them. It shows no question text and offers no action: decisions are made in chat. DH-1603: Quality and cost (the 7-day
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
-import { badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
+import { MONTHS, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -30,17 +30,27 @@ async function running(p, ctx) {
   const notes = [...(own.error ? [`${p.name}: Archon's run list is unavailable (${own.error})`] : []),
     ...(live.legacy ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`]
       : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`))];
-  const listed = activeRows(p, ctx, active, drawnById, journal);
+  // DH-1694: activeRows keeps the run list's order, so each row takes its run's start for the Started column.
+  const listed = activeRows(p, ctx, active, drawnById, journal).map((r, i) => ({ ...r, started: Date.parse(active[i].started_at) }));
   const pausedCount = listed.filter((r) => r.verdict === 'paused').length;
   return { listed, journal, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
 }
 
 // DH-1679: Running now and Done, last 24 hours share these columns; a title wraps in its cell (OVERVIEW_STYLE).
-const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Elapsed'];
+const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
+const two = (n) => String(n).padStart(2, '0');
+// DH-1694: a build's start in the machine's time zone, as `8 Dec 21:53`; hovering shows the full date, time and zone.
+function startedCell(ms, why) {
+  if (!Number.isFinite(ms)) return `<td>${dash(why)}</td>`;
+  const d = new Date(ms);
+  const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`, time = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  const zone = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value ?? '';
+  return `<td><time datetime="${d.toISOString()}" title="${esc(`${day} ${d.getFullYear()}, ${time}:${two(d.getSeconds())} ${zone}`.trim())}">${day} ${time}</time></td>`;
+}
 const titleCell = (titles, id) => `<td class="ov-title">${esc(id ? titles.get(id) ?? '' : '')}</td>`;
 const workflowLink = (p, run, workflow) => `<a class="run-link" href="${runHref(p, run)}">${esc(workflow ?? 'unnamed workflow')}</a>`;
 
-const runRows = (p, listed, titles) => listed.map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td>${titleCell(titles, r.task)}<td>${workflowLink(p, r.run, r.workflow)}${r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : ''}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
+const runRows = (p, listed, titles) => listed.map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td>${titleCell(titles, r.task)}<td>${workflowLink(p, r.run, r.workflow)}${r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : ''}</td><td>${esc(r.step)}</td>${startedCell(r.started, 'Archon names no start time')}<td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
 
 // The report's waiting, accepted and running tasks' titles, from the page's kept task list (the Backlog's start read);
 // the list is read only when a task needs a title.
@@ -53,7 +63,7 @@ async function titlesOf(p, read, running) {
 const BUILD = 'hornbook-task';
 
 // DH-1679: each done task's newest build run and its first build's start, from the run journal's verdict rows (newest
-// first) and their run records. Only the done tasks' build runs have their records read.
+// first) and their run records; DH-1694: and the newest build run's own start (`last`). Only the done tasks' build runs have their records read.
 function builds(p, journal) {
   const ids = new Set((p.done ?? []).map((d) => d.id));
   const out = new Map();
@@ -62,9 +72,10 @@ function builds(p, journal) {
   for (const v of journal.verdicts) {
     const launch = journal.launches.get(v.run);
     if (!ids.has(launch?.task) || (launch.workflow ?? v.workflow) !== BUILD) continue;
-    const b = out.get(launch.task) ?? { run: v.run, workflow: launch.workflow ?? v.workflow, start: null };
+    const b = out.get(launch.task) ?? { run: v.run, workflow: launch.workflow ?? v.workflow, start: null, last: null };
     const start = Date.parse(readRecord(v.artifacts).record?.startedAt);
     if (Number.isFinite(start) && (b.start === null || start < b.start)) b.start = start;
+    if (Number.isFinite(start) && b.last === null && v.run === b.run) b.last = start;
     out.set(launch.task, b);
   }
   return out;
@@ -75,7 +86,7 @@ function doneRows(p, titles, journal) {
   return (p.done ?? []).map((d) => {
     const b = found.get(d.id);
     const elapsed = b?.start != null ? duration(Date.parse(d.at) - b.start) : null;
-    return `<tr><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td><td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
+    return `<tr><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
   });
 }
 
@@ -189,7 +200,7 @@ table.ov-table td.ov-title{min-width:9em}
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', manual: 'overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value linking its view. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked) as Task, Title, Workflow, Step and Elapsed, each panel one line when empty. <strong>Done, last 24 hours</strong> lists the tasks accepted in that window in the same columns: the workflow of the task\'s last build run, how it ended, and the time from its first build start to its acceptance (a dash when the run journal does not hold it), the first 8 shown and the rest folded. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks; a value still being read shows a grey placeholder of its size.',
+  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value linking its view. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked) as Task, Title, Workflow, Step, Started (the date and time in this machine\'s time zone; hover it for the full date, time and zone) and Elapsed, each panel one line when empty. <strong>Done, last 24 hours</strong> lists the tasks accepted in that window in the same columns: the workflow of the task\'s last build run, how it ended, when that run started, and the time from its first build start to its acceptance (a dash when the run journal does not hold it), the first 8 shown and the rest folded. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks; a value still being read shows a grey placeholder of its size.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
   route: ({ project, parts, query, ctx, projects, read, metrics, signal }) => {
     if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal, query);

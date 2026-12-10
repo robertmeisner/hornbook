@@ -194,8 +194,9 @@ test('integration-check blocks by name when the integrated patch cannot be compu
 
 test('rangeReasons: an uncomputable patch blocks on each side and on both, and is never read as a matching or differing patch', async () => {
   const { rangeReasons } = await import('../components/backlog/lib/state.mjs');
+  const id = (patches) => (a, b) => (patches[`${a}..${b}`] === undefined ? 'x' : patches[`${a}..${b}`]);
   const ctx = (patches, base = null) => ({
-    id: 'DH-1', ask: () => ({ isAncestor: () => true, mergeBase: () => base, patchId: (a, b) => (patches[`${a}..${b}`] === undefined ? 'x' : patches[`${a}..${b}`]) }),
+    id: 'DH-1', ask: () => ({ isAncestor: () => true, mergeBase: () => base, patchId: id(patches), contextPatchId: id(patches) }),
     batchBaseline: 'B', reviewedHead: 'R', codeRechecks: [], implementers: new Set(), codeAdjudications: [],
   });
   const range = { base: 'T', head: 'C' };

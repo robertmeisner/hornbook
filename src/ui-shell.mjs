@@ -234,7 +234,7 @@ function switcher(projects, current, view, views, all) {
 // DH-1259: the nav reads in the mockup order; any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
 // On All projects the Overview links `/overview` and every other entry the first named project.
-const NAV_ORDER = ['overview', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
+const NAV_ORDER = ['overview', 'tasks', 'pipeline', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 function nav(views, view, key, all) {

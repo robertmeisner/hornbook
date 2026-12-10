@@ -1,20 +1,20 @@
 name: hornbook-groom
-# hb:about Turns a rough task into one ready to build: a drafter writes it, two reviewers challenge it and a synthesizer merges their findings, up to three rounds. The coordinator starts it with hb run hornbook-groom after writing or repairing a task. It produces the refined task proposal and the review findings and receipts that the READY decision reads.
+# hb:about Turns a rough task into one clear enough to build, by having it written and then challenged by independent reviewers. A drafter writes it, two reviewers challenge it and a synthesizer merges their findings, for up to three rounds. The coordinator starts it with hb run hornbook-groom; it produces the refined task proposal and the findings and receipts the READY decision reads.
 description: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
 provider: codex
 model: gpt-6.2-sol
 effort: high
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.416 81d66231b30b6326618a24b99577e245a57fcbc0dc9b0f33adeb24dab2000da5
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
-    # hb:about Fetches the ledger and saves the task, with the tasks it names, to task.json, so every later step reads the same task.
+    # hb:about Reads the task and the tasks it mentions, so every later step works from the same copy. It fetches the ledger and saves them to task.json.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -23,7 +23,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs groom-facts "$ARTIFACTS_DIR"
 
   - id: baseline-check # hb:gate
-    # hb:about Runs the project checks on the task baseline and records failing ones as red, so reviewers know what was broken before the task.
+    # hb:about Runs the project's checks before the task changes anything, so reviewers know what was already broken. Failing checks on the task baseline are recorded as red.
     # hb:lane Prepare
     depends_on: [load]
     bash: |
@@ -32,7 +32,7 @@ nodes:
 
   # A claimed or already implemented task is fixed: the drafter and reviewers read this verdict and never split it.
   - id: split-state # hb:gate
-    # hb:about Records whether the task is fixed (claimed or holding commits of its own), because a fixed task is tightened and never split.
+    # hb:about Notes whether work on the task has already started, because such a task is tightened, never split into smaller ones. A task is fixed when it is claimed or holds commits of its own.
     # hb:lane Prepare
     depends_on: [load]
     bash: |
@@ -41,7 +41,7 @@ nodes:
 
   # A scripted, model-free pack of the files, test naming and check command the drafter starts from (DH-1053).
   - id: context-pack
-    # hb:about Lists the repository files that match the task's words, without a model, so the drafter explores less before drafting.
+    # hb:about Finds the project files that relate to the task, without an AI model, so the writer spends less time searching. It lists the repository files that match the task's words.
     # hb:lane Prepare
     depends_on: [split-state]
     bash: |
@@ -51,7 +51,7 @@ nodes:
   # Draft, grill and synthesize until no material finding remains; hb build unrolls the rounds and the limit fails the run.
   # refine-cycle: round 1 of 3
   - id: draft-r1
-    # hb:about The drafter writes or repairs the task proposal from the task, the context pack and the previous round's findings.
+    # hb:about An AI writer drafts the task, or repairs it after the last round's review. It works from the task, the context pack and the previous round's findings.
     # hb:lane Drafter
     depends_on: [context-pack]
     provider: claude
@@ -114,7 +114,7 @@ nodes:
       Do not edit the repository or the backlog/ folder. If you create a file to cite as evidence, such as a command's request, result or exit code, write it under $ARTIFACTS_DIR/step-evidence/draft-r1/ and cite that path, never a file in the OS temporary folder, which cleanup deletes after the run. Do not run the scripts in .archon/workflows/hornbook/.shared/; the workflow's own steps check your draft.
 
   - id: check-proposal-r1
-    # hb:about Checks that the proposal is a valid task file with the same id, PO and owner that the task script reads back whole, so reviewers see a sound draft.
+    # hb:about Checks that the draft is a well formed task before reviewers spend time on it. It must be a valid task file with the same id, PO and owner that the task script reads back whole.
     # hb:lane Drafter
     depends_on: [draft-r1, baseline-check]
     bash: |
@@ -134,7 +134,7 @@ nodes:
   # From round 2 on: whether the reviewers and the synthesis continue their previous round (resume) or start fresh
   # (fresh), because that round was refused or itself ran fresh and left no session to continue (DH-744).
   - id: grill-route-r1
-    # hb:about Chooses one combined review for a small round-one draft and the two reviewers otherwise, so review effort fits the task.
+    # hb:about Picks one combined review for a small first draft and two separate reviewers otherwise, so review effort fits the task.
     # hb:lane Checks and gates
     depends_on: [check-proposal-r1]
     bash: |
@@ -142,7 +142,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs grill-route "$ARTIFACTS_DIR" 1
 
   - id: grill-structure-r1
-    # hb:about A reviewer that did not write the task looks for missing scope, criteria nobody can observe and an unclear outcome, and rechecks open findings.
+    # hb:about A reviewer who did not write the task checks that its goal is clear, its scope complete and its criteria observable. It also rechecks open findings.
     # hb:lane Structure reviewer
     depends_on: [check-proposal-r1, grill-route-r1]
     provider: claude
@@ -214,7 +214,7 @@ nodes:
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
 
   - id: grill-risk-r1
-    # hb:about A second reviewer, in parallel, looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks.
+    # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
     # hb:lane Risk reviewer
     depends_on: [check-proposal-r1, grill-route-r1]
     provider: claude
@@ -287,7 +287,7 @@ nodes:
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: save-grills-r1
-    # hb:about Saves the round's reviewer findings, so the synthesis and the ledger read one record.
+    # hb:about Saves this round's reviewer findings, so the next steps and the ledger read one record.
     # hb:lane Checks and gates
     depends_on: [grill-structure-r1, grill-risk-r1]
     trigger_rule: none_failed_min_one_success
@@ -299,7 +299,7 @@ nodes:
       printf '%s' "$b" | node .archon/workflows/hornbook/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk 1
 
   - id: synthesis-route-r1
-    # hb:about Skips the synthesis model when no reviewer reports a blocker and every open finding was resolved; otherwise asks for a merge.
+    # hb:about Skips merging the reviews when no reviewer found a serious problem and nothing is left open. Otherwise it asks the synthesis model for a merge.
     # hb:lane Synthesizer
     depends_on: [save-grills-r1]
     bash: |
@@ -307,7 +307,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs synthesis-route "$ARTIFACTS_DIR" 1
 
   - id: synthesize-r1
-    # hb:about Merges and deduplicates the round's reviewer findings into one list the drafter repairs from.
+    # hb:about An AI model merges the reviewers' findings into one list without repeats, for the writer to repair from.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r1]
     provider: claude
@@ -340,7 +340,7 @@ nodes:
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
 
   - id: save-synthesis-r1
-    # hb:about Saves the merged findings and counts the material ones, which decide whether another round runs.
+    # hb:about Saves the merged findings and counts the serious ones, which decide whether another round runs.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r1, synthesize-r1]
     trigger_rule: none_failed_min_one_success
@@ -350,7 +350,7 @@ nodes:
       printf '%s' "$s" | node .archon/workflows/hornbook/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR" 1
 
   - id: refine-cycle-check-r1
-    # hb:about Repeats draft, review and synthesis for up to three rounds until a round leaves no blocker finding; fails when no round settles.
+    # hb:about Repeats writing and reviewing the task for up to three rounds, until reviewers find no serious problem. Each round is draft, review and synthesis; it fails when no round settles.
     # hb:lane Checks and gates
     depends_on: [save-synthesis-r1]
     trigger_rule: all_done
@@ -359,7 +359,7 @@ nodes:
 
   # refine-cycle: round 2 of 3
   - id: draft-r2
-    # hb:about The drafter writes or repairs the task proposal from the task, the context pack and the previous round's findings.
+    # hb:about An AI writer drafts the task, or repairs it after the last round's review. It works from the task, the context pack and the previous round's findings.
     # hb:lane Drafter
     depends_on: [refine-cycle-check-r1, context-pack, baseline-check]
     when: "$refine-cycle-check-r1.output == 'open'"
@@ -423,7 +423,7 @@ nodes:
       Do not edit the repository or the backlog/ folder. If you create a file to cite as evidence, such as a command's request, result or exit code, write it under $ARTIFACTS_DIR/step-evidence/draft-r2/ and cite that path, never a file in the OS temporary folder, which cleanup deletes after the run. Do not run the scripts in .archon/workflows/hornbook/.shared/; the workflow's own steps check your draft.
 
   - id: check-proposal-r2
-    # hb:about Checks that the proposal is a valid task file with the same id, PO and owner that the task script reads back whole, so reviewers see a sound draft.
+    # hb:about Checks that the draft is a well formed task before reviewers spend time on it. It must be a valid task file with the same id, PO and owner that the task script reads back whole.
     # hb:lane Drafter
     depends_on: [draft-r2, baseline-check]
     bash: |
@@ -443,7 +443,7 @@ nodes:
   # From round 2 on: whether the reviewers and the synthesis continue their previous round (resume) or start fresh
   # (fresh), because that round was refused or itself ran fresh and left no session to continue (DH-744).
   - id: resume-route-r2
-    # hb:about From round two, decides whether the reviewers and the synthesis continue their previous sessions or start fresh, as after a refused draft.
+    # hb:about Decides whether the reviewers continue their earlier conversation or start fresh, from the second round on. The synthesis follows the same choice; a refused draft starts fresh.
     # hb:lane Checks and gates
     depends_on: [check-proposal-r2]
     bash: |
@@ -453,7 +453,7 @@ nodes:
   # The grill route (DH-1280): a small draft (size class S) gets one combined grill, grill-structure with the risk
   # review folded in (combined); any other draft gets the structure and risk pair (pair). Later rounds keep the choice.
   - id: grill-route-r2
-    # hb:about Chooses one combined review for a small round-one draft and the two reviewers otherwise, so review effort fits the task.
+    # hb:about Picks one combined review for a small first draft and two separate reviewers otherwise, so review effort fits the task.
     # hb:lane Checks and gates
     depends_on: [check-proposal-r2]
     bash: |
@@ -461,7 +461,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs grill-route "$ARTIFACTS_DIR" 2
 
   - id: grill-structure-r2
-    # hb:about A reviewer that did not write the task looks for missing scope, criteria nobody can observe and an unclear outcome, and rechecks open findings.
+    # hb:about A reviewer who did not write the task checks that its goal is clear, its scope complete and its criteria observable. It also rechecks open findings.
     # hb:lane Structure reviewer
     depends_on: [check-proposal-r2, grill-route-r2, resume-route-r2]
     when: "$resume-route-r2.output == 'resume'"
@@ -534,7 +534,7 @@ nodes:
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
 
   - id: grill-structure-fresh-r2
-    # hb:about A reviewer that did not write the task looks for missing scope, criteria nobody can observe and an unclear outcome, and rechecks open findings.
+    # hb:about A reviewer who did not write the task checks that its goal is clear, its scope complete and its criteria observable. It also rechecks open findings.
     # hb:lane Structure reviewer
     depends_on: [check-proposal-r2, grill-route-r2, resume-route-r2]
     when: "$resume-route-r2.output == 'fresh'"
@@ -607,7 +607,7 @@ nodes:
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
 
   - id: grill-risk-r2
-    # hb:about A second reviewer, in parallel, looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks.
+    # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
     # hb:lane Risk reviewer
     depends_on: [check-proposal-r2, grill-route-r2, resume-route-r2]
     when: "$grill-route-r2.output == 'pair' && $resume-route-r2.output == 'resume'"
@@ -680,7 +680,7 @@ nodes:
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: grill-risk-fresh-r2
-    # hb:about A second reviewer, in parallel, looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks.
+    # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
     # hb:lane Risk reviewer
     depends_on: [check-proposal-r2, grill-route-r2, resume-route-r2]
     when: "$grill-route-r2.output == 'pair' && $resume-route-r2.output == 'fresh'"
@@ -753,7 +753,7 @@ nodes:
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: save-grills-r2
-    # hb:about Saves the round's reviewer findings, so the synthesis and the ledger read one record.
+    # hb:about Saves this round's reviewer findings, so the next steps and the ledger read one record.
     # hb:lane Checks and gates
     depends_on: [grill-structure-r2, grill-structure-fresh-r2, grill-risk-r2, grill-risk-fresh-r2]
     trigger_rule: none_failed_min_one_success
@@ -769,7 +769,7 @@ nodes:
       printf '%s' "$b" | node .archon/workflows/hornbook/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk 2
 
   - id: synthesis-route-r2
-    # hb:about Skips the synthesis model when no reviewer reports a blocker and every open finding was resolved; otherwise asks for a merge.
+    # hb:about Skips merging the reviews when no reviewer found a serious problem and nothing is left open. Otherwise it asks the synthesis model for a merge.
     # hb:lane Synthesizer
     depends_on: [save-grills-r2]
     bash: |
@@ -777,7 +777,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs synthesis-route "$ARTIFACTS_DIR" 2
 
   - id: synthesize-r2
-    # hb:about Merges and deduplicates the round's reviewer findings into one list the drafter repairs from.
+    # hb:about An AI model merges the reviewers' findings into one list without repeats, for the writer to repair from.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r2]
     when: "$synthesis-route-r2.output == 'merge'"
@@ -810,7 +810,7 @@ nodes:
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
 
   - id: synthesize-fresh-r2
-    # hb:about Merges and deduplicates the round's reviewer findings into one list the drafter repairs from.
+    # hb:about An AI model merges the reviewers' findings into one list without repeats, for the writer to repair from.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r2]
     when: "$synthesis-route-r2.output == 'merge_fresh'"
@@ -843,7 +843,7 @@ nodes:
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
 
   - id: save-synthesis-r2
-    # hb:about Saves the merged findings and counts the material ones, which decide whether another round runs.
+    # hb:about Saves the merged findings and counts the serious ones, which decide whether another round runs.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r2, synthesize-r2, synthesize-fresh-r2]
     trigger_rule: none_failed_min_one_success
@@ -855,7 +855,7 @@ nodes:
       printf '%s' "$s" | node .archon/workflows/hornbook/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR" 2
 
   - id: refine-cycle-check-r2
-    # hb:about Repeats draft, review and synthesis for up to three rounds until a round leaves no blocker finding; fails when no round settles.
+    # hb:about Repeats writing and reviewing the task for up to three rounds, until reviewers find no serious problem. Each round is draft, review and synthesis; it fails when no round settles.
     # hb:lane Checks and gates
     depends_on: [save-synthesis-r2, refine-cycle-check-r1]
     trigger_rule: all_done
@@ -864,7 +864,7 @@ nodes:
 
   # refine-cycle: round 3 of 3
   - id: draft-r3
-    # hb:about The drafter writes or repairs the task proposal from the task, the context pack and the previous round's findings.
+    # hb:about An AI writer drafts the task, or repairs it after the last round's review. It works from the task, the context pack and the previous round's findings.
     # hb:lane Drafter
     depends_on: [refine-cycle-check-r2, context-pack, baseline-check]
     when: "$refine-cycle-check-r2.output == 'open'"
@@ -928,7 +928,7 @@ nodes:
       Do not edit the repository or the backlog/ folder. If you create a file to cite as evidence, such as a command's request, result or exit code, write it under $ARTIFACTS_DIR/step-evidence/draft-r3/ and cite that path, never a file in the OS temporary folder, which cleanup deletes after the run. Do not run the scripts in .archon/workflows/hornbook/.shared/; the workflow's own steps check your draft.
 
   - id: check-proposal-r3
-    # hb:about Checks that the proposal is a valid task file with the same id, PO and owner that the task script reads back whole, so reviewers see a sound draft.
+    # hb:about Checks that the draft is a well formed task before reviewers spend time on it. It must be a valid task file with the same id, PO and owner that the task script reads back whole.
     # hb:lane Drafter
     depends_on: [draft-r3, baseline-check]
     bash: |
@@ -948,7 +948,7 @@ nodes:
   # From round 2 on: whether the reviewers and the synthesis continue their previous round (resume) or start fresh
   # (fresh), because that round was refused or itself ran fresh and left no session to continue (DH-744).
   - id: resume-route-r3
-    # hb:about From round two, decides whether the reviewers and the synthesis continue their previous sessions or start fresh, as after a refused draft.
+    # hb:about Decides whether the reviewers continue their earlier conversation or start fresh, from the second round on. The synthesis follows the same choice; a refused draft starts fresh.
     # hb:lane Checks and gates
     depends_on: [check-proposal-r3]
     bash: |
@@ -958,7 +958,7 @@ nodes:
   # The grill route (DH-1280): a small draft (size class S) gets one combined grill, grill-structure with the risk
   # review folded in (combined); any other draft gets the structure and risk pair (pair). Later rounds keep the choice.
   - id: grill-route-r3
-    # hb:about Chooses one combined review for a small round-one draft and the two reviewers otherwise, so review effort fits the task.
+    # hb:about Picks one combined review for a small first draft and two separate reviewers otherwise, so review effort fits the task.
     # hb:lane Checks and gates
     depends_on: [check-proposal-r3]
     bash: |
@@ -966,7 +966,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs grill-route "$ARTIFACTS_DIR" 3
 
   - id: grill-structure-r3
-    # hb:about A reviewer that did not write the task looks for missing scope, criteria nobody can observe and an unclear outcome, and rechecks open findings.
+    # hb:about A reviewer who did not write the task checks that its goal is clear, its scope complete and its criteria observable. It also rechecks open findings.
     # hb:lane Structure reviewer
     depends_on: [check-proposal-r3, grill-route-r3, resume-route-r3]
     when: "$resume-route-r3.output == 'resume'"
@@ -1039,7 +1039,7 @@ nodes:
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
 
   - id: grill-structure-fresh-r3
-    # hb:about A reviewer that did not write the task looks for missing scope, criteria nobody can observe and an unclear outcome, and rechecks open findings.
+    # hb:about A reviewer who did not write the task checks that its goal is clear, its scope complete and its criteria observable. It also rechecks open findings.
     # hb:lane Structure reviewer
     depends_on: [check-proposal-r3, grill-route-r3, resume-route-r3]
     when: "$resume-route-r3.output == 'fresh'"
@@ -1112,7 +1112,7 @@ nodes:
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
 
   - id: grill-risk-r3
-    # hb:about A second reviewer, in parallel, looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks.
+    # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
     # hb:lane Risk reviewer
     depends_on: [check-proposal-r3, grill-route-r3, resume-route-r3]
     when: "$grill-route-r3.output == 'pair' && $resume-route-r3.output == 'resume'"
@@ -1185,7 +1185,7 @@ nodes:
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: grill-risk-fresh-r3
-    # hb:about A second reviewer, in parallel, looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks.
+    # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
     # hb:lane Risk reviewer
     depends_on: [check-proposal-r3, grill-route-r3, resume-route-r3]
     when: "$grill-route-r3.output == 'pair' && $resume-route-r3.output == 'fresh'"
@@ -1258,7 +1258,7 @@ nodes:
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: save-grills-r3
-    # hb:about Saves the round's reviewer findings, so the synthesis and the ledger read one record.
+    # hb:about Saves this round's reviewer findings, so the next steps and the ledger read one record.
     # hb:lane Checks and gates
     depends_on: [grill-structure-r3, grill-structure-fresh-r3, grill-risk-r3, grill-risk-fresh-r3]
     trigger_rule: none_failed_min_one_success
@@ -1274,7 +1274,7 @@ nodes:
       printf '%s' "$b" | node .archon/workflows/hornbook/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk 3
 
   - id: synthesis-route-r3
-    # hb:about Skips the synthesis model when no reviewer reports a blocker and every open finding was resolved; otherwise asks for a merge.
+    # hb:about Skips merging the reviews when no reviewer found a serious problem and nothing is left open. Otherwise it asks the synthesis model for a merge.
     # hb:lane Synthesizer
     depends_on: [save-grills-r3]
     bash: |
@@ -1282,7 +1282,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs synthesis-route "$ARTIFACTS_DIR" 3
 
   - id: synthesize-r3
-    # hb:about Merges and deduplicates the round's reviewer findings into one list the drafter repairs from.
+    # hb:about An AI model merges the reviewers' findings into one list without repeats, for the writer to repair from.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r3]
     when: "$synthesis-route-r3.output == 'merge'"
@@ -1315,7 +1315,7 @@ nodes:
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
 
   - id: synthesize-fresh-r3
-    # hb:about Merges and deduplicates the round's reviewer findings into one list the drafter repairs from.
+    # hb:about An AI model merges the reviewers' findings into one list without repeats, for the writer to repair from.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r3]
     when: "$synthesis-route-r3.output == 'merge_fresh'"
@@ -1348,7 +1348,7 @@ nodes:
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
 
   - id: save-synthesis-r3
-    # hb:about Saves the merged findings and counts the material ones, which decide whether another round runs.
+    # hb:about Saves the merged findings and counts the serious ones, which decide whether another round runs.
     # hb:lane Synthesizer
     depends_on: [synthesis-route-r3, synthesize-r3, synthesize-fresh-r3]
     trigger_rule: none_failed_min_one_success
@@ -1360,7 +1360,7 @@ nodes:
       printf '%s' "$s" | node .archon/workflows/hornbook/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR" 3
 
   - id: refine-cycle-check-r3
-    # hb:about Repeats draft, review and synthesis for up to three rounds until a round leaves no blocker finding; fails when no round settles.
+    # hb:about Repeats writing and reviewing the task for up to three rounds, until reviewers find no serious problem. Each round is draft, review and synthesis; it fails when no round settles.
     # hb:lane Checks and gates
     depends_on: [save-synthesis-r3, refine-cycle-check-r2]
     trigger_rule: all_done
@@ -1368,7 +1368,7 @@ nodes:
       if node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"; then echo settled; else echo open; fi
 
   - id: refine-cycle
-    # hb:about Repeats draft, review and synthesis for up to three rounds until a round leaves no blocker finding; fails when no round settles.
+    # hb:about Repeats writing and reviewing the task for up to three rounds, until reviewers find no serious problem. Each round is draft, review and synthesis; it fails when no round settles.
     # hb:lane Checks and gates
     depends_on: [refine-cycle-check-r3]
     trigger_rule: all_done
@@ -1379,17 +1379,17 @@ nodes:
   # hb run --check records every round; then the coordinator adjudicates and the PO decides with hb task ready.
   # The integrity checks run whatever the cycle's outcome, so an unsettled run still proves what it recorded.
   - id: integrity # hb:gate
-    # hb:about Runs even after a failure: checks the harness files again, that backlog/ is unchanged and that the worktree has no uncommitted files.
+    # hb:about A safety check that runs even after a failure, so nothing is left in a bad state. Checks the harness files again, that backlog/ is unchanged and that the worktree has no uncommitted files.
     # hb:lane Checks and gates
     depends_on: [refine-cycle]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.416 81d66231b30b6326618a24b99577e245a57fcbc0dc9b0f33adeb24dab2000da5
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate
-    # hb:about Runs after integrity, even after a failure, and passes only when the last round settled.
+    # hb:about Passes the run only when the last round of review found no serious problem. Runs after integrity, even after a failure.
     # hb:lane Checks and gates
     depends_on: [integrity]
     trigger_rule: all_done

@@ -230,6 +230,7 @@ async function sessionLaunch(t) {
     assert.equal(line.run, UUID);
     assert.equal(line.workflow, 'hornbook-selftest');
     assert.equal(line.host, os.hostname());
+    assert.equal(line.archonHome, path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test'), 'DH-1693: the home the run runs under');
     const { pid } = await peer('run');
     assert.ok(alive(pid), 'the run is still going after the launch returned');
     assert.ok(alive(supervisorPid), `the supervisor is still going; log:

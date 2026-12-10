@@ -1,0 +1,72 @@
+// hb brief's Best next moves (DH-1759): at most three ranked moves, each with the numbers it rests on and the command to
+// run, from parts the brief already reads. Pure: brief.mjs passes the parts in; the brief only prints the commands.
+import { priorityRank } from '../components/backlog/lib/groom.mjs';
+
+const MAX = 3;
+// The pump's lane size when pump.lane is unset (src/pump.mjs LANE and LANE_MAX, DH-1725); a value the pump refuses
+// shows the default here too, since the pump's own warning names the bad setting.
+const LANE = 5;
+const laneSize = (setting) => (Number.isInteger(setting) && setting >= 1 && setting <= 30 ? setting : LANE);
+const entries = (part) => (Array.isArray(part) ? part : Array.isArray(part?.entries) ? part.entries : []);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// The tasks at VERIFY the pump's lane takes (DH-1665): highest priority first, ledger order within a priority, paused
+// tasks and parents skipped, up to the lane size.
+export function landingBatch(tasks, size) {
+  const order = (t) => Number(t.ordinal ?? 1e9);
+  return tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length)
+    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || order(a) - order(b) || (a.id < b.id ? -1 : 1))
+    .slice(0, size).map((t) => t.id);
+}
+
+// The command the brief prints as the task's next action (the `you` part), else the PO's approval line.
+const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
+  || `hb task ready ${id} --channel "<the PO's words and where they said them>" --as <po>`;
+
+// Every applicable move in the Scope order: landing when it is the bottleneck, runs to record (oldest first), tasks
+// waiting only for PO approval, then READY builds. `age(since)` says how long a run waits, or null.
+export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as } = {}, { age = () => null } = {}) {
+  const who = as ?? '<you>';
+  const moves = [];
+  // A lane already open is finished first (hb lane status); prep would be refused.
+  if (flow?.bottleneck && !lane?.lane && Array.isArray(tasks)) {
+    const size = laneSize(laneSetting);
+    const ids = landingBatch(tasks, size);
+    if (ids.length) {
+      moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`,
+        reason: `landing is the bottleneck: started ${flow.started.perDay}/day, landed ${flow.landed.perDay}/day, VERIFY ${flow.verify}; a lane takes up to ${size} (pump.lane)`,
+        command: `hb lane prep ${ids.join(' ')}` });
+    }
+  }
+  const time = (e) => { const t = Date.parse(e.since); return Number.isFinite(t) ? t : Infinity; };
+  const runs = entries(toRecord).filter((e) => e.kind === 'run').sort((a, b) => time(a) - time(b));
+  for (const r of runs) {
+    const waited = age(r.since);
+    moves.push({ action: `record run ${String(r.run).slice(0, 8)} of ${r.task ?? 'no task'}`,
+      reason: `${plural(runs.length, 'finished run')} wait to be recorded; this ${r.workflow} run ended ${r.status}${waited ? ` ${waited} ago` : ''}`,
+      command: `hb run --check ${r.run} --as ${who}` });
+  }
+  const approvals = (Array.isArray(backlog?.decisions) ? backlog.decisions : []).filter((d) => d.kind === 'po-approval');
+  for (const [i, d] of approvals.entries()) {
+    moves.push({ action: `approve ${d.task} READY`,
+      reason: `${d.task} is groomed and waits only for PO approval, ${i + 1} of ${approvals.length} such tasks`,
+      command: approvalCommand(d.task, you) });
+  }
+  const parallel = Array.isArray(backlog?.plan?.parallel) ? backlog.plan.parallel : [];
+  if (parallel.length) {
+    const claims = Array.isArray(backlog.claims) ? backlog.claims.length : 0;
+    moves.push({ action: `start ${plural(parallel.length, 'build')}`,
+      reason: `${plural(parallel.length, 'READY task')} can be built together now (${parallel.join(', ')}); ${plural(claims, 'claim')} in flight`,
+      command: `hb task next --parallel ${parallel.length}` });
+  }
+  return moves;
+}
+
+export const nextMoves = (parts, options) => rankMoves(parts, options).slice(0, MAX);
+
+// The brief's section: one numbered line per move, or one line when there is none.
+export function movesLines(moves) {
+  if (moves?.unavailable) return [`Best next moves: unavailable: ${moves.unavailable}`];
+  if (!moves.length) return ['Best next moves: none'];
+  return ['Best next moves', ...moves.map((m, i) => `  ${i + 1}. ${m.action} (${m.reason}): ${m.command}`)];
+}

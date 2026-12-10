@@ -2748,7 +2748,15 @@ const commands = {
       const { t, valid, selection, d, base, result } = inspect(model);
       const roles = [...(model.receipts.get('*') ?? []), ...valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may attest the diff');
-      if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
+      if (opts.attest !== 'eligible') throw refuse('attestation must be eligible and match the inspected diff digest');
+      if (opts.digest !== result.digest) {
+        // DH-1792: say what the wrong value is; the text output opens with the two 40-character commits.
+        const given = typeof opts.digest === 'string' ? opts.digest : '';
+        const want = `--digest needs the 64-character digest printed after "digest" by hb task fast-lane-diff ${id}`;
+        if (given && (given === base || given === d.reviewedHead)) throw refuse(`the given digest is the diff's ${given === base ? 'base' : 'head'} commit, not its digest; ${want}`);
+        if (!/^[0-9a-f]{64}$/.test(given)) throw refuse(`the given digest is not 64 hexadecimal characters (it has ${given.length}); ${want}`);
+        throw refuse(`the given digest is not the digest of the inspected diff, which may have changed; inspect it again with hb task fast-lane-diff ${id} and attest with its 64-character digest`);
+      }
       const reason = typeof opts.reason === 'string' ? opts.reason.trim() : '';
       if (result.supportOver && !reason) throw refuse(`${result.supportOver}; attest the overage with --reason "<why>"`);
       return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base, head: d.reviewedHead, digest: result.digest, attestation: 'eligible', ...(reason && { reason }) }, actor, 'coordinator')] };

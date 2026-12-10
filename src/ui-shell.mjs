@@ -3,6 +3,7 @@
 // the console link, and a top bar with the breadcrumb and live counters.
 import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { dash, escapeHtml as escape, newTab, repeatsBacklog } from './ui-components.mjs';
+import { duration } from './ui-flow.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { restartScript } from './ui-restart.mjs';
@@ -153,7 +154,15 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel);color:var(--muted);text-align:center}
 .is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s ease-in-out infinite}
 @keyframes hb-loading{50%{opacity:.35}}
-@media (prefers-reduced-motion: reduce){.is-loading{animation:none}}
+/* DH-1682: the shared signs of work happening now; reduced motion stops every animation, the words and clocks stay. */
+.live-dot{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;animation:hb-pulse 1.6s ease-in-out infinite}
+@keyframes hb-pulse{50%{opacity:.35;transform:scale(.75)}}
+.counter:has(.live-dot)::before{content:none}
+.attention{animation:hb-attention 1.2s ease-out 1}
+@keyframes hb-attention{from{box-shadow:0 0 0 0 var(--warn)}to{box-shadow:0 0 0 8px transparent}}
+.waiting-bar{display:block;height:3px;border-radius:var(--radius-pill);background:linear-gradient(90deg,transparent,var(--accent),transparent) no-repeat var(--accent-soft);background-size:40% 100%;animation:hb-slide 1.2s linear infinite}
+@keyframes hb-slide{from{background-position:-100% 0}to{background-position:200% 0}}
+@media (prefers-reduced-motion: reduce){.is-loading,.live-dot,.attention,.waiting-bar{animation:none}}
 [data-stage=IDEA]{--dot:#64748b}[data-stage=REFINING]{--dot:#d97706}[data-stage=READY]{--dot:#0d9488}[data-stage=IMPLEMENTING]{--dot:#2563eb}[data-stage=REVIEW]{--dot:#7c3aed}[data-stage=VERIFY]{--dot:#0891b2}[data-stage=ACCEPTANCE]{--dot:#c2410c}[data-stage=DONE]{--dot:#16a34a}[data-stage=CLOSED]{--dot:#9ca3af}
 .card-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);transition:box-shadow .15s,border-color .15s}
@@ -168,7 +177,6 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .detail p{margin:0;white-space:pre-line}
 .criteria,.findings,.advice,.history{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .criteria li,.history li{padding:9px 12px;background:var(--panel-2);border-radius:10px}
-.criteria .done{color:var(--muted);text-decoration:line-through}
 .finding,.advice-item{padding:10px 12px;background:var(--panel-2);border-radius:10px}
 .finding .severity,.advice-item .severity{display:inline-block;padding:0 8px;margin-right:8px;border-radius:999px;background:var(--warn-bg);font-size:12px;font-weight:650;color:var(--warn)}
 .history .type{font-weight:650;margin-right:8px}
@@ -241,6 +249,15 @@ function nav(views, view, key, all) {
 export const reloadScript = (boot) => `(function(){var B=${JSON.stringify(String(boot)).replace(/</g, '\\u003c')},done=false;
 setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(!done&&j&&j.boot&&j.boot!==B){done=true;location.reload()}},function(){})},10000);})();`;
 
+// DH-1682: every `time.ticking` counts up each second from its datetime in the server's elapsed format (`duration`,
+// serialised from src/ui-flow.mjs, so both agree); aria-live off keeps a clock in a status region from being read out
+// every second.
+const CLOCK_SCRIPT = `(function(){var duration=${duration};
+function tick(){var t=document.querySelectorAll('time.ticking'),now=Date.now();for(var i=0;i<t.length;i++){var d=duration(now-Date.parse(t[i].getAttribute('datetime')));t[i].setAttribute('aria-live','off');if(d!==null)t[i].textContent=d}}
+tick();setInterval(tick,1000);})();`;
+// Only a page holding a ticking clock carries the script, so the other pages keep no timer.
+const TICKING = /<time\b[^>]*\bclass="(?:[^"]*\s)?ticking[\s"]/;
+
 // DH-1430: the newer-release banner, when the active release is no longer the one the page started on. DH-1599: it
 // carries the restart token, and the Restart dashboard button, its status line and script only with an owned restart path.
 const releaseBanner = ({ running, active, command, token = '', owned = false }, boot) => `<p class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''}</p>${owned ? `<script id="release-restart">${restartScript(boot, token, command)}</script>` : ''}`;
@@ -254,7 +271,7 @@ function runningCounter(running) {
   const { count, paused = 0, unread: some, error } = typeof running === 'number' ? { count: running } : running ?? {};
   if (!Number.isInteger(count)) return `<span class="counter running unread">${dash(unread(error ?? 'no answer'))} running</span>`;
   const mark = Array.isArray(some) ? ` <span class="dash" title="${escape(partly(some))}">?</span>` : '';
-  return `<span class="counter running">${count} running${mark}</span>${paused ? `<span class="counter paused">${paused} paused</span>` : ''}`;
+  return `<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${count} running${mark}</span>${paused ? `<span class="counter paused">${paused} paused</span>` : ''}`;
 }
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
@@ -310,5 +327,5 @@ ${stop ? `<button type="button" class="control stop-button" id="stop-button" dat
 ${notice ? releaseBanner(notice, boot) : ''}<main class="main">${content}</main>
 </div>
 </div>
-${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;
+${TICKING.test(content) ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;
 }

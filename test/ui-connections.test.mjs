@@ -24,11 +24,11 @@ const LIVE = (states = {}) => ({ states: new Map(Object.entries(states)), unavai
 
 // The Tasks page's Links layout over `tasks`, with the reads it made; `allDone` is `?done=all` and `selected` the chosen
 // task, whose pane reads find nothing.
-function render(tasks, { runs = LIVE(), allDone = false, selected = null } = {}) {
+function render(tasks, { runs = LIVE(), allDone = false, selected = null, key = project.key } = {}) {
   const reads = [];
   const read = (args) => { reads.push(args); return args[0] === 'list' ? { tasks } : args[0] === 'show' ? { id: args[1], meta: { title: 'Shown' } } : {}; };
-  const href = (over) => tasksHref(project.key, { task: selected, links: '1', allDone, ...over });
-  const body = tasksBoard(project, { read, runs, allDone, selected, href, ctx: { now: 0 } });
+  const href = (over) => tasksHref(key, { task: selected, links: '1', allDone, ...over });
+  const body = tasksBoard({ ...project, key }, { read, runs, allDone, selected, href, ctx: { now: 0 } });
   return { body, reads };
 }
 // The diagram's style, which the Tasks page carries.
@@ -279,13 +279,13 @@ function fire(target, type, props = {}) {
 
 // The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
 // every task (?done=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them, unless `query` says
-// otherwise; `rect` is the scroll box on screen.
-function live(tasks = FOCUS_TASKS, query = { allDone: true }, rect = RECT) {
+// otherwise; `rect` is the scroll box on screen and `store` the tab's sessionStorage, a new empty one by default.
+function live(tasks = FOCUS_TASKS, query = { allDone: true }, rect = RECT, store = session()) {
   const { body } = render(tasks, query);
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body.replace(scripts[0][0], ''), rect);
-  const win = { document: doc, innerHeight: 900, scrollY: 0, listeners: {}, addEventListener: (type, fn) => { win.listeners[type] = fn; } };
+  const win = { document: doc, innerHeight: 900, scrollY: 0, sessionStorage: store, listeners: {}, addEventListener: (type, fn) => { win.listeners[type] = fn; } };
   vm.runInNewContext(scripts[0][1], win);
   const q = (sel) => doc.querySelector(sel);
   const svg = q('.conn-graph');
@@ -294,6 +294,12 @@ function live(tasks = FOCUS_TASKS, query = { allDone: true }, rect = RECT) {
   const button = (name) => q('.conn-bar').querySelectorAll('.conn-zoom').find((b) => b.getAttribute('data-zoom') === name);
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
   return { body, doc, win, scroll: q('.conn-scroll'), svg, bar: q('.conn-bar'), selection: q('.conn-selection'), open: q('.conn-open'), node, edge, button, box, first: svg.getAttribute('viewBox') };
+}
+
+// A browser tab's sessionStorage: strings by key.
+function session() {
+  const items = new Map();
+  return { items, getItem: (k) => items.get(k) ?? null, setItem: (k, v) => { items.set(k, String(v)); } };
 }
 
 // The diagram point under a client point, as an SVG viewBox with the default xMidYMid meet maps it into the SVG's rect r.
@@ -497,19 +503,22 @@ function framesLit({ svg, box }, rect, scale, what) {
   near(r.width / box()[2], scale, `${what}: pixels per unit`);
 }
 
-test('a selection centres its lit tasks in the scroll box at the largest scale up to full size, not under 11/12; clearing keeps the view, Fit restores the first', () => {
+test('Fit with a selection centres its lit tasks in the scroll box at the largest scale up to full size, not under 11/12; clearing keeps the view, Fit restores the first', () => {
   const page = live();
   const { svg, node, box, button, first } = page;
   assert.ok(svg.getBoundingClientRect().width > RECT.width, 'the diagram is wider than the scroll box');
   fire(node('DH-6'), 'click');
+  fire(button('fit'), 'click');
   const wide = litBox(svg)[2];
   assert.ok(wide > RECT.width * 12 / 11, 'the chain is wider than the box at 11/12');
   centredOnTask(page, 'DH-6', 'DH-6 in a narrow box');
   // A box a little narrower than the chain: the view zooms out to fit it, between 11/12 and full size.
   const rect = { left: 10, top: 20, width: wide / 1.04, height: 900 }, roomy = live(FOCUS_TASKS, { allDone: true }, rect);
   fire(roomy.node('DH-6'), 'click');
+  fire(roomy.button('fit'), 'click');
   framesLit(roomy, rect, 1 / 1.04, 'DH-6 in a box 1/1.04 of its width');
   fire(node('DH-7'), 'click');
+  fire(button('fit'), 'click');
   framesLit(page, RECT, 1, 'DH-7 alone');
   const kept = svg.getAttribute('viewBox');
   fire(svg, 'click');
@@ -523,7 +532,8 @@ test('DH-1481: a chain too tall for the box at 11/12 is drawn at 11/12 with the 
   const page = live(tasks);
   fire(page.node('DH-15'), 'click');
   assert.deepEqual(fadedOf(page.svg), [], 'the whole chain is lit');
-  centredOnTask(page, 'DH-15', 'a click');
+  fire(page.button('fit'), 'click');
+  centredOnTask(page, 'DH-15', 'Fit');
 });
 
 test('DH-1481: a chosen task whose lit path is wider than the box starts and fits at 11/12, centred on the task', () => {
@@ -677,14 +687,17 @@ test('DH-1481: one toolbar holds the legend, the three zoom buttons and the sele
 
 // DH-1481 criterion 3: Fit with a task selected frames its lit path again, not the first view.
 test('DH-1481: Fit with a task selected frames that task\'s lit path, not the first view', () => {
-  const { svg, scroll, node, box, button, first } = live();
+  const page = live(), { svg, scroll, node, box, button, first } = page;
   fire(node('DH-6'), 'click');
+  fire(button('fit'), 'click');
   const framed = box();
-  assert.notEqual(svg.getAttribute('viewBox'), first, 'the selection framed its path');
+  assert.notEqual(svg.getAttribute('viewBox'), first, 'Fit framed the selection\'s path');
+  centredOnTask(page, 'DH-6', 'Fit');
   fire(button('in'), 'click');
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 160, clientY: 140 });
   fire(scroll, 'pointerup', { clientX: 160, clientY: 140 });
+  fire(scroll, 'click'); // the click a browser sends at the end of a drag
   assert.notDeepEqual(box(), framed, 'zoomed and panned away');
   fire(button('fit'), 'click');
   nearAll(box(), framed, 'Fit frames the lit path of DH-6');
@@ -694,6 +707,49 @@ test('DH-1481: Fit with a task selected frames that task\'s lit path, not the fi
   fire(preset.button('out'), 'click');
   fire(preset.button('fit'), 'click');
   nearAll(preset.box(), start, 'a chosen task: Fit frames its path as the first view did');
+  fire(svg, 'click');
+  fire(button('fit'), 'click');
+  assert.equal(svg.getAttribute('viewBox'), first, 'with nothing highlighted Fit shows the diagram as it first opened');
+});
+
+// DH-1680: the person's zoom and pan.
+const zoomAndPan = ({ scroll, button }) => {
+  fire(button('in'), 'click');
+  fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
+  fire(scroll, 'pointermove', { clientX: 160, clientY: 140 });
+  fire(scroll, 'pointerup', { clientX: 160, clientY: 140 });
+  fire(scroll, 'click'); // the click a browser sends at the end of a drag
+};
+
+test('DH-1680: after a zoom and pan, clicking a task highlights its path and clicking it again clears it, the view staying put', () => {
+  const page = live(), { svg, node, first } = page;
+  zoomAndPan(page);
+  const view = svg.getAttribute('viewBox');
+  assert.notEqual(view, first, 'zoomed and panned');
+  fire(node('DH-3'), 'click');
+  assert.ok(node('DH-3').classList.contains('selected') && svg.classList.contains('has-selection'), 'the click highlights DH-3');
+  assert.deepEqual(fadedOf(svg), ['DH-7'], 'and its path');
+  assert.equal(svg.getAttribute('viewBox'), view, 'the click leaves the view');
+  fire(node('DH-3'), 'click');
+  assert.ok(!svg.classList.contains('has-selection'), 'clicking it again clears the highlight');
+  assert.equal(svg.getAttribute('viewBox'), view, 'and leaves the view');
+});
+
+test('DH-1680: the view is kept per project for the tab and restored on return; only a first visit on a chosen task frames its path', () => {
+  const store = session(), page = live(FOCUS_TASKS, { allDone: true }, RECT, store);
+  zoomAndPan(page);
+  const kept = page.svg.getAttribute('viewBox');
+  assert.equal(live(FOCUS_TASKS, { allDone: true }, RECT, store).svg.getAttribute('viewBox'), kept, 'coming back starts at the kept view');
+  const opened = live(FOCUS_TASKS, { allDone: true, selected: 'DH-3' }, RECT, store);
+  assert.equal(opened.svg.getAttribute('viewBox'), kept, 'coming back on a chosen task keeps the view too');
+  assert.ok(opened.node('DH-3').classList.contains('selected'), 'with the chosen task highlighted');
+  const other = live(FOCUS_TASKS, { allDone: true, key: 'other' }, RECT, store);
+  assert.equal(other.svg.getAttribute('viewBox'), other.first, 'another project starts at its own first view');
+  const fresh = session(), first = live(FOCUS_TASKS, { allDone: true, selected: 'DH-6' }, RECT, fresh);
+  centredOnTask(first, 'DH-6', 'a first visit on a chosen task');
+  fire(first.button('out'), 'click');
+  const left = first.svg.getAttribute('viewBox');
+  assert.equal(live(FOCUS_TASKS, { allDone: true, selected: 'DH-6' }, RECT, fresh).svg.getAttribute('viewBox'), left, 'a return on it keeps the view left');
 });
 
 // DH-1481: the box fills the window under its top edge, at least 320 pixels, and follows a resize.
@@ -739,10 +795,11 @@ test('DH-1394: the finished cards stand right of the last stage column, lower th
 });
 
 // The view the script sets is the viewBox as the SVG draws it into the scroll box, which shows what overflows the SVG.
-test('DH-1394: selecting a task fits the view to its lit tasks, finished ones included', () => {
+test('DH-1394: Fit with a task selected fits the view to its lit tasks, finished ones included', () => {
   const rect = { left: 10, top: 20, width: 1400, height: 600 }, page = live(HISTORY, {}, rect);
   for (const id of ['DH-1', 'DH-2']) assert.ok(page.node(id), `${id} is in the page`);
   fire(page.node('DH-3'), 'click');
+  fire(page.button('fit'), 'click');
   for (const id of ['DH-1', 'DH-2']) assert.ok(!page.node(id).classList.contains('faded'), `the finished ${id} is lit`);
   const b = litBox(page.svg);
   framesLit(page, rect, Math.min(1, rect.width / b[2], rect.height / b[3]), 'DH-3 with its finished DH-1 and DH-2');

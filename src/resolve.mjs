@@ -2,7 +2,8 @@ import { currentWorkflow, workflowMigration } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { builderRoot } from './identity.mjs';
-import { exists, git, run, sha256, storeDir, treeHash, walk } from './util.mjs';
+import { exists, run, sha256, storeDir, treeHash, walk } from './util.mjs';
+import { withLongPaths } from './git-longpaths.mjs';
 
 export const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
 export const EXACT = /^\d+\.\d+\.\d+$/;
@@ -141,8 +142,24 @@ export function pinRemote(id, source) {
 }
 
 export const snapshotDir = (commit) => path.join(storeDir(), 'cache', 'git', commit);
-// The marker snapshotGit writes last: a folder without it is a partial snapshot an offline load must refuse.
+// The marker snapshotGit writes last, only once the checked-out files match the commit: a folder without it is a partial
+// snapshot an offline load must refuse. A marker an earlier release wrote is trusted as it is.
 export const snapshotComplete = (commit) => exists(path.join(snapshotDir(commit), '.hb-complete'));
+
+// The tracked paths of the checkout in dir that are missing or differ from the commit (DH-1709): Git on Windows can skip
+// a path that is too long and still exit 0. Gitlinks (mode 160000) have no files; lstat keeps a committed link unfollowed.
+function snapshotGaps(dir, commit, env) {
+  const gaps = new Set();
+  const status = run('git', ['-c', 'core.autocrlf=false', 'status', '--porcelain', '-z', '--untracked-files=no'], { cwd: dir, env }).stdout;
+  for (const entry of status.split('\0')) if (entry.length > 3) gaps.add(entry.slice(3));
+  for (const entry of run('git', ['ls-tree', '-r', '-z', commit], { cwd: dir, env }).stdout.split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab < 0 || entry.startsWith('160000 ')) continue;
+    const file = entry.slice(tab + 1);
+    try { fs.lstatSync(path.join(dir, file)); } catch { gaps.add(file); }
+  }
+  return [...gaps].sort();
+}
 
 // Line endings stay as committed so shell hooks keep working.
 export function snapshotGit(source, commit) {
@@ -154,10 +171,17 @@ export function snapshotGit(source, commit) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const url = repoUrl(source);
-  run('git', ['init', '-q'], { cwd: dir });
+  // On Windows core.longpaths=true for these Git processes only, as runs get it (DH-1551); no config file is written.
+  const env = withLongPaths(process.env);
+  run('git', ['init', '-q'], { cwd: dir, env });
   // The fallback takes every branch and tag: a pinned tag need not sit on the default branch, and a server may refuse fetch by SHA.
-  if (!git(dir, 'fetch', '-q', '--depth', '1', url, commit).ok) run('git', ['fetch', '-q', url, '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], { cwd: dir });
-  run('git', ['-c', 'core.autocrlf=false', 'checkout', '-q', commit], { cwd: dir });
+  if (!run('git', ['fetch', '-q', '--depth', '1', url, commit], { cwd: dir, env, allowFail: true }).ok) run('git', ['fetch', '-q', url, '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], { cwd: dir, env });
+  const checkout = run('git', ['-c', 'core.autocrlf=false', 'checkout', '-q', commit], { cwd: dir, env });
+  const gaps = snapshotGaps(dir, commit, env);
+  if (gaps.length) {
+    const said = checkout.stderr.trim().slice(-800) || 'nothing';
+    throw new Error(`snapshot of ${commit} is incomplete: ${gaps.length} files missing or changed (${gaps.slice(0, 5).join(', ')}${gaps.length > 5 ? ', ...' : ''}); git said: ${said}`);
+  }
   fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
   fs.writeFileSync(path.join(dir, '.hb-complete'), '');
   return dir;

@@ -20,9 +20,10 @@ const ID = { name: 't', email: 't@t' };
 // not be used when an afterFix tier exists, so it always fails. It also fails when out.test.txt exists and does not pin
 // out.txt's text, as a task test pinning exact output does (DH-1508). When .hornbook/suite-fails names a test file, the afterFix
 // check also fails naming that file in its HB_TEST_RESULTS, as a suite with one load-sensitive test does (DH-1510).
+// Each run appends one line to .hornbook/count when that file exists, so a test counts the check's runs (DH-1776).
 const TIERS = JSON.stringify({
   quick: { quick: 'node -e "process.exit(1)"' }, full: { test: 'node -e "process.exit(1)"' },
-  afterFix: { changed: `node -e "const fs=require('fs');const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(fs.readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}try{if(fs.readFileSync('out.test.txt','utf8')!==fs.readFileSync('out.txt','utf8')){console.error('out.test.txt pins another output');process.exit(1)}}catch{}let t;try{t=fs.readFileSync('.hornbook/suite-fails','utf8').trim()}catch{}if(t){fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:t,status:'failed'}]));console.error('suite fails '+t);process.exit(1)}"` },
+  afterFix: { changed: `node -e "const fs=require('fs');if(fs.existsSync('.hornbook/count'))fs.appendFileSync('.hornbook/count','run\\n');const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(fs.readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}try{if(fs.readFileSync('out.test.txt','utf8')!==fs.readFileSync('out.txt','utf8')){console.error('out.test.txt pins another output');process.exit(1)}}catch{}let t;try{t=fs.readFileSync('.hornbook/suite-fails','utf8').trim()}catch{}if(t){fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:t,status:'failed'}]));console.error('suite fails '+t);process.exit(1)}"` },
   singleTest: ['node', '{test}'],
 });
 const REF_LOCK = path.join(root, 'components/backlog/lib/ref-lock.mjs');
@@ -158,15 +159,17 @@ function run(task, origin = template.origin) {
   const write = (f, t) => fs.writeFileSync(path.join(repo, f), t);
   const main = git('rev-parse', 'origin/main');
   const handoff = () => JSON.parse(fs.readFileSync(path.join(out, 'conflict-handoff.json'), 'utf8'));
-  return { repo, out, head, main, gate, git, write, handoff, prepare: () => gate('conflict-prepare', out, task), finish: () => gate('conflict-finish', out) };
+  return { repo, out, head, main, gate, git, write, handoff, prepare: () => gate('conflict-prepare', out, task), first: () => gate('conflict-finish', out, '--first'), finish: () => gate('conflict-finish', out) };
 }
 
 const parents = (r) => r.git('rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1);
 const MARKER = /^(<{7}|={7}|>{7})( |$)/m;
+// One node of the shipped workflow, from its `- id:` line to the next node's.
+const nodeOf = (yaml, id) => yaml.slice(yaml.indexOf(`- id: ${id}`)).split(/\n  - id: /)[0];
 
 test('the workflow runs the resolve step only when prepare reports a conflict', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
-  const resolve = yaml.slice(yaml.indexOf('- id: resolve'), yaml.indexOf('- id: final-gate'));
+  const resolve = nodeOf(yaml, 'resolve');
   assert.match(resolve, /when: "\$prepare\.output == 'conflict'"/);
   assert.match(yaml, /node "\$gate" conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
   assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /trigger_rule: all_done[\s\S]*gate\.mjs conflict-finish "\$ARTIFACTS_DIR"[\s\S]*gate\.mjs commits "\$ARTIFACTS_DIR"/);
@@ -179,7 +182,7 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
 // under the heavy-check slot), and repairs a failure at most 3 rounds before it hands off.
 test('the resolve prompt runs the covering test files one at a time, never a tier, and repairs at most 3 rounds', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
-  const resolve = yaml.slice(yaml.indexOf('- id: resolve'), yaml.indexOf('- id: final-gate'));
+  const resolve = nodeOf(yaml, 'resolve');
   assert.match(resolve, /run, one file at a time, the test files that cover each file you changed, including the tests that read their text/);
   assert.match(resolve, /Never run a whole check tier, a configured check command, `npm test` or `node --test` without a file/);
   assert.doesNotMatch(resolve, /check-tiers\.json|checks\.json|"afterFix"|"quick"|HB_CHANGED_BASE/);
@@ -341,6 +344,105 @@ test('a file that fails again alone refuses the check, commits nothing and hands
   const [check] = checksOf(r);
   assert.equal(check.exitCode, 1);
   assert.equal(check.loadSensitive, undefined);
+});
+
+// DH-1776: the check step runs `conflict-finish --first`; a resolver's merge that fails only a check stays in progress for
+// one repair step, and the final gate's plain `conflict-finish` judges what the repair left.
+const repairOf = (r) => JSON.parse(fs.readFileSync(path.join(r.out, 'conflict-check-repair.json'), 'utf8'));
+const resolveBoth = (r, a = 'a.txt task\na.txt main\na.txt two\n') => { r.write('a.txt', a); r.write('b.txt', 'b.txt main\nb.txt task\nb.txt two\n'); };
+
+test('the workflow checks the merge in a check gate, repairs a failed check once in a fresh step, and the final gate judges it', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const check = nodeOf(yaml, 'check');
+  assert.match(check, /^- id: check # hb:gate$/m);
+  assert.match(check, /depends_on: \[prepare, resolve\]\n\s*trigger_rule: all_done/);
+  assert.match(check, /gate\.mjs conflict-finish "\$ARTIFACTS_DIR" --first/);
+  const repair = nodeOf(yaml, 'repair');
+  assert.match(repair, /depends_on: \[check\]\n\s*when: "\$check\.output == 'repair'"\n\s*context: fresh/);
+  assert.match(repair, /conflict\.json/);
+  assert.match(repair, /conflict-check-repair\.json/);
+  assert.match(repair, /one file at a time/);
+  assert.match(repair, /Never run a whole check tier/);
+  assert.match(repair, /at most 3 repair rounds/);
+  assert.match(nodeOf(yaml, 'final-gate'), /depends_on: \[check, repair\]\n\s*trigger_rule: all_done/);
+});
+
+test('repair: a resolution that fails a check stays in progress, and the repaired merge is committed', () => {
+  const r = run('DH-1');
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  resolveBoth(r, 'a.txt BROKEN\na.txt two\n');
+  const check = r.first();
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(check.stdout, 'repair\n');
+  assert.equal(r.git('rev-parse', 'HEAD'), r.head, 'nothing was committed');
+  assert.equal(r.git('rev-parse', 'MERGE_HEAD'), r.main, 'the merge is still in progress');
+  assert.equal(fs.existsSync(path.join(r.out, 'conflict-handoff.json')), false);
+  const repair = repairOf(r);
+  assert.equal(repair.check.name, 'changed');
+  assert.match(repair.output, /BROKEN in a\.txt/);
+  assert.match(fs.readFileSync(path.join(r.out, repair.check.log), 'utf8'), /BROKEN in a\.txt/, 'the first check log keeps its own name');
+  assert.match(repair.reason, new RegExp(`check changed failed.*${repair.check.log}`));
+  resolveBoth(r);
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  assert.equal(r.git('show', 'HEAD:a.txt'), 'a.txt task\na.txt main\na.txt two');
+  assert.equal(r.git('status', '--porcelain'), '');
+  assert.equal(r.gate('commits', r.out).status, 0);
+});
+
+test('repair: a failure the repair leaves is handed off naming both failures, the first as earlier', () => {
+  const r = run('DH-1');
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  resolveBoth(r);
+  failInSuite(r, false);
+  const check = r.first();
+  assert.equal(check.stdout, 'repair\n', check.stderr);
+  assert.deepEqual(repairOf(r).tests, [ALONE], 'the failing test files the check results name');
+  const fin = r.finish();
+  assert.equal(fin.status, 1, fin.stdout);
+  assert.match(fin.stderr, /coordinator: check changed failed/);
+  assert.equal(r.git('rev-parse', 'HEAD'), r.head, 'nothing was committed');
+  const handoff = r.handoff();
+  assert.equal(handoff.check.name, 'changed');
+  assert.equal(handoff.earlier.check.name, 'changed');
+  assert.match(handoff.earlier.reason, /check changed failed/);
+  assert.match(handoff.earlier.output, /suite fails/);
+  assert.deepEqual(handoff.earlier.tests, [ALONE]);
+});
+
+test('a resolution that passes at once is committed by the check step, with the check run once', () => {
+  const r = run('DH-1');
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  resolveBoth(r);
+  r.write('.hornbook/count', '');
+  const check = r.first();
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(check.stdout, 'merged\n');
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  assert.equal(fs.readFileSync(path.join(r.repo, '.hornbook/count'), 'utf8'), 'run\n');
+  assert.equal(fs.existsSync(path.join(r.out, 'conflict-check-repair.json')), false);
+});
+
+test('a clean merge whose check fails is handed off by the check step, and the final gate repeats the reason', () => {
+  const r = run('DH-2');
+  assert.equal(r.prepare().stdout.trim(), 'clean');
+  failInSuite(r, false);
+  const check = r.first();
+  assert.equal(check.status, 1, check.stdout);
+  assert.equal(check.stdout, '');
+  assert.equal(fs.existsSync(path.join(r.out, 'conflict-check-repair.json')), false);
+  const text = fs.readFileSync(path.join(r.out, 'conflict-handoff.json'), 'utf8');
+  const { reason } = JSON.parse(text);
+  assert.match(reason, /check changed failed/);
+  const fin = r.finish();
+  assert.equal(fin.status, 1, fin.stdout);
+  assert.ok(fin.stderr.includes(`coordinator: ${reason}`), fin.stderr);
+  assert.equal(fs.readFileSync(path.join(r.out, 'conflict-handoff.json'), 'utf8'), text, 'the hand-off is unchanged');
+  assert.equal(r.git('rev-parse', 'HEAD'), r.head);
 });
 
 // DH-1494 (issue #120): the integration side moved the conflicted block into moved.txt; the resolver carries the task's

@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.411",
-  "content": "58fa887395c6b560fa77d33f86736ad388eeb59f7ddce305d83e7b120f12d077",
-  "lockFingerprint": "2beeb1c94588f4d47dfeb670c465d763074d411234f038692729268e4ecfacbc",
+  "release": "hornbook-0.12.414",
+  "content": "07cde8a91b98abf049885cbfd20c9b640ebc8bca87e0683e7deeb149e87888e6",
+  "lockFingerprint": "039cb69744071be7d1c5f56ceb95539ec3a3193cb3ead6c4db50ede6c0aac48b",
   "builder": {
-    "version": "0.12.411",
-    "fingerprint": "faedaff71808b65b0079fdbb6c8e8b8a4d4fa3cf55730076db31b74da51df934",
-    "hostFingerprint": "ec7d4d7283e662fb35c02593e7553ada86e2aa964a85fcba3c05f5ad07b53ea9",
+    "version": "0.12.414",
+    "fingerprint": "41765a91205799c47dab963aef00f63c0528108e89e340a6f7e70eefe3cbee96",
+    "hostFingerprint": "4ddd122d35d310d83880173d579e60e450cb2a549a4cf52a734ddae355f52d4f",
     "revision": null,
-    "sourceContent": "3922f046e1854a016682ad706cb43d06dc2b5e84a8b8f065f2abd9fa8bd03714",
-    "source": "files:3922f046e1854a016682ad706cb43d06dc2b5e84a8b8f065f2abd9fa8bd03714"
+    "sourceContent": "469355f503e96e422d127ec67753fb2ff09271334032a282e3961500c5051cb9",
+    "source": "files:469355f503e96e422d127ec67753fb2ff09271334032a282e3961500c5051cb9"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -19,6 +19,10 @@
     },
     "hornbook-conflict": {
       "resolve": {
+        "usd": 9999,
+        "samples": 0
+      },
+      "repair": {
         "usd": 9999,
         "samples": 0
       }
@@ -154,6 +158,10 @@
         "resolve": {
           "usd": 9999,
           "samples": 0
+        },
+        "repair": {
+          "usd": 9999,
+          "samples": 0
         }
       },
       "hornbook-groom": {
@@ -286,6 +294,10 @@
         "resolve": {
           "usd": 9999,
           "samples": 0
+        },
+        "repair": {
+          "usd": 9999,
+          "samples": 0
         }
       },
       "hornbook-groom": {
@@ -416,6 +428,10 @@
       },
       "hornbook-conflict": {
         "resolve": {
+          "usd": 9999,
+          "samples": 0
+        },
+        "repair": {
           "usd": 9999,
           "samples": 0
         }
@@ -551,11 +567,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.411",
-    "fingerprint": "faedaff71808b65b0079fdbb6c8e8b8a4d4fa3cf55730076db31b74da51df934",
+    "version": "0.12.414",
+    "fingerprint": "41765a91205799c47dab963aef00f63c0528108e89e340a6f7e70eefe3cbee96",
     "revision": null,
-    "source": "files:3922f046e1854a016682ad706cb43d06dc2b5e84a8b8f065f2abd9fa8bd03714",
-    "sourceContent": "3922f046e1854a016682ad706cb43d06dc2b5e84a8b8f065f2abd9fa8bd03714"
+    "source": "files:469355f503e96e422d127ec67753fb2ff09271334032a282e3961500c5051cb9",
+    "sourceContent": "469355f503e96e422d127ec67753fb2ff09271334032a282e3961500c5051cb9"
   },
   "previous": null,
   "history": []

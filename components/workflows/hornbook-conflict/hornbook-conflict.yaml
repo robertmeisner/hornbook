@@ -1,6 +1,6 @@
 name: hornbook-conflict
-# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in and one fresh agent resolves the conflicted files, the files their code moved into and the task's changed files. Started with hb run hornbook-conflict, or hb pump --land after a conflict; it produces one checked merge commit, and a recheck is a separate run.
-description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
+# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in; one fresh agent resolves the conflicted, carried and task-changed files. Started by hb run hornbook-conflict or hb pump --land. If the merge fails one check, one more fresh agent repairs it once and the checks rerun; it makes one checked merge commit.
+description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge. The check gate runs these checks first; when the agent's resolution fails only a check, not timed out, the merge stays in progress and one more fresh agent repairs it from that check's output, then the final gate runs them again and hands off a second failure naming the first as earlier, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
@@ -60,14 +60,45 @@ nodes:
 
       End with a short summary: each conflicted, carried and taskChanged file you changed or left conflicted, and how you resolved it, or why you left it.
 
-  # Runs after a skipped resolve too (a clean merge). Commits the merge or refuses with conflict-handoff.json.
-  # conflict-finish checks the merged tree against the release origin/<integration> holds, not this run's release, so hb
-  # run starts this workflow on a task branch one release behind when the branch's own copy carries the line below.
+  # Runs after a skipped resolve too (a clean merge). Prints exactly `merged` (committed and checked) or `repair` (the
+  # resolver's merge failed one check and stays in progress, conflict-check-repair.json names it); any other refusal writes
+  # conflict-handoff.json and fails here. conflict-finish checks the merged tree against the release origin/<integration>
+  # holds, not this run's release, so hb run starts this workflow on a task branch one release behind when the branch's
+  # own copy carries the line below.
   # hb:conflict-merged-release-check
-  - id: final-gate # hb:gate
-    # hb:about Saves the resolved merge after checking that nothing else was changed. Refuses edits outside the conflicted, carried and task-changed files or leftover conflict markers, then commits the merge.
+  - id: check # hb:gate
+    # hb:about Checks the resolved merge and saves it when the checks pass. Refuses edits outside the allowed files, conflict markers or another release; a merge failing a check stays open for repair.
     # hb:lane Gates
     depends_on: [prepare, resolve]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs conflict-finish "$ARTIFACTS_DIR" --first
+
+  # One fresh agent, only when the check gate kept the resolver's merge for a repair. The final gate runs the checks again.
+  - id: repair
+    # hb:about An AI agent fixes the merge when it failed a check. Using that check's output, it repairs the conflicted, carried and task-changed files once, uncommitted.
+    # hb:lane Resolver
+    depends_on: [check]
+    when: "$check.output == 'repair'"
+    context: fresh
+    systemPrompt: {{policy}}
+    prompt: |
+      You have no earlier context. A merge of the task's integration branch into its task branch is in progress in this worktree. An earlier agent resolved its conflicts, and the finish gate's check then failed on the merged tree. Read $ARTIFACTS_DIR/conflict.json: "task" is the task id, "head" the task branch head (ours), "theirs" the integration head (origin/<integration>), "conflicted" the files git left conflicted, "carried" the files the integration side renamed or copied a conflicted file's lines into and "taskChanged" the files the task branch changed since the merge base. The conflicted, carried and taskChanged files are the only files you may change. Read $ARTIFACTS_DIR/conflict-check-repair.json: "check" names the failed check, its command and its log file under $ARTIFACTS_DIR, "output" holds the last 40 lines of that log and "tests", when present, the failing test files; otherwise find the failing test files in the log.
+
+      Find the cause of the failure in the resolution (git diff <head> -- <file> shows what the merge changed in a file) and fix it so each file keeps the intent of both sides, under the resolve step's rules: edit a taskChanged file that is neither conflicted nor carried only to carry the integration side's change into code the task moved, or to update a task test's expected value to the output the integration side's intended change produces. Never weaken an assertion: do not remove, skip or loosen one, and do not change a test to hide a fault in the code.
+
+      Do not commit, stage, merge, rebase, reset, stash or abort; do not edit any other file; do not push.
+
+      Check your repair: when .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once first; then run, one file at a time, the failing test files and the test files that cover each file you changed. Never run a whole check tier, a configured check command, `npm test` or `node --test` without a file: the final gate runs the project's configured checks again under the machine's heavy-check slot. When a test still fails, repair the file and run it again, at most 3 repair rounds. Hand off a failure that still fails after 3 rounds, or that you cannot fix in the files you may change: name the check and the file in your answer. The final gate then commits nothing and hands the merge to the coordinator, naming both failures.
+
+      End with a short summary: the cause of the failure, each file you changed and how.
+
+  # Runs after a skipped repair too: commits the repaired merge, accepts the check gate's commit or repeats its refusal.
+  - id: final-gate # hb:gate
+    # hb:about Saves the repaired merge once the checks pass again. It accepts the check gate's commit or repeats its refusal, then checks the branch's commits and a clean worktree.
+    # hb:lane Gates
+    depends_on: [check, repair]
     trigger_rule: all_done
     bash: |
       set -euo pipefail

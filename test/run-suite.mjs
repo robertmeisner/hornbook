@@ -20,10 +20,13 @@ const RECORD = '# hb-test-concurrency ';
 // null: no cap, Node's default. With a heavy-check limit (DH-1241) every run gets the fixed share floor(cores / limit), never
 // below 2, because admission keeps at most that many suites on the machine; limit 0 disables admission and the cap.
 // Without a limit (a copy of this runner that has no admission module beside it) the cores are shared out among the
-// test runs going, and never below 2.
-export function testConcurrency({ cores, active, limit }) {
-  if (limit !== undefined) return limit > 0 ? Math.max(2, Math.floor(cores / limit)) : null;
-  return active <= 1 ? null : Math.max(2, Math.floor(cores / active));
+// test runs going, and never below 2. `workers` is the raw HB_HEAVY_WORKERS of an admitted check (DH-1644): a positive
+// integer caps the result, and is the cap when there is no other; any other value is ignored.
+export function testConcurrency({ cores, active, limit, workers }) {
+  const share = limit !== undefined ? limit : active > 1 ? active : 0;
+  const cap = share > 0 ? Math.max(2, Math.floor(cores / share)) : null;
+  const budget = /^\d+$/.test(String(workers ?? '').trim()) ? Number(String(workers).trim()) : 0;
+  return budget > 0 ? Math.min(cap ?? budget, budget) : cap;
 }
 
 const PATTERN = 'test/**/*.test.mjs';
@@ -34,8 +37,8 @@ const PATTERN = 'test/**/*.test.mjs';
 export const SCANS = ['hornbook-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
 
 // Every run gets the limit right after --test; several runs add the cap, then any reporters, before the files: the named ones, or the pattern.
-export function suiteArgs({ cores, active, limit, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [] }) {
-  const cap = testConcurrency({ cores, active, limit });
+export function suiteArgs({ cores, active, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [] }) {
+  const cap = testConcurrency({ cores, active, limit, workers });
   return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...reporters, ...files];
 }
 
@@ -140,6 +143,8 @@ const TEXT_READERS = [
   [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton check-setup deepseek dh-29-guide ' +
     'dh-509-workflow-skill-component dh-51-brief dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning groom-rounds ' +
     'guide-architecture guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
+  // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
+  [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
   [/^components\/(?!\.)(?!workflows\/\.)[^/]+\//, 'guide-architecture'],
   // guide-links reads the README and top-level Markdown and checks every entry in the guide directory.
@@ -148,8 +153,8 @@ const TEXT_READERS = [
   // Relative link destinations outside the pages enumerated above.
   [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
   [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
-  // DH-1536: the README's pictures, which readme-graphics regenerates and readme-shape requires.
-  [/^docs\/assets\/readme-(?:how-it-works|before-after|hb-ui)\.svg$/, 'guide-links readme-quickstart readme-shape'],
+  // DH-1536: the README's pictures, which readme-graphics regenerates and readme-shape requires, with their DH-1652 narrow drawings.
+  [/^docs\/assets\/readme-(?:how-it-works|before-after|hb-ui)(?:-narrow)?\.svg$/, 'guide-links readme-quickstart readme-shape'],
   [/^docs\/assets\/readme-(?:architecture|workflow)\.svg$/, 'readme-quickstart'],
   ['scripts/readme-graphics.mjs', 'readme-quickstart'],
   [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],
@@ -157,7 +162,7 @@ const TEXT_READERS = [
   // hornbook-text checks the legacy state/store spelling in these docs and in shipped text families.
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
-  [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-schema-validation'],
+  [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-about workflow-about-shipped workflow-schema-validation'],
   ['README.md', 'model-sets platform-support readme-quickstart readme-shape step-cap trial-fixture uninstall-records'],
   // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
   [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
@@ -501,13 +506,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455).
   if (selection !== undefined && ranWholeSuite(selection) && process.env.HB_CHANGED_WHOLE_SUITE) fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'the whole suite ran\n');
   const cores = os.availableParallelism();
+  // The worker budget of the admitted check this run belongs to, if any (DH-1644); the test process does not get it.
+  const workers = process.env.HB_HEAVY_WORKERS;
   // One slot of the machine-wide heavy-check limit for the whole run, unless an admitted check already runs this one (DH-1241).
   const admission = await loadAdmission();
   let limit;
   let slot = null;
   let admitted = false;
   if (admission) {
-    try { limit = admission.heavyCheckSettings(process.env).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
+    try { limit = admission.heavyCheckSettings(process.env, process.cwd()).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
     admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
     if (!admitted && limit > 0) {
       try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env }); }
@@ -524,7 +531,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } catch (e) {
     console.error(`cannot count the test runs in ${dir}: ${e.message}`);
   }
-  console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active, limit }), runningSuites: active, cores })}`);
+  console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active, limit, workers }), runningSuites: active, cores })}`);
   // The test process runs in an isolated environment of its own, in a folder removed when it ends.
   const root = testRoot(process.env, os.homedir());
   fs.mkdirSync(root, { recursive: true });
@@ -550,7 +557,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
   // The whole suite runs its quick scans first, and prints them only when one fails: the run then stops there (DH-409).
   const scans = files.length ? [] : SCANS.filter((f) => fs.existsSync(f));
-  let result = scans.length ? spawnSync(process.execPath, suiteArgs({ cores, active, limit, files: scans }), { encoding: 'utf8', env, windowsHide: true }) : null;
+  let result = scans.length ? spawnSync(process.execPath, suiteArgs({ cores, active, limit, workers, files: scans }), { encoding: 'utf8', env, windowsHide: true }) : null;
   if (result && exitCodeOf(result) !== 0) {
     process.stdout.write(result.stdout || '');
     process.stderr.write(result.stderr || '');
@@ -558,7 +565,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
     if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-    const child = spawn(process.execPath, suiteArgs({ cores, active, limit, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
+    const child = spawn(process.execPath, suiteArgs({ cores, active, limit, workers, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {
         const entry = registerSuite(dir, child.pid);

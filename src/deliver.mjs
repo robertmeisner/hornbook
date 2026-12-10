@@ -12,7 +12,7 @@ import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { packetResults } from './packet-commands.mjs';
+import { packetResults, resolveTestFiles } from './packet-commands.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -645,6 +645,9 @@ export async function deliver(project, id, actor, {
       let adopted;
       try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       if (adopted) return adopted;
+      // A groom hold (DH-1627) stops before the fast lane, which can record a selection, and before any groom.
+      const hold = state.status.groomHold;
+      if (hold) return stop(`${id} is held from grooming (${hold.reason}); delivery starts its groom once hb task groom-hold ${shellArg(id)} --clear --reason <why> --as ${shellArg(actor)} is recorded; nothing launched`, state);
       const proposal = state.status.fastLaneProposal;
       if (proposal?.eligible) {
         if (proposal.auto === true) {
@@ -954,10 +957,13 @@ export async function deliver(project, id, actor, {
     const acceptanceChecks = (criteria, release, integrated) => {
       const text = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '').join('\n') : String(criteria ?? '');
       const tokens = text.split(/[\s`'"()[\]{},;]+/).map((t) => t.replace(/[.:]+$/, ''));
-      const files = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
+      const named = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
+      // DH-1716: a bare name becomes the one path the integrated commit tracks with it, or goes to unresolved.
+      const { files, unresolved } = resolveTestFiles(project, named, integrated);
       const argv = release ? singleTestOf(project, release) : null;
       return {
         files,
+        unresolved,
         commands: argv ? files.map((file) => argv.map((x) => (x === '{test}' ? file : x)).map(shellArg).join(' ')) : [],
         note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
         // DH-1408: each criterion's allowed command, run now on the integrated head; a result changes no stage.

@@ -1,5 +1,7 @@
 # Hornbook guide: checks
 
+This page covers check tiers, check setup, Git LFS content in run worktrees and projects graded outside the harness.
+
 ## Check tiers
 
 Optionally configure `checkTiers` in `hornbook.json`:

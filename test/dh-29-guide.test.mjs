@@ -715,7 +715,7 @@ test('DH-177: the generated and installed hb-guide and playbook carry the update
     [/release notes/i, 'release notes'],
     [/tracked normal task/i, 'tracked normal task'],
     [/checks/i, 'checks'],
-    [/activat\w* after active runs drain/i, 'activation after runs drain'],
+    [/activat\w* right after it lands, with runs in flight/i, 'activation right after landing, with runs in flight (DH-1710)'],
     [/update delta/i, 'update delta'],
     [/recorded spend/i, 'spend boundary'],
     [/publication or new-recipient/i, 'publication and new-recipient authority'],

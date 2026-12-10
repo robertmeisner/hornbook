@@ -177,6 +177,8 @@ A project that keeps large files in Git LFS pays for them at setup and in every 
 - **Keeping runs light.** For runs whose checks do not read LFS content, set `GIT_LFS_SKIP_SMUDGE=1` in the environment of `hb run` or `hb deliver`, for example `GIT_LFS_SKIP_SMUDGE=1 hb deliver <id> --as <host>:<name>`: every checkout of that run then holds Git LFS pointer files instead of the content.
 - **Checks that read LFS content.** Start a run whose checks read LFS files without that variable, so its checkouts hold the real content.
 
+Which checkouts, worktrees, clones and bare repositories share LFS objects, and the commands that measure them: [Local remotes](local-remote.md#git-lfs-data-checkouts-worktrees-clones-and-bares).
+
 ### What hb adds and never touches
 
 **Legacy setup transcript.** In a test copy with its own tests, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json`, `hb apply` added 181 owned files; its setup list named 186 paths, the extra five being `harness.json`, `harness.lock.json`, `.harness/.gitignore`, `.harness/active.json` and `.harness/ledger.json`, plus the ignored release folder.
@@ -286,6 +288,8 @@ git push hb-private main
 **Recovery.** A refusal names the remote and the cause and leaves both remotes as they were. Fix the remote (`git remote get-url --all hb-private`, `git remote get-url --push --all hb-private`; keep credentials out of shared logs) and run the command again. To go back to the default route, remove `workflowRemote` from the manifest in a clone whose `origin` may hold Hornbook refs; moving a live ledger between remotes needs a separate migration. The remote and worktree requirements are in [Private workflow remote](tasks.md#private-workflow-remote).
 
 ### Reading hb doctor
+
+The `origin:` line says whether origin is the local remote `hb init --local-remote` made for this checkout path; [Local remotes](local-remote.md#where-the-local-remote-lives) explains each status and how to re-adopt a moved checkout's bare.
 
 The `step boundary` row reports whether the installed release, Linux host and dedicated Codex profile can run a protected code recheck. A maintainer selects it explicitly on a fresh recheck. Ordinary launches and console starts use their usual provider access. [Protected code rechecks](runs.md#protected-code-rechecks)
 

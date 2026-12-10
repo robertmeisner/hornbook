@@ -21,6 +21,7 @@ import { profileLines, profileStatus } from './profile-status.mjs';
 import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
+import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -613,7 +614,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   // The same inventory hb doctor's today's-spend read uses, so the brief and the doctor never count different runs.
   const client = archon ?? defaultArchon(project, 1000);
   const read = batchReader(project, [briefRead(fetch, now), LIST_ALL, LIST, ...(as === undefined ? [] : [startRead(as)]),
-    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now)], { ...process.env, HB_ACTOR: '' });
+    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now), HISTORY], { ...process.env, HB_ACTOR: '' });
   const backlog = part(() => backlogOf(project, { fetch, now, read }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {
@@ -664,7 +665,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (heldAction) you.next.lines = [heldAction];
   return {
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
-    release, runs, lane, staleBranches, backlog, changed,
+    release, runs, lane, staleBranches, backlog, flow: flowPart(read, now), changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
     quota: part(() => {
@@ -857,6 +858,7 @@ export function briefText(result, now = new Date().toISOString()) {
   section(lines, 'task branches on another release', staleRows(result.staleBranches));
   if (result.backlog?.unavailable) lines.push(`unavailable: ${result.backlog.unavailable}`);
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');
+  if (result.flow) section(lines, 'flow', unavailableRows(result.flow) ?? flowLines(result.flow).map((l) => `  ${l}`));
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));
   if (result.quota) section(lines, 'quota', quotaRows(result.quota));

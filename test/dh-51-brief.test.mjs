@@ -26,7 +26,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
 const KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
-const PART_KEYS = ['appWorktrees', 'release', 'runs', 'lane', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'quota', 'rules', 'goals'];
+const PART_KEYS = ['appWorktrees', 'release', 'runs', 'lane', 'staleBranches', 'backlog', 'flow', 'changed', 'implementGuidance', 'spend', 'quota', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
 const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
 

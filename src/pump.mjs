@@ -135,7 +135,7 @@ export function launchOutcomes(project) {
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
-//   refining() -> [{ id, condition, priority, regrill, groomHold }] in the ledger's order (priority, regrill and groomHold are missing from the
+//   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
 //   launches(since) -> { tasks, unnamed }: launchingTasks(since), and the launches Archon has not named yet as { name, pid }
@@ -645,10 +645,12 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
   const refining = io.refining().filter((t) => !t.condition && !waits.has(t.id)).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
   // A regrill makes a groom that began before it a groom of the task's earlier text: it is not adjudicated, and it does not keep the task from a new groom.
   const regrilled = (t, groom) => !!t.regrill && groom.started < Date.parse(t.regrill);
+  // A PO decline of the version a groom produced sends the task back for redrafting the same way, without the wait (DH-1826).
+  const redraft = (t, groom) => !!t.declined && groom.started < Date.parse(t.declined);
   const groomed = new Set();
   for (const t of refining) {
     const groom = last('hornbook-groom', t.id);
-    if (!groom || regrilled(t, groom)) continue;
+    if (!groom || regrilled(t, groom) || redraft(t, groom)) continue;
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
     const adjudication = last('hornbook-adjudicate', t.id);
@@ -695,9 +697,9 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     if (heldRoutes('hornbook-groom').length) break;
     if (quotaBlocked('hornbook-groom')) break;
     // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
-    // for one more, after the wait, and the key names it so that the pump starts it once.
+    // for one more, after the wait, and a PO decline at once; the key names either so that the pump starts it once.
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
-    const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}`;
+    const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}`;
     if (memo.tried.has(key) || !mine(t.id, 'its groom') || held(t.id, 'groom')) continue;
     // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
     const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
@@ -727,6 +729,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     // The read takes seconds; a hand launch may have begun meanwhile.
     if (held(t.id, 'groom')) continue;
     once(key);
+    const prior = last('hornbook-groom', t.id);
+    if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
     const result = await started('groom', 'hornbook-groom', t.id);
     if (result === true) ng++;
     if (result === WAITING) memo.tried.delete(key);

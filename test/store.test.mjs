@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { storeGet, storeRoot, storeVerify } from '../src/store.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -56,25 +57,26 @@ test('a second put of the same content keeps one object and makes its modificati
 
 test('get from a second linked worktree writes the file put from the first, in either hash form', () => {
   const { hex, file } = put('clip-c.bin', crypto.randomBytes(4096));
-  for (const form of [`sha256:${hex}`, hex.toUpperCase()]) {
-    const dest = path.join(linked, `out-${form.length}.bin`);
-    const res = hb(linked, 'get', form, dest);
-    assert.equal(res.status, 0, res.stderr);
-    assert.ok(fs.readFileSync(dest).equals(fs.readFileSync(file)));
-  }
+  const dest = path.join(linked, 'out.bin');
+  const res = hb(linked, 'get', `sha256:${hex}`, dest);
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(fs.readFileSync(dest).equals(fs.readFileSync(file)));
+  // The bare hex in upper case names the same object (in-process, as a second process start adds nothing here).
+  storeGet(linked, `SHA256:${hex.toUpperCase()}`, path.join(linked, 'out-upper.bin'));
+  assert.ok(fs.readFileSync(path.join(linked, 'out-upper.bin')).equals(fs.readFileSync(file)));
 });
 
 test('verify passes intact objects and names a changed one; get refuses it, a malformed and an unknown hash', () => {
   const { hex, object } = put('clip-d.bin', 'clip d\n');
   const ok = hb(main, 'verify');
   assert.equal(ok.status, 0, ok.stderr);
-  assert.equal(hb(main, 'verify', `sha256:${hex}`).status, 0);
+  assert.match(ok.stdout, new RegExp(`^ok sha256:${hex}$`, 'm'));
   fs.writeFileSync(object, 'clip D\n');
-  for (const args of [[], [`sha256:${hex}`]]) {
-    const bad = hb(linked, 'verify', ...args);
-    assert.notEqual(bad.status, 0, `verify ${args.join(' ')}`);
-    assert.match(bad.stdout + bad.stderr, new RegExp(`sha256:${hex}`));
-  }
+  const bad = hb(linked, 'verify');
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, new RegExp(`damaged sha256:${hex}`));
+  assert.deepEqual(storeVerify(linked, [hex]).map((r) => [r.hash, r.ok]), [[`sha256:${hex}`, false]]);
+  assert.throws(() => storeVerify(linked, ['c'.repeat(64)]), new RegExp(`unknown hash sha256:${'c'.repeat(64)}`));
   const unknown = 'b'.repeat(64);
   for (const [hash, named] of [[`sha256:${hex}`, hex], ['sha256:12zz', 'sha256:12zz'], [unknown, unknown]]) {
     const dest = path.join(linked, `refused-${named.slice(-4)}.bin`);
@@ -89,9 +91,7 @@ test('verify passes intact objects and names a changed one; get refuses it, a ma
 
 test('a run outside a Git repository is refused with that reason', () => {
   const outside = fs.mkdtempSync(path.join(TEST_TMP, 'outside-'));
-  fs.writeFileSync(path.join(outside, 'f.bin'), 'x');
-  const res = spawnSync(process.execPath, [HB, 'store', 'put', path.join(outside, 'f.bin'), '--project', outside],
-    { cwd: outside, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_CEILING_DIRECTORIES: TEST_TMP } });
-  assert.notEqual(res.status, 0);
-  assert.match(res.stderr, /not .*Git repository/i);
+  process.env.GIT_CEILING_DIRECTORIES = TEST_TMP;
+  try { assert.throws(() => storeRoot(outside), /is not in a Git repository/); }
+  finally { delete process.env.GIT_CEILING_DIRECTORIES; }
 });

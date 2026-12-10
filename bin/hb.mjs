@@ -67,6 +67,7 @@ import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, relea
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { listDeliverables, protectReference } from '../src/deliverables.mjs';
+import { storeGet, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
@@ -152,6 +153,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     the task's coordinator or PO keeps a fixed copy of one file the task depends on in
     hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it
   deliverables list [--task <id>] [--json]  protected references and preserved run outputs, with their project paths
+  store put <file> | get <hash> <dest> | verify [<hash>...]
+    keep a large file once by its SHA-256 in <git common dir>/hb-store, shared by every worktree; get and verify rehash it
   bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
     [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
@@ -535,6 +538,7 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   deliverables: 'hb deliverables protect <file> --task <id> --as host:name | hb deliverables list [--task <id>] [--json]',
+  store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
   'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
@@ -590,6 +594,7 @@ const EXAMPLE = {
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   deliverables: 'hb deliverables protect ~/Downloads/home-mockup.png --task APP-3 --as claude:coordinator',
+  store: 'hb store put renders/intro/attempt-03.mp4 (prints sha256:<hex>), then hb store get sha256:<hex> attempt-03.mp4 in any worktree',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
   'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json, then hb bench-replay run --set ../replay/replay-set.json --work ../replay/work --batch 1, then hb bench-replay report --work ../replay/work',
   report: 'hb report --since 2026-11-10',
@@ -1320,6 +1325,20 @@ const commands = {
       if (opts.json) show(items);
       else for (const i of items) console.log([i.kind, i.path ?? '-', i.sha256 ?? '-', i.task, ...(i.kind === 'output' ? [i.run, i.status] : [])].join(' '));
     } else throw new Error(`usage: ${HELP.deliverables}`);
+  },
+  // The artifact store (DH-1648); file and dest paths are read from the folder hb runs in.
+  store() {
+    const [sub, ...rest] = args;
+    if (sub === 'put' && rest.length === 1) console.log(`sha256:${storePut(project, rest[0])}`);
+    else if (sub === 'get' && rest.length === 2) storeGet(project, rest[0], rest[1]);
+    else if (sub === 'verify') {
+      const results = storeVerify(project, rest);
+      for (const r of results) {
+        if (r.ok) console.log(`ok ${r.hash}`);
+        else console.error(`hb: damaged ${r.hash}: its content hashes to ${r.actual}`);
+      }
+      if (results.some((r) => !r.ok)) process.exitCode = 1;
+    } else throw new Error(`usage: ${HELP.store}`);
   },
   bench() {
     const result = bench(project, {

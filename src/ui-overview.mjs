@@ -237,43 +237,52 @@ ${all ? summary : readable.map((p, i) => stageRow(p, lists[i])).join('')}
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div>`;
 }
 
+// DH-1857: Chromatic Motion. Panels are glass; each stage tile carries its stage's colour as a glowing top line over a
+// large tabular count; the usual-time bar is the chroma; table headers stay in sentence case (DH-1834). Running now, the
+// project summary and Quality and cost come into focus as they scroll in, within their first 180 px or their own height
+// when shorter, so the last panel finishes at the page end.
 const OVERVIEW_STYLE = `
-.ov-panel{margin:0 0 18px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
-.ov-panel h2{font-size:18px;margin:0 0 12px}
-.ov-panel h3{font-size:15px;margin:14px 0 8px}
-.ov-wait{background:var(--line);border-radius:6px;opacity:.6}
+.ov-panel{margin:0 0 18px;padding:18px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
+.ov-panel h2{font-size:var(--text-lg);margin:0 0 12px}
+.ov-panel h3{font-size:var(--text-md);margin:18px 0 8px}
+.ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
 .ov-value.ov-wait{display:inline-block;width:3em;height:1.1em;vertical-align:middle}
 table.ov-table td.ov-num,table.ov-summary th:not(:first-child),table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 table.ov-table .ov-project{color:inherit;font-weight:650;text-decoration:none}
 table.ov-table .ov-project:hover{color:var(--accent)}
-table.ov-table td.ov-num a{color:var(--accent);font-weight:650;text-decoration:none}
+table.ov-table td.ov-num a{color:var(--accent);font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;text-decoration:none}
 table.ov-table td.ov-num a:hover{text-decoration:underline}
-.ov-stage-row{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(144px,1fr));gap:8px}
-.ov-stage{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;text-decoration:none}
-.ov-stage:hover{border-color:var(--accent)}
-.ov-stage-count{color:var(--accent);font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
-.ov-stage-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--muted);overflow-wrap:normal}
+.ov-stage-row{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:8px}
+.ov-stage{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px 10px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);text-decoration:none;transition:border-color .25s,box-shadow .25s}
+.ov-stage::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--dot),transparent);box-shadow:0 0 12px var(--dot)}
+.ov-stage:hover{border-color:color-mix(in srgb,var(--dot) 55%,transparent);box-shadow:var(--glow)}
+:root[data-theme=green] .ov-stage::before{box-shadow:none}
+.ov-stage-count{color:var(--accent);font-family:var(--font-title);font-size:28px;font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.ov-stage-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--muted);overflow-wrap:normal}
 .ov-stage-name::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
 .ov-trend-wait{height:96px;margin:0 0 8px}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
 .ov-line h2{margin:0}
 .ov-none{color:var(--muted)}
 .ov-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
-.ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
-.ov-tag{padding:1px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
+.ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-left:3px solid var(--warn);border-radius:var(--radius);box-shadow:var(--shadow)}
+.ov-tag{padding:1px 8px;border-radius:var(--radius-pill);background:var(--chroma-soft);color:var(--text);font-size:12px;font-weight:600}
 .ov-card .task-link{font-size:15px;font-weight:700;text-decoration:none}
 .ov-title{overflow-wrap:anywhere}
 .ov-action{font-size:13px;color:var(--muted)}
 .ov-step .live-dot{margin-right:6px;vertical-align:middle;color:var(--accent)}
 .ov-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:4px}
 .ov-bar{display:block;flex:1 0 4em;max-width:8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}
-.ov-bar>span{display:block;height:100%;background:var(--accent)}
+.ov-bar>span{display:block;height:100%;border-radius:inherit;background:var(--chroma)}
 .ov-usual.over .ov-bar>span{background:var(--warn)}
 .ov-over{font-size:12px;font-weight:600;color:var(--warn)}
 .ov-scroll{overflow-x:auto;max-width:100%}
 table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
-table.ov-table th,table.ov-table td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
-table.ov-table th{font-size:13px;font-weight:600;color:var(--muted)}
+table.ov-table th,table.ov-table td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--glass-line)}
+table.ov-table th{padding-top:4px;font-size:12px;font-weight:600;color:var(--muted)}
+table.ov-table tbody tr{transition:background-color .2s}
+table.ov-table tbody tr:hover{background:var(--glass-2)}
+table.ov-table tbody tr:last-child>td{border-bottom:0}
 table.ov-table .task-link{font-weight:650;text-decoration:none}
 table.ov-table td.ov-title{min-width:9em}
 @media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:12px}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
@@ -286,8 +295,8 @@ table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-trend h4{margin:0 0 2px;font-size:14px}
 .ov-trend-cohort{margin:0 0 8px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .ov-trend-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:0 0 8px}
-.ov-trend-figure{display:flex;flex-direction:column;gap:2px;min-width:0}
-.ov-trend-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.ov-trend-figure{display:flex;flex-direction:column;gap:2px;min-width:0;padding:10px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius)}
+.ov-trend-label{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .ov-trend .trend{margin:0;display:flex;flex-direction:column;gap:2px}
 .ov-trend .trend-line{width:100%;height:auto;max-height:56px}
 .ov-trend .trend-series{fill:none;stroke:var(--accent);stroke-width:2}
@@ -295,6 +304,9 @@ table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-trend .trend-release{stroke:var(--warn);stroke-dasharray:2 2}
 .ov-trend .trend-finding{font-size:12px;color:var(--muted)}
 .ov-trend .trend-note{margin:0 0 6px;font-size:13px;color:var(--muted)}
+@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
+.ov-projects,.ov-running,.ov-quality{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(180px,100%)}
+}}
 `;
 
 export const OVERVIEW_VIEW = {

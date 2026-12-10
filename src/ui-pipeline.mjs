@@ -78,30 +78,33 @@ function verifyPanel(key, tasks, state, conflicts) {
   return panel(key, 'Waiting at VERIFY', 'waiting-at-verify', `${readyHtml}${groupHtml ? `<div class="pl-groups">${groupHtml}</div>` : ''}`);
 }
 
-export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
-.pl-head,.pl-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.pl-head{margin:0 0 10px}.pl-panel h2{margin:0;font-size:16px}
+// DH-1857: Chromatic Motion. The stage strip is a light trail: one hairline runs through the open stages' glass blocks
+// (each bar's track reaches half the gap past its block, so neighbours meet) and each count is a streak that fades in
+// from its tail; the lane's steps are joined by chroma links. The pile-up and every conflict keep the warning colour.
+export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
+.pl-head,.pl-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.pl-head{margin:0 0 12px}.pl-panel h2{margin:0;font-size:var(--text-lg)}
 .pl-none,.pl-sub{color:var(--muted);font-size:14px}.pl-sub{margin:0 0 8px}
 .pl-stages{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.pl-stage{position:relative;display:flex;flex-direction:column;gap:4px;padding:8px 10px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;flex:1 1 0;min-width:max-content}
-.pl-stage-name{font-size:12px;letter-spacing:.05em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}.pl-count{font-size:22px;font-weight:650}
-.pl-bar{display:block;height:6px;background:var(--bg);border-radius:999px;overflow:hidden}.pl-bar>span{display:block;height:100%;background:var(--accent)}
-.pl-pile{border-color:var(--warn);box-shadow:inset 0 -3px 0 var(--warn)}.pl-pile .pl-bar>span{background:var(--warn)}.pl-pile-note{font-size:12px;font-weight:650;color:var(--warn)}
+.pl-stage{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);flex:1 1 0;min-width:max-content}
+.pl-stage-name{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}.pl-count{font-family:var(--font-title);font-size:26px;font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.pl-bar{display:block;height:4px;margin:2px -17px 0;padding:0 17px;background:linear-gradient(var(--glass-line),var(--glass-line)) 0 50%/100% 2px no-repeat}.pl-bar>span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,transparent,var(--chroma-1) 35%,var(--chroma-2) 70%,var(--chroma-3));box-shadow:0 0 10px color-mix(in srgb,var(--chroma-3) 70%,transparent)}
+.pl-pile{border-color:var(--warn);box-shadow:inset 0 -3px 0 var(--warn),0 10px 28px -14px var(--warn)}.pl-pile .pl-bar>span{background:linear-gradient(90deg,transparent,var(--warn) 60%);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 70%,transparent)}.pl-pile-note{font-size:12px;font-weight:650;color:var(--warn)}
 .pl-panel .task-link{white-space:nowrap;overflow-wrap:normal;flex:none}
 .pl-track{list-style:none;margin:0;padding:4px 0;display:flex;flex-wrap:wrap;gap:0}
 .pl-node{display:flex;align-items:center;gap:6px;font-size:14px}.pl-node .pl-state{min-width:0}.pl-offs .pl-node{align-items:flex-start}
-.pl-track .pl-node{position:relative;flex:0 1 auto;min-width:0;padding:8px 22px 8px 0}
-.pl-track .pl-node::after{content:"";position:absolute;left:18px;right:0;top:50%;border-top:2px solid var(--line);z-index:0}.pl-track .pl-node:last-child::after{display:none}
-.pl-track .pl-node>*{position:relative;z-index:1}.pl-track .pl-state{background:var(--panel);padding-right:6px}
+.pl-track .pl-node{flex:0 1 auto;min-width:0;padding:8px 0}
+.pl-track .pl-node::after{content:"";flex:0 0 26px;height:2px;margin:0 8px 0 2px;border-radius:2px;background:linear-gradient(90deg,var(--chroma-1),var(--chroma-2),var(--chroma-3));box-shadow:0 0 8px color-mix(in srgb,var(--chroma-2) 60%,transparent)}.pl-track .pl-node:last-child::after{display:none}
 .pl-mark{flex:0 0 16px}.pl-state{color:var(--muted)}.pl-differs .pl-state,.pl-off .pl-state{color:var(--warn)}
 .pl-offs{list-style:none;margin:8px 0 0 24px;padding:8px 0 0 12px;border-left:2px dashed var(--warn);display:flex;flex-direction:column;gap:6px}
-.pl-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:12px 0 0;font-size:14px}.pl-facts dt{color:var(--muted)}.pl-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
-.pl-panel h3{margin:0 0 6px;font-size:14px}.pl-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
-.pl-chips li{padding:2px 10px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px}
-.pl-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px;margin-top:12px}
-.pl-group{padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:8px;min-width:0}
+.pl-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:14px}.pl-facts dt{color:var(--muted)}.pl-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.pl-panel h3{margin:0 0 8px;font-size:14px}.pl-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.pl-chips li{padding:2px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:999px;transition:border-color .2s,box-shadow .2s}.pl-chips li:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);box-shadow:var(--glow)}
+.pl-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px;margin-top:14px}
+.pl-group{padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-left:3px solid var(--warn);border-radius:var(--radius);min-width:0}
 .pl-members{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:14px}.pl-members .pl-state{display:block;font-size:13px}
 .pl-first{color:var(--warn);font-size:12px}.pl-panel code{overflow-wrap:anywhere}
-@media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid var(--line)}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:12px}.pl-facts{grid-template-columns:1fr}}`;
+@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.pl-panel:nth-of-type(2),.pl-ready,.pl-group{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(160px,100%)}.pl-group:nth-child(even){animation-range:entry min(40px,25%) entry min(200px,100%)}}}
+@media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid;border-image:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3)) 1}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:12px}.pl-facts{grid-template-columns:1fr}}`;
 
 // What the page shows on `/p/<project>/pipeline`; `now` is the page clock that ages closed lanes' conflicts.
 export function pipelineView(project, { read, now }) {

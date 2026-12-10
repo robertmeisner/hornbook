@@ -409,9 +409,10 @@ test('table header case: Setup table headers and card labels use the Overview an
 });
 
 test('one column case: the parts stack in one column at every width', () => {
-  const setupRule = styleRules().filter((r) => r.sel.includes('.setup'));
-  assert.ok(setupRule.length, 'the view styles .setup');
-  for (const r of setupRule) assert.ok(!/repeat\(|auto-fit/.test(r.decl), `.setup lays out one column: ${r.decl}`);
+  const setupRule = styleRules().filter((r) => r.sel.includes('div.setup'));
+  assert.ok(setupRule.length, 'the view styles div.setup');
+  assert.ok(!styleRules().some((r) => r.sel.includes('.setup')), 'no bare .setup rule, which would also lay out the Setup icon (class "icon setup")');
+  for (const r of setupRule) assert.ok(!/repeat\(|auto-fit/.test(r.decl), `div.setup lays out one column: ${r.decl}`);
   assert.ok(!styleRules().some((r) => r.sel.includes('.setup-part.wide')), 'no rule spreads a wide part');
 });
 

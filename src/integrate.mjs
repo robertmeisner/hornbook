@@ -797,7 +797,12 @@ export function push(project, j, candidate, runId, nonce, fence, ledger, route =
     && text.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
     && text.includes(` but expected ${ledger}`)
     && (text.match(/cannot lock ref /g) ?? []).length === 1;
-  const ledgerRace = Number.isInteger(res.status) && res.status !== 0 && lines.length === 2 && (stale || transaction);
+  // GitHub's third form (DH-1848): only the ledger line is rejected, though the atomic push moved nothing; the remote
+  // target, read once, must still be at the pinned tip.
+  const lockOnly = lines.length === 1 && ledgerLine
+    && /^\[remote rejected\] \(cannot lock ref 'refs\/heads\/hb\/backlog': is at [0-9a-f]+ but expected ([0-9a-f]+)\)$/.exec(ledgerLine[2] ?? '')?.[1] === ledger;
+  const failed = Number.isInteger(res.status) && res.status !== 0;
+  const ledgerRace = failed && ((lines.length === 2 && (stale || transaction)) || (lockOnly && targetTip(project, j.integration, route) === j.target));
   return { error: text.trim() || `git exited ${res.status}`, ledgerRace };
 }
 

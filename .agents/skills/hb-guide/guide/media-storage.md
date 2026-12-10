@@ -43,3 +43,15 @@ Each argument is a gitignore-style pattern, and Archon's own variables may fill 
 The script refuses and changes nothing in two cases. In the project's main worktree, such as a `--no-worktree` run, it refuses, because it narrows only a linked run worktree, never the person's own checkout. And when the repository lacks `extensions.worktreeConfig = true` it refuses, because without that setting Git would write the sparse checkout into the whole repository's config; hb never sets it, so the person runs `git config extensions.worktreeConfig true` once in the project checkout.
 
 Pair it with `"lfs": { "runs": "pointers" }` in `hornbook.json` (see [Git LFS content in run worktrees](checks.md#git-lfs-content-in-run-worktrees)): the run worktree then starts with pointers, and only the media the workflow declares gets its content.
+
+## Artifact store
+
+Keeping every generated attempt in the repository makes every clone heavier. The artifact store keeps a large file once, under its SHA-256, beside the repository instead, so the repository needs only to hold that hash, for example in an attempt's receipt (see [Keeping evidence citable](#keeping-evidence-citable)).
+
+- `hb store put <file>` copies the file into the store and prints `sha256:<hex>`, its hash, alone on standard output. Putting the same content again keeps the one copy and marks it as freshly used.
+- `hb store get <hash> <dest>` writes the stored file to `<dest>`. It checks the content against the hash first and refuses a damaged copy, leaving `<dest>` as it was.
+- `hb store verify [<hash>...]` checks the named files, or every stored file, against their hashes and exits non-zero naming each one that does not match.
+
+A hash is written `sha256:` and 64 hex characters, or the 64 hex characters alone, in either case. A malformed or unknown hash is refused with its value named.
+
+The store sits in the clone's Git folder, at `<git common dir>/hb-store/sha256/<first two hex>/<hex>` (`.git/hb-store/` in an ordinary clone). Every worktree of the clone, run worktrees included, shares it, and Git never commits it. It belongs to this clone on this machine: another clone or machine has a store of its own. It is not the user store under `HB_HOME` (see [the user store](overview.md)), and `hb clean` and `hb uninstall` leave it alone.

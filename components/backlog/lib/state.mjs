@@ -120,6 +120,8 @@ export function validateReceipt(r) {
     if (!Array.isArray(r.files) || r.files.some((f) => !text(f))) problems.push('files must be a list of paths');
     if (!Array.isArray(r.implementers) || !r.implementers.length || r.implementers.some((a) => !/^[a-z]+:\S+$/.test(a ?? ''))) problems.push('implementers must name at least one actor');
     if (!text(r.review?.receipt) || !text(r.review?.reviewer) || r.review.reviewer === r.actor?.id || r.implementers?.includes?.(r.review.reviewer)) problems.push('review must name a review receipt by someone other than the actor and the implementers');
+    // A record of a sibling checkout's commits (hb task direct --repo, DH-1817) names that checkout and its origin URL.
+    if (r.repository !== undefined && (!text(r.repository?.path) || typeof r.repository.url !== 'string')) problems.push('repository must name the sibling checkout path and its origin url');
     if (!sha(r.checksCommit) || !Array.isArray(r.checks) || !r.checks.length || r.checks.some((c) => !text(c?.name) || !text(c?.command) || c.exitCode !== 0)) problems.push('checks must be passed checks with name, command and exit code 0, on a full commit');
   }
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
@@ -1613,9 +1615,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
-  const directTarget = !historical && directOn && repo ? integrationSha(model, ask, direct.integration) : null;
+  // A sibling record's head lives only in the sibling checkout, so neither its branch nor its reach is read here (DH-1817).
+  const directTarget = !historical && directOn && repo && !direct.repository ? integrationSha(model, ask, direct.integration) : null;
   const directReach = () => {
-    if (!directOn || !repo) return [];
+    if (!directOn || !repo || direct.repository) return [];
     if (!historical) return reachReasons({ ask }, directTarget, direct);
     if (direct.range.head === direct.integrated) return [];
     if (ask().hasCommit(direct.range.head) && ask().hasCommit(direct.integrated)) {
@@ -1690,7 +1693,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The groom hold (DH-1627): the latest counted one, unless it clears, shown while the task is REFINING; not version-bound.
   const hold = valid.findLast((r) => r.type === 'groom-hold');
   const groomHold = !closed && stage === 'REFINING' && hold && !hold.cleared ? { reason: hold.reason, by: hold.actor.id, at: hold.at } : null;
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
   stack.delete(id);

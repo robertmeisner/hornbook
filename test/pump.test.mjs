@@ -806,13 +806,14 @@ test('a refresh that stops on a merge conflict names that task once and the next
     refreshes: { 'DH-10': new Error('task refresh: task: merging origin/main into hb/task/DH-10 conflicts in a.txt; nothing was pushed and hb/task/DH-10 is unchanged. Resolve it by hand:\ngit fetch origin') },
   });
   assert.deepEqual(await p.cycle(3, 0), { builds: 1, grooms: 0 });
-  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
-  assert.equal(p.needs().length, 1, p.lines.join('\n'));
-  assert.match(p.needs()[0], /DH-10 stays claimed by claude:coordinator without a build.*merging origin\/main into hb\/task\/DH-10 conflicts in a\.txt; hb task refresh DH-10/);
-  assert.ok(p.lines.includes('build of DH-11 started: run new-run-1'), p.lines.join('\n'));
-  // The conflict is said once, and the claimed task is not tried again.
+  // The conflict gets its repair run (DH-1790), which takes no build place, in place of a coordinator line.
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-conflict DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.deepEqual(p.needs(), [], p.lines.join('\n'));
+  assert.ok(p.lines.includes('conflict repair of DH-10 started: run new-run-1'), p.lines.join('\n'));
+  assert.ok(p.lines.includes('build of DH-11 started: run new-run-2'), p.lines.join('\n'));
+  // The claimed task is not tried again.
   await p.cycle(3, 0);
-  assert.equal(p.needs().length, 1);
+  assert.deepEqual(p.needs(), []);
   assert.equal(p.calls.filter((c) => c === 'refresh DH-10').length, 1);
 });
 
@@ -1740,13 +1741,16 @@ test('failure: a failed repair run is named once and not started again; a later 
   assert.equal(repairs().length, 2, p.lines.join('\n'));
 });
 
-// DH-1365: a pump started again (a fresh memo) reads the conflicts of the closed lanes once, for the tasks still at VERIFY.
+// DH-1365: a pump started again (a fresh memo) reads the conflicts of the closed lanes, for the tasks still at VERIFY;
+// DH-1849: it reads them in every cycle, so a lane the coordinator lands is seen, and still starts one run per conflict.
 test('restart: a conflict read from the closed lanes starts one hornbook-conflict run, and none for a task not at VERIFY', async () => {
   const { p, cycle, repairs } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(20) }] });
+  const reads = () => p.calls.filter((c) => c === 'conflicts').length;
   await cycle();
+  const first = reads();
   await cycle();
   assert.equal(repairs().length, 1, p.lines.join('\n'));
-  assert.equal(p.calls.filter((c) => c === 'conflicts').length, 1, 'the closed lanes are read once per pump');
+  assert.ok(first >= 1 && reads() > first, `the closed lanes are read in every cycle (${first}, then ${reads()})`);
 
   const other = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(20) }], verify: ['DH-1'] });
   await other.cycle();

@@ -2,7 +2,7 @@
 // mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page address, Help and
 // the console link, and a top bar with the breadcrumb and live counters.
 import { BRAND_MARK } from './ui-brand-mark.mjs';
-import { dash, escapeHtml as escape, newTab, repeatsBacklog } from './ui-components.mjs';
+import { dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
@@ -52,14 +52,15 @@ const GREEN_DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403
 
 // DH-1381: the theme switch. It runs in the head before the style, so the first paint already has the stored theme;
 // DH-1569: a missing, unknown (the old System included) or blocked value sets none, so the neutral palette follows the
-// system setting. Clicks are delegated, as the buttons are parsed after it runs.
+// system setting. Clicks are delegated, as the buttons are parsed after it runs. DH-1737: that default is the Auto
+// choice, marked when nothing is stored; a click on Auto removes the stored choice.
 const THEME_SCRIPT = `<script id="theme-switch">(function(){var K='hb-theme',d=document,r=d.documentElement,v=null;
 try{v=localStorage.getItem(K)}catch(e){}
 if(v!=='light'&&v!=='dark'&&v!=='green')v=null;
-function apply(){if(v)r.setAttribute('data-theme',v);else r.removeAttribute('data-theme');var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===v))}
+function apply(){if(v)r.setAttribute('data-theme',v);else r.removeAttribute('data-theme');var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===(v||'auto')))}
 apply();d.addEventListener('DOMContentLoaded',apply);
-d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');apply();try{localStorage.setItem(K,v)}catch(e){}});})();</script>`;
-const THEMES = [['light', 'Light'], ['dark', 'Dark'], ['green', 'Green']];
+d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');if(v==='auto')v=null;apply();try{if(v)localStorage.setItem(K,v);else localStorage.removeItem(K)}catch(e){}});})();</script>`;
+const THEMES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['green', 'Green']];
 const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="false">${label}</button>`).join('')}</div>`;
 
 // The page style: the base rules, then each view's own `style`.
@@ -82,6 +83,7 @@ button.control{padding:5px 14px;border-color:var(--accent);background:var(--acce
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
+:root[data-theme=green] .main a{text-decoration:underline}
 :root[data-theme=green] .sidebar{background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--line:var(--band-line)}
 .brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand)}
 .brand-mark{flex:none;width:24px;height:24px}
@@ -102,6 +104,8 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .address{padding:4px 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
 .foot-link,.console-link{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
 .foot-link:hover,.console-link:hover{background:var(--panel-2);color:var(--text)}
+.console-link{flex-wrap:wrap}
+.link-hint{flex:1 1 100%;padding-left:23px;font-size:12px;font-weight:400}
 .foot-link.on{background:var(--accent-soft);color:var(--accent)}
 .content{display:flex;flex-direction:column;min-width:0}
 .topbar{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px clamp(20px,3vw,32px);background:var(--panel);border-bottom:1px solid var(--line)}
@@ -109,6 +113,8 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .breadcrumb a{color:var(--muted);text-decoration:none}
 .breadcrumb [aria-current]{color:var(--text);font-weight:600}
 .counters{display:flex;flex-wrap:wrap;gap:8px}
+.counter-link{display:inline-flex;border-radius:999px;text-decoration:none}
+.counter-link:hover .counter{border-color:var(--accent)}
 .theme-switch{display:inline-flex;align-self:flex-start;margin:8px 10px 0;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2)}
 .theme-switch button{padding:2px 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .theme-switch button:hover{color:var(--text)}
@@ -225,11 +231,12 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 `;
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only.
-// DH-1440: a view that does not keep its place on a switch opens Tasks. DH-1284: with two or more projects, All projects opens the Overview of all of them.
+// DH-1440: a view that does not keep its place on a switch opens Tasks. DH-1284, DH-1737: All projects, first for any
+// number of projects, opens the Overview of all of them.
 function switcher(projects, current, view, views, all) {
   const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'tasks'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${!all && p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
-  const every = projects.length > 1 ? `<option value="/overview"${all ? ' selected' : ''}>All projects</option>` : '';
+  const every = `<option value="/overview"${all ? ' selected' : ''}>All projects</option>`;
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
@@ -279,11 +286,13 @@ const releaseBanner = ({ running, active, command, token = '', owned = false }, 
 const unread = (why) => `Active runs are not counted: Archon's run list cannot be read (${why}). The next page load asks again`;
 const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archon run list cannot be read (${u.error})`).join('; ')}. The next page load asks again`;
 // DH-1604: `{ count, paused }` adds a paused counter when any run is paused; a bare number is a count with none paused.
-function runningCounter(running) {
+// DH-1737: each counter links `to`, the Overview's Running now panel, which lists the paused runs and names an unread list.
+function runningCounter(running, to) {
+  const link = (html) => `<a class="counter-link" href="${to}">${html}</a>`;
   const { count, paused = 0, unread: some, error } = typeof running === 'number' ? { count: running } : running ?? {};
-  if (!Number.isInteger(count)) return `<span class="counter running unread">${dash(unread(error ?? 'no answer'))} running</span>`;
+  if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(unread(error ?? 'no answer'))} running</span>`);
   const mark = Array.isArray(some) ? ` <span class="dash" title="${escape(partly(some))}">?</span>` : '';
-  return `<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${count} running${mark}</span>${paused ? `<span class="counter paused">${paused} paused</span>` : ''}`;
+  return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${count} running${mark}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
 }
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
@@ -294,15 +303,18 @@ function runningCounter(running) {
 export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null, stop = null }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
-  // DH-1335: the open route starts the console on the first click or redirects to the one that runs.
-  const consoleLink = `<a class="console-link" href="/p/${key}/open/console" ${newTab('Archon console')}>${ICONS.console} Archon console</a>`;
+  // DH-1335: the open route starts the console on the first click or redirects to the one that runs. DH-1737: its
+  // visible text says so and names the new tab, so it is the link's whole name and needs no aria-label.
+  const consoleLink = `<a class="console-link" href="/p/${key}/open/console" target="_blank" rel="noopener noreferrer">${ICONS.console} Archon console <span class="link-hint">Starts it if needed, opens a new tab</span></a>`;
   // DH-1336: the board's open route starts the project's Backlog.md board on a scratch copy of its pinned ledger.
-  const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board</a>`;
+  const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board <span class="link-hint">Starts it if needed, opens in this tab</span></a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   // DH-1604: the counters count the page's project, or every named one on All projects, and their title says which.
   // DH-1653: on All projects a backlog two checkouts read counts once.
   const needYou = (all ? projects.filter((p) => !repeatsBacklog(p, projects)) : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
-  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running)}<span class="counter amber">${needYou} need you</span></div>`;
+  // DH-1737: each counter links the Overview panel it counts; need you is amber only when something waits.
+  const overview = all ? '/overview' : `/p/${key}/overview`;
+  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, `${overview}#running-now`)}<a class="counter-link" href="${overview}#needs-you"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

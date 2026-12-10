@@ -257,9 +257,11 @@ const waitingProject = {
   ],
   agentQueue: [{ id: 'DH-6', outcome: 'Decision', result: `Who sets the config? Recommended: the script.${settle('DH-6')}`, waitsOn: 'claude:coord', person: false }],
 };
-const rowsOf = (html) => [...html.matchAll(/<li class="decision-row">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+// A row ends at its fold's close, so a list inside its record stays in the row.
+const rowsOf = (html) => [...html.matchAll(/<li class="decision-row">([\s\S]*?<\/details>)<\/li>/g)].map((m) => m[1]);
 const summaryOf = (row) => /<summary>([\s\S]*?)<\/summary>/.exec(row)[1];
 const visibleText = (html) => html.replace(/<[^>]*>/g, ' ');
+const waitingOf = (html) => /<section class="waiting-for">([\s\S]*?)<\/section>/.exec(html)[1];
 const dated = (n, fields = {}, sections = {}) => ({
   id: `decision-${n}`,
   fields: { title: `Choice ${n} <b>bold</b>`, status: 'accepted', date: '2026-11-13T22:57:15.648Z', task: 'DH-1', ...fields },
@@ -277,22 +279,26 @@ test('DH-1728 #1: the page opens with what waits for a decision, one line per ta
   assert.ok(lines[0].includes('href="/p/shop/task/DH-4"') && lines[0].includes('Which &lt;b&gt;route&lt;/b&gt; ships?') && lines[0].includes('human:ann decides'), lines[0]);
   assert.ok(!lines[0].includes('Recommended') && !lines[0].includes('second question') && !lines[0].includes('hb task save'), 'only the first question\'s first sentence');
   assert.ok(lines[1].includes('href="/p/shop/task/DH-6"') && lines[1].includes('Who sets the config?') && lines[1].includes('claude:coord decides'), lines[1]);
-  const none = section(await decisionsView(three(), { needsYou: [], agentQueue: [] }), 'Waiting for a decision');
-  assert.equal(visibleText(none).replace(/\s+/g, ' ').trim(), 'Waiting for a decision Nothing waits for a decision.', 'one line when none waits');
-  const loading = section(await decisionsView(three(), {}, { loading: true }), 'Waiting for a decision');
-  assert.ok(loading.includes('Loading what waits for a decision') && !loading.includes('Nothing waits'), 'while the start report runs it says so');
+  // DH-1830: with nothing waiting, or while it loads, the part is one line with no heading.
+  const noneHtml = await decisionsView(three(), { needsYou: [], agentQueue: [] });
+  assert.ok(!noneHtml.includes('<h2>Waiting for a decision</h2>'), 'no heading when none waits');
+  assert.equal(visibleText(waitingOf(noneHtml)).replace(/\s+/g, ' ').trim(), 'Nothing waits for a decision.', 'one line when none waits');
+  const loadingHtml = await decisionsView(three(), {}, { loading: true });
+  assert.ok(!loadingHtml.includes('<h2>Waiting for a decision</h2>'), 'no heading while it loads');
+  assert.equal(visibleText(waitingOf(loadingHtml)).replace(/\s+/g, ' ').trim(), 'Loading what waits for a decision; reload the page in a moment.', 'while the start report runs it says so in one line');
 });
 
-test('DH-1728 #2: three accepted decisions show as three compact rows with a readable date, title, decision sentence, status and task', async () => {
+// DH-1830 changed this test: a row no longer carries the Decision's first sentence or an accepted chip.
+test('DH-1728 #2: three accepted decisions show as three compact rows with a readable date, title and task', async () => {
   const html = await decisionsView(three());
   const rows = rowsOf(section(html, 'Project decisions'));
   assert.equal(rows.length, 3);
   rows.forEach((row, i) => {
     const summary = summaryOf(row);
-    const parts = ['<time class="decision-date" datetime="2026-11-13T22:57:15.648Z">13 Nov 2026</time>', `Choice ${i + 1} &lt;b&gt;bold&lt;/b&gt;`,
-      '<span class="stage-tag">accepted</span>', 'href="/p/shop/task/DH-1"', `<span class="decision-summary">Use way ${i + 1} for everything.</span>`];
+    const parts = ['<time class="decision-date" datetime="2026-11-13T22:57:15.648Z">13 Nov 2026</time>', `Choice ${i + 1} &lt;b&gt;bold&lt;/b&gt;`, 'href="/p/shop/task/DH-1"'];
     for (const part of parts) assert.ok(summary.includes(part), `row ${i + 1} holds ${part}: ${summary}`);
-    assert.ok(!summary.includes('Context') && !summary.includes('second sentence'), 'one sentence of the Decision section, not Context');
+    assert.ok(!summary.includes('stage-tag') && !summary.includes('decision-summary'), `no accepted chip and no row sentence: ${summary}`);
+    assert.ok(!summary.includes('Context') && !summary.includes('Use way'), 'neither the Decision nor the Context section');
     assert.doesNotMatch(visibleText(row), /decision-\d/, 'no decision-N text on a row');
   });
   assert.ok(!html.includes('Earlier decisions'), 'no Earlier decisions line when none is superseded');
@@ -324,6 +330,7 @@ test('DH-1728 #4: an unfolded row and the decision\'s own page read Decision, th
   assert.ok(row.includes('href="/p/shop/decision/decision-1"'), 'the unfolded row links the decision\'s own page');
 });
 
+// DH-1830 changed this test: a row carries no Decision text at all, so no quotation can show on it.
 test('DH-1728 #5: a quotation never shows on a row, and rows wrap within a narrow screen', async () => {
   const data = { decisions: [
     dated(1, {}, { decision: 'The open backlog is consolidated to 41 tasks of decision-1, after the owner said on 2026-11-14: "we have too many". Later.' }),
@@ -331,12 +338,47 @@ test('DH-1728 #5: a quotation never shows on a row, and rows wrap within a narro
     dated(3, {}, { decision: "Keep the owner's pin as it is. Later." }),
   ], unavailable: [], taskIds: new Set(['DH-1']) };
   const [comma, bare, apostrophe] = rowsOf(await decisionsView(data)).map(summaryOf);
-  assert.ok(comma.includes('<span class="decision-summary">The open backlog is consolidated to 41 tasks of decision-1.</span>'), `cut back to the comma before the quotation: ${comma}`);
-  assert.ok(!bare.includes('decision-summary') && !bare.includes('do it') && bare.includes('Choice 2 '), `no comma: the title stands in: ${bare}`);
-  assert.ok(apostrophe.includes('Keep the owner&#39;s pin as it is.'), 'an apostrophe is not a quotation');
+  assert.ok(!comma.includes('consolidated') && !comma.includes('too many') && comma.includes('Choice 1 '), `no Decision text, the title leads: ${comma}`);
+  assert.ok(!bare.includes('decision-summary') && !bare.includes('do it') && bare.includes('Choice 2 '), `no Decision text, the title leads: ${bare}`);
+  assert.ok(!apostrophe.includes('pin as it is') && apostrophe.includes('Choice 3 '), `no Decision text, the title leads: ${apostrophe}`);
   const style = DECISIONS_VIEW.style;
   assert.ok(!/nowrap|text-overflow/.test(style), 'no row text is kept on one line');
   assert.match(style, /\.decision-rows\{[^}]*grid-template-columns:minmax\(0,1fr\)/, 'the row list never grows past its column');
   assert.match(style, /\.decision-rows>li\{[^}]*min-width:0[^}]*overflow-wrap:anywhere/, 'a row wraps long words');
   assert.match(style, /\.decision-row>details>summary[^{]*\{[^}]*flex-wrap:wrap/, 'a row\'s parts wrap');
+});
+
+test('DH-1830 #2: a closed row says its decision once: date, title and task, with the Decision text only in the unfolded record', async () => {
+  for (const row of rowsOf(await decisionsView(three()))) {
+    const n = /Choice (\d)/.exec(summaryOf(row))[1];
+    const summary = summaryOf(row);
+    assert.ok(!summary.includes('decision-summary') && !summary.includes(`Use way ${n} for everything`), `no Decision text in the summary: ${summary}`);
+    assert.equal(row.split(`Use way ${n} for everything`).length - 1, 1, 'the Decision text shows once, in the unfolded record');
+    assert.ok(summary.includes('13 Nov 2026') && summary.includes(`Choice ${n} &lt;b&gt;bold&lt;/b&gt;`) && summary.includes('href="/p/shop/task/DH-1"'), summary);
+  }
+});
+
+test('DH-1830 #3: a row shows a status chip only when the decision is not accepted', async () => {
+  const data = { decisions: [dated(1), dated(2, { status: 'proposed' }), dated(3, { status: 'superseded', superseded_by: 'decision-1' })], unavailable: [], taskIds: new Set(['DH-1']) };
+  const byChoice = Object.fromEntries(rowsOf(await decisionsView(data)).map((row) => [/Choice (\d)/.exec(summaryOf(row))[1], summaryOf(row)]));
+  assert.ok(!byChoice[1].includes('stage-tag'), `an accepted row has no chip: ${byChoice[1]}`);
+  assert.ok(byChoice[2].includes('<span class="stage-tag">proposed</span>'), byChoice[2]);
+  assert.ok(byChoice[3].includes('<span class="stage-tag">superseded</span>'), byChoice[3]);
+});
+
+test('DH-1830 #4: Consequences written as "- " lines read as a list on an unfolded row and on the decision\'s own page, markup escaped', async () => {
+  const data = { decisions: [dated(1, {}, { consequences: '- First <b>one</b>.\n- Second.' })], unavailable: [], taskIds: new Set(['DH-1']) };
+  const list = '<ul><li>First &lt;b&gt;one&lt;/b&gt;.</li><li>Second.</li></ul>';
+  const row = rowsOf(await decisionsView(data))[0];
+  const page = await route(data, ['decision', 'decision-1']);
+  assert.ok(row.includes(list), `the unfolded row holds the list: ${row}`);
+  assert.ok(page.includes(list), `the page holds the list: ${page}`);
+  assert.ok(!row.includes('<b>one</b>') && !page.includes('<b>one</b>'), 'markup stays escaped');
+});
+
+test('DH-1830 #5: the row date is muted and not bold, so the title leads', () => {
+  const rule = /\.decision-rows \.decision-date[^{]*\{([^}]*)\}/.exec(DECISIONS_VIEW.style);
+  assert.ok(rule, 'a style rule for the row date');
+  assert.match(rule[1], /color:var\(--muted\)/);
+  assert.doesNotMatch(rule[1], /font-weight:650/);
 });

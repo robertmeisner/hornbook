@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.419`.
-- Lock fingerprint: `951fef94a75eb315909146b422dffa82940ebb945edbec7b854de1b9a19358df`.
-- Builder version: `0.12.419`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.420`.
+- Lock fingerprint: `3107c234beeb8ed05c6b7dc6a7130eec8196b0daa38392ff39cea28f4c802008`.
+- Builder version: `0.12.420`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,9 +90,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-7f227a23c4c1, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-9a794c232a37, enabled.
-- `backlog`: backlog, version local-a34888f3ec1f, enabled.
-- `delivery`: plugin, version local-271bfed579e7, enabled.
-- `workflows`: workflows, version local-5085c457a9a1, enabled.
+- `backlog`: backlog, version local-89b61ffda564, enabled.
+- `delivery`: plugin, version local-28b831656025, enabled.
+- `workflows`: workflows, version local-9963f9a78881, enabled.
 - `authoring`: skills, version local-e9ce83c47eb0, enabled.
 
 ### Workflows
@@ -105,6 +105,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
   Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run hornbook-groom`.
 - `hornbook-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run hornbook-integrate`.
+- `hornbook-maintain`: Maintenance review. Reads the disk, leftover folders, old releases, run records, stray processes, idle claims, overdue optimisation entries and overlapping tasks with read-only reads, a fresh-context node proposes a fix for each and source-fix tasks for the top writers, maintain-guard keeps only the proposals whose proofs pass, and maintenance-report.md lists them by tier. It needs no task and no message; it applies nothing and writes nothing outside its artifacts.
+  Gates: `provenance`, `final-gate`. Run: `hb run hornbook-maintain`.
 - `hornbook-recheck`: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-recheck`.
 - `hornbook-retro`: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.

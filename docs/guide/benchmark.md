@@ -1,9 +1,15 @@
 # Hornbook guide: Benchmark comparison
 
+`hb bench` is one command for a limited, repeatable cost and quality comparison: it compares harness and direct outcomes in resumable batches, with a seeded sample and per-step harness costs.
+
 `hb bench` runs a repeatable comparison of public coding tasks. The same SWE-bench instances are attempted
 once by a plain Claude Code session and once through the Hornbook harness, both patches are graded by the official
 `swebench` harness, and one Markdown report holds the per-instance results and the aggregates. It exists so the
 comparison can be repeated and tracked across releases instead of being rebuilt by hand. It publishes nothing.
+
+The [heavy benchmark local trial](../../benchmarks/heavy/README.md) covers the isolated Claude Code route, workspace trust inside the disposable attempt, offline Harbor verifier staging and release-keyed score cards, including partial results after interruption, an authorization stop or a cleanup failure. It offers two grading methods: the Harbor verifier by default, and an opt-in independent oracle for the pinned Astropy instance that ignores pass claims printed by the candidate. [Grading methods](../../benchmarks/heavy/README.md#grading-methods)
+
+Preview the pinned Claude subscription release, Archon executable and provider, each arm's launch settings, and the dataset snapshot. Record a credential-free launch proof before any separately authorized live pair. The offline grading handoff checks the snapshot, verifier image and timeout against the saved preview. [Offline Claude subscription qualification](../../benchmarks/heavy/README.md#offline-claude-subscription-qualification)
 
 ## The command
 

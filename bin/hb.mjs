@@ -54,6 +54,7 @@ import { platformLine } from '../src/tools.mjs';
 import { addComponent, hasUnmanagedOriginPushTarget, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
+import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
@@ -67,6 +68,7 @@ import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, relea
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { listDeliverables, protectReference } from '../src/deliverables.mjs';
+import { storeGet, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
@@ -126,9 +128,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   uninstall [--remove-records]          remove harness-owned content; the run records stay
     removes the files hb installed and its state files (ledger, active, pending, local, ui and providers .json)
     and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
-    replaced/ and the rest. hb clean also leaves run records and Archon artifacts and logs. A saved release no run
-    used may be rebuilt by hb apply. --remove-records removes the kept records under the state folder too; it does not
-    separately target an Archon workspace outside the state folder. It is refused inside a workflow run
+    replaced/ and the rest. hb clean also leaves run records and Archon artifacts and logs, except as hb clean --records
+    archives them. A saved release no run used may be rebuilt by hb apply. --remove-records removes the kept records
+    under the state folder too; it does not separately target an Archon workspace outside the state folder. It is
+    refused inside a workflow run
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
     lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
     uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
@@ -152,6 +155,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     the task's coordinator or PO keeps a fixed copy of one file the task depends on in
     hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it
   deliverables list [--task <id>] [--json]  protected references and preserved run outputs, with their project paths
+  store put <file> | get <hash> <dest> | verify [<hash>...]
+    keep a large file once by its SHA-256 in <git common dir>/hb-store, shared by every worktree; get and verify rehash it
   bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
     [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
@@ -187,9 +192,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
     --per-task gives each task's minutes in each stage and its person wait instead
   clean [--archive] [--yes] [--json]    list merged run branches and finished run worktrees; --yes removes
-    them; task branches and run records and logs are always kept. --archive also takes a DONE or CLOSED task's
+    them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
     worktree kept only for its own commits, changes or an unfinished journal, and a no-run Archon worktree: it saves a
     bundle and a diff in .hornbook/archive/<date>/ before removing the worktree, and leaves its branch
+  clean --records --older-than <days> [--yes] [--json]
+    list each run of a DONE or CLOSED task whose passed, blocked or interrupted verdict is that old, with its size;
+    --yes packs each into .hornbook/records-archive/<run-id>.tar.gz with a line in index.jsonl, then removes its
+    Archon artifacts, Archon log and launch log; tar -xzf restores them
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -538,10 +547,11 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   deliverables: 'hb deliverables protect <file> --task <id> --as host:name | hb deliverables list [--task <id>] [--json]',
+  store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
   'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
-  clean: 'hb clean [--archive] [--yes] [--json]',
+  clean: 'hb clean [--archive] [--yes] [--json] | hb clean --records --older-than <days> [--yes] [--json]',
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
@@ -593,6 +603,7 @@ const EXAMPLE = {
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   deliverables: 'hb deliverables protect ~/Downloads/home-mockup.png --task APP-3 --as claude:coordinator',
+  store: 'hb store put renders/intro/attempt-03.mp4 (prints sha256:<hex>), then hb store get sha256:<hex> attempt-03.mp4 in any worktree',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
   'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json, then hb bench-replay run --set ../replay/replay-set.json --work ../replay/work --batch 1, then hb bench-replay report --work ../replay/work',
   report: 'hb report --since 2026-11-10',
@@ -646,7 +657,7 @@ try {
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
-    limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
+    limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
@@ -672,6 +683,9 @@ try {
   if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
   const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
   if (handoffOption && (positionals[0] !== 'pump' || !opts.continuous)) throw new Error(`unknown option '--${handoffOption}'`);
+  if ((opts.records || opts['older-than'] !== undefined) && (positionals[0] !== 'clean' || !opts.records || opts.archive || !/^[1-9]\d*$/.test(opts['older-than'] ?? ''))) {
+    throw new Error('usage: hb clean --records --older-than <days> [--yes] [--json], <days> a positive whole number, without --archive');
+  }
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1327,6 +1341,20 @@ const commands = {
       else for (const i of items) console.log([i.kind, i.path ?? '-', i.sha256 ?? '-', i.task, ...(i.kind === 'output' ? [i.run, i.status] : [])].join(' '));
     } else throw new Error(`usage: ${HELP.deliverables}`);
   },
+  // The artifact store (DH-1648); file and dest paths are read from the folder hb runs in.
+  store() {
+    const [sub, ...rest] = args;
+    if (sub === 'put' && rest.length === 1) console.log(`sha256:${storePut(project, rest[0])}`);
+    else if (sub === 'get' && rest.length === 2) storeGet(project, rest[0], rest[1]);
+    else if (sub === 'verify') {
+      const results = storeVerify(project, rest);
+      for (const r of results) {
+        if (r.ok) console.log(`ok ${r.hash}`);
+        else console.error(`hb: damaged ${r.hash}: its content hashes to ${r.actual}`);
+      }
+      if (results.some((r) => !r.ok)) process.exitCode = 1;
+    } else throw new Error(`usage: ${HELP.store}`);
+  },
   bench() {
     const result = bench(project, {
       dataset: opts.dataset, datasetFile: opts['dataset-file'], instances: opts.instances, sample: opts.sample,
@@ -1379,6 +1407,14 @@ const commands = {
     else process.stdout.write(renderReport(data));
   },
   clean() {
+    if (opts.records) {
+      if (opts.yes && process.env.HB_READONLY) throw new Error('hb clean --records --yes cannot run inside a workflow run (HB_READONLY is set)');
+      const o = { olderThan: Number(opts['older-than']) };
+      const r = opts.yes ? archiveRecords(project, o) : recordsPlan(project, o);
+      if (opts.json) show(publicRuns(r)); else console.log(formatRecords(r));
+      if (r.failed?.length) process.exitCode = 1;
+      return;
+    }
     // Phase lines go to stderr; per-item remove lines only under --json, as plain --yes prints each item on stdout.
     const progress = (s, item) => { if (!item || opts.json) process.stderr.write(`${s}\n`); };
     const r = opts.yes ? cleanRemove(project, { archive: opts.archive, progress, print: opts.json ? undefined : (s) => console.log(s) })

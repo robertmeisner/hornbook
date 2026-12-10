@@ -3,7 +3,7 @@
 // receipt and merged candidate agree, and of integrations refused for good before they chose a candidate (their branch
 // stays), and removes them on --yes. A task's branch on the fetched backlog and any branch its receipts name
 // are always kept. Run records (Archon's artifacts, logs, workflow sources, runs.jsonl, last-run logs) are never
-// touched.
+// touched, except as hb clean --records archives a finished task's old runs (src/records-archive.mjs, DH-1651).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,10 +96,11 @@ const LIST_LIMIT = 100000;
 // Every known home's runs, so a legacy run's worktree is still protected after cutover. A home that has no project for
 // this folder lists every project's runs (scope fallback, DH-1553): that list is taken only when it is complete, fewer
 // rows than the limit and not fewer than its own total, and its rows are marked `_fallback` for completePlan.
-function archonRuns(project) {
+// listings is injectable for a test (hb clean --records, DH-1651).
+export function archonRuns(project, listings = () => engineListings(project, { limit: LIST_LIMIT })) {
   let rows = 0, total = 0;
   const runs = [];
-  for (const { listing } of engineListings(project, { limit: LIST_LIMIT })) {
+  for (const { listing } of listings()) {
     if (!Array.isArray(listing?.runs)) throw new Error('Archon did not return every run of this project from its known homes');
     if (listing.scopeFallback === true) {
       const n = listing.runs.length;
@@ -373,6 +374,15 @@ function backlog(project, L, { cachedTasks = false } = {}) {
   }
   const all = receipts(project, L);
   return { stages: new Map(list.tasks.map((t) => [t.id, t.stage])), files: [...files.values()], refs: receiptRefs(all), receipts: all };
+}
+
+// Each task's stage on the freshly fetched backlog, read as the plan reads it; throws when there is no backlog or it
+// cannot be read (hb clean --records, DH-1651).
+export function fetchedStages(project) {
+  must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
+  const tasks = backlog(project, refs(project).origin.get('hb/backlog'));
+  if (!tasks) throw new Error('origin has no hb/backlog: the task stages cannot be read');
+  return tasks.stages;
 }
 
 // Folder size in bytes from lstat alone, without the worktree's top-level .git file.

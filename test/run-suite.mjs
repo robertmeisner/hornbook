@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { collectLeaks } from './process-leaks.mjs';
-import { testRoot } from './test-root.mjs';
+import { fixturesFolder, prepareTestRoot, ramRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
 import { storeDir } from '../src/util.mjs';
 
 export { testRoot };
@@ -417,6 +417,26 @@ export function runningSuites(dir) {
   return live;
 }
 
+// The start of a run on the RAM root clears what killed runs left there, which memory would otherwise hold until a reboot:
+// every entry over a day old, except the suite's own records, and in the stand-in folder every day-old entry other than the
+// current binary's copy (old copies under other keys and temporary files of interrupted copies). Fresh entries belong to
+// runs still going.
+const DAY_MS = 86400000;
+const KEPT = new Set(['running-suites', 'stall-dumps', 'test-durations', STAND_INS]);
+export function clearOldScratch(root, now, current) {
+  const old = (p) => { try { return fs.lstatSync(p).mtimeMs < now - DAY_MS; } catch { return false; } };
+  const clear = (dir, keep) => {
+    let names;
+    try { names = fs.readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      const p = path.join(dir, name);
+      if (!keep(name) && old(p)) try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+    }
+  };
+  clear(root, (name) => KEPT.has(name));
+  clear(path.join(root, STAND_INS), (name) => name === current);
+}
+
 // Removes one entry. A failure is ignored: a leftover entry stops counting when its process ends.
 export function removeSuite(file) {
   try { fs.rmSync(file, { force: true }); } catch {}
@@ -538,7 +558,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       catch (e) { console.error(`heavy checks: cannot use the slot store: ${e.message}; running without a slot`); }
     }
   }
-  const dir = path.join(testRoot(process.env, os.homedir()), 'running-suites');
+  // The fixture cache is named before the root replaces HB_TEST_TMP, and the root is made before anything under it (DH-1726).
+  process.env.HB_TEST_FIXTURES ||= fixturesFolder(process.env, os.homedir());
+  const root = prepareTestRoot(process.env, os.homedir());
+  if (!process.env.HB_TEST_TMP && root === ramRoot(process.getuid?.())) {
+    try { clearOldScratch(root, Date.now(), standInKey(process.execPath)); } catch (e) { console.error(`cannot clear old scratch in ${root}: ${e.message}`); }
+  }
+  const dir = path.join(root, 'running-suites');
   // This run's entry: its own reservation until the test process is started, then that process's entry.
   let held = null;
   let active = 1;
@@ -550,8 +576,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active, limit, workers }), runningSuites: active, cores })}`);
   // The test process runs in an isolated environment of its own, in a folder removed when it ends.
-  const root = testRoot(process.env, os.homedir());
-  fs.mkdirSync(root, { recursive: true });
   const runDir = fs.mkdtempSync(path.join(root, 'run-'));
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { standInKey } from './test-root.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const source = path.join(TEST_TMP, 'source-bin');
@@ -21,7 +22,7 @@ test('a link gives the destination the source device and inode, and makes the pa
 
 test('a failing link copies the source and keeps its executable mode', { skip: process.platform === 'win32' }, () => {
   const dest = path.join(TEST_TMP, 'copied/bin');
-  placeStandIn(dest, { source, link: () => { throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); } });
+  placeStandIn(dest, { source, link: () => { throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); }, root: null });
   assert.notEqual(fs.statSync(dest).ino, fs.statSync(source).ino);
   assert.equal(fs.readFileSync(dest, 'utf8'), 'stand-in');
   assert.equal(fs.statSync(dest).mode & 0o777, 0o755);
@@ -36,4 +37,28 @@ test('an existing destination is replaced, not written through', () => {
   assert.equal(fs.readFileSync(source, 'utf8'), 'stand-in');
   placeStandIn(dest, { source });
   assert.equal(fs.statSync(dest).ino, fs.statSync(source).ino);
+});
+
+test('DH-1726: where links from the source fail, stand-ins link to one keyed copy per source under the root', { skip: process.platform === 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'keyed-'));
+  const other = path.join(TEST_TMP, 'other-bin');
+  fs.writeFileSync(other, 'other', { mode: 0o755 });
+  const exdev = (from, to) => {
+    if (from === source || from === other) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+    fs.linkSync(from, to);
+  };
+  const [a, b, c] = ['a/bin', 'b/bin', 'c/bin'].map((p) => path.join(root, 'dest', p));
+  placeStandIn(a, { source, link: exdev, root });
+  placeStandIn(b, { source, link: exdev, root });
+  placeStandIn(c, { source: other, link: exdev, root });
+  const copies = fs.readdirSync(path.join(root, 'stand-ins'));
+  assert.equal(copies.length, 2, 'one copy per source, and no temporary file left');
+  const ino = (p) => fs.statSync(p).ino;
+  assert.equal(ino(a), ino(b));
+  assert.equal(ino(a), ino(path.join(root, 'stand-ins', standInKey(source))));
+  assert.notEqual(ino(a), ino(source));
+  assert.equal(ino(c), ino(path.join(root, 'stand-ins', standInKey(other))));
+  assert.notEqual(ino(c), ino(a));
+  assert.equal(fs.readFileSync(c, 'utf8'), 'other');
+  assert.equal(fs.statSync(a).mode & 0o777, 0o755);
 });

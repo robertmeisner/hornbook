@@ -81,20 +81,22 @@ export function readAnswers(common, scriptHash, route) {
 // only ancestry, merge bases, counts, first-parent lists and patch ids, which hold for fixed commits whatever the code
 // version. None in a shallow repository or without a common dir. The file is read once; remember saves every `saveEvery`
 // new answers, merged with the file's current ones, and save writes only when there are new answers.
+// Format 2 (DH-1781): patch ids leave out Markdown context lines, so a format-1 file's patch answers are not reused.
 const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p']);
+const HISTORY_FORMAT = 2;
 const historyAnswer = (k, v) => HISTORY_KINDS.has(k.split(':')[0]) && validAnswer(k, v);
 export function historyAnswers(common, saveEvery = 2000) {
   const file = common && !fs.existsSync(path.join(common, 'shallow')) ? path.join(common, 'hb/cache/history-answers.json') : null;
   const stored = () => {
     const d = file && readJson(file);
-    return new Map(d?.format === 1 && d.answers && typeof d.answers === 'object' && !Array.isArray(d.answers)
-      ? Object.entries(d.answers).filter(([k, v]) => historyAnswer(k, v)) : []);
+    return new Map((d?.format === 1 || d?.format === HISTORY_FORMAT) && d.answers && typeof d.answers === 'object' && !Array.isArray(d.answers)
+      ? Object.entries(d.answers).filter(([k, v]) => historyAnswer(k, v) && (d.format === HISTORY_FORMAT || !k.startsWith('p:'))) : []);
   };
   const disk = stored();
   const added = new Map();
   const save = () => {
     if (!file || !added.size) return;
-    writeFile(file, JSON.stringify({ format: 1, answers: Object.fromEntries([...stored(), ...added]) }));
+    writeFile(file, JSON.stringify({ format: HISTORY_FORMAT, answers: Object.fromEntries([...stored(), ...added]) }));
     added.clear();
   };
   return {

@@ -81,8 +81,8 @@ test('AC #3 a corrupt or other-format answers file is ignored and replaced', () 
   const f = deliveredTask('bad-cache');
   const fresh = read(f).history;
   const saved = readAnswers(f);
-  assert.equal(saved.format, 1);
-  for (const bad of ['{"format": 1, "answers": {', JSON.stringify({ format: 2, answers: Object.fromEntries(Object.keys(saved.answers).map((k) => [k, 7])) })]) {
+  assert.equal(saved.format, 2);
+  for (const bad of ['{"format": 2, "answers": {', JSON.stringify({ format: 3, answers: Object.fromEntries(Object.keys(saved.answers).map((k) => [k, 7])) })]) {
     fs.writeFileSync(answersFile(f), bad);
     assert.deepEqual(read(f).history, fresh);
     assert.deepEqual(readAnswers(f), saved);
@@ -95,7 +95,7 @@ test('AC #3 an entry that fails its validator is asked again, and a save keeps t
   const saved = readAnswers(f).answers;
   const [count] = Object.keys(saved).filter((k) => k.startsWith('c:'));
   const other = `a:${'1'.repeat(40)}:${'2'.repeat(40)}`;
-  fs.writeFileSync(answersFile(f), JSON.stringify({ format: 1, answers: { ...saved, [count]: -1, [other]: true } }));
+  fs.writeFileSync(answersFile(f), JSON.stringify({ format: 2, answers: { ...saved, [count]: -1, [other]: true } }));
   const again = read(f);
   assert.deepEqual(again.history, fresh);
   assert.deepEqual(again.gates.map((g) => g[0]), ['rev-list']);
@@ -118,7 +118,7 @@ test('AC #4 a read stopped by an error keeps the answers it saved every saveEver
   // The first gate process is the one-process question rev-list --count <base>..<head>.
   assert.deepEqual(first.slice(0, 2), ['rev-list', '--count']);
   const [a, b] = first[2].split('..');
-  assert.deepEqual(heldAtStop, { format: 1, answers: { [`c:${a}:${b}`]: 1 } }, 'saved before the read stopped');
+  assert.deepEqual(heldAtStop, { format: 2, answers: { [`c:${a}:${b}`]: 1 } }, 'saved before the read stopped');
   assert.equal(readAnswers(f).answers[`c:${a}:${b}`], 1);
 });
 

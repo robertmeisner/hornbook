@@ -2,8 +2,10 @@
 // paragraph conflict line by line although their changes do not touch. Each conflict block is merged word by word with
 // git merge-file; a block whose two sides changed the same words stays a conflict. The merge proves nothing about
 // meaning (two changed words may stand next to each other), so a word-merged commit always goes to an independent recheck.
-// Shipped beside gate.mjs, which cannot import src: the lane (src/lane.mjs, through src/wordmerge.mjs) and the
-// hornbook-conflict prepare gate share this one module and its prose-file rule (DH-1785). Node built-ins only.
+// The lane (src/lane.mjs, through src/wordmerge.mjs) and the hornbook-conflict prepare gate share this module and its
+// prose-file rule (DH-1785). components/workflows/.shared/wordmerge.mjs and components/backlog/lib/wordmerge.mjs are
+// byte-identical copies, because a gate cannot import src and hb's host files cannot import a workflow component.
+// A test keeps them equal; edit both together. Node built-ins only.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

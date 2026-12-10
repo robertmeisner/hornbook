@@ -14,7 +14,7 @@ import { bar, dash, escapeHtml as esc, howLink, newTab, sign, signOf, stableLink
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
-import { RUN_HEADERS, counts, runCells, runHref, settledRow, taskRunsTable } from './ui-run-row.mjs';
+import { RUN_HEADERS, counts, runCells, runHref, settledRow } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
@@ -751,22 +751,6 @@ function runArtifact(project, id, rel, q, now) {
   return artifactView(project, id, rel, { row: verdictRow(journal, id), readRecord: runRecordReader(project.dir), q, now });
 }
 
-// The runs section of a task detail: recorded rows only (the journal), so it never waits on the console.
-export function taskRuns(project, taskId, ctx) {
-  const journal = readJournal(project.dir);
-  const readRecord = runRecordReader(project.dir);
-  const rows = [];
-  let scanned = 0;
-  for (const v of journal.verdicts) {
-    if (rows.length >= limits(ctx).recent || scanned >= limits(ctx).taskRuns) break;
-    scanned++;
-    const row = recordedRow(v, journal, readRecord);
-    if (row.task === taskId) rows.push(row);
-  }
-  const key = encodeURIComponent(project.key);
-  return `<section><h2>Workflow runs</h2>${taskRunsTable(project, rows.map((r) => settledRow(r)), ctx.now)}<p class="muted"><a href="/p/${key}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
-}
-
 const WORKFLOW_STYLE = `
 .notes{margin:0 0 16px;padding:0;list-style:none}
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px;font-size:14px}
@@ -787,7 +771,6 @@ details.run-id{margin-top:2px;color:var(--muted);font-size:12px}details.run-id>s
 details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--accent);font-weight:600;margin-bottom:8px}
 .when time[title],.dash{cursor:help}.dash{color:var(--muted)}
 .run-step .live-dot{margin-right:6px;vertical-align:middle;color:var(--accent)}
-ul.task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
 .chip{display:inline-block;padding:1px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted);white-space:nowrap}
 .run-panel{flex:1 1 260px;max-width:380px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .run-panel h2{margin:0 0 10px;font-size:20px}.run-panel h3{margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line);font-size:15px}

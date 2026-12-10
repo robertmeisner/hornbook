@@ -9,8 +9,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import { RUN_HEADERS, runCells, settledRow, taskRunsTable } from '../src/ui-run-row.mjs';
 import { duration } from '../src/ui-flow.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
-import { WORKFLOWS_VIEW, recordedRow, readJournal, taskRuns } from '../src/ui-workflows.mjs';
-import { runRecordReader } from '../src/runs.mjs';
+import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
+import { runsCard } from '../src/ui-tasks.mjs';
 
 const MIN = 60000;
 const AT = Date.parse('2026-12-09T04:10:00.000Z');
@@ -42,7 +42,7 @@ function fixture(t) {
 const pages = async ({ project, ctx }) => ({
   overview: await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx, projects: [project], read: async () => ({ tasks: [{ id: 'DH-7', title: 'Seven' }] }) }),
   workflows: await WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(), ctx }),
-  task: taskRuns(project, 'DH-7', ctx),
+  task: runsCard(project, 'DH-7', [], ctx),
 });
 // The <td> cells of the first table row that links the run's page; the Overview's Title cell is its own, beside Task.
 const cellsOf = (html, id) => {

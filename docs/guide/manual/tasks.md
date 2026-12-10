@@ -20,7 +20,7 @@ Read the board left to right to see where work piles up, and start with Needs yo
 
 ### What it shows
 
-One task in full: its id and its whole title, never cut, its stage and condition, a row of facts (priority, owner, claimant, parent, children, dependencies and what it waits on), the Copy link and Links actions, and the sections below. A parent lists each of its children as a link with its stage, and one line under the facts says that its stage follows its children: it shows the earliest stage among them. Workflow runs, at the end of the page, lists every run that worked on the task, from the run journal and from the History's receipts, each run once and newest first, with its verdict and its date, such as 9 Dec 2026, 04:10 (UTC). A section with nothing in it is named on one muted line instead.
+One task in full: its id and its whole title, never cut, its stage and condition, a row of facts (priority, owner, claimant, parent, children, dependencies and what it waits on), the Copy link and Links actions, and the sections below. A parent lists each of its children as a link with its stage, and one line under the facts says that its stage follows its children: it shows the earliest stage among them. Workflow runs, at the end of the page, lists every run that worked on the task, from the run journal and from the History's receipts, each run once and newest first, as a table of the same row the Workflows list draws: Task, Workflow (hover it for the run id), State, Step, When (as `9 min ago`; hover it for the exact time, such as `Ended 9 Dec 2026, 04:10 UTC`) and Elapsed (as `9 min 35 s`). A section with nothing in it is named on one muted line instead.
 
 ### The rule
 

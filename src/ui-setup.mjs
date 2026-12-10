@@ -25,6 +25,7 @@ import { errorView } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, howLink } from './ui-components.mjs';
 import { addressOf, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
+import { waitingFor } from './ui-shell.mjs';
 import { readJson, writeJsonAtomic } from './util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -116,7 +117,7 @@ const doctorLabel = (at) => `${DOCTOR}, read at ${at}`;
 
 // The doctor entry: a stored result with this key, at most DOCTOR_KEEP_MS old, is used at once; otherwise the read
 // starts and is not awaited: `done` is set when it settles, it never rejects, and only a successful read is stored.
-function doctorEntry(project, readers, signal) {
+function doctorEntry(project, readers, signal, now) {
   const file = statePath(project.dir, 'ui-doctor.json');
   const key = doctorKey(project);
   try {
@@ -126,7 +127,7 @@ function doctorEntry(project, readers, signal) {
       return { done: true, result: { label: doctorLabel(kept.at), value: doctorFields(kept.result) } };
     }
   } catch { /* an unreadable stored result is not used */ }
-  const entry = { done: false };
+  const entry = { done: false, at: now };
   entry.settled = attempt(DOCTOR, async () => doctorFields(await readers.doctor(project, { signal }))).then((result) => {
     if (result.value) {
       const at = new Date().toISOString();
@@ -140,12 +141,12 @@ function doctorEntry(project, readers, signal) {
 
 // Every source, read once per page start (the page starts them when it starts). The doctor, `start` and `brief` reads
 // are not awaited: each entry sets `done` when it settles and never rejects. The returned promise waits only for the
-// release record, the manifest and the ledger's hb.json.
-function loadSetup(project, readers, signal) {
-  project.setupDoctor ??= doctorEntry(project, readers, signal);
+// release record, the manifest and the ledger's hb.json. DH-1686: `now`, the page's clock, is each background read's start.
+function loadSetup(project, readers, signal, now) {
+  project.setupDoctor ??= doctorEntry(project, readers, signal, now);
   if (!project.setupScript) {
     const pinned = ['--ref', project.ledger, '--no-fetch'];
-    const entry = { done: false };
+    const entry = { done: false, at: now };
     entry.settled = Promise.all([
       attempt(START, () => readers.task(project, ['start', ...pinned], { signal })),
       attempt(BRIEF, () => readers.task(project, ['brief', ...pinned], { signal })),
@@ -163,8 +164,9 @@ function loadSetup(project, readers, signal) {
   return project.setup;
 }
 // A background source as the parts read it: the settled `{ value }` or `{ problem }`, or `pending` while it runs.
-const doctorSource = (project) => (project.setupDoctor.done ? project.setupDoctor.result : { label: DOCTOR, pending: true });
-const scriptSource = (project, name, label) => (project.setupScript.done ? project.setupScript[name] : { label, pending: true });
+// DH-1686: a pending source carries its read's start (`since`) and the request's clock (`now`) for its waiting place.
+const doctorSource = (project, now) => (project.setupDoctor.done ? project.setupDoctor.result : { label: DOCTOR, pending: true, since: project.setupDoctor.at, now });
+const scriptSource = (project, name, label, now) => (project.setupScript.done ? project.setupScript[name] : { label, pending: true, since: project.setupScript.at, now });
 
 // ---- Guide links -------------------------------------------------------------------------------------------------
 
@@ -213,6 +215,8 @@ const dash = '<span class="none">&mdash;</span>';
 const COMPUTING = 'being computed';
 const computing = `<span class="none">${COMPUTING}</span>`;
 const REFRESH = '<meta http-equiv="refresh" content="5">';
+// DH-1686: a place waiting for the health check: the sliding bar, a clock from the doctor read's start and the countdown.
+const doctorWait = (doctor) => waitingFor(`hb doctor is ${COMPUTING}`, { since: doctor.since, now: doctor.now, cls: 'note' });
 const shown = (v) => (plain(v) && plain(v) !== 'n/a' ? esc(plain(v)) : dash);
 
 function part(project, { id, title, sources, body, wide = false }) {
@@ -380,7 +384,7 @@ function fallbackLine(next) {
 // profiles the release does not hold. It never names a value, a token or an account identity.
 function authentication(manifest, doctor, env) {
   const head = '<h3>Workflow authentication</h3>';
-  if (doctor.pending) return `${head}<p class="note">${COMPUTING}</p>`;
+  if (doctor.pending) return `${head}${doctorWait(doctor)}`;
   if (!doctor.value) return '';
   const p = doctor.value.profiles;
   const conventional = 'the accounts and keys above.';
@@ -410,7 +414,7 @@ function modelsPart(project, { release, doctor }) {
     body += `<h3>Step mapping</h3>${steps.length ? table(['Workflow', 'Step', 'Provider', 'Model', 'Effort'], steps, 'tall') : '<p class="empty">The release maps no step.</p>'}`;
   }
   const profiles = doctor.value?.profiles;
-  if (doctor.pending) body += `<h3>Provider profiles</h3><p class="note">${COMPUTING}</p>`;
+  if (doctor.pending) body += `<h3>Provider profiles</h3>${doctorWait(doctor)}`;
   if (profiles) {
     body += '<h3>Provider profiles</h3>';
     body += profiles.status === 'ok'
@@ -476,17 +480,18 @@ function rolesPart(project, { start, brief }) {
 const CONTENTS = [['release', 'Release'], ['accounts', 'Providers'], ['components', 'Components'], ['models', 'Models'], ['settings', 'Settings'], ['roles', 'Roles']];
 
 // The Setup view's body for one project; `readers` are SETUP_READERS with a test's own over them.
-async function setupView(project, readers, signal) {
-  const read = await loadSetup(project, readers, signal);
-  const doctor = doctorSource(project);
-  const start = scriptSource(project, 'start', START);
-  const brief = scriptSource(project, 'brief', BRIEF);
+async function setupView(project, readers, signal, now) {
+  const read = await loadSetup(project, readers, signal, now);
+  const doctor = doctorSource(project, now);
+  const start = scriptSource(project, 'start', START, now);
+  const brief = scriptSource(project, 'brief', BRIEF, now);
+  const waiting = [doctor, start].filter((s) => s.pending);
   const updates = readers.updates ? await readers.updates() : null;
   const all = { ...read, doctor, start, brief, updates, env: readers.env ?? {} };
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
 <nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 <p class="lead">How the harness is set up for ${esc(project.name)}.</p>
-${doctor.pending || start.pending ? `${REFRESH}<p class="note">Some parts are still being computed; this page refreshes itself.</p>\n` : ''}<div class="setup">
+${waiting.length ? `${REFRESH}${waitingFor('Some parts are still being computed', { since: Math.min(...waiting.map((s) => s.since)), now, cls: 'note' })}\n` : ''}<div class="setup">
 ${releasePart(project, all)}
 ${accountsPart(project, all)}
 ${componentsPart(project, all)}
@@ -546,10 +551,10 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. Under Providers, Workflow authentication lists each profile's routes (an API key or a CLI sign-in), whether each is ready and which profile fresh runs take by default; an API key is named set or not set in the UI process, which does not prove API access. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer. The view changes no setting and never shows a key's value.",
-  route: ({ project, parts, setup, signal }) => {
+  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing. Under Providers, Workflow authentication lists each profile's routes (an API key or a CLI sign-in), whether each is ready and which profile fresh runs take by default; an API key is named set or not set in the UI process, which does not prove API access. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. While hb doctor or the roles are still being read, a sliding bar, a clock of how long the read has run and a countdown to the next look show at the top and in each place that waits for hb doctor, and the page reloads itself every 5 seconds. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer. The view changes no setting and never shows a key's value.",
+  route: ({ project, parts, setup, signal, ctx }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    return setupView(project, { ...SETUP_READERS, ...setup }, signal);
+    return setupView(project, { ...SETUP_READERS, ...setup }, signal, ctx?.now ?? Date.now());
   },
 };

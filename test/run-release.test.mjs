@@ -190,6 +190,42 @@ test('a hornbook-conflict run that changes a surface file beyond the merge is st
   assert.equal(r.verdict, 'blocked');
 });
 
+// A hornbook-conflict run that handed off: its gate reset the worktree to the task head, whose older release edits an owned
+// file and deletes another, while theirs holds the ledger's surfaces; conflict-handoff.json names the reason (DH-1814).
+const HANDOFF_REASON = 'check test failed on the merged tree; see conflict-check-test.log';
+const HEAD_FILES = ['.agents/skills/copied/SKILL.md', '.harness/rules/r/rule.md'];
+function handoffWorld({ start } = {}) {
+  const w = world();
+  writeFile(path.join(w.wt, '.harness/rules/r/rule.md'), 'rule of an older release\n');
+  fs.rmSync(path.join(w.wt, '.agents/skills/copied/SKILL.md'));
+  sh(w.wt, 'add', '-A');
+  sh(w.wt, 'commit', '-qm', 'head');
+  const head = sh(w.wt, 'rev-parse', 'HEAD');
+  writeJson(path.join(w.artifacts, 'conflict.json'), { task: 'DH-1', head, integration: 'main', ref: 'origin/main', theirs: w.baseline, state: 'conflicted', conflicted: [] });
+  writeJson(path.join(w.artifacts, 'conflict-handoff.json'), { reason: HANDOFF_REASON });
+  return { ...w, verify: () => w.verify({ checkout_baseline: { commit: start ?? head } }, 'hornbook-conflict') };
+}
+const surfaceLines = (r) => r.problems.filter((x) => x.startsWith('surface changed in run')).toSorted();
+
+test('a handed-off hornbook-conflict run leads with its reason and does not report the task head\'s surfaces', () => {
+  const r = handoffWorld().verify();
+  assert.deepEqual(surfaceLines(r), [], r.problems.join('\n'));
+  assert.equal(r.problems[0], `conflict hand-off: ${HANDOFF_REASON}`);
+});
+
+test('a handed-off hornbook-conflict run still reports a surface it changed beyond the task head and theirs', () => {
+  const w = handoffWorld();
+  writeFile(path.join(w.wt, '.archon/workflows/hornbook/flow.yaml'), 'changed by the run\n');
+  assert.deepEqual(surfaceLines(w.verify()), ['surface changed in run: .archon/workflows/hornbook/flow.yaml']);
+});
+
+test('a hand-off whose conflict.json head is not Archon\'s start commit earns no exemption and no hand-off line', () => {
+  const w = handoffWorld({ start: baseline });
+  const r = w.verify();
+  assert.deepEqual(surfaceLines(r), HEAD_FILES.map((f) => `surface changed in run: ${f}`));
+  assert.ok(!r.problems.some((x) => x.startsWith('conflict hand-off:')), r.problems.join('\n'));
+});
+
 test('a reused skill changed after activation is reported as reused, not as a surface', () => {
   const w = world();
   writeFile(path.join(process.env.HB_HOME, '.agents/skills/shared/SKILL.md'), 'changed\n');

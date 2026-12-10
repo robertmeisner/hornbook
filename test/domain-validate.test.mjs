@@ -69,10 +69,54 @@ test('a passing domain: its tests pass, its release builds and the release check
   assert.equal(r.ok, true, JSON.stringify(r, null, 2));
   assert.equal(r.domain, dir);
   assert.equal(r.release, '2d-game-0.1.0');
-  assert.deepEqual(r.results.map((x) => [x.name, x.ok]), [['domain tests', true], ['build', true], ['release check', true]]);
+  assert.deepEqual(r.results.map((x) => [x.name, x.ok]), [['domain tests', true], ['build', true], ['release check', true], ['version tag', true]]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].release, true, 'the release check was not given a folder holding release.json');
   assert.equal(path.basename(calls[0].dir), '2d-game-0.1.0');
+});
+
+// The version tag result of a run on dir; tags and commits never change the domain folder's working tree.
+async function versionTag(dir) {
+  const r = await checked(dir, stub().check);
+  return { ok: r.ok, step: r.results.find((x) => x.name === 'version tag') };
+}
+// A second commit on dir, so a tag on the first one names an earlier commit.
+const commitAgain = (dir) => { write(path.join(dir, 'notes.md'), 'later\n'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'later'); };
+const atVersion = (version) => domain((d, m) => { m.version = version; });
+
+test('a version not raised fails the version tag step: its tag on an earlier commit, or a newer tag, is named', async () => {
+  const earlier = atVersion('0.1.0');
+  git(earlier, 'tag', 'v0.1.0');
+  commitAgain(earlier);
+  const newer = atVersion('0.1.0');
+  git(newer, 'tag', '-a', 'v0.2.0', '-m', 'newer');
+  for (const [dir, tag] of [[earlier, 'v0.1.0'], [newer, 'v0.2.0']]) {
+    const { ok, step } = await versionTag(dir);
+    assert.equal(ok, false);
+    assert.equal(step.ok, false, step.detail);
+    assert.match(step.detail, new RegExp(`${tag.replace(/\./g, '\\.')}\\b`));
+    assert.match(step.detail, /raise version in hornbook\.json/);
+  }
+});
+
+test('a raised version passes the version tag step and names the tag to make', async () => {
+  const dir = atVersion('0.1.1');
+  git(dir, 'tag', 'v0.1.0');
+  git(dir, 'tag', 'v0.1.0-rc.1');
+  git(dir, 'tag', '0.9.0');
+  const { ok, step } = await versionTag(dir);
+  assert.equal(ok, true, step.detail);
+  assert.match(step.detail, /tag v0\.1\.1\b/);
+});
+
+test('a first release and a re-check of the tagged commit pass the version tag step', async () => {
+  const first = atVersion('0.1.0');
+  const tagged = atVersion('0.1.0');
+  git(tagged, 'tag', '-a', 'v0.1.0', '-m', 'release');
+  const results = [await versionTag(first), await versionTag(tagged)];
+  for (const { ok, step } of results) assert.equal(ok, true, step.detail);
+  assert.match(results[0].step.detail, /tag v0\.1\.0\b/);
+  assert.match(results[1].step.detail, /v0\.1\.0 already tags the checked commit/);
 });
 
 test('a failing tracked test gives a not-ok domain-tests result with its output', async () => {

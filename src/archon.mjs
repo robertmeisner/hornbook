@@ -35,12 +35,14 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
+import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
+import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { releaseAnchor } from './host.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
@@ -903,16 +905,32 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
 // A hornbook-conflict run merges the integration commit (`theirs` in the conflict.json its prepare gate wrote) into the task
 // branch, which brings in a newer release's surfaces: a surface file whose worktree content equals theirs's, or that is absent
 // in both, came in with the merge and is not the run's change (DH-1385). With no readable theirs nothing counts as merged.
-function mergedSurface(wt, artifacts) {
+// `also` names more commits matched the same way: a handed-off run's task head (DH-1814).
+function mergedSurface(wt, artifacts, also = []) {
   let theirs;
   try { theirs = readJson(path.join(artifacts, 'conflict.json'), null)?.theirs; } catch { /* unreadable: nothing merged */ }
-  if (typeof theirs !== 'string' || !/^[0-9a-f]{40,64}$/.test(theirs) || !git(wt, 'cat-file', '-e', `${theirs}^{commit}`).ok) return () => false;
+  const commits = [theirs, ...also].filter((c) => typeof c === 'string' && /^[0-9a-f]{40,64}$/.test(c) && git(wt, 'cat-file', '-e', `${c}^{commit}`).ok);
+  if (!commits.length) return () => false;
   return (rel) => {
-    const at = git(wt, 'rev-parse', '--verify', '--quiet', `${theirs}:${rel}`);
-    if (!exists(path.join(wt, rel))) return !at.ok;
-    const blob = git(wt, 'hash-object', '--', rel);
-    return at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim();
+    const blob = exists(path.join(wt, rel)) ? git(wt, 'hash-object', '--', rel) : null;
+    return commits.some((c) => {
+      const at = git(wt, 'rev-parse', '--verify', '--quiet', `${c}:${rel}`);
+      return blob ? at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim() : !at.ok;
+    });
   };
+}
+
+// A hornbook-conflict run hands off when its gate refused the merge: conflict-handoff.json names a reason, conflict.json's
+// head is Archon's start commit and the worktree is still at it (nothing committed). Returns { reason, head } or null (DH-1814).
+function conflictHandoff(wt, artifacts, start) {
+  let reason, head;
+  try {
+    reason = readJson(path.join(artifacts, 'conflict-handoff.json'), null)?.reason;
+    head = readJson(path.join(artifacts, 'conflict.json'), null)?.head;
+  } catch { return null; }
+  if (typeof reason !== 'string' || !reason.trim() || typeof head !== 'string' || !/^[0-9a-f]{40,64}$/.test(head) || head !== start) return null;
+  const at = git(wt, 'rev-parse', 'HEAD');
+  return at.ok && at.stdout.trim() === head ? { reason: reason.trim(), head } : null;
 }
 
 export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false, deferVerdict } = {}) {
@@ -986,11 +1004,12 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     }
   }
   const wt = detail.working_path;
+  const handoff = kind === CONFLICT && wt && exists(wt) ? conflictHandoff(wt, artifacts, detail.checkout_baseline?.commit) : null;
   // An untrusted release skips every check that depends on it; started.problems already block the run.
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts) : () => false;
+      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts, handoff ? [handoff.head] : []) : () => false;
       for (const { rel } of surfaceDrift(wt, ledger)) if (!merged(rel)) problems.push(`surface changed in run: ${rel}`);
     } else if (!passedBefore(artifacts, wt) && !(kind === 'hornbook-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
@@ -1119,6 +1138,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     const refusedTask = provenance?.criteriaSnapshot?.id ?? String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
     problems.unshift(`provider refused content at ${providerRefusal.step}${providerRefusal.iteration === null ? '' : ` (iteration ${providerRefusal.iteration})`}: "${providerRefusal.message}"; ${refusalRoutes({ task: refusedTask, actor, workflow: kind })}`);
   }
+  // A conflict run that handed off leads with why, ahead of the gate its hand-off failed (DH-1814).
+  if (handoff) problems.unshift(`conflict hand-off: ${handoff.reason}`);
   if (kind === 'hornbook-task' && release && started.problems.length === 0) {
     const file = workflowFile(releasePath(project, started.id), 'hornbook-task');
     let limit = null, attempts = null, diagnostic = null, iterations = null;
@@ -2123,7 +2144,7 @@ export function prepareMessage(message) {
   const first = text.split('\n')[0].slice(0, 200);
   return { text: `${first}\nRun message: sha256 ${hash} at ${file.split(path.sep).join('/')}`, file, dir, sha256: hash };
 }
-// A disposable temp folder hb created directly under the system temp folder: a run message, a per-run workflow source.
+// A disposable temp folder hb created: a run message, a per-run workflow source, a run's temp folder in memory.
 export function removeTempDir(dir) {
   if (dir) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a disposable temp folder; the run result stands */ }
 }
@@ -3150,10 +3171,16 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   message = prep.message;
   // Every read and write of this run goes through the engine home it was launched in, including its settlement.
   const engine = { home: plain.ARCHON_HOME, bin };
-  try { return await withArchonHome(engine, startRun); } catch (e) {
+  // DH-1731: this process waits for the Archon process, so it owns the run's temp folder in memory and removes it below.
+  let memory = null;
+  try {
+    memory = memoryTmpFor(project);
+    return await withArchonHome(engine, startRun);
+  } catch (e) {
     if (launch) await withArchonHome(engine, () => settleFailedLaunch(project, launch, workflow, e));
     throw e;
   } finally {
+    removeTempDir(memory?.dir);
     // The full message stays readable, and the per-run workflow source stays readable to Archon, until the Archon workflow
     // process has exited; the run settles above first.
     removeMessageFile(prep.messageFile?.dir);
@@ -3225,7 +3252,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
-        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig }, detached: DETACHED });
+        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig, ...memory?.env }, detached: DETACHED });
       const out = fs.createWriteStream(log, attempt ? { flags: 'a' } : undefined);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -4011,7 +4038,11 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     if (record.operatorStop) { writeVerdict(); return { result: record, record, retro: false }; }
     if (kind === ADJUDICATE || kind === RECHECK) {
       writeVerdict();
-      if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
+      if (digest === undefined) {
+        const proposal = inspectProposal(record);
+        const adjudicated = kind === ADJUDICATE && proposal ? inspectedReceipt(project, record, proposal) : null;
+        return { result: { ...record, recorded: null, proposal, ...(adjudicated && { adjudicated }) }, record, retro: false };
+      }
       const recorded = lap(timing, 'receipt', () => {
         const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
         return kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
@@ -4712,6 +4743,19 @@ async function answerRunInHome(project, runId, actor, {
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
   const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.liveIntegration || status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  // A merge the coordinator made in the run's worktree (DH-1711): one of the integration ref the run's commits gate
+  // compares against is recorded for that gate; any other merge can never pass it, so the answer refuses now.
+  let answered = [];
+  if (typeof detail.working_path === 'string' && exists(detail.working_path) && /^[0-9a-f]{40}$/.test(provenance.baseline ?? '')) {
+    const ref = `${env.HB_WORKFLOW_REFS ?? 'origin'}/${env.HB_INTEGRATION_BRANCH}`;
+    let found;
+    try { found = answerMerges(detail.working_path, provenance.baseline, ref); } catch (e) { throw new Error(`${e.message}; nothing recorded`); }
+    const [other] = found.other;
+    if (other) {
+      throw new Error(`run ${runId}'s worktree holds merge commit ${other.merge.slice(0, 7)} since its start commit ${provenance.baseline.slice(0, 7)}, and it is not a merge of ${ref}, so the run's commits gate would refuse it. Bring the branch up to date with hb task refresh ${pinned.id}, then start a new run: hb run hornbook-task --task ${pinned.id} --as <claimant>; nothing recorded`);
+    }
+    answered = found.integration;
+  }
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
@@ -4735,6 +4779,7 @@ async function answerRunInHome(project, runId, actor, {
   }
   const appended = items.map(lineOf).filter((text) => !input.includes(text));
   writeJsonAtomic(inputFile, [...input, ...appended]);
+  if (answered.length) writeJsonAtomic(path.join(artifacts, ANSWERED_MERGES), { merges: answered });
   const occurrence = wait.pauseId;
   if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
   const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
@@ -4846,6 +4891,23 @@ export function inspectProposal(record) {
 export const proposalRouteLine = (by) => (by?.route === 'jev' ? `proposed by: jev ${by.model}` : `proposed by: agent (${by?.cause ?? 'unknown'})`);
 // DH-897: a gone worktree can show the stored verdict and note a build record, or retry an unfinished recording.
 export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ' (may show the stored verdict or verify and record again; a build record may be noted)' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
+
+// The adjudication receipt of a task that names a run, as { task, receipt, counted }, or null when none names it; counted
+// is false once a later reject or reopen set the receipt aside. Read-only: hb task history of that task alone.
+export function adjudicationReceipt(project, task, run, { fetch = true } = {}) {
+  const { history } = taskScript(project, ['history', '--task', task, ...(fetch ? [] : ['--no-fetch']), '--json']);
+  const row = history.findLast((h) => h.type === 'adjudication' && h.run === run);
+  return row ? { task, receipt: row.receipt, counted: row.counted !== false } : null;
+}
+
+// The receipt an inspected adjudication proposal is already recorded in, from the task the proposal names; a proposal
+// naming no task, or a failed ledger read, gives null, and the inspection then reads as before.
+function inspectedReceipt(project, record, proposal) {
+  try {
+    const task = JSON.parse(proposal.bytes).task;
+    return typeof task === 'string' && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) ? adjudicationReceipt(project, task, record.run) : null;
+  } catch { return null; }
+}
 
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');

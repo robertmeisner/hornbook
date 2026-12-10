@@ -1,4 +1,5 @@
-// hb bench-replay select (DH-1446): the project's accepted tasks a replay benchmark can rerun. Read only: it reads the
+// hb bench-replay select (DH-1446): the project's accepted tasks a replay benchmark can rerun; --source landed (DH-1655)
+// keeps those whose accepted change holds no test file. Read only: it reads the
 // last fetched ledger through the project's task script and git history, and writes only the --out file.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,8 +36,11 @@ export function parseClasses(text = 'M,L') {
   return classes;
 }
 
-export function selectReplaySet(project, { classes: classText, limit: limitText, seed, out } = {}) {
+export const SOURCES = ['tests', 'landed'];
+
+export function selectReplaySet(project, { classes: classText, limit: limitText, seed, source = 'tests', out } = {}) {
   if (!out) throw new Error('bench-replay select needs --out <file>');
+  if (!SOURCES.includes(source)) throw new Error(`--source takes ${SOURCES.join(' or ')}, not "${source}"`);
   const classes = parseClasses(classText);
   if (limitText !== undefined && !/^[1-9]\d*$/.test(limitText)) throw new Error(`--limit needs a positive whole number, not "${limitText}"`);
   if (seed !== undefined && !seed) throw new Error('--seed needs nonempty text');
@@ -69,7 +73,7 @@ export function selectReplaySet(project, { classes: classText, limit: limitText,
     const files = changedFiles(project, baseline, accepted);
     if (!files) { skipped.push({ id: t.id, reason: `git cannot diff ${baseline.slice(0, 12)}..${accepted.slice(0, 12)}` }); continue; }
     const tests = files.filter(isTestFile);
-    if (!tests.length) continue;
+    if (!tests.length && source === 'tests') continue;
     eligible.push({ id: t.id, title: t.meta.title, baseline, accepted, acceptedAt: acceptedAt.get(t.id) ?? null, tests, size, kind: kindOf(files) });
   }
   // Newest acceptance first; a seeded --limit below the eligible count picks a repeatable subset in that order.
@@ -80,7 +84,7 @@ export function selectReplaySet(project, { classes: classText, limit: limitText,
     const chosen = seed === undefined ? null : new Set(selectTasks(eligible.map((t) => t.id), limit, seed));
     tasks = chosen ? eligible.filter((t) => chosen.has(t.id)) : eligible.slice(0, limit);
   }
-  const set = { ledger: list.ledger, classes, limit, seed: seed ?? null, eligible: eligible.length, tasks, skipped };
+  const set = { ledger: list.ledger, source, classes, limit, seed: seed ?? null, eligible: eligible.length, tasks, skipped };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(set, null, 2)}\n`);
   return { ...set, out: file };

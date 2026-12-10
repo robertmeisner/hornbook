@@ -276,7 +276,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
   // A task whose every path lies outside the repository leaves no commit here for any workflow to build (DH-1723).
   const outside = !current && model.root && t.meta.paths?.length ? t.meta.paths.filter((p) => outsideRepository(model.root, p)) : [];
-  if (outside.length && outside.length === t.meta.paths.length) throw refuse(`${id} changes only paths outside this repository (${outside.join(', ')}): external: deliver it by hand; no workflow can build it`);
+  if (outside.length && outside.length === t.meta.paths.length) throw refuse(`${id} changes only paths outside this repository (${outside.join(', ')}): external: deliver it by hand; no workflow can build it; then record it with hb task direct ${id} --repo <sibling checkout> --branch <branch>`);
   const shared = [], blocked = [], held = [];
   for (const h of holders) {
     if (h.id === id) continue;

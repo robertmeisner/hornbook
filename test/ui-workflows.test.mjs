@@ -1232,7 +1232,7 @@ test('definition page', async (t) => {
   for (const name of ['nope', 'bad..name']) {
     const r = await get(new URL(`/p/shop/workflows/def/${name}`, s.url));
     assert.equal(r.status, 404, `${name} is not found`);
-    assert.match(r.body, /No such workflow\./);
+    assert.ok(r.body.includes(`hb ui cannot find workflow ${name}.`));
   }
 });
 

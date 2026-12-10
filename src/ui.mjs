@@ -204,6 +204,34 @@ async function answer(state, project, parts, query) {
   return null;
 }
 
+// The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
+const frameOf = (state, running, all = false) => ({ views: state.views, pagePort: state.pagePort, running, all, notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) } });
+
+// DH-1829: what a stale address names, for `hb ui cannot find <what>.`: the run, task, decision or workflow it names
+// when its view says so (`message`, the error the view threw), else `this page`.
+function missing(parts, message = '') {
+  const [, , view, sub, name] = parts;
+  if (sub === 'run' && name !== undefined) return `run ${name}`;
+  if (view === 'task' && /no task /.test(message)) return `task ${sub}`;
+  if (view === 'decision' && /no decision /.test(message)) return `decision ${sub}`;
+  if (message === 'No such workflow.') return `workflow ${name}`;
+  return 'this page';
+}
+
+// DH-1829: a stale address answers 404 inside the page frame: one sentence names what is missing and one link leads back
+// to the view that owns the address (Tasks for a task page), else the project's Overview, else `/` for an unknown
+// project or an address outside `/p/`. `counting` is the frame's running count when the caller already started it.
+async function notFound(state, res, method, project, parts, what, counting = null) {
+  const owner = project ? state.views.find((v) => (v.on ?? [v.id]).includes(parts[2] === 'task' ? 'tasks' : parts[2])) : null;
+  const overview = state.views.find((v) => v.id === 'overview');
+  const key = project && encodeURIComponent(project.key);
+  const back = owner ? [`/p/${key}/${encodeURIComponent(owner.id)}`, owner.label] : [project ? `/p/${key}/overview` : '/', overview.label];
+  const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
+  const frame = project ?? state.projects[0];
+  const running = await (counting ?? runningCount([frame], state.ownRuns)).catch(() => null);
+  return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, frameOf(state, running)), method);
+}
+
 // The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the
 // project's Overview; `/overview` and `/p/<key>/<view>...` are answered by the first view whose route returns a body.
 // No path is read from disk.
@@ -211,8 +239,12 @@ function handler(state) {
   const { projects, byKey } = state;
   return async (req, res) => {
     state.requests += 1;
+    // The catch names a missing page by the address and project read here.
+    let method = 'GET';
+    let parts = [];
+    let project = null;
     try {
-      const method = req.method ?? 'GET';
+      method = req.method ?? 'GET';
       const route = String(req.url ?? '').split('?')[0];
       if (route === '/hb-ui/restart') return restartRoute(state, req, res);
       if (route === '/hb-ui/stop') return stopRoute(state, req, res);
@@ -222,16 +254,17 @@ function handler(state) {
       if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return send(res, 403, '<!doctype html><p>Unrecognized Host.</p>', method);
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
       if (url.pathname === '/hb-ui/release') return send(res, 200, JSON.stringify({ boot: state.boot, release: activeRelease(state) }), method, 'application/json; charset=utf-8');
-      const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
+      parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
       if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
       const all = parts.length === 1 && parts[0] === 'overview';
-      if (!all && (parts[0] !== 'p' || parts.length < 2)) return send(res, 404, '<!doctype html><p>Not found.</p>', method);
-      const project = all ? projects[0] : byKey.get(parts[1]);
-      if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
+      if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
+      project = all ? projects[0] : byKey.get(parts[1]);
+      if (!project) return notFound(state, res, method, null, parts, `project ${parts[1]}`);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/overview`);
       if (parts[2] === 'open') {
         const answer = await answerOpen(state.open, { parts, method, headers: req.headers });
+        if (answer.status === 404) return notFound(state, res, method, project, parts, 'this page');
         return answer.location ? redirect(answer.location) : send(res, answer.status, answer.body, method);
       }
       // DH-1440: Board and Backlog folded into Tasks; their old addresses keep `?done=all` and the Backlog's `?task=`.
@@ -256,11 +289,14 @@ function handler(state) {
         res.writeHead(200, { ...HEADERS, 'content-type': found.body.type, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'content-length': found.body.bytes.length });
         return res.end(method === 'HEAD' ? undefined : found.body.bytes);
       }
-      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) } }), method);
-      return send(res, 404, '<!doctype html><p>Not found.</p>', method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, frameOf(state, await running, all)), method);
+      return notFound(state, res, method, project, parts, missing(parts), running);
     } catch (e) {
-      const status = /task: no task|no task |no decision |^No such run\.$|^No such workflow\.$/.test(String(e.message)) ? 404 : 500;
-      try { send(res, status, `<!doctype html><p>${escapeHtml(e.message)}</p>`, 'GET'); } catch { /* the connection is already gone */ }
+      const message = String(e.message);
+      try {
+        if (/task: no task|no task |no decision |^No such run\.$|^No such workflow\.$/.test(message)) await notFound(state, res, method, project, parts, missing(parts, message));
+        else send(res, 500, `<!doctype html><p>${escapeHtml(e.message)}</p>`, 'GET');
+      } catch { /* the connection is already gone */ }
     } finally {
       state.requests -= 1;
       if (!state.requests) for (const resolve of state.idlers.splice(0)) resolve();

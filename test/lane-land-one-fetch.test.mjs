@@ -61,12 +61,13 @@ test('a land fetches origin\'s ledger and task branches once per validation atte
   assert.equal(fetches.length, 1, JSON.stringify(fetches));
 });
 
-test('a ledger that moves during an attempt makes the land try again with a new fetch, then land', () => {
+test('a ledger write to other records during an attempt is tolerated: the land reads from its one fetch, then lands', () => {
   const p = fixture();
   const prep = prepared(p);
   const fetches = countingFetches(p, () => ledgerMovesBeforeDh2(p, () => landToPush(p)));
   assert.equal(originMain(p), prep.head);
-  assert.equal(fetches.length, 2, JSON.stringify(fetches));
+  // The write touches no lane task's records, so no round reads again (DH-1699) and the one fetch serves the land.
+  assert.equal(fetches.length, 1, JSON.stringify(fetches));
 });
 
 test('a ledger that moves during an attempt still makes the land try again before it pushes', () => {

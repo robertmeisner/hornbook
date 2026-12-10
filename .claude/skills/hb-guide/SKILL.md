@@ -58,7 +58,7 @@ These steps follow this release’s claim baseline. A fresh claim without its ow
 - **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Inspect an [operator stop](guide/runs.md#operator-stops) before resuming or abandoning that run. Otherwise fix the cause and run the workflow again. Actor: the run's owner.
 - **A failing check your task did not cause.** Record the command, its output and why the cause lies outside your task, report it to the coordinator and stop: do not edit files outside the task's paths, weaken the test or relaunch unchanged. The coordinator repairs it through a task of its own; then bring the task branch up to date and resume. Actor: the implementer, then the coordinator.
 - **An untrusted folder.** Trust the folder: accept Claude Code's "trust this folder" prompt, or trust the project and approve Codex hooks with `/hooks`. Symptoms: `claude: not loaded` in `hb doctor`, `<plugin> not loaded` in `hb validate`. Actor: the person at the machine; an agent cannot accept these.
-- **A task branch built on an older release.** `hb run` and `hb deliver` bring it to the active release themselves through `hb task refresh` when the merge is clean, and start the run; a conflict stops before any Archon process starts and names every conflicting file. Otherwise the refusal stands: (a) with no commit of its own, `hb task release <id> --reason "stale harness branch" --as <you>`, `hb task ready <id> --as <po>`, then claim it again with `hb task claim <id> --as <you>`; (b) with commits, `hb task refresh` or merge the integration head and push; (c) activate the active release on integration first. `hb pump` keeps its failed-start refresh as the fallback. Actor: the claimant, and the PO for the second approval.
+- **A task branch built on an older release.** `hb run` and `hb deliver` bring it to the active release themselves through `hb task refresh` when the merge is clean, and start the run; a conflict stops before any Archon process starts and names every conflicting file. Otherwise the refusal stands: (a) with no commit of its own, `hb task release <id> --reason "stale harness branch" --as <you>`, `hb task ready <id> --as <po>`, then claim it again with `hb task claim <id> --as <you>`; (b) with commits, `hb task refresh` or merge the integration head and push, and for a merge that conflicts, `hb run hornbook-conflict --task <id> --as <you>`, which takes a branch one release behind and checks it against the integration head it merges; (c) activate the active release on integration first. `hb pump` keeps its failed-start refresh as the fallback. Actor: the claimant, and the PO for the second approval.
 - **An integration conflict.** Merge the integration branch's head into the task branch. Resolve only the files that conflict, run the checks, and ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Actor: the claimant, then the coordinator.
 - **A clean merge that still fails a check.** If an independent recheck finds a failing check despite no textual conflict, report it to the coordinator and do not merge any further task until it passes. Actor: the coordinator, with an independent recheck.
 - **Stopping a run.** `hb run` prints the run ID. `hb run --wait <run-id> --as <actor>` records the result. Interrupting the launcher or wait does not cancel it. Use `hb run --cancel <run-id>` for your own run and check the result. After a forced kill, `hb run` saves work and prints the abandon command. Actor: the operator.
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.408`.
-- Lock fingerprint: `d052025ca345ac9ea4aefce2bf91e8fb09338deabb7ab2db2d5fbd6fbd07a432`.
-- Builder version: `0.12.408`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.411`.
+- Lock fingerprint: `2beeb1c94588f4d47dfeb670c465d763074d411234f038692729268e4ecfacbc`.
+- Builder version: `0.12.411`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,10 +90,10 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-7f227a23c4c1, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-9a794c232a37, enabled.
-- `backlog`: backlog, version local-30e50fc4f2aa, enabled.
-- `delivery`: plugin, version local-c4dfdd2827be, enabled.
-- `workflows`: workflows, version local-dc1f06a2ed5f, enabled.
-- `authoring`: skills, version local-d07f3b809576, enabled.
+- `backlog`: backlog, version local-c3af2c4b1c9b, enabled.
+- `delivery`: plugin, version local-09f997d49377, enabled.
+- `workflows`: workflows, version local-c326f2e84aeb, enabled.
+- `authoring`: skills, version local-2bb4010a4db8, enabled.
 
 ### Workflows
 

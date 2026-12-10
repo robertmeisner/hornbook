@@ -57,7 +57,7 @@ function helpPane({ project, named, views }) {
 ${views.map((view) => viewCard(project.key, view)).join('\n')}
 <p class="help-wide">The <strong>Archon console</strong> and <strong>Backlog board</strong> (on a copy of the ledger) links start on the first click; neither is embedded.</p>
 <article class="help-box"><h2>Project selection and links</h2>
-<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
+<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe, and a name two projects share is shown with its folder.</p>
 </article>
 <article class="help-box"><h2>How to read the backlog</h2>
 <p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>
@@ -76,7 +76,7 @@ ${views.map((view) => viewCard(project.key, view)).join('\n')}
 <p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it. Decisions happen in chat, not on this page.</p>
 </article>
 <article class="help-box"><h2>When something looks wrong or stale</h2>
-<p>The page is read-only: it reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages. Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself. Metrics and Setup keep what they first read. To read everything again, stop the command with Ctrl+C and run it again:</p>
+<p>The page is read-only: it reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages. Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself. Metrics and Setup keep what they first read. To read everything again, stop the page with the Turn off button in the sidebar footer (or Ctrl+C where it runs) and run it again; Turn off stops only the page and its reads, while builds, the pump, hb monitor and the Archon console keep running:</p>
 <p><code>${escape(command)}</code></p>
 <p>If a project cannot be read, its views name the reason while healthy projects stay served. The running counter, Overview's Running now and the top of Workflows read Archon's run list through its command line, as <code>hb report</code> does, so they need no console; a running console adds each run's live step detail. <code>hb doctor</code> checks the harness and project setup, <code>hb report</code> sums up the current state, and <code>hb task show &lt;id&gt;</code> shows one task in full.</p>
 </article>

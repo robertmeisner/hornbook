@@ -4,6 +4,18 @@ import path from 'node:path';
 import { git } from './ledger.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
+// A hornbook-task run recorded interrupted (by its record or a journal line) whose implement step wrote neither
+// implement-diagnostic.json nor implement-stop.json was stopped before it did any work: nothing is left to continue (DH-1718).
+export function nothingToContinue(rows, run) {
+  const artifacts = rows.filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts).at(-1)?.artifacts;
+  if (!artifacts) return false;
+  const missing = (file) => { try { fs.readFileSync(path.join(artifacts, file)); return false; } catch (e) { return e.code === 'ENOENT'; } };
+  let record;
+  try { record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8')); } catch { return false; }
+  return record?.run === run && (record.verdict === 'interrupted' || rows.some((r) => r.run === run && r.verdict === 'interrupted'))
+    && missing('implement-diagnostic.json') && missing('implement-stop.json');
+}
+
 export function stoppedContinuation(project, { id, version, claim, decisions = [], inspectProofless } = {}) {
   const actor = claim?.actor?.id ?? '<claimant>';
   const inspect = `inspect ${stateRel(project, 'runs.jsonl')} and hb ui; hb task status ${id}`;
@@ -58,7 +70,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     diagnostic = read(path.join(artifacts, 'implement-diagnostic.json'));
     try { stop = read(path.join(artifacts, 'implement-stop.json')); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
-  } catch { return blocked('the source stop evidence is unavailable', run); }
+  } catch { return nothingToContinue(rows, run) ? null : blocked('the source stop evidence is unavailable', run); }
   if (!stop && diagnostic?.blocked !== true) return null;
   if (!stop || !Array.isArray(stop.remaining) || stop.remaining.some((item) => typeof item !== 'string' || !/^\s*(coordinator|run|verify):\s*\S/i.test(item))) return blocked('the saved coordinator stop is unavailable or malformed; restore its artifacts before continuing', run);
   const questions = stop?.coordinatorItems ?? diagnostic?.coordinatorItems;

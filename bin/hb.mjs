@@ -32,7 +32,7 @@ import { changesText, countLine, hbId, projectsList, projectsText, readingList, 
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
+import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -210,7 +210,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     reports a misplaced positional task ID as unmet and shows the --task ID correction
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
-    retire a settled run whose artifacts are gone, so the brief stops asking for its check
+    retire a settled run whose artifacts are gone, so the brief stops asking for its check, or
+    abandon and retire a pending run that never started (no owner, no step, over 30 minutes old)
   run --park <run-id> --reason "<why>" --as host:name
     park a paused run you coordinate: hb watch --all and hb brief show who and why, and nothing
     in Archon changes; unlike --handoff it moves the run to no other provider profile
@@ -834,7 +835,8 @@ function hostForRun(id) {
   }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
-  const bound = hostRelease(project, { baseline, provenance });
+  // A hornbook-conflict run on a branch one release behind is bound to the integration head it merged (DH-1701).
+  const bound = hostRelease(project, { baseline, provenance, ...conflictAnchor(project, id, detail) });
   return { bound, detail, provenance, query };
 }
 
@@ -992,6 +994,11 @@ const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.ar
 // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
 const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
+// Each declared deliverable hb could not keep, with its recovery (DH-1635); it never changes the exit code.
+const deliverablesNote = (r) => {
+  if (r.deliverables?.status !== 'incomplete') return;
+  for (const i of r.deliverables.items) if (i.recovery) console.error(`deliverables: incomplete: ${i.path}: ${i.status}; ${i.recovery}`);
+};
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
@@ -1614,10 +1621,12 @@ const commands = {
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
         suggestions: r.suggestions ?? null,
         taskRecord: r.taskRecord ?? null,
+        deliverables: r.deliverables ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
+      deliverablesNote(r);
       quotaNote(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
@@ -1655,6 +1664,8 @@ const commands = {
       suggestions: r.suggestions ?? null,
       // The build's record noted on the run's task; a failed note never changes the exit code either.
       taskRecord: r.taskRecord ?? null,
+      // The run's declared deliverables kept in the project; one that could not be kept never changes the exit code.
+      deliverables: r.deliverables ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     quotaNote(r);
@@ -1688,6 +1699,7 @@ const commands = {
     }
     show(summary);
     taskRecordFailure(r);
+    deliverablesNote(r);
     if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -20,11 +21,7 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   fs.copyFileSync(path.join(repoRoot, 'test', 'run-suite.mjs'), path.join(project, 'test', 'run-suite.mjs'));
   fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
   fs.copyFileSync(path.join(repoRoot, 'test', 'process-leaks.mjs'), path.join(project, 'test', 'process-leaks.mjs'));
-  fs.mkdirSync(path.join(project, 'src'), { recursive: true });
-  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repoRoot, 'src', file), path.join(project, 'src', file));
-  const lib = path.join(project, 'components', 'backlog', 'lib');
-  fs.mkdirSync(lib, { recursive: true });
-  fs.copyFileSync(path.join(repoRoot, 'components', 'backlog', 'lib', 'process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
+  copyRunnerImports(project);
 
   // Nested runs: the child must not inherit the parent runner's context or options (docs/testing.md, Nested test runs).
   // The probe counts only its own runs: it takes a test root of its own, so the build's real registry is not touched.

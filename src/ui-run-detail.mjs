@@ -573,7 +573,7 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .step-detail{border-top:1px solid var(--line);padding:8px 0}.step-detail>summary{cursor:pointer;font-weight:650;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 .calls{margin:6px 0;padding-left:0;list-style:none;font-size:12.5px}.calls>li,.calls summary,.e-body details.tool>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:480px;overflow:auto}
-.calls summary,.why-list .more>summary{cursor:pointer}.why-list{margin:4px 0 0;padding-left:20px}.why-list .more pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:320px;overflow:auto}.calls li.failed code,.o-blocked,.o-failed{color:#b91c1c}.o-rewrote{color:var(--accent)}
+.calls summary,.why-list .more>summary{cursor:pointer}.why-list .more>summary{max-width:100%}.why-list{margin:4px 0 0;padding-left:20px}.why-list .more pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:320px;overflow:auto}.calls li.failed code,.o-blocked,.o-failed{color:#b91c1c}.o-rewrote{color:var(--accent)}
 .loaded,.attached{font-size:13px;margin:6px 0}
 .sources{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}.sources li{padding:2px 8px;border-radius:7px;background:var(--panel-2)}.sources li.unavailable{margin:0}
 .search{display:flex;gap:8px;margin:0 0 8px}.search input{flex:1;max-width:420px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}

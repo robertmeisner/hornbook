@@ -137,12 +137,14 @@ function failedRun(f) {
   return { id, art };
 }
 
-// A cancelled run (7): stopped while `implement` ran, the rest never reached.
+// A cancelled run (7): stopped while `implement` ran, the rest never reached. Its second problem opens with a checks key
+// line, one unbreakable token wider than a 390 px phone (DH-1739 repair).
+export const KEY_LINE = `checks key ${'66eb0f3a9c21'.repeat(6)}`;
 function cancelledRun(f) {
   const id = ID(7);
   const art = path.join(f.ws, 'artifacts', 'runs', id);
   writeJson(path.join(art, 'run-record.json'), { run: id, workflow: 'fixture-build', status: 'cancelled', verdict: 'cancelled', startedAt: at(0), completedAt: at(120),
-    nodes: { prepare: 'completed', implement: 'running' }, problems: ['Cancel-Reason-Marker: the operator cancelled the run in the console'] });
+    nodes: { prepare: 'completed', implement: 'running' }, problems: ['Cancel-Reason-Marker: the operator cancelled the run in the console', `${KEY_LINE}\ncheck limit 9000 s`] });
   return { id, art };
 }
 

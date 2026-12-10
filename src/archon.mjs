@@ -8,6 +8,7 @@ import path from 'node:path';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { taskRuns } from '../components/backlog/lib/groom.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
@@ -26,6 +27,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { preserveDeliverables } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
@@ -38,6 +40,7 @@ import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFi
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
+import { releaseAnchor } from './host.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
@@ -624,11 +627,13 @@ export const archonJson = (project, args, timeout = 120000, release) => {
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
 // uses the copy in use and the baseline ledger too. A run with no provenance is checked against the active release.
-// release is null when that copy cannot be trusted; problems then say why.
-function runRelease(project, provenance, baseline) {
+// release is null when that copy cannot be trusted; problems then say why. A hornbook-conflict run's release is read at
+// its release anchor (DH-1701) when `integrationRef` and the delivered `head` prove the integration head it names.
+export function runRelease(project, provenance, start, { integrationRef, head } = {}) {
   const active = activeRelease(project);
   if (typeof provenance?.release !== 'string') return { id: active.id, release: active, ledger: readLedger(project), problems: [] };
   const id = provenance.release;
+  const baseline = typeof start === 'string' && /^[0-9a-f]{7,64}$/.test(start) ? releaseAnchor(project, { baseline: start, provenance, integrationRef, head }) : start;
   let base = null;
   if (typeof baseline === 'string' && /^[0-9a-f]{7,64}$/.test(baseline)) {
     const res = showState((spec) => git(project, 'show', spec), baseline, 'ledger.json');
@@ -909,7 +914,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // A record marked unfinished asks for another recording, so its earlier verdict line does not stand for this one.
   const unfinishedBefore = !!readJson(path.join(artifacts, 'run-record.json'), null)?.unfinished;
   if (recovery && (detail.id !== runId || detail.workflow_name !== expectedWorkflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
-  const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+  const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null, conflictAnchor(project, runId, detail));
   if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
   if (recordStops && isOperatorStop(detail) && workflow === expectedWorkflow) {
     recovery?.verify();
@@ -1201,7 +1206,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(quotaStops.length && { quotaStops }),
     ...(quotaDomain && { quotaDomain }),
     startedAt: detail.started_at, completedAt: detail.completed_at,
-    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
+    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing,
+    // A profiled run's caps are its profile's, so its record and its caps: line name the caps it really had (DH-1645).
+    limits: limits && runProfile ? { ...limits, stepCaps: runProfile.stepCaps } : limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
     weighedTokens: weighedRunTokens(filled),
     // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
@@ -1259,6 +1266,20 @@ export function deliveryLaunchOf(project, runId, workflow = 'hornbook-task') {
     try { const row = JSON.parse(line); if (row.run === runId && currentWorkflow(row.workflow) === workflow && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
   }
   return found;
+}
+
+// The release anchor facts of a hornbook-conflict run (DH-1701): the integration ref its launch proof names and the head it
+// delivered, its run branch tip or its worktree HEAD. A head still at the baseline delivered nothing, so only the ancestry of
+// the recorded integration head is checked then. Any other run, or one without the proof, gets none and keeps its baseline.
+export function conflictAnchor(project, runId, detail) {
+  if (currentWorkflow(detail?.workflow_name) !== CONFLICT) return {};
+  const proof = deliveryLaunchOf(project, runId, CONFLICT);
+  if (typeof proof?.integration !== 'string' || !proof.integration) return {};
+  const tip = (cwd, spec) => { const r = cwd ? git(cwd, 'rev-parse', '--verify', '--quiet', `${spec}^{commit}`) : { ok: false }; return r.ok ? r.stdout.trim() : null; };
+  const head = (typeof proof.branch === 'string' && tip(project, `refs/heads/${proof.branch}`))
+    || (typeof detail?.working_path === 'string' && exists(detail.working_path) && tip(detail.working_path, 'HEAD')) || null;
+  const baseline = detail?.checkout_baseline?.commit ?? null;
+  return { integrationRef: runRoute(project).ref(proof.integration), ...(head && head !== baseline && { head }) };
 }
 
 // The provider profile a run's host launch line records, from the first journal line that names one: a resume appends
@@ -1436,7 +1457,7 @@ function recordOperatorStop(project, runId, detail, read, started, known) {
   const workflow = detail.workflow_name;
   if (detail.id !== runId || !provenance || provenance.run !== runId || provenance.workflow !== workflow
       || typeof provenance.release !== 'string' || startProblems(provenance, detail.checkout_baseline).length) return null;
-  const release = started ?? runRelease(project, provenance, baseline);
+  const release = started ?? runRelease(project, provenance, baseline, conflictAnchor(project, runId, detail));
   if (!release.release || release.problems.length) return null;
   const proof = deliveryLaunchOf(project, runId);
   const task = stopTask(detail.user_message);
@@ -2288,11 +2309,12 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.liveIntegration || show.meta.integration || 'main';
     if (show.liveIntegration || show.liveBaseline) warnings.push(retiredNote(show));
     refuseOrigin(project, integration, task, route);
-    const { ref } = checkTaskBranch(project, task, { integration, actor, route, behind: 'allow' });
+    const { ref, behind } = checkTaskBranch(project, task, { integration, actor, route, behind: 'allow' });
     // A branch that already holds the integration head (a hand merge got there first) is not launched: its prepare gate
     // would refuse it inside the run (DH-1511). One line, with no brief pointer and no refusal code to file.
     if (ancestor(project, route.ref(integration), ref) === true) throw Object.assign(new Error(`hb/task/${task} already holds ${route.key ? route.ref(integration) : `origin/${integration}`}; nothing to merge, nothing launched`), { oneLine: true });
-    refuseUnsaved(project, ref);
+    // A branch one release behind gets the release files with the merge, so they are checked where it takes them (DH-1701).
+    refuseUnsaved(project, behind ? route.ref(integration) : ref);
     base = `hb/task/${task}`;
     message = task;
   }
@@ -2611,8 +2633,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const limits = releaseLimits(releasePath(project, release.id));
   const gap = spendGapLine(steps, limits);
   if (gap) lines.push(gap);
-  // The caps the release was built with (DH-1051); a release built before derived caps has no record and prints no line.
-  const caps = capsLine(workflow, limits.stepCaps);
+  // The caps the release was built with (DH-1051), a profiled run's from its profile (DH-1645); a release built before
+  // derived caps has no record and prints no line.
+  const caps = capsLine(workflow, selection ? selection.profile.stepCaps : limits.stepCaps);
   if (caps) lines.push(caps);
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
@@ -3010,7 +3033,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const readonly = readOnlyValue(project, route);
   // A hornbook-conflict run is delivered to hb/task/<id> too, so it carries the same launch proof (DH-1360).
   let deliveryLaunch = (kind === 'hornbook-task' || kind === CONFLICT) && task && !branch && !noWorktree
-    ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }) } : null;
+    ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }),
+      // A conflict run names the integration branch its release anchor must stay on (DH-1701).
+      ...(kind === CONFLICT && pre.integration && { integration: pre.integration }) } : null;
   // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's effort override
   // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
   // that owns the run. It is written once every other refusal passed, after the branch and base.
@@ -3058,8 +3083,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (deliveryLaunch && !guardedTaskLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
   // Printed here, so every launcher shows the warning before the run it starts.
   for (const warning of prep.warnings) console.error(warning);
-  // The step caps this run starts with (DH-1051); a release built before derived caps has no record and prints no line.
-  const caps = capsLine(workflow, limits.stepCaps);
+  // The step caps this run starts with (DH-1051), a profiled run's from its profile (DH-1645); a release built before
+  // derived caps has no record and prints no line.
+  const caps = capsLine(workflow, selection ? selection.profile.stepCaps : limits.stepCaps);
   if (caps) console.error(caps);
   if (effort) console.error(effortLine(effort));
   return prep;
@@ -3129,6 +3155,11 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const handlers = {};
   let code;
   const quota = quotaWatcher(project);
+  // A launch that ended before Archon recorded its run leaves no branch hb named for it (DH-1754).
+  const dropBranch = () => {
+    const line = !branch && where[0] === '--branch' ? dropUnrunBranch(project, where[1]) : null;
+    if (line) console.error(line);
+  };
   if (launch) launch.started = true;
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
@@ -3274,6 +3305,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
+    if (!stop.id) dropBranch();
     return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
   }
   // Archon has exited: its fetch is over, so origin's tracking ref goes back whether or not the worktree was cut.
@@ -3283,7 +3315,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (!runId && id) { writeFoundRunLine(id); if (!attempt) named(id); }
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (namedError) throw namedError;
-  if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
+  if (!id) { dropBranch(); throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`); }
   await settle(project, id);
   await quota.done();
   if (launch) {
@@ -3526,7 +3558,43 @@ export function taskOf(run) {
 // the run can still be checked, so the call refuses toward hb run --check instead, unless that check cannot verify the
 // run's release (runRelease, as checkRun reads it); the line's reason then quotes why. A paused run whose task is DONE or
 // CLOSED is retired too, without the Archon read: its supervisor may be gone, and nothing is left to decide (DH-1532).
-export function retireSettledRun(project, { runId, actor, reason, runs, stageOf = (task) => taskScript(project, ['show', task, '--json']).derived?.stage } = {}) {
+// A pending run with no execution owner and no current step, started over NEVER_STARTED_MS ago, never started: a pump
+// stopped right after asking Archon for it (DH-1707). The limit is well above the 5-minute launch confirmation in
+// src/detach.mjs, so a launch still being confirmed is never taken for one.
+export const NEVER_STARTED_MS = 30 * 60 * 1000;
+export function neverStarted(r, now = Date.now()) {
+  const at = Date.parse(r?.started_at);
+  return r?.status === 'pending' && !r.metadata?.execution_owner && !r.current_step_name
+    && Number.isFinite(at) && new Date(now).getTime() - at > NEVER_STARTED_MS;
+}
+
+// A pending run that never started is abandoned in Archon through the home that owns it, and retired only once Archon
+// reads it back settled; an unreadable or still active status records nothing. A working folder that holds uncommitted
+// files, or whose status cannot be read, refuses before the abandon, which would delete them (ABANDON_EFFECT).
+function retirePending(project, run, id, by, why, now) {
+  let found;
+  try { found = runHomeFor(project, id); } catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing abandoned, nothing recorded`); }
+  const bin = found?.bin ?? archonBin(project);
+  const env = found?.home ? { ...archonEnv(found.version ?? undefined), ARCHON_HOME: found.home } : archonEnv(activeRelease(project));
+  const detail = found?.detail ?? archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], STATUS_READ_MS, env);
+  if (!detail || typeof detail !== 'object') throw new Error(`run ${id} cannot be read from Archon; nothing abandoned, nothing recorded`);
+  if (!neverStarted(detail, now)) throw new Error(`run ${id} is ${detail.status ?? 'unknown'} in Archon and has an owner, a current step or a start under ${NEVER_STARTED_MS / 60000} minutes ago, so it may still start; nothing abandoned, nothing recorded`);
+  const wt = typeof detail.working_path === 'string' ? detail.working_path : '';
+  if (wt && exists(wt)) {
+    const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+    if (!dirty.ok) throw new Error(`run ${id}'s working folder ${wt} has a git status that cannot be read, so its uncommitted files are unknown; nothing abandoned, nothing recorded`);
+    const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+    if (files.length) throw new Error(`run ${id}'s working folder ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}${files.length > 20 ? ', …' : ''}), which workflow abandon would delete; copy them out first; nothing abandoned, nothing recorded`);
+  }
+  archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
+  const status = archonTry(bin, project, ['workflow', 'get', id, '--json'], STATUS_READ_MS, env)?.status ?? null;
+  if (!TERMINAL_RUN.includes(status)) throw new Error(`run ${id} was asked to abandon, but Archon reports it ${status ?? 'unreadably'}, not settled; nothing recorded; run hb run --retire again once Archon reports it cancelled`);
+  const line = { run: id, workflow: run.workflow_name ?? run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+  appendRunsLine(project, line);
+  return line;
+}
+
+export function retireSettledRun(project, { runId, actor, reason, runs, now = Date.now(), stageOf = (task) => taskScript(project, ['show', task, '--json']).derived?.stage } = {}) {
   const id = String(runId ?? '');
   const by = String(actor ?? '').trim();
   const why = String(reason ?? '').trim();
@@ -3535,7 +3603,8 @@ export function retireSettledRun(project, { runId, actor, reason, runs, stageOf 
   const run = (Array.isArray(runs) ? runs : []).find((r) => r.id === id);
   if (!run) throw new Error(`run ${id || '(none)'} is not one of this project's runs; nothing recorded`);
   const paused = run.status === 'paused';
-  if (!TERMINAL_RUN.includes(run.status) && !paused) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, or a paused run of a DONE or CLOSED task, can be retired; nothing recorded`);
+  const pending = neverStarted(run, now);
+  if (!TERMINAL_RUN.includes(run.status) && !paused && !pending) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, a paused run of a DONE or CLOSED task, or a pending run that never started (no execution owner, no current step, started over ${NEVER_STARTED_MS / 60000} minutes ago) can be retired; nothing recorded`);
   for (const row of journalLines(project)) {
     if (row.run !== id) continue;
     const settled = settledRunLine(row);
@@ -3544,8 +3613,10 @@ export function retireSettledRun(project, { runId, actor, reason, runs, stageOf 
       ? `run ${id} is already retired; nothing recorded`
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
   }
+  if (pending) return retirePending(project, run, id, by, why, now);
   if (paused) {
-    const task = taskOf(run);
+    // listRuns rows (what hb run --retire passes) carry the task as `task`; raw Archon rows only in user_message.
+    const task = typeof run.task === 'string' && run.task ? run.task : taskOf(run);
     let stage = null;
     if (task) {
       try { stage = stageOf(task); } catch (e) { throw new Error(`run ${id} is paused and its task ${task} cannot be read (${String(e.message).split('\n')[0]}); nothing recorded`); }
@@ -3563,7 +3634,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs, stageOf 
   const provenance = (() => { try { return readJson(path.join(artifacts, 'provenance.json'), null); } catch { return null; } })();
   let problems = [];
   if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
-    const checked = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+    const checked = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null, conflictAnchor(project, id, detail));
     if (checked.release) throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
     problems = checked.problems;
   }
@@ -3941,20 +4012,22 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     recovery?.verify();
     return { result: { ...record, recorded }, record, retro: true, stepsError,
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
-        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null };
+        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null,
+        deliverables: finalRun(record) ? preserveDeliverables(record, { project }) : null };
   }, lock);
 }
 
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord }, filingExec, recovery) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord, deliverables }, filingExec, recovery) {
   recovery?.verify();
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
     suggestions,
     taskRecord,
+    deliverables,
   } : result;
 }
 
@@ -4089,7 +4162,8 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       const stored = storedRunVerdict({ ...detail, transcript_path: verbose.transcript_path }, runId);
       if (stored) {
         // A pending or changed build record can still be noted; an already noted text adds no line.
-        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
+        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null,
+          deliverables: finalRun(stored) ? preserveDeliverables(stored, { project }) : null } };
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.

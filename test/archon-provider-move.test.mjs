@@ -1,5 +1,5 @@
 // DH-1152: Archon engines and their compatible providers side by side. The 0.14.0 legacy engine keeps the effective
-// ARCHON_HOME; another pinned engine (the lock's, 0.17.2 now) gets its own versioned home under it, with its own receipts, executables
+// ARCHON_HOME; another pinned engine (the lock's, 0.18.0 now) gets its own versioned home under it, with its own receipts, executables
 // and run state. Reads of today's spend, project inventories and a run's own route use both known homes.
 //
 // The ordinary cases below drive fake engines in-process. The rehearsal cases run the real checksum-verified engines and

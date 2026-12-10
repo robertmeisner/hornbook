@@ -422,8 +422,8 @@ export function projectWarnings(projects, { roots, exists: present, skip = new S
   });
 }
 
-// A remote as Archon 0.17.2 compares remotes: no scheme, no user part, `host:path` read as `host/path`, no trailing
-// slashes or `.git`, in lower case. Host aliases and insteadOf rewrites are not resolved.
+// A remote as Archon compares remotes (0.17.2, unchanged in the pinned 0.18.0): no scheme, no user part, `host:path`
+// read as `host/path`, no trailing slashes or `.git`, in lower case. Host aliases and insteadOf rewrites are not resolved.
 export function remoteKey(url) {
   if (typeof url !== 'string' || !url.trim()) return null;
   const scheme = /^[a-z][a-z0-9+.-]*:\/\//i;

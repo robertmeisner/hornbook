@@ -1,11 +1,11 @@
 ---
 name: hb-archon
-description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.17.2. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
+description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.18.0. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
 ---
 
 # hb-archon: building harness workflows
 
-The pinned version is Archon **0.17.2** (tag `v0.17.2`): <https://github.com/coleam00/Archon/tree/v0.17.2>. Historical observations below identify the version tested, which may be 0.14.0 where the text says so. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
+The pinned version is Archon **0.18.0** (tag `v0.18.0`): <https://github.com/coleam00/Archon/tree/v0.18.0>. Historical observations below identify the version tested, which may be 0.14.0 where the text says so. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
 
 Every claim below carries one tag:
 
@@ -69,7 +69,7 @@ Archon 0.14.0 can complete an exhausted native loop with its last output. The `i
 
 `<store>` is selected under `HB_HOME` or the OS home: `.hornbook` wins when present or neither name exists, and `.dev-harness` is used only when it alone exists. It is separate from project state; see the guide’s User store section for overlap refusals and mixed-release cautions.
 
-Prerequisites: Archon installed with `hb tools` (the pinned binary under `<store>/tools/archon/0.17.2/`), and Claude Code for the `hb validate` load check.
+Prerequisites: Archon installed with `hb tools` (the pinned binary under `<store>/tools/archon/0.18.0/`), and Claude Code for the `hb validate` load check.
 
 1. `hb component add <id> workflows --local <path>`: one folder per workflow, `<path>/<name>/<name>.yaml`.
 2. `hb build`: builds a candidate under the active project state folder and updates the project lock. In a new project those paths are `.hornbook/build/` and `hornbook.lock.json`. Building activates nothing.

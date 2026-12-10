@@ -441,11 +441,15 @@ const providerReport = () => viewOf('provider', [
 ], { class: 'frontier' });
 const dashReader = (compare = providerReport) => fakeReader((args) => (args.includes('--view') ? compare(args) : dashReport()));
 const dash = (body) => body.slice(0, body.indexOf('<h2 class="all-measures">'));
+// DH-1852: a tile from its opening tag, so its hover `title` is part of it.
 const tile = (body, label) => {
   const at = body.indexOf(`<span class="tile-label">${label}</span>`);
   assert.ok(at >= 0, `the dashboard has the ${label} tile`);
-  return body.slice(at, body.indexOf('</div>', at));
+  return body.slice(body.lastIndexOf('<div class="tile"', at), body.indexOf('</div>', at));
 };
+// A tile's hover text as its lines, and its visible change line.
+const hover = (html) => (html.match(/^<div class="tile" title="([^"]*)"/)?.[1] ?? '').split('\n');
+const change = (html) => html.match(/<span class="tile-change">((?:<span[^>]*>[^<]*<\/span>|[^<])*)<\/span>/)?.[1] ?? null;
 // Requests the address until neither the report nor the comparison is being computed.
 async function settled(url) {
   for (let i = 0; i < 200; i++) {
@@ -464,7 +468,7 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
     const labels = [...top.matchAll(/<span class="tile-label">([^<]+)<\/span>/g)].map((m) => m[1]);
     // DH-1747: the Spend tile joins the five, before Suite time.
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
-    const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span><span class="meta">/)[1];
+    const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span>(?:<span class="tile-change">|<figure|$)/)[1];
     assert.equal(value('Median lead time'), '2.5 h');
     assert.equal(value('First-pass build rate'), '64 %', 'the whole-cohort row, not the release row');
     assert.equal(value('Median review rounds'), '1.1');
@@ -756,7 +760,7 @@ test('measures fold: ?cohort= shows that cohort only; a cohort with no runs fall
   });
 });
 
-test('dashboard questions: three tiles ask their question above the figure and compare now with before in one word', async (t) => {
+test('dashboard questions: three tiles keep their question in the hover text and compare now with before in one word', async (t) => {
   const reader = editedReader((report) => {
     const p = report.projects[0];
     p.current.rows.find((r) => r.measureId === 'quality.first_pass_builds' && r.cohort === OPUS && !Object.keys(r.dimensions).length).value = 0.25;
@@ -767,27 +771,25 @@ test('dashboard questions: three tiles ask their question above the figure and c
   });
   await withPage(t, reader, async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
-    const box = (label) => {
-      const end = top.indexOf(`<span class="tile-label">${label}</span>`);
-      assert.ok(end >= 0, `the ${label} tile`);
-      // DH-1431: the tile's trend figure follows the finding; the finding is read without it.
-      return top.slice(top.lastIndexOf('<div class="tile">', end), top.indexOf('</div>', end)).split('<figure class="trend"')[0];
-    };
-    for (const [label, question, finding] of [
+    // DH-1852: the question and the full finding are the tile's hover text; the visible line under the figure says what
+    // the figure was and whether the change is better or worse.
+    for (const [label, question, finding, line] of [
       // DH-1747: a lower pass rate is worse; the same lead time is neither better nor worse.
-      ['First-pass build rate', 'Do more pass first time?', /25 %[^<]*now[^<]*50 %[^<]*before[^<]*\blower, <span class="worse">worse<\/span>/],
-      ['Median lead time', 'Are builds faster?', /2\.5 h[^<]*now[^<]*2\.5 h[^<]*before[^<]*\bsame$/],
-      ['Cost per task', 'Are they cheaper?', /missing[\s\S]*\$5\.00/],
+      ['First-pass build rate', 'Do more pass first time?', /^25 % now, 50 % before · lower, worse$/, 'was 50 % · <span class="worse">worse</span>'],
+      ['Median lead time', 'Are builds faster?', /^2\.5 h now, 2\.5 h before · same$/, 'was 2.5 h · same'],
+      ['Cost per task', 'Are they cheaper?', /^missing now, \$5\.00 before$/, 'was $5.00'],
     ]) {
-      const tileHtml = box(label);
-      const q = tileHtml.indexOf(question);
-      assert.ok(q >= 0 && q < tileHtml.indexOf('class="tile-label"'), `${label} asks "${question}" above its label`);
-      const line = tileHtml.slice(tileHtml.indexOf('class="tile-value"')).match(/<span class="finding">([\s\S]*?)<\/span>$/)?.[1] ?? '';
-      assert.match(line, finding, `${label} has its finding below the figure`);
+      const html = tile(top, label);
+      const lines = hover(html);
+      assert.equal(lines[0], question, `${label} asks "${question}" in its hover text`);
+      assert.match(lines[1], finding, `${label} has its finding in its hover text`);
+      assert.ok(!html.slice(html.indexOf('>')).includes(question), `${label}: the question is not visible`);
+      assert.equal(change(html), line, `${label}: the visible change line`);
     }
-    const missing = box('Cost per task').match(/<span class="finding">([\s\S]*)<\/span>$/)[1];
-    assert.ok(!/\b(lower|higher|same)\b/.test(missing), `a missing value has no direction word: ${missing}`);
-    assert.ok(!box('Median review rounds').includes('class="finding"'), 'the other tiles are not annotated');
+    assert.ok(!/\b(lower|higher|same)\b/.test(change(tile(top, 'Cost per task'))), 'a missing value has no direction word');
+    const rounds = tile(top, 'Median review rounds');
+    assert.equal(change(rounds), null, 'the other tiles have no change line');
+    assert.ok(!hover(rounds).some((l) => / now, /.test(l)), `and no finding in their hover text: ${hover(rounds)}`);
   });
 });
 
@@ -853,7 +855,8 @@ async function trended(url) {
 const trendOf = (html) => {
   const lines = html.match(/<svg class="trend-line"/g) ?? [];
   const points = [...html.matchAll(/<circle class="trend-point" data-week="(\d)" data-value="([^"]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
-  const finding = html.match(/<figcaption class="trend-finding">([\s\S]*?)<\/figcaption>/)?.[1] ?? '';
+  // DH-1852: a tile's six-week caption is the last line of its hover text, in plain words.
+  const finding = hover(html).find((l) => l.startsWith('Six weeks:')) ?? '';
   const path = html.match(/<path class="trend-series" d="([^"]*)"/)?.[1] ?? '';
   const ticks = [...html.matchAll(/<line class="trend-release" data-week="(\d)"[^>]*><title>Release ([^ <]+)/g)].map((m) => [m[2], Number(m[1])]);
   return { lines: lines.length, points, finding, path, ticks };
@@ -933,12 +936,12 @@ test('trend direction and releases: the first-to-last change in one word with it
     const top = dash((await trended(at('/p/shop/metrics'))).body);
     const finding = (label) => trendOf(tile(top, label)).finding;
     // DH-1747: each caption keeps its direction word and says whether it is better or worse for that tile.
-    assert.match(finding('Median lead time'), /\blower \(-25 %\), <span class="better">better<\/span>/, 'four hours to three is 25 % lower, and better');
+    assert.match(finding('Median lead time'), /\blower \(-25 %\), better,/, 'four hours to three is 25 % lower, and better');
     assert.match(finding('Median lead time'), /4 of 6 weeks/);
-    assert.match(finding('First-pass build rate'), /\bhigher \(\+25 %\), <span class="better">better<\/span>/, '0.4 to 0.5 is 25 % higher, and better');
+    assert.match(finding('First-pass build rate'), /\bhigher \(\+25 %\), better,/, '0.4 to 0.5 is 25 % higher, and better');
     assert.match(finding('Median review rounds'), /\bsame \(0 %\),/);
     assert.ok(!/better|worse/.test(finding('Median review rounds')), 'the same is neither better nor worse');
-    assert.match(finding('Cost per task'), /\bhigher \(from zero\), <span class="worse">worse<\/span>/, 'a first value of zero gives no percent; a higher cost is worse');
+    assert.match(finding('Cost per task'), /\bhigher \(from zero\), worse,/, 'a first value of zero gives no percent; a higher cost is worse');
     assert.ok(!/%/.test(finding('Cost per task')), `no percent from zero: ${finding('Cost per task')}`);
     assert.match(finding('Suite time'), /\bsame\b/, 'zero to zero is the same');
     assert.ok(!/%/.test(finding('Suite time')), 'and has no percent');
@@ -1018,17 +1021,16 @@ test('dashboard questions: a "before" value that is null or has no row reads "no
   });
   await withPage(t, reader, async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
-    const findingOf = (label) => {
-      const html = tile(top, label).split('<figure')[0];
-      return html.slice(html.indexOf('<span class="finding">'));
-    };
     for (const label of ['Median lead time', 'First-pass build rate']) {
-      const finding = findingOf(label);
-      assert.match(finding, /<span class="meta">no earlier data<\/span>/, `${label}: a missing "before" reads no earlier data`);
-      assert.ok(!finding.includes('class="gap"'), `${label}: no warning badge in the finding: ${finding}`);
+      const line = change(tile(top, label));
+      assert.equal(line, '<span class="meta">no earlier data</span>', `${label}: a missing "before" reads no earlier data, muted`);
+      assert.ok(hover(tile(top, label)).some((l) => l.endsWith(' now, no earlier data')), `${label}: and so does the hover finding`);
     }
-    const cost = findingOf('Cost per task');
-    assert.match(cost, /<span class="gap">missing<\/span> now, \$5\.00 before/, 'a missing current value keeps its gap badge');
+    // DH-1852: the change line reads what the figure was, with no word.
+    const cost = tile(top, 'Cost per task');
+    assert.equal(change(cost), 'was $5.00', 'a missing current value gives no word');
+    assert.match(cost, /<span class="tile-value"><span class="gap">missing<\/span><\/span>/, 'a missing current value keeps its gap badge');
+    assert.ok(hover(cost).includes('missing now, $5.00 before'), 'the hover finding names both');
   });
 });
 

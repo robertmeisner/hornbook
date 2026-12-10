@@ -3,7 +3,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
-import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
@@ -12,7 +12,7 @@ import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { packetResults } from './packet-commands.mjs';
+import { packetResults, resolveTestFiles } from './packet-commands.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -394,7 +394,9 @@ export async function deliver(project, id, actor, {
       const recorded = new Set(entries.filter((r) => proven.has(r.run) && ['pushed', 'unchanged'].includes(r.delivery?.outcome)).map((r) => r.run));
       const unresolved = entries.filter((r) => r.run && !recorded.has(r.run)).map((r) => r.run);
       const unknown = [...new Set([...unresolved, ...matching.filter((r) => !proven.has(r.id)).map((r) => r.id ?? '(unknown run id)')])].filter((run) => !stale.has(run));
-      const candidates = [...new Set(proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run))];
+      // A run stopped before its implement step wrote anything leaves nothing to resume; a new build starts in its place (DH-1718).
+      const lines = proofs.some((r) => !recorded.has(r.run)) ? journal(project) : [];
+      const candidates = [...new Set(proofs.filter((r) => !recorded.has(r.run) && !nothingToContinue(lines, r.run)).map((r) => r.run))];
       const unsettled = unknown.length ? [...new Set([...unknown, ...candidates])] : candidates;
       if (classify && unsettled.length) {
         const going = new Set(all.filter((r) => [...ACTIVE, 'paused'].includes(r.status)).map((r) => r.id));
@@ -643,6 +645,9 @@ export async function deliver(project, id, actor, {
       let adopted;
       try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       if (adopted) return adopted;
+      // A groom hold (DH-1627) stops before the fast lane, which can record a selection, and before any groom.
+      const hold = state.status.groomHold;
+      if (hold) return stop(`${id} is held from grooming (${hold.reason}); delivery starts its groom once hb task groom-hold ${shellArg(id)} --clear --reason <why> --as ${shellArg(actor)} is recorded; nothing launched`, state);
       const proposal = state.status.fastLaneProposal;
       if (proposal?.eligible) {
         if (proposal.auto === true) {
@@ -806,7 +811,7 @@ export async function deliver(project, id, actor, {
       }
     }
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
-    // workflow. Existing recovery evidence keeps precedence, and delivery itself launches nothing.
+    // workflow. Existing recovery evidence keeps precedence; with none, the build below starts as for an IMPLEMENTING task (DH-1547).
     if (state.status.stage === 'REVIEW') {
       // The derived VERIFY reason names the missing batch review; any other REVIEW reason keeps its own refusal.
       const lacksBatchReview = (state.status.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [])
@@ -838,16 +843,16 @@ export async function deliver(project, id, actor, {
           if (!((auto(state) || buildOnly) && state.status.stage === 'VERIFY')) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
         } else return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
       }
-      if (!attempt) return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${startOverCommand} to review the committed work through the workflow`, state, { nextAction: startOverCommand });
     }
-    if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
+    // A REVIEW stage left here has no source attempt: a resumed one has reached VERIFY or stopped above.
+    if (!['IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
     // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
     // no source run starts beside it.
     const early = state.status.stage === 'IMPLEMENTING' ? openIntegrations() : [];
     const unfinished = integrationRefusal(early);
     if (unfinished) return unfinished;
-    if (state.status.stage === 'IMPLEMENTING') {
-      const attempt = sourceAttempt();
+    if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
+      const attempt = state.status.stage === 'REVIEW' ? null : sourceAttempt();
       const refused = attemptRefusal(attempt);
       if (refused) return refused;
       if (attempt?.startOver) return startOver(attempt.startOver);
@@ -952,10 +957,13 @@ export async function deliver(project, id, actor, {
     const acceptanceChecks = (criteria, release, integrated) => {
       const text = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '').join('\n') : String(criteria ?? '');
       const tokens = text.split(/[\s`'"()[\]{},;]+/).map((t) => t.replace(/[.:]+$/, ''));
-      const files = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
+      const named = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
+      // DH-1716: a bare name becomes the one path the integrated commit tracks with it, or goes to unresolved.
+      const { files, unresolved } = resolveTestFiles(project, named, integrated);
       const argv = release ? singleTestOf(project, release) : null;
       return {
         files,
+        unresolved,
         commands: argv ? files.map((file) => argv.map((x) => (x === '{test}' ? file : x)).map(shellArg).join(' ')) : [],
         note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
         // DH-1408: each criterion's allowed command, run now on the integrated head; a result changes no stage.

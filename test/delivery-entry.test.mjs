@@ -2248,13 +2248,13 @@ const reviewStatus = (reason = `no review covering the batch from ${batchBaselin
   batchBaseline, reviewedHead: null, gates: [{ into: 'VERIFY', ok: false, reasons: [reason] }],
 });
 
-test('a REVIEW task whose batch has no independent review names the hornbook-task next command', async () => {
+// DH-1547: delivery itself starts the build that reviews the committed batch, under the call's admission.
+test('a REVIEW task whose batch has no independent review starts one hornbook-task build', async () => {
   const f = fixture({ stage: 'REVIEW', status: reviewStatus() });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
-  assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, new RegExp(`hb run hornbook-task --task DH-1 --as codex:worker`));
-  assert.equal(result.nextAction, 'hb run hornbook-task --task DH-1 --as codex:worker');
-  assert.deepEqual(f.calls, []);
+  assert.equal(result.outcome, 'admission-required');
+  assert.equal(result.status.stage, 'VERIFY');
+  assert.deepEqual(f.calls, ['hornbook-task']);
   assert.deepEqual(f.resumed, []);
 });
 
@@ -2636,11 +2636,9 @@ test('a REVIEW task never takes a groom run for its source attempt', async () =>
     deliveryRuns: [{ run: 'groom-1', workflow: 'hornbook-groom', deliveryLaunch: { task: 'DH-1', branch: 'hb/groom-1' } }],
     journals: [{ j: { task: 'DH-1', phase: 'done', run: 'groom-1', launch: 'lg' } }] });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
-  assert.equal(result.outcome, 'blocked');
-  assert.equal(result.nextAction, startOver);
-  assert.doesNotMatch(result.reason, /groom-1/);
+  assert.doesNotMatch(result.reason ?? '', /groom-1/);
   assert.deepEqual(f.resumed, []);
-  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
 test('a REVIEW task whose build run was spend-stopped or started on another release starts over, resuming nothing', async () => {

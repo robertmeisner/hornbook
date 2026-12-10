@@ -13,7 +13,7 @@ import { ACTIVE, readJournal } from './ui-workflows.mjs';
 
 export const OWN_REUSE_MS = 15000;
 // The list children end with their process tree after 30 s; a slower list is kept from the page by its own bound.
-const LIST_MS = 30000;
+export const LIST_MS = 30000;
 // DH-1579: the child that runs the list is ended with its process tree 15 s after the list's own bound.
 const CHILD_MS = LIST_MS + 15000;
 const CHILD = path.join(builderRoot, 'src/ui-runs-child.mjs');
@@ -87,12 +87,16 @@ export function ownRunsReader({ childScript = CHILD, childMs = CHILD_MS, childRe
   };
 }
 
-// DH-1259: the top bar's running counter over every named project: the count, `{ error }` when no list could be read,
-// and `{ count, unread: [{ name, error }] }` when some answered (DH-1579), so one unreadable project hides no others.
+// DH-1259: the top bar's running counter over `projects` (the page's project, or every named one on All projects,
+// DH-1604): `{ count, paused }` (running, pending and queued runs, and paused ones apart), `{ error }` when no list could
+// be read, and `{ count, paused, unread: [{ name, error }] }` when some answered (DH-1579), so one unreadable project
+// hides no others.
 export async function runningCount(projects, ownRuns) {
   const lists = await Promise.all(projects.map((p) => ownRuns(p)));
   const unread = projects.flatMap((p, i) => (lists[i].error ? [{ name: p.name, error: lists[i].error }] : []));
-  const count = lists.reduce((n, l) => n + (l.runs?.length ?? 0), 0);
-  if (!unread.length) return count;
-  return unread.length === projects.length ? { error: unread[0].error } : { count, unread };
+  const runs = lists.flatMap((l) => l.runs ?? []);
+  const paused = runs.filter((x) => x.status === 'paused').length;
+  const count = runs.length - paused;
+  if (!unread.length) return { count, paused };
+  return unread.length === projects.length ? { error: unread[0].error } : { count, paused, unread };
 }

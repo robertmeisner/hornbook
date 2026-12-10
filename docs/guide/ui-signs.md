@@ -1,0 +1,10 @@
+# Hornbook guide: hb ui signs of work happening now
+
+Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change. Records (Decisions, Documents, Setup and Improvements) use none of them.
+
+- **Pulsing dot**: a small dot that pulses softly beside anything in progress. It always sits beside a word, so colour and motion are never the only signal. The top bar's `N running` counter shows it while one or more runs are counted, and a still dot when none run (`0 running`), when only paused runs remain, or when the run list cannot be read. Markup: `<span class="live-dot" aria-hidden="true"></span>` before the word.
+- **Counting clock**: a time that keeps counting up each second without a reload, in the format the pages already use for elapsed time (`45s`, `1m 05s`, `2h 03m`). A clock started 65 seconds ago shows `1m 05s`, and a second later `1m 06s`. Markup: `<time class="ticking" datetime="<start, ISO 8601>">…</time>`; the page's script then updates its text from its start time. Screen readers do not announce each tick (the clock is marked `aria-live="off"`), and a clock whose start cannot be read keeps the text the server wrote. Only a page that holds a counting clock carries this script.
+- **Attention highlight**: one short pulse around something waiting for a person, when the page loads. Class `attention`.
+- **Waiting bar**: a thin bar with a band sliding across it where a page waits for data. Class `waiting-bar`, placed beside the words that say what is awaited.
+
+A person whose system asks for less motion (the `prefers-reduced-motion: reduce` setting) sees no animation: the dot, the highlight and the waiting bar stand still, and the words and the counting clocks stay.

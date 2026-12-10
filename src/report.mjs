@@ -13,6 +13,7 @@ import { startEnv } from './identity.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 import { laneWaiting } from './lane.mjs';
+import { isProfileSource } from './provider-profiles.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -92,12 +93,13 @@ export const checkoutOf = (project) => normPath(path.dirname(commonDir(project) 
 // Whose an Archon run is, by the origin of its workflow source: 'own' (the checkout), 'other' (another checkout) or
 // 'unproven' (no origin, or a temporary source this project's log does not name). A hornbook-task run with a task card's
 // effort reads its workflow from a temporary source (DH-1032), so its origin is that folder; the launch line in this
-// project's log is what still makes it this checkout's run. A codebase or remote match is never proof.
+// project's log is what still makes it this checkout's run; so is a run launched with `--profile` (DH-1642), whose source
+// is a hb-profile-source-* folder. A codebase or remote match is never proof.
 export function runOwner(x, checkout, launched) {
   const origin = x?.metadata?.workflow_source?.origin;
   if (typeof origin !== 'string' || !origin) return 'unproven';
   if (normPath(origin) === checkout) return 'own';
-  if (path.basename(origin).startsWith('hb-workflow-source-')) return launched.has(x.id) ? 'own' : 'unproven';
+  if (path.basename(origin).startsWith('hb-workflow-source-') || isProfileSource(origin)) return launched.has(x.id) ? 'own' : 'unproven';
   return 'other';
 }
 
@@ -170,9 +172,12 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const fromLedger = (items, pick = ({ id, outcome, result }) => ({ id, outcome, result })) => (ledgerError ? [unavailable('Ledger', ledgerError)] : (items ?? []).map(pick));
   const needsYou = fromLedger(data?.needsYou, ({ id, outcome, result, waitsOn, person, since }) => ({ id, outcome, result, waitsOn, person, since }));
   // The open lane and the refused landings are local state: read without the ledger, so --no-fetch changes nothing here.
+  // A lane whose check is running waits on no one: it is listed under Running (DH-1546).
+  let laneCheck = null;
   try {
     const { lane, refused } = laneWaiting(project);
-    if (lane) needsYou.push({ id: lane.id, outcome: 'Lane', result: `${lane.stage}, waiting ${elapsed(lane.since, nowMs)}; next: ${lane.next}` });
+    if (lane?.stage === 'checking') laneCheck = { id: lane.id, outcome: 'Lane check', result: `checking, ${elapsed(lane.since, nowMs)}; next: ${lane.next}` };
+    else if (lane) needsYou.push({ id: lane.id, outcome: 'Lane', result: `${lane.stage}, waiting ${elapsed(lane.since, nowMs)}; next: ${lane.next}` });
     for (const r of refused) needsYou.push({ id: r.task ?? '-', outcome: 'Landing refused', result: `${r.code ?? 'unknown'} (${r.kind ?? 'unknown'}), waiting ${elapsed(r.since, nowMs)}` });
   } catch (e) { needsYou.push(unavailable('Lane', e.message)); }
   const done = fromLedger(data?.done);
@@ -206,6 +211,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
       });
     }
   }
+  if (laneCheck) running.push(laneCheck);
   if (ledgerError) running.push(unavailable('Ledger', ledgerError));
   else for (const c of data?.claims ?? []) {
     const at = Date.parse(c.at);

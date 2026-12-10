@@ -1,4 +1,5 @@
-// hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout.
+// hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout
+// run with its own hb or in a downstream project (DH-1710).
 // Five steps, each reported as { step, status, detail }: preflight (writes nothing), the locked activating upgrade, the
 // project's release.checks, one commit, one push. A failure before the commit puts the previous release back; after the
 // commit nothing is undone, and the report names the commands that finish it. After the push (DH-989) the project's
@@ -15,7 +16,7 @@ import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath, rollback } from './project.mjs';
 import { listRuns } from './pump.mjs';
-import { ownCheckout, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
+import { ownCheckout, restoreReleaseFiles, saveReleaseFiles, sourceCheckout, sourceVersionRecords } from './source-release.mjs';
 import { goalReviewRefusal, readGoals, upgrade } from './upgrade.mjs';
 import { git, readJson, run } from './util.mjs';
 
@@ -90,7 +91,7 @@ function versionOnly(project) {
 function preflight(project, { actor, bump, acceptReleaseCommands, io }) {
   if (!actor) throw new Error('--as <host>:<name> is required: an actor that integration.allow names');
   if (!['patch', 'minor', 'major'].includes(bump)) throw new Error(`--bump must be patch, minor or major, not "${bump}"`);
-  if (!ownCheckout(project)) throw new Error('hb release works only in a Hornbook source checkout, run with that checkout\'s own hb; a downstream project updates with hb upgrade');
+  if (sourceCheckout(project) && !ownCheckout(project)) throw new Error('hb release works only in a Hornbook source checkout, run with that checkout\'s own hb; a downstream project updates with hb upgrade');
   if (git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true') throw new Error('this folder is not a Git work tree');
   const manifest = loadManifest(project, { offline: true });
   const previous = readActive(project).release;
@@ -120,17 +121,18 @@ function preflight(project, { actor, bump, acceptReleaseCommands, io }) {
   if (stray.length) throw new Error(`${stray.length} path${stray.length === 1 ? ' is' : 's are'} changed or untracked and ${stray.length === 1 ? 'is' : 'are'} neither a release.include path nor a version-only edit of ${manifestName(project)}: ${stray.slice(0, 10).join(', ')}${stray.length > 10 ? ', ...' : ''}; commit, stash or remove ${stray.length === 1 ? 'it' : 'them'} first`);
   const refusal = bump !== 'patch' && goalReviewRefusal(bump, io.goals(project));
   if (refusal) throw new Error(refusal);
-  return { branch, head: tip, previous, include, ...commands, limit: checkLimitSeconds(manifest),
+  return { branch, head: tip, previous, include, own: ownCheckout(project), ...commands, limit: checkLimitSeconds(manifest),
     detail: `${branch} equals origin (${tip.slice(0, 12)}), integration.allow names ${actor}, no integration or lane is open, ${previous} is active${recorded ? '' : ` but records no release commands, so the manifest's were not compared`}` };
 }
 
 // Stages the upgrade's own setup paths and the release records, then makes the one commit. Past the commit nothing here throws.
-function commit(project, result, include) {
+// A downstream project's package files and guide are its own, never a release record.
+function commit(project, result, include, own) {
   for (const command of result.setup?.commands ?? applySetup(project).commands) {
     const r = run(command, [], { cwd: project, shell: true, allowFail: true });
     if (!r.ok) throw new Error(`${command}: ${tail(r.stderr, 5) || `exited ${r.status}`}`);
   }
-  const records = [manifestName(project), lockName(project), 'package.json', 'package-lock.json', 'docs/guide.md'];
+  const records = [manifestName(project), lockName(project), ...(own ? sourceVersionRecords : [])];
   const add = [...changedPaths(project).keys()].filter((f) => records.includes(f) || include.some((dir) => under(f, dir)));
   const staged = add.length ? git(project, 'add', '-A', '--', ...add.map((f) => `:(literal)${f}`)) : { ok: true };
   if (!staged.ok) throw new Error(`git add: ${tail(staged.stderr, 5)}`);
@@ -224,11 +226,14 @@ async function refreshClaimed(project, { x, actor, step }) {
 // A release that stopped before the push ran none of this; it says what is still to be run by hand after the push. Silent
 // when nothing is configured and no task is claimed, so a project that uses neither sees no new line.
 async function stoppedBefore(project, { x, p, actor, env, step }) {
-  let tasks = null;
+  let tasks = null, paused = [], unread = '';
   try { tasks = await x.claims(project); } catch { /* unread: said below, as if some were claimed */ }
   if (!p.after.length && tasks?.length === 0) return;
+  // A paused task keeps its branch as it is (DH-1639), so it is named on its own line and never on the refresh list.
+  if (tasks?.length) try { paused = await x.paused(project); } catch (e) { unread = `\nthe paused tasks could not be read (${String(e.message).split('\n')[0].slice(0, 300)}); leave every paused task as it is until it is resumed`; tasks = null; }
+  const refresh = tasks?.filter((id) => !paused.includes(id));
   const facts = Object.entries(env).map(([k, v]) => `${k}=${v}`).join(' ');
-  step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${tasks?.length ? `: ${tasks.join(', ')}` : ''}`);
+  step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${refresh?.length ? `: ${refresh.join(', ')}` : ''}${tasks?.filter((id) => paused.includes(id)).map((id) => `\n${id}: it is paused, so its branch was left as it is; after it is resumed, run hb task refresh ${id} --as ${actor}`).join('') ?? ''}${unread}`);
 }
 
 // acceptReleaseCommands runs the manifest's release commands when they differ from the active release's record (the
@@ -250,7 +255,7 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   try { p = preflight(project, { actor, bump, acceptReleaseCommands, io: x }); } catch (e) { step('preflight', 'failed', e.message); return steps; }
   step('preflight', 'ok', p.detail);
   // The tracked tree must equal the pre-call tree after a failure: the records the upgrade rewrites, and the two state files an activation and its rollback rewrite.
-  const saved = saveReleaseFiles(project, true);
+  const saved = saveReleaseFiles(project, p.own);
   for (const rel of ['active.json', 'ledger.json'].map((f) => stateRel(project, f))) saved[rel] = fs.existsSync(path.join(project, rel)) ? fs.readFileSync(path.join(project, rel)) : null;
 
   // The failed step, then the previous release back, then the saved files. The files are restored only after a successful
@@ -285,7 +290,7 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   step('checks', 'ok', timings.join(', ') || 'none set in release.checks');
 
   let made;
-  try { made = commit(project, result, p.include); } catch (e) { git(project, 'reset', '-q'); abandon('commit', e.message); return steps; }
+  try { made = commit(project, result, p.include, p.own); } catch (e) { git(project, 'reset', '-q'); abandon('commit', e.message); return steps; }
   step('commit', 'ok', `${made.sha.slice(0, 12)} Activate ${result.release}${made.left.length ? `; changed but not staged: ${made.left.join(', ')}` : ''}`);
 
   const where = { branch: p.branch, head: p.head, id: result.release, sha: made.sha };

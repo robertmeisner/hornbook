@@ -130,7 +130,7 @@ export function launchOutcomes(project) {
 }
 
 // One cycle. io supplies the facts and the actions, so the decisions here are tested with fakes:
-//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired')
+//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired' | 'interrupted')
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
@@ -231,6 +231,9 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
   }
   for (const id of runs.unattributed ?? []) tell(`unattributed:${id}`, `run ${id} is active but cannot be attributed to a repository (its checkout may be gone); this pump does not count it, and a launch of a task it may name is refused until it ends; inspect it with hb run --check ${id} --as ${actor}`);
   const recorded = io.recorded();
+  // An interrupted run is not settled: it is checked like any ended run, and its groom counts as no groom (DH-1821).
+  const interrupted = new Set();
+  for (const [id, verdict] of recorded) if (verdict === 'interrupted') { interrupted.add(id); recorded.delete(id); }
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
   // A complete hb run --retire line, also one written while this pump runs, settles the run.
   for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
@@ -642,9 +645,12 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
   // A regrill makes a groom that began before it a groom of the task's earlier text: it is not adjudicated, and it does not keep the task from a new groom.
   const regrilled = (t, groom) => !!t.regrill && groom.started < Date.parse(t.regrill);
   const groomed = new Set();
+  // A groom stopped from outside counts as no groom: its task is groomed again, and the start names the stopped run.
+  const stopped = new Map();
   for (const t of refining) {
     const groom = last('hornbook-groom', t.id);
     if (!groom || regrilled(t, groom)) continue;
+    if (!groom.live && interrupted.has(groom.id)) { stopped.set(t.id, groom.id); continue; }
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
     const adjudication = last('hornbook-adjudicate', t.id);
@@ -693,7 +699,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
     // for one more, after the wait, and the key names it so that the pump starts it once.
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
-    const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}`;
+    const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
     if (memo.tried.has(key) || !mine(t.id, 'its groom') || held(t.id, 'groom')) continue;
     // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
     const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
@@ -723,6 +729,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     // The read takes seconds; a hand launch may have begun meanwhile.
     if (held(t.id, 'groom')) continue;
     once(key);
+    if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
     const result = await started('groom', 'hornbook-groom', t.id);
     if (result === true) ng++;
     if (result === WAITING) memo.tried.delete(key);
@@ -1100,11 +1107,13 @@ export function projectIo(project, actor) {
     },
     saveQuota: (rows) => writeQuota(project, rows),
     recorded() {
-      // Only the retired kind of settledRunLine is taken: its other verdicts (interrupted and the like) are left to check.
+      // Only the retired kind of settledRunLine is taken; an interrupted line is kept apart by pumpCycle and never
+      // replaces a verdict the run already has.
       const out = new Map();
       for (const r of journalLines(project)) {
         if (r.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict);
         else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
+        else if (r.run && r.verdict === 'interrupted' && !out.has(r.run)) out.set(r.run, 'interrupted');
       }
       return out;
     },

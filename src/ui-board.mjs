@@ -6,6 +6,7 @@
 // `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
 // without ages and names why.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
+import { currentWorkflow } from './names.mjs';
 import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, howLink, problems, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
@@ -77,14 +78,14 @@ export function runsByTask(runs, journal) {
   return out;
 }
 
-const DOING = { 'hornbook-task': 'building', 'harness-task': 'building', 'hornbook-groom': 'grooming', 'harness-groom': 'grooming' };
+const DOING = { 'hornbook-task': 'building', 'hornbook-groom': 'grooming' };
 
 // DH-1685: a card's live line, linked to the run's page: a pulsing dot (none while the run is paused), what is happening
 // ('building', 'grooming' or another workflow's name), the step and a clock that counts from the run's start (DH-1682).
 export function liveLine(project, run, now) {
   if (!run) return '';
   const paused = run.status === 'paused';
-  const what = [DOING[run.workflow_name] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.current_step_name].filter(Boolean).join(' · ');
+  const what = [DOING[currentWorkflow(run.workflow_name)] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.current_step_name].filter(Boolean).join(' · ');
   const start = Date.parse(run.started_at);
   const clock = Number.isFinite(start) ? ` <time class="ticking" datetime="${new Date(start).toISOString()}">${duration(Math.max(0, now - start))}</time>` : '';
   return `<a class="card-live" href="${runHref(project, run.id)}" title="Run ${esc(run.id)}">${paused ? '' : '<span class="live-dot" aria-hidden="true"></span>'}${esc(what)}${clock}</a>`;

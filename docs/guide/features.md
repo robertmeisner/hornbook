@@ -24,6 +24,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way
   - The backlog follows the ledger within a minute and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
   - A running page shows a newer-release banner when a newer release is active, with the exact restart command (port kept) and a Restart dashboard button: one guarded POST restarts only the page, same port and options; open pages then reload.
+  - A Turn off button in the sidebar footer stops the page and its reads after one confirmation and shows the command that starts it again; builds, the pump, hb monitor and the Archon console keep running.
 - Ready-made workflows that refine a task, build it, review it, merge a conflicting integration branch into it and land it, with checks between the steps.
 - A choice of model for each step, and spend limits per run, per step and per day.
 - A free-disk check before every run that makes a worktree: `"disk": { "runGB": <n> }` in `hornbook.json` refuses a launch, with nothing launched, when less space is free where Archon makes run worktrees, and every launch and `hb run --preflight` prints a `disk:` line ([Free disk before a run](runs.md#free-disk-before-a-run)).

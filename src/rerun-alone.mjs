@@ -2,10 +2,9 @@
 // (DH-1397): each failed file runs once alone through the release's singleTest, and the check counts as passed when every
 // one passes alone. It imports nothing from integrate.mjs; the caller passes keepOutput, which keeps each rerun's output.
 import { randomBytes } from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { LEAK_GUARD, leakOwners, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
 import { readJson, sha256 } from './util.mjs';
 
 // The results list a check writes to HB_TEST_RESULTS, in the format the build gate reads: unique {id, status} entries; null when it is not one.
@@ -16,43 +15,11 @@ export function resultsList(file) {
     return ok && new Set(list.map((x) => x.id)).size === list.length ? list : null;
   } catch { return null; }
 }
-// An id that is absolute, climbs out of the checkout or reads as an option is never run as a test argument.
-export const unrunnable = (id) => path.isAbsolute(id) || /^\.\.(?:[\\/]|$)/.test(path.normalize(id)) || id.startsWith('-');
 export const loadSensitiveOf = (records) => (records ?? []).flatMap((c) => (c.loadSensitive ?? []).map((x) => x.id));
 export const loadSensitiveLine = (ids) => `load-sensitive: ${ids.join(' ')} failed in the whole suite and passed alone; each is a flaky test to fix with a task of its own`;
 export const MAX_ALONE = 20;
-export const LEAK_GUARD = 'test/process-leaks.mjs';
-
-export function realpathOrNull(file) {
-  try { return fs.realpathSync.native(file); } catch { return null; }
-}
-
-export function directLeakOwners(summary, cwd, results) {
-  const root = realpathOrNull(cwd);
-  const listed = new Set(results.map(({ id }) => id));
-  const owners = new Set();
-  const rejected = new Set();
-  let complete = true;
-  // The spec reporter names the guard's hook before its error. A standalone message is not hook evidence.
-  const hooks = /^test at test[\\/]process-leaks\.mjs:\d+:\d+(?=\r?$)(?:\r?\n✖ [^\r\n]+\r?\n([^\r\n]*))?/gm;
-  for (const [, error] of summary.matchAll(hooks)) {
-    const owner = error?.match(/^  Error: leaked child process from (.+) \(pid \d+(?:, \d+)*\)$/)?.[1];
-    const absolute = owner && path.resolve(cwd, owner);
-    let id = absolute && path.relative(cwd, absolute);
-    if (absolute && root && id && unrunnable(id)) id = path.relative(root, absolute);
-    id = id?.split(path.sep).join('/');
-    const target = root && id?.endsWith('.test.mjs') && !unrunnable(id) && listed.has(id)
-      && realpathOrNull(path.resolve(root, id));
-    const relative = target && path.relative(root, target);
-    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
-      if (listed.has(id)) rejected.add(id);
-      complete = false;
-      continue;
-    }
-    owners.add(id);
-  }
-  return { owners: [...owners], rejected, complete: complete && owners.size > 0 };
-}
+// The leak attribution lives in the module the build gate ships too (DH-1810), so the lane and the build keep one rule.
+export { directLeakOwners, LEAK_GUARD, realpathOrNull, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
 
 // One test file run alone through singleTest in `cwd`, with its own results file beside `results` and the check's time
 // limit; keepOutput keeps its output. Shared by rerunAlone and the integrate host check's rerun at the target (DH-1420).
@@ -77,15 +44,11 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
   let failed = list.filter((x) => x.status === 'failed').map((x) => x.id);
   let complete = true;
   if (failed.includes(LEAK_GUARD)) {
-    const plain = stripVTControlCharacters(log);
-    // The outer spec reporter writes its failure summary after forwarding nested test output.
-    const summaries = plain.split(/^✖ failing tests:\r?$/m);
-    const summary = summaries.length > 1 ? summaries.at(-1) : '';
-    if (/^leaked Node process from /m.test(summary || plain)) {
+    const attribution = leakOwners(log, cwd, list);
+    if (attribution.descendant) {
       notes.push('  an after-suite descendant leak keeps this check failed');
       return record;
     }
-    const attribution = directLeakOwners(summary, cwd, list);
     complete = attribution.complete;
     if (!complete) notes.push('  direct-child leak attribution is incomplete; this check stays failed');
     failed = [...new Set(failed.flatMap((id) => id === LEAK_GUARD ? attribution.owners : [id]))]

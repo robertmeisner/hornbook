@@ -71,7 +71,9 @@ const QUICK_NAMES = [
   'dh-1626-claude-bin-path',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
-  'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto', 'groom-budget',
+  'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto',
+  // DH-1810's leak-owner test runs the gate four times in one small fixture repo; it ran in 1.6 s wall (1.2 s in node --test) solo at load 2.5 on 2026-12-10.
+  'gate-leak-owner', 'groom-budget',
   // DH-1053's pack test runs the shipped script in a fixture folder and reads the groom source; it ran in 0.1 s solo on 2026-11-22.
   'groom-context-pack', 'groom-split-state',
   // DH-1032's effort test builds two small release fixtures and starts one supervisor; it ran in 5.7 s through the runner on 2026-11-22.
@@ -92,7 +94,8 @@ const QUICK_NAMES = [
   // DH-906's stall-dump test ran in 2.4 to 2.7 s wall (2.1 s in node --test) through npm test, solo, on 2026-11-17.
   'stall-dump',
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
-  'stand-in-binary', 'suggestions-split',
+  'stand-in-binary',
+  'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard',
   // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
@@ -102,6 +105,15 @@ const QUICK_NAMES = [
   'wordmerge', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
+
+// DH-1784: every *.test.mjs file directly in test/scan/ joins the quick tier by path, read from the folder when the runner runs,
+// so a fast rule that reads a whole tree needs no entry above. Returns QUICK's existing files and those, each once, sorted.
+export function quickFiles(cwd = process.cwd()) {
+  const exists = (f) => fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile();
+  let scan = [];
+  try { scan = fs.readdirSync(path.join(cwd, 'test/scan')).filter((n) => n.endsWith('.test.mjs')).map((n) => `test/scan/${n}`); } catch {}
+  return [...new Set([...QUICK, ...scan])].filter(exists).sort();
+}
 
 // With HB_TEST_RESULTS set, the run also writes the per-file results list to that file through test/test-results-reporter.mjs,
 // given as the reporter's destination so no test process needs the variable. Given a destination, it also writes the durations of the
@@ -303,7 +315,7 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
-  const quick = skippedQuick ? [] : QUICK.filter((f) => fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
+  const quick = skippedQuick ? [] : quickFiles(cwd);
   const union = [...new Set([...quick, ...files])].sort();
   const suite = mjsFiles(cwd, 'test').filter(testFile).length;
   // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
@@ -484,14 +496,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // source modules and mapped text readers, or the whole suite when the base or diff is unusable or the whole union
   // exceeds two thirds of the suite (DH-1239).
   const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
-  const selection = args.length === 1 && args[0] === CHANGED_OPTION ? changedSelection(base, process.cwd(), process.env.HB_QUICK_PASS_TREE) : undefined;
+  const changed = args.length === 1 && args[0] === CHANGED_OPTION;
+  // Only a lane check sets HB_CHANGED_WHOLE_SUITE: it gets the whole suite here, before any selection or the "nothing
+  // changed" exit, so it never runs fewer files and the lane does not run the suite a second time (DH-1782).
+  const laneWhole = changed && Boolean(process.env.HB_CHANGED_WHOLE_SUITE);
+  const selection = !changed ? undefined : laneWhole ? null : changedSelection(base, process.cwd(), process.env.HB_QUICK_PASS_TREE);
   if (selection !== undefined) {
-    if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
+    if (laneWhole) console.log(`${CHANGED_OPTION}: HB_CHANGED_WHOLE_SUITE is set (a lane check), so the whole suite runs`);
+    else if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
     else if (selection.capped) console.log(`${CHANGED_OPTION}: the whole selection is ${selection.union.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
     else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
   }
-  const files = quick ? QUICK : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
+  const files = quick ? quickFiles(process.cwd()) : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
   const problem = argumentProblem(args);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
@@ -503,7 +520,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(problem ?? REFUSAL);
     process.exit(2);
   }
-  // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455).
+  // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455, DH-1782).
   if (selection !== undefined && ranWholeSuite(selection) && process.env.HB_CHANGED_WHOLE_SUITE) fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'the whole suite ran\n');
   const cores = os.availableParallelism();
   // The worker budget of the admitted check this run belongs to, if any (DH-1644); the test process does not get it.

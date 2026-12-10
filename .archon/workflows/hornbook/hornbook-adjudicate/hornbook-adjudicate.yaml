@@ -1,20 +1,20 @@
 name: hornbook-adjudicate
-# hb:about Prepares decisions on open blocker findings: a fresh model proposes accepted, rejected or deferred for each, with a reason and evidence, and decides nothing itself. The coordinator starts it with hb run hornbook-adjudicate when hb task status shows open findings after a groom or a build. It produces proposal.json, which the coordinator, or the PO's hb pump, confirms by its digest.
+# hb:about Suggests a decision for each open problem reviewers raised, so the coordinator settles them faster; it decides nothing. A fresh model proposes accepted, rejected or deferred per blocker finding, with a reason and evidence. Started with hb run hornbook-adjudicate when hb task status shows open findings; it produces proposal.json, which the coordinator or the PO's hb pump confirms by its digest.
 description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
 provider: codex
 model: gpt-6.2-sol
 effort: high
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.417 4586ba2a6c94e021c5307fb471167a0b2e2bcc94e4ebdf79b393f607a89f2c4f
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
 
   - id: load
-    # hb:about Fetches the ledger and saves every open blocker finding for the task and subject, with a copy of each source receipt as evidence.
+    # hb:about Gathers the open problems to decide and the evidence behind each. It fetches the ledger and saves every open blocker finding for the task and subject, with a copy of each source receipt.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -22,7 +22,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs load-findings "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: propose-jev
-    # hb:about Only with jev on: asks Jev for a disposition per finding over the handed evidence, and prints whether Jev or the agent proposes.
+    # hb:about When the optional Jev helper is on, asks it to suggest a decision for each problem. It proposes a disposition per finding over the handed evidence and prints whether Jev or the agent proposes.
     # hb:lane Proposer
     depends_on: [load]
     bash: |
@@ -30,7 +30,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
 
   - id: propose
-    # hb:about A fresh model proposes accepted, rejected or deferred for each finding, with a reason and evidence; it decides nothing.
+    # hb:about A fresh AI model suggests a decision for each problem, with a reason and evidence; it decides nothing. Each decision is accepted, rejected or deferred.
     # hb:lane Proposer
     provider: claude
     model: "haiku"
@@ -77,7 +77,7 @@ nodes:
       Cite code at the finding's head or another commit id. Cite a ledger file (a task file, receipt or version, including another task's) as "<ledger>:<path>" or "<ledger>:<path>:<line>", with <ledger> the full "ledger" value in selection.json, or by its copy under evidence/. Never use a branch name, remote ref, tag or HEAD, and write each path in full, exactly as git ls-tree --name-only <commit> <folder> lists it, never shortened. Do not edit anything.
 
   - id: save-proposal
-    # hb:about Writes proposal.json when every selected finding appears once with a valid disposition, a reason and evidence that resolves.
+    # hb:about Saves the suggestions once they are complete and well formed. Writes proposal.json when every selected finding appears once with a valid disposition, a reason and evidence that resolves.
     # hb:lane Proposer
     depends_on: [propose]
     bash: |
@@ -86,7 +86,7 @@ nodes:
       printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
 
   - id: save-proposal-jev
-    # hb:about Only with jev on and when Jev proposed: saves Jev's output with the same checks as save-proposal.
+    # hb:about Saves the Jev helper's suggestions with the same checks, when it made them. Only with jev on; it checks as save-proposal does.
     # hb:lane Proposer
     depends_on: [propose-jev]
     when: "$propose-jev.output == 'jev'"
@@ -98,13 +98,13 @@ nodes:
   # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
   # hb run --check <run> --digest <sha256> records the coordinator's adjudication.
   - id: final-gate # hb:gate
-    # hb:about Runs even after a failure: checks the harness files, an unchanged backlog/, a still valid proposal.json and a clean worktree.
+    # hb:about A last safety check that runs even after a failure, so nothing is left in a bad state. Checks the harness files, an unchanged backlog/, a still valid proposal.json and a clean worktree.
     # hb:lane Gates
     depends_on: [save-proposal, save-proposal-jev]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.417 4586ba2a6c94e021c5307fb471167a0b2e2bcc94e4ebdf79b393f607a89f2c4f
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

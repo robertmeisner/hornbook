@@ -1,12 +1,12 @@
 name: hornbook-task
-# hb:about Builds a claimed READY task on its own branch and has the change reviewed: the builder implements until the project checks pass, then review and fix repeat until a reviewer approves the current commit. The claimant starts it with hb run hornbook-task, by hand or through an hb pump lane. It produces the task branch commits, the check results, the review receipts and a final gate verdict.
+# hb:about Builds an approved task on its own branch and has an independent reviewer check the change before it can land. The builder implements until the project checks pass, then review and fix repeat until a reviewer approves the current commit. The claimant starts it with hb run hornbook-task or an hb pump lane; it produces the branch commits, check results, review receipts and a final gate verdict.
 description: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
@@ -15,7 +15,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
-    # hb:about The builder implements the approved task, commits and reports its status on each try, until the checks pass or a coordinator item stops it.
+    # hb:about An AI builder makes the change the task asks for, trying again until the project's checks pass. It commits and reports its status on each try; a coordinator item stops it.
     # hb:lane Builder
     depends_on: [provenance]
     loop:
@@ -92,7 +92,7 @@ nodes:
   # The decision output is the pending coordinator stop, or the literal `none`. The wait below pauses the run only on an
   # item and its attention text names the items; with none it is skipped and the run goes straight on.
   - id: implement-decision
-    # hb:about After the implement loop, even when it failed, prints the pending stop's coordinator items, or none, for the wait that follows.
+    # hb:about Lists any questions the builder needs the coordinator to answer, or none. Runs after the implement loop, even when it failed, for the wait that follows.
     # hb:lane Builder
     depends_on: [implement]
     trigger_rule: all_done
@@ -101,7 +101,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs implement-decision "$ARTIFACTS_DIR"
 
   - id: implement-decision-wait
-    # hb:about Pauses the run with the pending coordinator items until hb run --answer records an answer to each; skipped when nothing is pending.
+    # hb:about Pauses the run until the coordinator answers the builder's questions; skipped when there are none. The answers are recorded with hb run --answer.
     # hb:lane Builder
     depends_on: [implement-decision]
     when: "$implement-decision.output != 'none'"
@@ -112,7 +112,7 @@ nodes:
   # The coordinator answered every item in place. This step resumes the implement session and applies the answers hb
   # pinned into run-input.json, then reports like any implement try; the stop check below judges that report.
   - id: implement-continue
-    # hb:about Resumes the builder's session after the answers, applies each recorded answer, commits and reports a fresh status.
+    # hb:about Resumes the builder with the coordinator's answers, so it can finish the work. It applies each recorded answer, commits and reports a fresh status.
     # hb:lane Builder
     depends_on: [implement-decision-wait]
     when: "$implement-decision.output != 'none'"
@@ -156,7 +156,7 @@ nodes:
   # The same stop check that ends the implement loop judges the continued try: it consumes the fresh report, runs the
   # commits gate and the configured checks, and leaves a second coordinator item as the stop the final node fails on.
   - id: implement-continue-check
-    # hb:about Runs the same stop check on the continued try: the commits gate and the configured checks.
+    # hb:about Checks the resumed work the same way as the first try. It runs the stop check: the commits gate and the configured checks.
     # hb:lane Checks
     depends_on: [implement-continue]
     when: "$implement-decision.output != 'none'"
@@ -165,7 +165,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR"
 
   - id: implement-result
-    # hb:about Reports the last completion diagnostic after the implement loop, even on failure; a stop still pending fails the run here.
+    # hb:about Reports how the build ended, even on failure; a question still unanswered fails the run here. It shows the last completion diagnostic after the implement loop.
     # hb:lane Checks
     depends_on: [implement, implement-continue-check]
     trigger_rule: all_done
@@ -177,7 +177,7 @@ nodes:
   # A conditional ancestor (the decision wait) requires all_done here, so verify also starts after a failed implement; the
   # first line keeps a failed implement from spending checks on it.
   - id: verify # hb:gate
-    # hb:about Refuses at once when implement did not pass; otherwise checks that the commits are the task's own and that the project checks pass.
+    # hb:about Confirms the build is the task's own work and passes the project's checks, before review starts. Refuses at once when implement did not pass.
     # hb:lane Checks
     depends_on: [implement-result]
     trigger_rule: all_done
@@ -190,7 +190,7 @@ nodes:
   # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
   # The first review starts fresh and each re-review continues the previous one; each fix continues the implementer.
   - id: review-cycle
-    # hb:about Repeats review and fix for up to three rounds until the latest review approves the current commit; a failed round stops the loop.
+    # hb:about Repeats review and fix for up to three rounds, until a reviewer approves the latest change. A failed round stops the loop.
     # hb:lane Reviewer
     depends_on: [verify]
     hb_rounds:
@@ -200,7 +200,7 @@ nodes:
       continue_after: fix-check
       nodes:
         - id: review-head
-          # hb:about Refuses another branch's merge, rebase, pull or cherry-pick, then records the commit and tree the review is about to see.
+          # hb:about Records exactly what the reviewer is about to see, refusing work brought in from other branches. It refuses another branch's merge, rebase, pull or cherry-pick and records the commit and tree.
           # hb:lane Reviewer
           bash: |
             set -euo pipefail
@@ -209,7 +209,7 @@ nodes:
             node .archon/workflows/hornbook/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
 
         - id: review
-          # hb:about A reviewer that did not write the change reads the diff, the reproduction and the check results, and approves or asks for changes.
+          # hb:about A reviewer who did not write the change reads it with its test results and approves it or asks for changes. It reads the diff, the reproduction and the check results.
           # hb:lane Reviewer
           depends_on: [review-head]
           hb_resume: previous
@@ -341,7 +341,7 @@ nodes:
             {{end-lean-only}}
 
         - id: save-review
-          # hb:about Saves the review with its commit, verdict and findings, runs a fix's post-fix checks before an approval, and routes to fix or skip.
+          # hb:about Saves the review and sends the run on to a fix or past it. Records commit, verdict and findings, and runs a fix's post-fix checks before an approval.
           # hb:lane Reviewer
           depends_on: [review]
           bash: |
@@ -351,7 +351,7 @@ nodes:
             node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
 
         - id: fix
-          # hb:about Runs when the review asked for changes: continues the builder's session and commits repairs for the findings.
+          # hb:about The builder repairs what the reviewer asked to change, when the review asked for changes. It continues the builder's session and commits repairs for the findings.
           # hb:lane Fixer
           depends_on: [save-review]
           when: "$save-review.output == 'fix'"
@@ -417,7 +417,7 @@ nodes:
             Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.blockers
 
         - id: fix-check
-          # hb:about Fails when the fix left HEAD where the review saw it; otherwise records the reviewed and the new commit for the next round.
+          # hb:about Makes sure the fix actually changed something before the next review. Fails when HEAD stayed where the review saw it; otherwise records both commits for the next round.
           # hb:lane Fixer
           depends_on: [fix]
           bash: |
@@ -426,7 +426,7 @@ nodes:
             node .archon/workflows/hornbook/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" {{round}} {{rounds}}
 
   - id: final-gate # hb:gate
-    # hb:about Runs even after a failure: refuses an incomplete build, then checks the harness files, the commits, the checks, the approval and a clean worktree.
+    # hb:about A last check, run even after a failure, that passes only a complete, approved and clean build. Refuses an incomplete build, then checks harness files, commits, checks, approval and a clean worktree.
     # hb:lane Gates
     depends_on: [review-cycle]
     trigger_rule: all_done

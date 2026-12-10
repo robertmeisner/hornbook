@@ -8,7 +8,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
 - `hb ui` opens one read-only page for your named projects (each view has its own guide page, linked below; the page as a whole: [Seeing what is going on](runs.md#seeing-what-is-going-on)):
-  - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects): titled Needs you cards, a summary table (paused runs apart), runs now, Done, last 24 hours (8 shown), Quality and cost on demand ([Overview guide page](ui-overview.md))
+  - land on the Overview (`/p/<project>/overview`, or `/overview` for All projects): titled Needs you cards, a summary (per stage on a project), runs now, Done, last 24 hours (8 shown), Quality and cost on demand ([Overview guide page](ui-overview.md))
   - see every task as a compact card in a column for its stage in the Tasks view at `/p/<project>/tasks`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them ([Tasks guide page](ui-tasks.md))
   - open a task's detail beside the board (above it at 1100 pixels or less) from a card or its stable link `/p/<project>/task/<id>`, with its card marked on the board; it leads with chips and a facts row and folds long text
   - switch the Tasks view between Board and List (tasks by stage, each with its condition and why it waits); the address (`?task=<id>&layout=list&done=all`) keeps what you see, for a link to share
@@ -22,7 +22,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see what waits for a decision and the decisions in force on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat) ([Decisions guide page](ui-decisions.md))
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - see what is moving now: a pulsing dot beside work in progress, clocks that keep counting, a highlight on what waits for you and a bar where a page waits, all still under reduced motion ([signs guide page](ui-signs.md))
-  - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way
+  - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way; each link says it starts and where it opens
   - The backlog follows the ledger within a minute and Workflows each time you reload it; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
   - A running page shows a newer-release banner when a newer release is active, with the exact restart command (port kept) and a Restart dashboard button: one guarded POST restarts only the page, same port and options; open pages then reload.
   - A Turn off button in the sidebar footer stops the page and its reads after one confirmation and shows the command that starts it again; builds, the pump, hb monitor and the Archon console keep running.

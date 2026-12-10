@@ -208,10 +208,11 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Taking it out again](guide/uninstall.md#taking-it-out-again)
     - [Legacy uninstall transcript](guide/uninstall.md#legacy-uninstall-transcript)
   - [Removing it](guide/uninstall.md#removing-it)
-- [`guide/run-records.md`](guide/run-records.md): This page says how much disk the project's run records use, as `hb doctor` shows it.
+- [`guide/run-records.md`](guide/run-records.md): This page says how much disk the project's run records use, as `hb doctor` shows it, and how `hb clean --records` archives the old runs of finished tasks.
   - [The run records line](guide/run-records.md#the-run-records-line)
   - [The archon.db lines](guide/run-records.md#the-archondb-lines)
   - [In hb doctor --json](guide/run-records.md#in-hb-doctor---json)
+  - [Archiving run records](guide/run-records.md#archiving-run-records)
 - [`guide/customising.md`](guide/customising.md): This page covers your own workflows and skills, guards, Archon projects and domain harnesses.
   - [Making it yours](guide/customising.md#making-it-yours)
     - [Your own version of a workflow skill](guide/customising.md#your-own-version-of-a-workflow-skill)

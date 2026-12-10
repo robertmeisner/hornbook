@@ -17,6 +17,7 @@ import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { listArgs } from '../src/ui-backlog.mjs';
+import { CREDITS, PHOTO_PATH } from '../src/ui-photos.mjs';
 import { ledgerTip, readProject, splitWaiting } from '../src/ui-project.mjs';
 import { pageReader, runScript } from '../src/ui-reads.mjs';
 import { shell } from '../src/ui-shell.mjs';
@@ -60,6 +61,8 @@ const linkTargets = (body) => [...body.matchAll(/(?:href|src)="([^"]*)"/g)].map(
 // DH-1314: the brand logo and page icon are the only embedded image; every other check reads the page without them.
 const BRAND_IMG = /<img class="brand-mark" src="data:image\/png;base64,([A-Za-z0-9+/]+=*)" alt=""[^>]*>/;
 const BRAND_ICON = /<link rel="icon" type="image\/png" href="data:image\/png;base64,([A-Za-z0-9+/]+=*)">/;
+// DH-1859: a frame photo is one of the files credits.json names, served by hb ui under /hb-ui/photo/.
+const credited = (src) => src.startsWith(PHOTO_PATH) && CREDITS.files.some((f) => f.file === src.slice(PHOTO_PATH.length));
 const withoutBrand = (body) => body.replace(new RegExp(BRAND_IMG, 'g'), '').replace(new RegExp(BRAND_ICON, 'g'), '');
 
 // Sets a block of Open Questions (one material question) and saves the task.
@@ -325,7 +328,7 @@ test('the Tasks, task, Links and Help pages stay one self-contained document wit
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
     assert.ok(!/<script[^>]*\ssrc=/i.test(body), `${view}: no script file`);
     // DH-1859: beside the embedded brand logo the only images are the view's photo in its two grades, served by hb ui.
-    for (const [, src] of withoutBrand(body).matchAll(/<img\b[^>]*\ssrc="([^"]*)"/g)) assert.match(src, /^\/hb-ui\/photo\/[a-z]+-(?:dark|light)\.webp$/, `${view}: a local photo: ${src}`);
+    for (const [, src] of withoutBrand(body).matchAll(/<img\b[^>]*\ssrc="([^"]*)"/g)) assert.ok(credited(src), `${view}: a photo credits.json names: ${src}`);
     assert.ok(!/url\(\s*["']?https?:/i.test(body), `${view}: no url() naming http`);
     assert.ok(!/\ssrc=["']?https?:/i.test(body), `${view}: no src naming http`);
     // DH-1314: the sidebar shows the embedded logo beside Hornbook, and the same image is the page icon.
@@ -968,7 +971,7 @@ test('the sidebar brand reads Hornbook with the embedded logo, and the labelled 
   assert.match(one, /<span class="brand"><img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>Hornbook<\/span>/, 'the brand reads Hornbook beside its embedded logo');
   // DH-1859: beside the logo the only images are the view's own photo, in its two grades, from hb ui itself.
   const srcs = [...withoutBrand(one).matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1]);
-  assert.ok(srcs.every((s) => /^\/hb-ui\/photo\/[a-z]+-(?:dark|light)\.webp$/.test(s)), `the logo is no outside asset and every other image is a local photo: ${srcs}`);
+  assert.ok(srcs.length > 0 && srcs.every(credited), `the logo is no outside asset and every other image is a photo credits.json names: ${srcs}`);
   // DH-1271: one project has the mockup's labelled dropdown too, with its name only; DH-1737: All projects leads it.
   assert.equal((one.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project gives one switcher');
   assert.match(one, /<label class="project-switcher"><span>Project<\/span><select id="project-switcher"/, 'the switcher sits in a label reading Project');

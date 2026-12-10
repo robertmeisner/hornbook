@@ -151,3 +151,39 @@ test('help', async () => {
   assert.ok(lead.length > 0 && lead.length <= 120, `the lead is at most 120 characters: ${lead}`);
   assert.match(lead, /^[^.!?]+[.!?]$/, 'the lead is one sentence');
 });
+
+// DH-1775 rejection: the view read at 390 and 1440 px. The style is read as served; each rule is `selectors{declarations}`.
+const STYLE = PIPELINE_VIEW.style;
+const phoneAt = STYLE.indexOf('@media (max-width:600px){');
+const wide = STYLE.slice(0, phoneAt);
+const phone = STYLE.slice(phoneAt + '@media (max-width:600px){'.length, -1);
+const decl = (css, sel, prop) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .filter(([, sels]) => sels.split(',').map((s) => s.trim()).includes(sel))
+  .map(([, , body]) => new RegExp(`(?:^|;)${prop}:([^;]+)`).exec(body)?.[1]).filter(Boolean);
+
+test('task ids stay on one line', () => {
+  assert.ok(phoneAt > 0, 'the style has its phone block');
+  assert.deepEqual(decl(wide, '.pl-panel .task-link', 'white-space'), ['nowrap'], 'a task id never wraps inside itself');
+  assert.deepEqual(decl(wide, '.pl-panel .task-link', 'overflow-wrap'), ['normal'], 'nor breaks anywhere, whatever the shell sets');
+});
+
+test('stage names never break inside a word', () => {
+  assert.deepEqual(decl(wide, '.pl-stage-name', 'white-space'), ['nowrap'], 'a stage name stays whole');
+  assert.deepEqual(decl(wide, '.pl-stage', 'min-width'), ['max-content'], 'a stage block is never narrower than its name');
+  assert.ok(![wide, phone].some((css) => /\.pl-stages\{[^}]*grid-template-columns/.test(css)), 'no fixed column narrower than a stage name');
+});
+
+test('every lane step reads without a sideways scroll', async () => {
+  const body = await render(fixture({ lane: openLane() }), [task('DH-1', 'VERIFY'), task('DH-2', 'VERIFY'), task('DH-3', 'VERIFY')]);
+  assert.ok(!body.includes('pl-scroll'), 'the track sits in no sideways-scrolling box');
+  assert.deepEqual(decl(wide, '.pl-track', 'flex-wrap'), ['wrap'], 'steps wrap onto the next row');
+  assert.deepEqual(decl(wide, '.pl-track', 'width'), [], 'the track is never wider than its panel');
+  assert.deepEqual(decl(phone, '.pl-track', 'flex-direction'), ['column'], 'on a phone the steps stack');
+});
+
+test('a parent is never ready for the next lane', async () => {
+  const parent = { ...task('DH-20', 'VERIFY'), children: ['DH-21', 'DH-22'] };
+  const body = await render(fixture(), [parent, task('DH-21', 'VERIFY'), task('DH-22', 'DONE')]);
+  const verify = panel(body, 'Waiting at VERIFY');
+  assert.deepEqual([...verify.matchAll(/task\/(DH-\d+)"/g)].map((m) => m[1]), ['DH-21'], 'its child is listed, the parent is not');
+});

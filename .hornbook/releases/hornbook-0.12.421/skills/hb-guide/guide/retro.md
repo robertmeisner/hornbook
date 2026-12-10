@@ -1,0 +1,87 @@
+# Hornbook guide: Delivery retrospective
+
+The read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, writes a delivery retrospective and a list of proposals; `hb pump` also starts it at the `deliveryRetro` cadence in `hornbook.json`.
+
+The `hornbook-retro` workflow looks back over the delivery of the last seven UTC days, today included, against the seven days before them. It writes a short report and a list of proposals for the coordinator, who decides what to do with each. It only reads: it changes no file, task or remote, and it never contacts GitHub or publishes anything. [Workflows explained](../workflows.md#hornbook-retro-write-a-delivery-retrospective) shows its steps.
+
+## Running it
+
+`hb pump` starts it by itself at the pace the project sets (see [Cadence](#cadence)). Start it by hand at any other time, for example after a batch of acceptances:
+
+```bash
+hb run hornbook-retro --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+It needs no `--task` and no message. A passed run leaves three files in its artifacts folder: `evidence.json`, `retro-report.md` and `proposals.json`.
+
+## Cadence
+
+`hb pump` starts one `hb run hornbook-retro --as <its actor>`, with no task, at the first of these thresholds reached since the last retrospective that passed. Set them under `deliveryRetro` in the project's `hornbook.json`:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `deliveryRetro.everyHours` | hours since the last retrospective | 72 |
+| `deliveryRetro.everyAccepted` | tasks that reached DONE since then | 10 |
+| `deliveryRetro.everyLanded` | lanes landed and `hornbook-integrate` runs passed since then | 10 |
+| `deliveryRetro.off` | `true` switches the cadence off | `false` |
+
+Each threshold is a positive integer, or `null` to leave it out; a key you leave out keeps its default. For example `"deliveryRetro": { "everyHours": 168, "everyLanded": null }` runs it weekly or after 10 accepted tasks, and `"deliveryRetro": { "off": true }` stops the pump from starting it. Any other key or value is refused with a message naming the key, by `hb build` and by the pump, which then starts no retrospective and says so once.
+
+The last retrospective is read from the run journal (`.hornbook/runs.jsonl`): the newest passed `hornbook-retro` verdict. With none, the period starts at the journal's first recorded run. The pump reads the setting from `hornbook.json` when it looks, at most every 15 minutes, so a change applies without a new release. It takes no build or groom place, starts none while one runs, records the run's verdict when it ends as it does for builds, and starts one run per period: a run that fails is not started again by that pump, and its `recorded` line shows it to you.
+
+## What it reads
+
+The `evidence` step runs three read-only commands on the project's main checkout, where the run journal (`.hornbook/runs.jsonl`) is kept, and writes what they say into `evidence.json`:
+
+- `hb runs report --days 7 --end <date> --json`, once for each period: runs, passes and cost per workflow and day.
+- `hb metrics --since <start> --until <end> --json`: the ledger and journal measures of the period and of the one before it.
+- `hb task list --json`: the tasks paused or in progress today.
+
+A command that fails is named in the file's `sources` with its error, and the counts it would give stay empty (`null`); the step still passes, and the report says what could not be read.
+
+## What the counts mean
+
+`evidence.json` holds the same counts for `current` and `previous`, and its `definitions` repeat them:
+
+| Count | Meaning | Source |
+|---|---|---|
+| `tasks.accepted` | tasks first done in the period | `hb metrics` `flow.throughput` |
+| `tasks.rejected` | tasks the owner rejected | `quality.owner_rejections` |
+| `tasks.paused`, `tasks.stalled` | run pauses, not paused tasks (those are `now.pausedTasks`), and runs stopped before they ended | `reliability.incidents` |
+| `runs.total`, `runs.passed`, `runs.failed` | runs started in the period and how they ended | `hb runs report` |
+| `runs.repeated` | runs beyond a task's first in the period, any workflow, counting runs with a recorded cost; `runs.mostRuns` lists the tasks with the most | `hb metrics` `task.usd` |
+| `needsCoordinator` | `decisionWaitMs`: time tasks waited on a decision while a person alone holds the role that makes it, so 0 where agents hold PO and owner, paused tasks included; `coordinatorStops`: runs the coordinator stopped | `flow.human_decision_wait`, `reliability.causes` |
+| `rechecks` | recheck receipts recorded | `quality.recheck_receipts` |
+| `conflictRepairs` | `hornbook-conflict` runs | `hb runs report` |
+| `time.timeLostMs` | time lost to interruptions | `reliability.timeLost` |
+| `cost.usd` | the cost of the period's runs | `hb metrics` `task.usd` |
+| `coverage` | for each `hb metrics` count of the period, `complete`, `partial` or `unavailable`: its rows' `sourceCoverage`, the least complete when rows are added, and `unavailable` when it has no row; an `unavailable` count is unknown, not zero | `hb metrics` `sourceCoverage` |
+
+`hb metrics` gives one row per model cohort; the counts add the rows up. `now.pausedTasks` and `now.stalledNow` list today's paused tasks and the tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children.
+
+## The report and the proposals
+
+`retro-report.md` has three sections: Delivered, Not delivered and why, and Time and money, each against the previous period. `proposals.json` is a list; each item has a `kind`:
+
+- `optimisation`: `option`, the change and the measure it should move, and `evidence`.
+- `task`: `title` and `description`, for work the coordinator may file.
+- `bug`: a defect in hb itself, with `title`, `rootCause` (the file and line in hb's source), `reproduction` (the smallest steps that show it), `evidence` and `release`.
+
+The final gate refuses a run whose report lacks one of the three sections or whose proposal lacks a field its kind needs, and names the missing part, for example `retro: proposals.json item 2 (bug) has no reproduction`.
+
+## Filing
+
+Filing a proposal is the coordinator's own step, after a `hornbook-retro` run has passed its check. `hb retro <run-id>` lists the run's proposals, numbered from 1, with each one's kind and title (an optimisation's option stands for its title); it only reads. `hb retro <run-id> --file <n> --as <you>` files one of them on the backlog:
+
+- a `task` proposal becomes an idea task with the proposal's title and description;
+- a `bug` proposal becomes an idea task labelled `hb-bug` holding the title, root cause, reproduction, evidence and hb release;
+- an `optimisation` proposal is refused: the coordinator records it in the optimisation log with `hb task optimise`.
+
+Each filed task gets one dated line in its Implementation Notes, `Filed by hb retro from run <run-id>, proposal <n>.`, and filing the same proposal again is refused, naming that task. A workflow step cannot file: `--file` refuses while `HB_READONLY` is set. The run must be in the project's run journal as a passed `hornbook-retro` run.
+
+`hb retro` never publishes. A bug in hb reaches hb's GitHub repository only when a person approves it in the chat: the coordinator offers the bug, files the issue by hand on approval and records the link and the person's words in the task, as the hb-coordinator skill says. Without approval the idea task stays; in the hb repository itself a bug stays a task.
+
+## What it never does
+
+The workflow writes no task, receipt or note on the ledger, files nothing upstream and pushes nothing; filing a proposal is the coordinator's own step, with `hb retro` (see Filing). It does not replay tasks or start other runs.

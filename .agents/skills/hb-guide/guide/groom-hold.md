@@ -1,5 +1,7 @@
 # Hornbook guide: Holding a task from automatic grooming
 
+`hb task groom-hold` holds a REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
+
 A task in REFINING sometimes must not be groomed yet: it waits for work in another project's ledger, or the owner said "not yet". A dependency cannot name such a wait, and pausing the task needs a person to resume it when its PO and owner are agents. A groom hold is the light answer: the task stays in REFINING, and only the automatic grooms leave it alone until the hold is cleared.
 
 ## The command

@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { git } from './util.mjs';
+import { git, run } from './util.mjs';
 
 const HEX = /^[0-9a-f]{64}$/;
 
@@ -72,14 +72,99 @@ export function storeGet(project, hash, dest) {
   copyChecked(object, path.resolve(dest), hex, (got) => `sha256:${hex} is damaged: its content hashes to sha256:${got}; ${dest} was left as it was`);
 }
 
+// The hex hash of every object in the store, sorted.
+const allObjects = (root) => (fs.existsSync(root) ? fs.readdirSync(root).filter((d) => /^[0-9a-f]{2}$/.test(d)).sort() : [])
+  .flatMap((d) => fs.readdirSync(path.join(root, d)).filter((n) => HEX.test(n) && n.startsWith(d)).sort());
+
 // [{ hash, ok, actual }] for the named hashes, or for every object in the store when none is named.
 export function storeVerify(project, hashes = []) {
   const root = storeRoot(project);
   const named = hashes.map(parseHash);
-  const list = named.length ? named : (fs.existsSync(root) ? fs.readdirSync(root).filter((d) => /^[0-9a-f]{2}$/.test(d)).sort() : [])
-    .flatMap((d) => fs.readdirSync(path.join(root, d)).filter((n) => HEX.test(n) && n.startsWith(d)).sort());
+  const list = named.length ? named : allObjects(root);
   return list.map((hex) => {
     const actual = hashFile(knownObject(root, hex));
     return { hash: `sha256:${hex}`, ok: actual === hex, actual: `sha256:${actual}` };
   });
+}
+
+// Prune (DH-1649) reads tracked text files at the tip of every ref in these namespaces; refs/hb/workflow holds a private
+// workflow route's copies of the ledger and task branches. History, stashes and other namespaces are not read.
+const SCANNED = ['refs/heads', 'refs/remotes', 'refs/tags', 'refs/hb/workflow'];
+const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
+const CHUNK = 64 << 20;
+const brokenRef = (ref, why) => new Error(`hb store prune stopped and removed nothing: ref ${ref} ${why}`);
+
+// Map of wanted hex -> the first `<ref>:<path>` whose text names it. Each distinct tree and text blob is read once.
+function citations(project, wanted) {
+  const cited = new Map();
+  const refs = run('git', ['for-each-ref', '--format=%(objectname) %(refname)', ...SCANNED], { cwd: project, allowFail: true });
+  // for-each-ref skips a broken ref with a warning on stderr and still exits 0.
+  if (!refs.ok || refs.stderr.trim()) throw new Error(`hb store prune stopped and removed nothing: git for-each-ref reported ${refs.stderr.trim() || `exit ${refs.status}`}`);
+  const tips = refs.stdout.split('\n').filter(Boolean).map((l) => l.split(' '));
+  if (!tips.length) return cited;
+  const trees = run('git', ['cat-file', '--batch-check'], { cwd: project, allowFail: true, input: tips.map(([oid]) => `${oid}^{tree}\n`).join('') });
+  const treeOf = trees.stdout.split('\n').slice(0, tips.length);
+  const blobs = new Map(); // blob oid -> { at, size }, first ref and path seen
+  const seenTrees = new Set();
+  tips.forEach(([, ref], i) => {
+    const [tree, type] = (treeOf[i] ?? '').split(' ');
+    if (type !== 'tree') throw brokenRef(ref, `has no readable tree (${treeOf[i] || trees.stderr.trim() || 'no answer from git cat-file'})`);
+    if (seenTrees.has(tree)) return;
+    seenTrees.add(tree);
+    const ls = run('git', ['ls-tree', '-r', '-z', '-l', tree], { cwd: project, allowFail: true });
+    if (!ls.ok) throw brokenRef(ref, `has a tree git ls-tree cannot read: ${ls.stderr.trim()}`);
+    for (const entry of ls.stdout.split('\0')) {
+      const m = /^\d+ blob ([0-9a-f]+) +(\d+)\t(.*)$/s.exec(entry);
+      if (m && !blobs.has(m[1])) blobs.set(m[1], { at: `${ref}:${m[3]}`, size: Number(m[2]) });
+    }
+  });
+  // git cat-file --batch over chunks of about CHUNK bytes; shortcut: one blob is held in memory whole, stream if huge text blobs appear.
+  const list = [...blobs];
+  for (let i = 0; i < list.length && cited.size < wanted.size;) {
+    const chunk = [];
+    for (let bytes = 0; i < list.length && (!chunk.length || bytes + list[i][1].size <= CHUNK); i++) { chunk.push(list[i]); bytes += list[i][1].size; }
+    const total = chunk.reduce((a, [, b]) => a + b.size + 100, 0);
+    const out = run('git', ['cat-file', '--batch'], { cwd: project, allowFail: true, encoding: 'buffer', maxBuffer: total + (1 << 20), input: Buffer.from(chunk.map(([oid]) => `${oid}\n`).join('')) });
+    if (!out.ok) throw new Error(`hb store prune stopped and removed nothing: git cat-file --batch failed: ${String(out.stderr).trim()}`);
+    let pos = 0;
+    for (const [oid, { at }] of chunk) {
+      const nl = out.stdout.indexOf(10, pos);
+      const header = out.stdout.toString('latin1', pos, nl).split(' ');
+      if (header[0] !== oid || header[1] !== 'blob') throw brokenRef(at.split(':')[0], `cites a blob git cannot read: ${header.join(' ')}`);
+      const body = out.stdout.subarray(nl + 1, nl + 1 + Number(header[2]));
+      pos = nl + 2 + body.length;
+      if (body.subarray(0, 8000).includes(0)) continue; // binary, as git grep -I judges it from the first 8000 bytes
+      for (const [hit] of body.toString('latin1').matchAll(/[0-9a-f]{64}/gi)) {
+        const hex = hit.toLowerCase();
+        if (wanted.has(hex) && !cited.has(hex)) cited.set(hex, at);
+      }
+    }
+  }
+  return cited;
+}
+
+// Lists every object as { hash, bytes, cited: '<ref>:<path>' | null, recent, removed } and prints one line per object:
+// `remove <hash> <bytes>`, `keep <hash> cited by <ref>:<path>` or `keep <hash> recent` (uncited, modified within 7 days).
+// Age only ever keeps. With yes it removes the `remove` objects, checking each one's age again first, printing `removed <hash>`.
+export function storePrune(project, { yes = false, now = Date.now(), print = () => {} } = {}) {
+  const root = storeRoot(project);
+  const hexes = allObjects(root);
+  if (!hexes.length) return [];
+  const cited = citations(project, new Set(hexes));
+  const fresh = (stat) => now - stat.mtimeMs < RECENT_MS;
+  const entries = hexes.map((hex) => {
+    const stat = fs.statSync(objectPath(root, hex));
+    return { hex, hash: `sha256:${hex}`, bytes: stat.size, cited: cited.get(hex) ?? null, recent: fresh(stat), removed: false };
+  });
+  for (const e of entries) print(e.cited ? `keep ${e.hash} cited by ${e.cited}` : e.recent ? `keep ${e.hash} recent` : `remove ${e.hash} ${e.bytes}`);
+  if (!yes) return entries;
+  for (const e of entries.filter((x) => !x.cited && !x.recent)) {
+    const object = objectPath(root, e.hex);
+    // A put racing the prune refreshes the time; that object is kept.
+    if (fresh(fs.statSync(object))) { e.recent = true; print(`keep ${e.hash} recent`); continue; }
+    fs.rmSync(object);
+    e.removed = true;
+    print(`removed ${e.hash}`);
+  }
+  return entries;
 }

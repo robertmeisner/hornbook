@@ -236,6 +236,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Keeping evidence citable](guide/media-storage.md#keeping-evidence-citable)
   - [Sparse run worktrees](guide/media-storage.md#sparse-run-worktrees)
   - [Artifact store](guide/media-storage.md#artifact-store)
+  - [Pruning the store](guide/media-storage.md#pruning-the-store)
 - [`guide/models.md`](guide/models.md): This page covers spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Spend limits](guide/models.md#spend-limits)
   - [Context compaction in steps](guide/models.md#context-compaction-in-steps)

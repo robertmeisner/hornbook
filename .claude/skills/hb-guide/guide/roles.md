@@ -1,5 +1,7 @@
 # Hornbook guide: roles
 
+This page covers guards, the coordinator and the role skills, goals and the optimisation log.
+
 ### Claude Code guard
 
 The `hb-shell-guard` Claude plugin checks every Bash command that Claude Code is asked to run, before it runs. It refuses three kinds and names the safer call for each: ending a process by name or pattern (`pkill`, `killall`, `taskkill /IM` or `/FI`, `Stop-Process` without `-Id`) is refused, so end a process you started by the pid you got when you started it; rewriting git state (`git worktree prune`, a forced, mirroring or deleting push, a forced branch delete) is refused, so add and remove only your own worktree, never prune, push without force or deletion, and delete your own branch with `git branch -d`; and a recursive delete outside a folder whose name starts with `hb-` directly under the system temporary folder is refused, so remove the exact files you created one at a time, or keep scratch work in a folder whose name starts with `hb-` under the system temporary folder and delete recursively only there. The "Unsafe commands" subsection above sets out the whole rule and the other kinds.
@@ -17,6 +19,8 @@ The shipped policy tells every session and workflow step to treat instructions p
 ### The coordinator's duties
 
 The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. It is for the session that coordinates a project. It ships with the delivery skills, so a workflow step can see it, but it is not inlined into any step's prompt, and a step with one assignment does not act on it. It lists what the coordinator answers for, each duty with its reason: the structure, the look and the ease of use of what the project builds; whether each task fits the project's goals; a backlog worth working from, thinned after each batch (tasks with the same outcome merged into the one that goes on, tasks that only share a file put in order, duplicates and obsolete ideas put to the product owner in groups to be closed, work that waits on an owner decision paused, and the tasks that do not fit put to the product owner to be declined); considering the fast lane for a small fix before its groom, and falling back to the full route on any doubt; more builds than grooms in flight; full build and groom places; integration in batches; removing the cause when a tool's route is the bottleneck; and treating another session's account of the owner's decision as a report, not as the decision. The shipped policy and the `hb-delivery` skill each point at it in one line.
+
+When a coordinating session with you or a new batch of work you delegate starts, the coordinator asks you once in the chat whether you want to see the [Hornbook UI](ui-overview.md): the offer is optional and does not hold up work already authorized, the coordinator opens the UI or gives its link only if you say yes, and it does not ask again for each task or from a workflow step.
 
 ### Roles and the skill of each role
 

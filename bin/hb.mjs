@@ -47,6 +47,7 @@ import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
 import { formatMetrics, iso, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
 import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
+import { formatShape, shapeReport } from '../src/shape.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
@@ -312,6 +313,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   lane drop --give-up <task> --as host:name
     give up the verify receipt a lane landed in part owes a task; prints what the
     ledger then needs for it. The lane ends once no receipt is owed
+  shape
+    which of the project's files keep agents from working at once (lane conflicts, long shared files, slow
+    checks) over the last 30 days, each with the hb-project-shape rule it breaks and one action; read only
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
   replay [--limit <n>] [--release <id>] [--json]
@@ -525,6 +529,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
+  shape: 'hb shape',
   replay: 'hb replay [--limit <n>] [--release <id>] [--json]',
   ablate: 'hb ablate list [--json] | hb ablate plan --out <dir> [--json] | hb ablate report --full <work> --variants <dir> [--arm <name>] [--json]',
   profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
@@ -581,6 +586,7 @@ const HELP = {
 const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
+  shape: 'hb shape (weekly, and after a landing batch that left a task out with a conflict)',
   replay: 'hb replay --release <candidate-release-id> --json',
   ablate: 'hb ablate list, then hb ablate plan --out ../ablation, replay the tasks once per variant, then hb ablate report --full ../replay/work --variants ../ablation [--arm <name>] (own skills via ablate.skills in hornbook.json; cards of different graders are not compared)',
   profile: 'hb profile APP-3; hb profile --since 2026-11-01 --json',
@@ -1134,6 +1140,12 @@ const commands = {
     const result = since === null ? profileTask(sources, args[0], now) : profileSince(sources, since, now);
     if (opts.json) show(result);
     else console.log(since === null ? formatProfile(result) : formatSince(result));
+  }, true),
+  shape: () => withLocalGit(() => {
+    if (args.length || Object.keys(opts).some((key) => key !== 'project')) throw new Error(`usage: ${HELP.shape}`);
+    // Progress goes to stderr, as hb metrics writes it: 30 days of run records can take minutes to read.
+    const progress = (read, total) => { if (!read) console.error(`hb shape: reading ${total} runs of the last 30 days`); else if (read % 100 === 0) console.error(`hb shape: read ${read} of ${total} runs`); };
+    console.log(formatShape(shapeReport(project, { now: invocationStarted, progress })));
   }, true),
   runs: () => {
     if (args.length === 1 && args[0] === 'recent') {

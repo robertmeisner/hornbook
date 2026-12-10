@@ -1,5 +1,7 @@
 # Hornbook guide: a stale link in hb ui
 
+A stale link to a missing run, task, decision, workflow, project or page shows a 404 inside the hb ui frame that names what is missing and links back to its view.
+
 A link to a run, task, decision, workflow, project or page that hb ui cannot find, such as an old bookmark or a link to a run older than the newest 50 journal rows, opens inside hb ui's usual frame, in the chosen theme. The page still answers 404 (not found), so a script that reads it sees the same status as before.
 
 The page holds a `Not found` heading, one sentence `hb ui cannot find <what>.` and one link `Back to <view>`:

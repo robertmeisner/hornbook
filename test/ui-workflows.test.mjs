@@ -25,6 +25,8 @@ process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const shop = () => snapshot('ui-wf-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
 const NOW = T0 + 12 * MIN;
 const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+// DH-1684: the shared pulsing dot a running run's status carries.
+const DOT = '<span class="live-dot" aria-hidden="true"></span>';
 
 // A project, its stub console and a started page. `pin` and `version` choose the engine and what /api/health answers.
 async function start(t, { pin = '0.17.1', version = '0.17.1', stub: spec = {}, extra = {}, up = true } = {}) {
@@ -71,9 +73,9 @@ test('active: a running run shows its status, round, step and elapsed time on re
   const body = await page(s.url, '/p/shop/workflows');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
   assert.match(row(ID(1)), /hornbook-task[\s\S]*started <span class="ago" title="2026-12-01T10:00:00\.000Z">12 min ago<\/span>/);
-  assert.match(row(ID(1)), /<td>12m 00s<\/td>/, 'elapsed time is read from the start and the page clock');
+  assert.ok(row(ID(1)).includes(`<td><time class="ticking" datetime="${iso(0)}">12m 00s</time></td>`), 'elapsed time is read from the start and the page clock, and counts on');
   assert.match(row(ID(1)), /<td>Round 2 · review-r2<\/td>/, 'the row names its round and current step');
-  assert.match(row(ID(1)), /class="chip v-running">Running</);
+  assert.ok(row(ID(1)).includes(`class="chip v-running">${DOT}Running<`));
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
   assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="Run ${ID(1)} · Archon status: running">hornbook-task<`), 'the Workflow cell links the run page, its id and status on hover');
   assert.match(body, /class="flow-bar pos w st-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
@@ -81,7 +83,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
   assert.match(s.stub.requests.find((r) => r.path === '/api/dashboard/runs').query, /codebaseId=cb1&limit=100/, 'the list is project-scoped and bounded');
   const reload = await page(s.url, '/p/shop/workflows');
-  assert.match(reload, /<td>12m 00s<\/td>/);
+  assert.ok(reload.includes('>12m 00s</time></td>'));
 });
 
 test('settled: recorded rows match the journal and records, name unknown cost, and link to the task and back', async (t) => {
@@ -133,12 +135,26 @@ test('runs table: one row per active run and journal row, with the mockup column
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'active rows first by start, then journal rows newest first');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
   const cells = (id) => [...row(id).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
-  assert.match(row(ID(51)), /class="chip v-running">Running</);
+  assert.ok(row(ID(51)).includes(`class="chip v-running">${DOT}Running<`));
   assert.match(row(ID(52)), /class="chip v-paused">Paused</);
   assert.match(row(ID(53)), /class="chip v-blocked">Blocked</);
   assert.deepEqual(cells(ID(53)).slice(6), ['1,500', '$0.5000'], 'a record\'s input plus output and its cost');
   assert.deepEqual(cells(ID(54)).slice(6), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
   assert.ok(!/Settled<|Hornbook verdict<|Reported USD|Archon status</.test(head), 'the old columns are gone');
+});
+
+// DH-1684: a running run shows it is live; a finished one stays still.
+test('live signs: a running run shows a pulsing dot beside Running and a counting clock, a passed run neither', async (t) => {
+  const s = await start(t);
+  s.add(runObject({ id: ID(51), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 2 * MIN, nodeIds: ['a'] }), eventsFor({ a: { state: 'running' } }), definition('hornbook-task', [['a']]));
+  writeJournal(s.dir, s.b, [{ run: ID(51), task: 'DH-1' }, { run: ID(54), task: 'DH-1', verdict: 'passed', at: iso(3 * MIN), startedAt: iso(0), completedAt: iso(MIN), usd: 1 }]);
+  const body = await page(s.url, '/p/shop/workflows');
+  const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
+  assert.ok(row(ID(51)).includes(`<span class="chip v-running">${DOT}Running</span>`), 'the running status carries the pulsing dot');
+  assert.ok(row(ID(51)).includes(`<time class="ticking" datetime="${iso(2 * MIN)}">10m 00s</time>`), 'its elapsed time is a clock counting from its start');
+  assert.ok(body.includes("querySelectorAll('time.ticking')"), 'the page carries the script that ticks the clock');
+  assert.ok(row(ID(54)).includes('<span class="chip v-passed">Passed</span>'), 'the passed run keeps its plain status');
+  assert.ok(!row(ID(54)).includes('live-dot') && !row(ID(54)).includes('ticking'), 'a passed run has no dot and no counting clock');
 });
 
 test('run page: no list of other runs, a panel with its facts and proportional step timing bars', async (t) => {
@@ -156,7 +172,7 @@ test('run page: no list of other runs, a panel with its facts and proportional s
   assert.ok(!body.includes('<tr data-run=') && !body.includes('class="runs-section"'), 'no list of the 26 other runs');
   assert.ok(body.includes('<p class="crumb"><a href="/p/shop/workflows">Workflows</a>'), 'the breadcrumb link to Workflows stays');
   const panel = body.slice(body.indexOf('<aside class="run-panel"')).split('</aside>')[0];
-  for (const [k, v] of [['Workflow', 'hornbook-task'], ['Current step', 'review-r2'], ['Elapsed', '12m 00s'], ['Verdict', '<span class="chip v-running">Running</span>']]) {
+  for (const [k, v] of [['Workflow', 'hornbook-task'], ['Current step', 'review-r2'], ['Elapsed', `<time class="ticking" datetime="${iso(0)}">12m 00s</time>`], ['Verdict', `<span class="chip v-running">${DOT}Running</span>`]]) {
     assert.ok(panel.includes(`<dt>${k}</dt><dd>${v}</dd>`), `the panel names ${k}`);
   }
   const width = (node) => Number(panel.match(new RegExp(`data-step="${node}"[\\s\\S]*?style="width:([\\d.]+)%"`))[1]);
@@ -611,7 +627,7 @@ test('no console running: the runs in progress from the run list come first with
   assert.deepEqual([...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]), [ID(2), ID(1), ID(9)], 'the two runs in progress first, newest first, then the recorded run');
   const row = (n) => body.slice(body.indexOf(`data-run="${ID(n)}"`)).split('</tr>')[0];
   for (const [n, step] of [[1, 'implement'], [2, 'grill-risk']]) {
-    assert.match(row(n), /<span class="chip v-running">Running<\/span>/, `run ${n} has a running mark`);
+    assert.ok(row(n).includes(`<span class="chip v-running">${DOT}Running</span>`), `run ${n} has a running mark`);
     assert.match(row(n), new RegExp(`<td>${step}</td>`), `run ${n} shows the step the list names`);
   }
   assert.ok(!body.includes('live runs are not shown'), 'no "live runs are not shown" line');
@@ -635,7 +651,7 @@ test('another Archon home: the runs in progress of a home the journal names are 
   const body = await page(s.url, '/p/shop/workflows');
   assert.deepEqual([...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]), [ID(2), ID(1)], 'both homes\' runs in progress, newest first');
   const row = body.slice(body.indexOf(`data-run="${ID(2)}"`)).split('</tr>')[0];
-  assert.match(row, /<span class="chip v-running">Running<\/span>/);
+  assert.ok(row.includes(`<span class="chip v-running">${DOT}Running</span>`));
   assert.match(row, /DH-1/, 'the task its launch row names');
   assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
 });
@@ -896,7 +912,7 @@ test('glance: plain status words, empty token, duration and cost cells as dashes
     }
     const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
     const cells = (id) => [...row(id).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
-    assert.match(row(ID(1)), /class="chip v-running">Running</, `${where}: the status is a plain word`);
+    assert.ok(row(ID(1)).includes(`class="chip v-running">${DOT}Running<`), `${where}: the status is a plain word`);
     assert.match(row(ID(2)), /class="chip v-passed">Passed</);
     assert.match(cells(ID(2))[6], dash, `${where}: an empty token cell is a dash with its reason`);
     assert.match(cells(ID(2))[7], dash, `${where}: an empty cost cell is a dash with its reason`);

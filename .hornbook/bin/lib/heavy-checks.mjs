@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { assertStoreSeparate, storePath } from './names.mjs';
+import { assertStoreSeparate, manifestPath, storePath } from './names.mjs';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
 export const CUSTODY_ENV = 'HB_HEAVY_CUSTODY';
@@ -31,15 +31,24 @@ export function loadAverage() {
   }
 }
 
-// The effective limit and where it came from. HB_HEAVY_CHECKS (0 disables) overrides machine.json, whose heavyChecks
-// must be a positive integer; an unusable value is reported and the next rule applies.
-export function heavyCheckSettings(env = process.env) {
+// The effective limit and where it came from. HB_HEAVY_CHECKS (0 disables) overrides the project's hornbook.json
+// (DH-1670), which overrides machine.json; both files' heavyChecks must be a positive integer. An unusable value is
+// reported and the next rule applies. Other projects scan only up to their own limit, so slots above it are this one's.
+export function heavyCheckSettings(env = process.env, project) {
   const notes = [];
   const raw = env.HB_HEAVY_CHECKS;
   if (raw !== undefined && String(raw).trim() !== '') {
     const text = String(raw).trim();
     if (/^\d+$/.test(text)) return { limit: Number(text), source: 'HB_HEAVY_CHECKS', notes };
-    notes.push(`HB_HEAVY_CHECKS "${text}" is not a non-negative integer; using the machine setting`);
+    notes.push(`HB_HEAVY_CHECKS "${text}" is not a non-negative integer; using the ${project ? 'project' : 'machine'} setting`);
+  }
+  if (project) {
+    const file = manifestPath(project);
+    let value;
+    try { value = JSON.parse(fs.readFileSync(file, 'utf8')).heavyChecks; }
+    catch (e) { if (e.code !== 'ENOENT') notes.push(`${file} is unreadable (${e.message}); using the machine setting`); }
+    if (Number.isInteger(value) && value > 0) return { limit: value, source: file, notes };
+    if (value !== undefined) notes.push(`${file}: heavyChecks must be a positive integer; using the machine setting`);
   }
   let file, machine;
   try {
@@ -271,26 +280,28 @@ function create(file, slot, me) {
 }
 
 // Waiters are admitted in arrival order (DH-1484): each records its arrival in the slot folder and tries the slots only
-// when no live earlier waiter is left. Builders before this rule write no record and still take any free slot.
+// when no live earlier waiter is left. Builders before this rule write no record and still take any free slot. A waiter
+// records its limit (DH-1673) and, while earlier waiters wait, may take a free slot above every earlier waiter's limit.
 const ARRIVAL = /^wait-(\d+)-\d+-[0-9a-f]+\.json$/;
 
 // The cause of DH-1755: the wall clock can repeat a millisecond or step back between two arrivals (a loaded host's clock is
 // corrected in steps), and a tie fell to the random suffix, so a later waiter could sort ahead. Each arrival is therefore
 // placed after every recorded one.
-function arrive(dir, me) {
+function arrive(dir, me, limit) {
   let at = Date.now();
   for (const name of fs.readdirSync(dir)) { const match = ARRIVAL.exec(name); if (match) at = Math.max(at, Number(match[1]) + 1); }
   const file = path.join(dir, `wait-${at}-${me.pid}-${randomBytes(6).toString('hex')}.json`);
-  writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at });
+  writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at, limit });
   return file;
 }
 
-// The number of live waiters that arrived before this one, by arrival time and then file name. A record whose process
-// is confirmed gone leaves the line and is removed; an unreadable or incomplete record cannot hold it.
-function aheadOf(dir, mine) {
+// The number of live waiters that arrived before this one, by arrival time and then file name, and the highest limit
+// among them; a record without a limit counts as the machine limit. A record whose process is confirmed gone leaves
+// the line and is removed; an unreadable or incomplete record cannot hold it.
+function aheadOf(dir, mine, env) {
   const name = path.basename(mine);
   const at = Number(ARRIVAL.exec(name)[1]);
-  let ahead = 0;
+  let ahead = 0, above = 0, machine;
   for (const other of fs.readdirSync(dir)) {
     const match = ARRIVAL.exec(other);
     if (!match || Number(match[1]) > at || (Number(match[1]) === at && other >= name)) continue;
@@ -300,17 +311,18 @@ function aheadOf(dir, mine) {
     if (!Number.isInteger(record?.pid) || record.pid <= 0) continue;
     if (ended({ pid: record.pid, start: record.start })) { try { fs.rmSync(file, { force: true }); } catch {} continue; }
     ahead++;
+    above = Math.max(above, Number.isInteger(record.limit) && record.limit > 0 ? record.limit : (machine ??= heavyCheckSettings({ ...env, HB_HEAVY_CHECKS: '' }).limit));
   }
-  return ahead;
+  return { ahead, above };
 }
 
 const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ahead in line` : '');
 
 // Finds a free slot, reclaiming stale ones. Several passes let a contender retry a slot another contender took in the
 // same pass.
-function scan(dir, limit, me, log, env) {
+function scan(dir, limit, me, log, env, from = 1) {
   for (let pass = 0; pass < 4; pass++) {
-    for (let n = 1; n <= limit; n++) {
+    for (let n = from; n <= limit; n++) {
       const file = path.join(dir, slotName(n));
       if (create(file, n, me)) return { slot: n, file };
       const state = stateOf(file, n, env);
@@ -353,7 +365,7 @@ function stopWaitOf(env) {
 function settingsOf(options) {
   const env = options.env ?? process.env;
   const log = options.log ?? defaultLog;
-  const settings = heavyCheckSettings(env);
+  const settings = heavyCheckSettings(env, options.project);
   for (const note of settings.notes) log(note);
   return { env, log, settings, project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }
@@ -500,9 +512,11 @@ export async function acquireHeavyCheck(options = {}) {
     for (;;) {
       let got, ahead;
       try {
-        mine ??= arrive(dir, me);
-        ahead = aheadOf(dir, mine);
-        got = ahead ? null : scan(dir, settings.limit, me, log, context.env);
+        mine ??= arrive(dir, me, settings.limit);
+        const line = aheadOf(dir, mine, context.env);
+        ahead = line.ahead;
+        // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
+        got = scan(dir, settings.limit, me, log, context.env, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);
@@ -544,9 +558,11 @@ export function acquireHeavyCheckSync(options = {}) {
     for (;;) {
       let got, ahead;
       try {
-        mine ??= arrive(dir, me);
-        ahead = aheadOf(dir, mine);
-        got = ahead ? null : scan(dir, settings.limit, me, log, context.env);
+        mine ??= arrive(dir, me, settings.limit);
+        const line = aheadOf(dir, mine, context.env);
+        ahead = line.ahead;
+        // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
+        got = scan(dir, settings.limit, me, log, context.env, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);

@@ -286,6 +286,13 @@ describe('hb task brief: the backlog part', () => {
     assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach\n {4}settle: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made/);
   });
 
+  test('a paused task is not listed for READY approval; the owner question stays (DH-1773)', () => {
+    const { project } = fixtures.decisions();
+    task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
+    const b = briefJson(project);
+    assert.deepEqual(b.decisions.map((d) => [d.task, d.kind]), [['DH-2', 'owner-question']]);
+  });
+
   test('ticking an owner question removes it from the brief decisions and saves without a new task version', () => {
     const { project } = fixtures.decisions();
     const versionOf = () => task(project, ['show', 'DH-2', '--json']).version;

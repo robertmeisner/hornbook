@@ -57,6 +57,8 @@ const outIn = (extra, cwd, ...args) => {
 };
 // A backlog read that is never answered from an earlier fetch.
 const fresh = (project, args) => taskScript(project, args, { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+// A backlog read of the last fetch: the reads of one land attempt after its first, fresh one (DH-1770).
+const fetched = (project, args) => taskScript(project, [...args, '--no-fetch']);
 // The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
 const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
@@ -454,6 +456,21 @@ export function laneCheck(project) {
         }
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
+        // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
+        // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
+        // made leaves the name match below to decide. It runs in the check's settle, under the slot the suite held (DH-1666).
+        const bisectOf = (file, admitted) => {
+          const fails = (commit) => {
+            // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
+            if (!run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env }).ok) throw new Error('checkout');
+            if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
+            return !soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } }).passed;
+          };
+          try {
+            if (fails(steps[0].base)) bisect = { file, base: steps[0].base };
+            else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
+          } catch { /* the name match decides */ }
+        };
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
           const key = randomBytes(8).toString('hex'), results = path.join(hostFolder, `results-${key}.json`), notes = [];
@@ -463,14 +480,17 @@ export function laneCheck(project) {
           let log = '';
           const r = keptHostCheck(project, lane.id, {
             name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
-            settle: (rec) => {
+            settle: (rec, admitted) => {
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');
               } catch {
                 notes.push(`  cannot read retained check log ${rec.output}`);
                 return rec;
               }
-              return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, env: cmdEnv });
+              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, env: { ...cmdEnv, ...admitted } });
+              // A failed check ends the checks, so at most one settle bisects.
+              if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted);
+              return out;
             },
           });
           lines.push(checkLine(name, r, tier), ...notes);
@@ -492,23 +512,6 @@ export function laneCheck(project) {
           if (ran) lines.push(`${name}: the changed tier ran the whole suite; not run again`);
           records.push(ran ?? check(name, command, 'full'));
           if (failure !== null) break;
-        }
-        // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
-        // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
-        // made leaves the name match below to decide.
-        const file = records.find((r) => r.failedAlone)?.failedAlone;
-        if (file && singleTest && !k && steps.length > 1) {
-          fs.mkdirSync(hostFolder, { recursive: true });
-          const fails = (commit) => {
-            // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
-            if (!run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env }).ok) throw new Error('checkout');
-            if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
-            return !soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env }).passed;
-          };
-          try {
-            if (fails(steps[0].base)) bisect = { file, base: steps[0].base };
-            else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
-          } catch { /* the name match decides */ }
         }
       } finally {
         const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };
@@ -632,9 +635,11 @@ export function laneLand(project, { actor }) {
       // of the lane, ending at T; a push is of the whole lane, so T is H whenever this call may push.
       const k = tip ? heldOf(project, lane, tip) : 0;
       const pushed = k > 0, steps = pushed ? lane.steps.slice(0, k) : lane.steps, T = steps.at(-1)?.merge ?? H, ids = steps.map((s) => s.task);
-      // The ledger commit the latest read saw: reads run one after another, so it is the newest any of them saw.
-      let newest = null;
-      const readLedgerOf = (args) => { const r = fresh(project, args); newest = r.ledger; return r; };
+      // The ledger commit the latest read saw: reads run one after another, so it is the newest any of them saw. Each
+      // validation round fetches once, with its first read, and its other reads (show and integration-check) use that
+      // fetch (DH-1770).
+      let newest = null, fetchNext = true;
+      const readLedgerOf = (args) => { const r = (fetchNext ? fresh : fetched)(project, args); fetchNext = false; newest = r.ledger; return r; };
       // The authority rule of hornbook-integrate, read from the ledger now and before anything is written.
       const readShow = (s) => {
         const show = readLedgerOf(['show', s.task, '--json']);
@@ -712,6 +717,7 @@ export function laneLand(project, { actor }) {
         if (again.length) {
           if (++round >= 5) throw new Error(`the ledger kept changing the records of ${again.map((i) => steps[i].task).join(' ')} during validation, last by ${last}; nothing is pushed or recorded; run hb lane land again`);
           pause(raceWait(round - 1));
+          fetchNext = true;
           for (const i of again) shows[i] = readShow(steps[i]);
           continue;
         }
@@ -786,6 +792,20 @@ function attemptOf(lane) {
   return liveOwner({ pid: c.pid, identity: c.identity, start: c.identity }) ? 'live' : 'interrupted';
 }
 
+// The recheck line of a merge whose patch differs (DH-1769): the ledger's code recheck of that exact merge commit, read
+// without a fetch, or what land still needs. An unreadable ledger keeps the need, as before. Only the line changes: land
+// itself still applies the ledger's full gate (an independent reviewer, adjudicated findings).
+function recheckLine(project, lane, s) {
+  let found = null;
+  try {
+    const { ledger, history } = taskScript(project, ['history', '--task', s.task, '--json', '--no-fetch']);
+    found = history.filter((h) => h.type === 'recheck').reverse()
+      .find((h) => { const r = JSON.parse(out(project, 'show', `${ledger}:${h.receipt}`)); return r.subject === 'code' && r.head === s.merge; });
+  } catch { /* the ledger cannot be read here: the need stays named */ }
+  return found ? `    the recheck of the merge commit ${s.merge} is recorded on the ledger: ${found.receipt} by ${found.actor?.id ?? 'unknown'}`
+    : `    land needs an independent recheck of the merge commit ${s.merge} on the ledger; material ${materialOf(project, lane, s.task)}`;
+}
+
 // Read only, and without a fetch: what the lane holds and the next step.
 export function laneStatus(project) {
   const lane = readJson(stateFile(project), null);
@@ -811,7 +831,7 @@ export function laneStatus(project) {
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
       suffixLine(lane.mergeSuffix),
       ...lane.steps.flatMap((s) => [`  ${s.task}: merge ${short(s.merge)}, ${s.how}; the patch ${s.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
-        ...(s.samePatch ? [] : [`    land needs an independent recheck of the merge commit ${s.merge} on the ledger; material ${materialOf(project, lane, s.task)}`])]),
+        ...(s.samePatch ? [] : [recheckLine(project, lane, s)])]),
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),

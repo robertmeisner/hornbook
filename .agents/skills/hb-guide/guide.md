@@ -3,9 +3,9 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.411.
+Applies to builder 0.12.413.
 
-The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg); the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all five diagrams; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
+The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
 ## Moving from legacy names
 
@@ -145,6 +145,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/ui-setup.md`](guide/ui-setup.md): the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
 - [`guide/ui-manual.md`](guide/ui-manual.md): the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
+- [`guide/ui-signs.md`](guide/ui-signs.md): the signs every hb ui view can use to show work happening now (a pulsing dot, counting clocks, an attention highlight and a waiting bar), and how reduced motion stops their animation.
 - [`guide/monitor.md`](guide/monitor.md): the project event feed, which each chat reads and waits on from its own bookmark with `hb events read` and `hb events wait`, and `hb monitor`, which watches the pump and writes its state changes to that feed.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)
@@ -152,12 +153,17 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
   - [Hand-over](guide/pump-continuous.md#hand-over)
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
+- [`guide/groom-hold.md`](guide/groom-hold.md): `hb task groom-hold`, holding a REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
+  - [The command](guide/groom-hold.md#the-command)
+  - [What it shows](guide/groom-hold.md#what-it-shows)
+  - [What it skips](guide/groom-hold.md#what-it-skips)
+  - [What it leaves alone](guide/groom-hold.md#what-it-leaves-alone)
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
   - [Working in parallel](guide/parallel.md#working-in-parallel)
   - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch) covers solo reruns of failed tests and the owning tests for direct-child process leaks reported in the suite's failure summary, and explains when the lane stays failed.
-  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump defers competing builds and grooms, retries eligible tasks, and skips grooms of a selected fast-lane task that waits only for PO approval or of a task whose declared dependency is not yet delivered.
+  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump defers competing builds and grooms, retries eligible tasks, and skips grooms of a selected fast-lane task that waits only for PO approval of a task whose declared dependency is not yet delivered, or of a task held from grooming.
 - [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)
   - [Instructions planted in content](guide/roles.md#instructions-planted-in-content)

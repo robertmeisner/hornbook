@@ -178,19 +178,30 @@ function shortTitle(option) {
   return cut70(stripped.slice(0, at.length ? Math.min(...at) : undefined).trimEnd()) || cut70(full);
 }
 
-// DH-1392: a row's before-after pairs: those of the newest evidence line holding any, at most two, as `label a → b`.
+// DH-1392: a line's before-after pairs, at most two, as `label a → b`.
 // A label is up to four words of letters and hyphens; the first unit may be left out when the second states it.
 const PAIR = /(?<![A-Za-z-])(?:([A-Za-z-]+(?: [A-Za-z-]+){0,3}) )?(?<![\w.])(\d+(?:\.\d+)?)\s*(%|min|s|h)?\s*(?:->|→|to)\s*(\d+(?:\.\d+)?)\s*(%|min|s|h)(?![A-Za-z])/g;
 const withUnit = (n, unit) => (unit === '%' ? `${n}%` : `${n} ${unit}`);
-function rowPairs(evidence) {
-  for (const line of [...evidence].reverse()) {
-    const found = [...String(line?.text ?? '').matchAll(PAIR)].slice(0, 2).map(([, label, a, unitA, b, unitB]) => {
-      const words = (label ?? '').split(' ').filter((w, i, all) => w && !(w.toLowerCase() === 'from' && (i === 0 || i === all.length - 1)));
-      return `${words.length ? `${words.join(' ')} ` : ''}${withUnit(a, unitA ?? unitB)} → ${withUnit(b, unitB)}`;
-    });
-    if (found.length) return found.map((pair) => `<span class="opt-pair">${esc(pair)}</span>`).join(' ');
-  }
-  return '<span class="none">No before/after numbers recorded</span>';
+function linePairs(text) {
+  return [...text.matchAll(PAIR)].slice(0, 2).map(([, label, a, unitA, b, unitB]) => {
+    const words = (label ?? '').split(' ').filter((w, i, all) => w && !(w.toLowerCase() === 'from' && (i === 0 || i === all.length - 1)));
+    return `${words.length ? `${words.join(' ')} ` : ''}${withUnit(a, unitA ?? unitB)} → ${withUnit(b, unitB)}`;
+  });
+}
+
+// DH-1729: a row's latest evidence: the newest line's day and its pairs, or else its first sentence with ' …' when more
+// follows (the opened card holds the full line). shortcut: a sentence ends at . ! or ? before a space, so 'e.g. ' cuts early.
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+const dayOf = (line) => String(line?.date ?? '').match(DAY)?.[0];
+function rowLatest(evidence) {
+  const line = evidence.at(-1);
+  if (!line) return '<span class="none">No evidence recorded</span>';
+  const text = String(line.text ?? '').trim();
+  const day = dayOf(line) ? `<span class="opt-when">${dayOf(line)}</span> ` : '';
+  const pairs = linePairs(text);
+  if (pairs.length) return day + pairs.map((pair) => `<span class="opt-pair">${esc(pair)}</span>`).join(' ');
+  const sentence = text.match(/^[\s\S]*?[.!?](?=\s)/)?.[0] ?? text;
+  return `${day}<span class="opt-said">${esc(sentence)}${sentence.length < text.length ? ' …' : ''}</span>`;
 }
 
 // A row's next check in a few words; the opened card gives the full sentence.
@@ -211,6 +222,9 @@ function summaryRow({ log, list, j, runs }) {
   const count = (test) => entries.filter(test).length;
   const parts = [[count((e) => e.status === 'works'), 'kept'], [count((e) => e.status === 'unclear'), 'still measuring'],
     [count((e) => e.status === 'fails'), 'dropped'], [count((e) => e.flagged), 'overdue for a re-check']].map(([v, w]) => n(v, w, log.problem));
+  // DH-1729: when the log was last updated: the newest evidence day across all entries.
+  const updated = entries.flatMap((e) => (Array.isArray(e.evidence) ? e.evidence.map(dayOf) : [])).filter(Boolean).sort().at(-1);
+  parts.push(`<span>log last updated ${log.problem ? dash(log.problem) : updated ? `<strong>${updated}</strong>` : dash('No evidence line is dated')}</span>`);
   parts.push(n(runs.reduce((sum, r) => sum + r.suggestions.length, 0), 'suggestions from runs', j.problem));
   parts.push(n(openImprovements(list.value ?? []).length, 'open improvement and intake tasks', list.problem));
   return `<p class="imp-summary">${parts.join(' · ')}</p>`;
@@ -234,7 +248,7 @@ function logSection(ctx, log, known) {
     const card = `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
 <dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
 ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
-    rows.get(groupOf(e)).push(`<details class="opt-row"><summary><strong class="opt-short">${title}</strong> ${decision} <span class="opt-pairs">${rowPairs(evidence)}</span> <span class="opt-next">${rowCheck(e, halfLifeDays)}</span></summary>${card}</details>`);
+    rows.get(groupOf(e)).push(`<details class="opt-row"><summary><strong class="opt-short">${title}</strong> ${decision} <span class="opt-pairs">${rowLatest(evidence)}</span> <span class="opt-next">${rowCheck(e, halfLifeDays)}</span></summary>${card}</details>`);
   }
   const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${logFold(list)}`).join('');
   return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
@@ -311,10 +325,10 @@ function lessonsCard(project, ctx, list) {
   return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more}</section>`;
 }
 
-// DH-1476: rows and card items keep to their lines, cut with '…': a row's title and its pairs, an item's title, a suggestion's
+// DH-1476: rows and card items keep to their lines, cut with '…': a row's title and its latest evidence (DH-1729), an item's title, a suggestion's
 // evidence (the first card) one line each, a reference link 12 characters; the full text is on the card, task or run page.
 // An item's links sit beside its title only, so the text under it takes the card's width; on a phone a row's next check
-// moves up beside its decision and the pairs take the last line, left out when there are none (the card says so), and an
+// moves up beside its decision and the latest evidence takes the last line, left out when there is none (the card says so), and an
 // item's links take its last line.
 const IMPROVEMENTS_STYLE = `
 .imp-summary{margin:0 0 4px;font-size:15px}.imp-summary strong{font-size:18px}
@@ -323,7 +337,7 @@ const IMPROVEMENTS_STYLE = `
 .opt-group{margin:14px 0 4px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .opt-row{border-bottom:1px solid var(--line)}.opt-row>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:5px 4px;cursor:pointer}
 .opt-short{flex:1 1 280px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-pairs{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-next{white-space:nowrap}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
-.opt-pairs .none,.opt-next{color:var(--muted);font-size:13px}.opt-row[open]>summary{border-bottom:1px dashed var(--line)}.opt-row>.opt-entry{margin:10px 0 14px}
+.opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:13px}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--line)}.opt-row>.opt-entry{margin:10px 0 14px}
 .opt-entry{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
 .opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:14px}.opt-facts dt{color:var(--muted);font-size:13px;white-space:nowrap}.opt-facts dd{margin:0}

@@ -504,6 +504,27 @@ test('delivery of a REFINING task waiting for a declared dependency stops, namin
   assert.deepEqual([deps.calls, deps.resumed], [[], []]);
 });
 
+test('delivery of a held REFINING task stops, naming the hold and its clear command, before any fast lane or groom (DH-1627)', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-groom-hold-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const writes = [];
+  const deps = deliveryDeps({
+    stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no grill receipt'] }],
+    fastLaneProposal: { eligible: true, auto: true, reasons: [] },
+    launch: () => assert.fail('a held task is never groomed by delivery'),
+  });
+  const readTask = deps.task;
+  deps.task = (p, args) => {
+    if (args[0] === 'fast-lane') { writes.push(args); return; }
+    const data = readTask(p, args);
+    return args[0] === 'status' ? { ...data, groomHold: { reason: 'waits for the diary project', by: AT, at: '2026-01-01T00:00:00.000Z' } } : data;
+  };
+  const result = await deliver(project, 'DH-1', AT, deps);
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.equal(result.reason, `DH-1 is held from grooming (waits for the diary project); delivery starts its groom once hb task groom-hold DH-1 --clear --reason <why> --as ${AT} is recorded; nothing launched`);
+  assert.deepEqual([writes, deps.calls, deps.resumed], [[], [], []]);
+});
+
 test('delivery records a signs selection, rereads READY, and launches no groom', async () => {
   for (const scenario of [
     { actor: AT, gates: approvalGate, outcome: 'approval-required' },

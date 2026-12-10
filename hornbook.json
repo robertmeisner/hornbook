@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.411",
+  "version": "0.12.413",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -22,6 +22,7 @@
       "{test}"
     ]
   },
+  "heavyChecks": 3,
   "testBudget": {
     "suiteSeconds": 600,
     "fileSeconds": 180

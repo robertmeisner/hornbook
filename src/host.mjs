@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { engineHome } from './archon-home.mjs';
 import { parsedModels, providerProfileFacts } from './models.mjs';
 export { providerProfileFacts };
@@ -151,6 +152,16 @@ export function releaseTools(release, dir) {
 // the operation uses must match; a field that cannot be derived refuses the operation before provider work or a receipt.
 // A workflow that declares no session carries no fact to prove, so an omitted or empty entry loses nothing.
 const bound = (m) => Object.fromEntries(Object.entries(m ?? {}).filter(([, nodes]) => nodes && Object.keys(nodes).length));
+
+// The refusal a verified retained host's own releaseTools gives for a release, or null when it accepts the tools. An
+// older host may predate a tool-name rule the release relies on (DH-1712). A snapshot without that export, or one that
+// cannot be imported, gives null, so its run is still handed to it as before.
+export async function retainedToolsRefusal(snapshot, bound) {
+  let retained;
+  try { retained = await import(pathToFileURL(path.join(snapshot, 'src/host.mjs')).href); } catch { return null; }
+  if (typeof retained.releaseTools !== 'function') return null;
+  try { retained.releaseTools(bound.release, bound.dir); return null; } catch (e) { return String(e?.message ?? e); }
+}
 
 export function releaseFacts(release, dir, parser = {}) {
   const id = release?.id ?? '(unknown)';

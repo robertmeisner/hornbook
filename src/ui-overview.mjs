@@ -5,9 +5,11 @@
 // them. It shows no question text and offers no action: decisions are made in chat. DH-1603: Quality and cost (the 7-day
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
-import { badge, chip, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
+import { badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
+import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
+import { runRecordReader } from './runs.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
 
 // The report's Needs you kinds as one short action line.
@@ -29,21 +31,53 @@ async function running(p, ctx) {
     ...(live.legacy ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`]
       : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`))];
   const listed = activeRows(p, ctx, active, drawnById, journal);
-  const paused = (r) => (r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : '');
-  const rows = listed.map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td><a class="run-link" href="${runHref(p, r.run)}">${esc(r.workflow ?? 'unnamed workflow')}</a>${paused(r)}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
   const pausedCount = listed.filter((r) => r.verdict === 'paused').length;
-  return { rows, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
+  return { listed, journal, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
 }
 
-// The report's waiting and accepted tasks' titles, from the page's kept task list (the Backlog's start read); the list
-// is read only when a task needs a title.
-async function titlesOf(p, read) {
-  if (!p.done?.length && !p.needsYou?.length) return new Map();
+// DH-1679: Running now and Done, last 24 hours share these columns; a title wraps in its cell (OVERVIEW_STYLE).
+const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Elapsed'];
+const titleCell = (titles, id) => `<td class="ov-title">${esc(id ? titles.get(id) ?? '' : '')}</td>`;
+const workflowLink = (p, run, workflow) => `<a class="run-link" href="${runHref(p, run)}">${esc(workflow ?? 'unnamed workflow')}</a>`;
+
+const runRows = (p, listed, titles) => listed.map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td>${titleCell(titles, r.task)}<td>${workflowLink(p, r.run, r.workflow)}${r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : ''}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
+
+// The report's waiting, accepted and running tasks' titles, from the page's kept task list (the Backlog's start read);
+// the list is read only when a task needs a title.
+async function titlesOf(p, read, running) {
+  if (!p.done?.length && !p.needsYou?.length && !running.some((r) => r.task)) return new Map();
   const list = await fromMemory(p, read, [listArgs(p)]);
   return new Map((list(listArgs(p)).tasks ?? []).map((t) => [t.id, t.title]));
 }
 
-const doneRows = (p, titles) => (p.done ?? []).map((d) => `<tr><td>${taskLink(p.key, d.id)}</td><td class="ov-nowrap">${esc(titles.get(d.id) ?? '')}</td></tr>`);
+const BUILD = 'hornbook-task';
+
+// DH-1679: each done task's newest build run and its first build's start, from the run journal's verdict rows (newest
+// first) and their run records. Only the done tasks' build runs have their records read.
+function builds(p, journal) {
+  const ids = new Set((p.done ?? []).map((d) => d.id));
+  const out = new Map();
+  if (!ids.size) return out;
+  const readRecord = runRecordReader(p.dir);
+  for (const v of journal.verdicts) {
+    const launch = journal.launches.get(v.run);
+    if (!ids.has(launch?.task) || (launch.workflow ?? v.workflow) !== BUILD) continue;
+    const b = out.get(launch.task) ?? { run: v.run, workflow: launch.workflow ?? v.workflow, start: null };
+    const start = Date.parse(readRecord(v.artifacts).record?.startedAt);
+    if (Number.isFinite(start) && (b.start === null || start < b.start)) b.start = start;
+    out.set(launch.task, b);
+  }
+  return out;
+}
+
+function doneRows(p, titles, journal) {
+  const found = builds(p, journal);
+  return (p.done ?? []).map((d) => {
+    const b = found.get(d.id);
+    const elapsed = b?.start != null ? duration(Date.parse(d.at) - b.start) : null;
+    return `<tr><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td><td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
+  });
+}
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true"></span>';
@@ -91,11 +125,11 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const readable = projects.filter((p) => !p.error);
   const unread = projects.filter((p) => p.error).map((p) => `${p.name} cannot be read (${p.error})`);
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
-  const runRows = runs.flatMap((r) => r.rows);
-  const titles = await Promise.all(readable.map((p) => titlesOf(p, read)));
+  const titles = await Promise.all(readable.map((p, i) => titlesOf(p, read, runs[i].listed)));
+  const active = readable.flatMap((p, i) => runRows(p, runs[i].listed, titles[i]));
   // DH-1653: a backlog an earlier checkout reads adds no cards or Done rows; the earlier checkout's stand.
   const once = (p) => !repeatsBacklog(p, readable);
-  const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i]) : []));
+  const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i], runs[i].journal) : []));
   const needs = readable.flatMap((p, i) => (once(p) ? (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])) : []));
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
@@ -105,9 +139,9 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
 <p class="lead">Decisions, a summary${all ? ' per project' : ''}, active runs and work done in the last 24 hours.</p>
 ${problems(unread)}<section class="ov-panel ov-needs">${needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.')}</section>
 <section class="ov-panel ov-projects">${summary}</section>
-<section class="ov-panel ov-running">${runRows.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join(''))) : ''}`
+<section class="ov-panel ov-running">${active.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${active.length ? scroll(table('ov-table', COLUMNS, active.join(''))) : ''}`
     : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>
-<section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}</h2>${how('done-last-24-hours')}${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing done in the last 24 hours.</p>'}</section>
+<section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}</h2>${how('done-last-24-hours')}${done.length ? fold(done, (html) => scroll(table('ov-table', COLUMNS, html))) : '<p class="empty">Nothing done in the last 24 hours.</p>'}</section>
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}`;
 }
 
@@ -124,7 +158,6 @@ table.ov-table td.ov-num a:hover,table.ov-table .ov-project:hover{color:var(--ac
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
 .ov-line h2{margin:0}
 .ov-none{color:var(--muted)}
-.ov-nowrap{white-space:nowrap}
 .ov-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
 .ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .ov-tag{padding:1px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
@@ -136,6 +169,7 @@ table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
 table.ov-table th,table.ov-table td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
 table.ov-table th{font-size:13px;font-weight:600;color:var(--muted)}
 table.ov-table .task-link{font-weight:650;text-decoration:none}
+table.ov-table td.ov-title{min-width:9em}
 @media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:12px}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .ov-trend{margin:0 0 14px}
 .ov-trend h4{margin:0 0 2px;font-size:14px}
@@ -155,7 +189,7 @@ table.ov-table .task-link{font-weight:650;text-decoration:none}
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', manual: 'overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value linking its view. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked), each panel one line when empty, and <strong>Done, last 24 hours</strong>, the tasks accepted in that window, the first 8 shown and the rest folded. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks; a value still being read shows a grey placeholder of its size.',
+  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value linking its view. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked) as Task, Title, Workflow, Step and Elapsed, each panel one line when empty. <strong>Done, last 24 hours</strong> lists the tasks accepted in that window in the same columns: the workflow of the task\'s last build run, how it ended, and the time from its first build start to its acceptance (a dash when the run journal does not hold it), the first 8 shown and the rest folded. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks; a value still being read shows a grey placeholder of its size.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
   route: ({ project, parts, query, ctx, projects, read, metrics, signal }) => {
     if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal, query);

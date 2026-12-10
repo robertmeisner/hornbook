@@ -13,6 +13,7 @@ import { modelClassOf } from './model-classes.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { copyFolder } from './copy-folder.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
@@ -1215,7 +1216,7 @@ export async function recoverRelease(project) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
     try {
-      fs.cpSync(result.dir, staging, { recursive: true });
+      copyFolder(result.dir, staging);
       // Recovery cannot establish the original release's cost evidence.
       const metadata = readJson(path.join(staging, 'release.json'));
       delete metadata.estimate;

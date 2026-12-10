@@ -319,7 +319,7 @@ test('the current workflow sources of this repository, rendered by the build, gi
   assert.ok(workflows['hornbook-task'] && workflows['hornbook-recheck'], Object.keys(workflows).join(', '));
   const cells = Object.fromEntries(ruleContexts(facts({ workflows })).map((r) => [r.rule, r.claudeStep]));
   assert.equal(cells.policy.state, 'advisory');
-  assert.deepEqual([cells['read-guard'].state, cells['read-guard'].without], ['partial', ['hornbook-conflict.resolve', 'hornbook-recheck.review', 'hornbook-task.implement']]);
+  assert.deepEqual([cells['read-guard'].state, cells['read-guard'].without], ['partial', ['hornbook-conflict.resolve', 'hornbook-conflict.repair', 'hornbook-recheck.review', 'hornbook-task.implement']]);
   // implement carries the inlined rules, every fix round resumes it, and since DH-779 the review rounds carry them as well.
   assert.equal(cells.ponytail.state, 'partial');
   assert.ok(!cells.ponytail.without.includes('hornbook-task.implement') && !cells.ponytail.without.some((id) => id.startsWith('hornbook-task.fix-')), cells.ponytail.without.join(', '));

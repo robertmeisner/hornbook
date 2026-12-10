@@ -16,7 +16,7 @@ A card comes from the project's report on the backlog ledger, which the page rea
 - a task in REFINING whose only missing [gate](glossary.md#gate) into [READY](glossary.md#ready) is the product owner's approval of its current version (Approve READY);
 - a task at [ACCEPTANCE](glossary.md#acceptance), which waits on its owner (Accept result).
 
-The same item waiting on an agent is not shown here; the Tasks board lists it under With agents.
+The same item waiting on an agent is not shown here; the Tasks board lists it under With agents. On All projects a backlog that two checkouts of one project read (the same first ledger commit and remote) gives its cards once, from the first named checkout.
 
 ### How to use it
 

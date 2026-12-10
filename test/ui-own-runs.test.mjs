@@ -91,11 +91,11 @@ test('the counter counts the projects that answered and its mark names each unre
   const a = { ...project(), key: 'alpha', name: 'alpha' }, b = { ...project(), key: 'beta', name: 'beta' };
   const partial = { count: 1, unread: [{ name: 'beta', error: 'archon exited 1' }] };
   const html = shell([a, b], a, 'overview', '', { views: [], pagePort: 1, running: partial });
-  assert.match(html, /<span class="counter running">1 running <span class="dash" title="Not counted: beta, whose Archon run list cannot be read \(archon exited 1\)\. The next page load asks again">\?<\/span><\/span>/);
+  assert.match(html, /<span class="counter running"><span class="live-dot" aria-hidden="true"><\/span>1 running <span class="dash" title="Not counted: beta, whose Archon run list cannot be read \(archon exited 1\)\. The next page load asks again">\?<\/span><\/span>/);
   const ownRuns = async (p) => (p === a ? { runs: [at(a.dir, ID(1), 'running')] } : { error: 'archon exited 1' });
-  assert.deepEqual(await own.runningCount([a, b], ownRuns), partial);
+  assert.deepEqual(await own.runningCount([a, b], ownRuns), { ...partial, paused: 0 });
   assert.deepEqual(await own.runningCount([a, b], async () => ({ error: 'archon exited 1' })), { error: 'archon exited 1' }, 'all unread keeps the dash');
-  assert.equal(await own.runningCount([a, b], async () => ({ runs: [{}] })), 2);
+  assert.deepEqual(await own.runningCount([a, b], async () => ({ runs: [{}] })), { count: 2, paused: 0 });
 });
 
 test('a read still in flight a bound after it started answers { error } at once and asks the list no second time', async () => {

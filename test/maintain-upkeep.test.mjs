@@ -56,7 +56,7 @@ test('#2 a process left to init in the project is listed with its port; one else
   // The launcher starts the server in a session of its own (no terminal), prints its pid and port, and exits, so the
   // server is left to init.
   const launcher = path.join(f.root, 'launch.mjs');
-  fs.writeFileSync(launcher, "import { spawn } from 'node:child_process';\nconst c = spawn(process.execPath, process.argv.slice(2), { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });\nc.stdout.once('data', (d) => { process.stdout.write(d); process.exit(0); });\n");
+  fs.writeFileSync(launcher, "import { spawn } from 'node:child_process';\nconst c = spawn(process.execPath, process.argv.slice(2), { detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });\nc.stdout.once('data', (d) => { process.stdout.write(d); process.exit(0); });\n");
   const pids = [];
   t.after(() => { for (const pid of pids) try { process.kill(pid); } catch { /* already ended */ } });
   const leave = (cwd, ...args) => {

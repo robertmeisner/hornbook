@@ -215,6 +215,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [When to use Git LFS or plain Git](guide/media-storage.md#when-to-use-git-lfs-or-plain-git)
   - [Restoring only the media a check needs](guide/media-storage.md#restoring-only-the-media-a-check-needs)
   - [Keeping evidence citable](guide/media-storage.md#keeping-evidence-citable)
+  - [Sparse run worktrees](guide/media-storage.md#sparse-run-worktrees)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.2, gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits), including provider-route holds and when the Claude API and subscription holds are separate

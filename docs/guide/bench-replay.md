@@ -1,9 +1,9 @@
 # Hornbook guide: Replay benchmark
 
 `hb bench-replay` measures the harness on the project's own accepted tasks instead of public ones. A replay is meant to
-rerun an accepted task from the commit it started on and check the result against the tests that task added. This page covers
-choosing the tasks, grading an attempt, running both arms of the comparison and reporting on them. Only `run` calls a model;
-the other commands call none and change nothing in the project.
+rerun an accepted task from the commit it started on and check the result against the tests that task added, or with a
+grading command the project declares. This page covers choosing the tasks, grading an attempt, running both arms of the
+comparison and reporting on them. Only `run` calls a model; the other commands call none and change nothing in the project.
 
 ## Selecting tasks
 
@@ -74,6 +74,43 @@ held-back tests in from the accepted commit and prints:
 
 The attempt's worktree is left exactly as it was. Both arms of a replay are graded by the same rule.
 
+**A grader the project declares.** A project whose work is judged by a rubric or a review record rather than by tests
+names its own grading command as `bench.grader` in its `hornbook.json`:
+
+```json
+{ "bench": { "grader": { "command": ["node", "tools/grade-review.mjs", "{worktree}", "{task}"], "version": "review-1" } } }
+```
+
+`validate`, `grade` and `run` then use that command instead of `checkTiers.singleTest`, and do not read `checkTiers`. The
+grader is read from the project's own checkout, so one grader judges every instance of a set. In `command`, `{worktree}`
+is replaced by a scratch copy of the tree to grade, `{task}` by the task id and `{set}` by the replay-set path. It runs with
+the project as its working folder and the check time limit, and prints one JSON object:
+
+```json
+{ "solved": true, "regressed": false, "score": 0.8, "reason": "the review record approves the change" }
+```
+
+`solved` is required and must be `true` or `false`; `regressed` (`true`, `false` or `null`), `score` (a number) and
+`reason` are optional. An exit other than 0, output that is not such an object, or a missing or non-boolean `solved` is an
+error naming the grader command and the cause. The instance's held-back test files are neither needed nor copied in, so an
+instance with `tests: []` can be validated and graded.
+
+- `validate` marks an instance valid when the grader says not solved on the baseline commit and solved on the accepted
+  commit; otherwise `not red at baseline` or `not green at accepted`. The full check is not run.
+- `grade` prints the grader's `solved`, `regressed` (`null` when it gives none), `score` (`null` when it gives none) and
+  `grader`, the declared object. Without a declared grader `grade` prints `task`, `solved` and `regressed` as above.
+
+An example grader that reads a review record instead of tests, `tools/grade-review.mjs`:
+
+```js
+import fs from 'node:fs';
+import path from 'node:path';
+const [worktree] = process.argv.slice(2);
+const file = path.join(worktree, 'review.json');
+const review = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+console.log(JSON.stringify({ solved: review.approved === true, score: review.score, reason: review.summary }));
+```
+
 ## Running
 
 ```sh
@@ -104,7 +141,9 @@ fields:
 - `wallSeconds`, the time the attempt took, without grading;
 - `costUsd`: for the direct arm the session's `total_cost_usd`, for the harness arm the sum of `costUsd` in the run
   records of its runs;
-- `reviewRounds`: for the harness arm the number of review steps in those run records, for the direct arm 0.
+- `reviewRounds`: for the harness arm the number of review steps in those run records, for the direct arm 0;
+- `grader`: `"tests"` when the held-back tests graded the attempt, else the declared `bench.grader` object;
+- `score`: the declared grader's score, or `null` (always `null` with the tests grader, and when the attempt was not graded).
 
 Options:
 
@@ -134,8 +173,9 @@ hb bench-replay report --work <dir> [--json]
 `scorecard.json` for tools such as the rule-ablation command. It changes no card, starts no arm or grader and calls no
 model.
 
-- **Cohorts.** Cards of another model or effort are reported in a section of their own and never pooled, so each section
-  compares the arms on one model and one effort, and names them in every row.
+- **Cohorts.** Cards of another model, effort or grader are reported in a section of their own and never pooled, so each
+  section compares the arms on one model, one effort and one grader. The section heading names all three, and every row
+  names the model and effort. A card without a `grader` field, written before cards had one, counts as graded by `tests`.
 - **Pairs.** Within a cohort, a task with a card for both arms is a pair. A task with only one arm's card is left out of
   the pairs and listed under its cohort. Every number below is taken over the pairs only.
 - **Groups.** Each cohort is reported overall, per size class (S, M, L, XL as present) and per kind of work (`code` or
@@ -149,6 +189,7 @@ model.
 `--json` prints.
 
 **What the report does not prove.** The comparison is measured on one project, so it says nothing about how the harness
-does on other projects or kinds of work. Its graders are that project's own tests: an arm that passes them solved the task
-as those tests see it, and a gap the tests miss is invisible to both arms. Samples are small, so a difference whose interval
+does on other projects or kinds of work. Its grader is that project's own: its tests, or the command it declares as
+`bench.grader`. An arm that the grader calls solved solved the task as that grader sees it, and a gap the grader misses is
+invisible to both arms. Samples are small, so a difference whose interval
 spans zero, or a group labelled `not enough evidence`, is not a result either way.

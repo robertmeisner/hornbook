@@ -1,0 +1,33 @@
+// The backlog's patch comparison (DH-1713): git's stable patch id of a..b outside backlog/. The diff goes through a
+// temporary file, never a Node string, so no output buffer limits the size of a change that can be compared.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnGit } from './ledger.mjs';
+
+const failed = (res) => ({
+  value: null,
+  keep: false,
+  cause: (res.stderr ?? '').trim().replace(/\s*\n\s*/g, '; ') || res.error?.message || `git exit status ${res.status}`,
+});
+
+// { value: the id, or 'empty' for no change, or null when git cannot compute it; keep: whether the answer may be
+// remembered; cause: git's error text for a null }. `env` is the git environment of the caller.
+export function patchId(repo, a, b, env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-patch-'));
+  let fd = null;
+  try {
+    const file = path.join(dir, 'diff');
+    const run = (args, stdin) => spawnGit(args, { cwd: repo, env, encoding: 'utf8', stdio: [stdin, 'pipe', 'pipe'], windowsHide: true }, { allowFail: true });
+    const diff = run(['diff', '--no-color', '--binary', `--output=${file}`, a, b, '--', '.', ':(exclude)backlog'], 'ignore');
+    if (diff.error || diff.status !== 0) return failed(diff);
+    if (!fs.statSync(file).size) return { value: 'empty', keep: true };
+    fd = fs.openSync(file, 'r');
+    const res = run(['patch-id', '--stable'], fd);
+    if (res.error || res.status !== 0) return failed(res);
+    return { value: res.stdout.split(' ')[0] || 'empty', keep: true };
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}

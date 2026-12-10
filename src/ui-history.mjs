@@ -1,7 +1,7 @@
 // The History card of a task's page (DH-1389): the rows of `hb task history --json` as a timeline of consecutive stage
 // groups, with decisions marked and each workflow run's receipts folded into one plain-words line, and the raw rows
 // behind a closed "All receipts" disclosure.
-import { ago, escapeHtml as esc } from './ui-components.mjs';
+import { ago, dateTime, escapeHtml as esc } from './ui-components.mjs';
 
 // The stage each receipt type moves a task to, as receiptStage in components/backlog/lib/state.mjs, except that an owner's
 // acceptance shows as DONE; any other type (recheck, adjudication, checkpoint, ...) stays in the stage before it, since
@@ -52,6 +52,24 @@ export function historyCard(rows, now) {
     else entries.push([r]);
   }
   const timeline = groups.map((g) => `<li class="tl-stage" data-stage="${esc(g.stage)}"><h3 class="tl-heading">${esc(g.stage)}</h3><ul class="tl-entries">${g.entries.map((e) => entry(e, now)).join('')}</ul></li>`).join('');
-  const raw = rows.map((r) => `<li class="history-row"><span class="type">${esc(r.type)}</span><span class="who">${esc(r.actor?.id ?? '')}</span> <span class="outcome">${esc(r.outcome ?? '')}</span> <span class="who">${esc(r.at ?? '')}</span></li>`).join('');
+  const raw = rows.map((r) => `<li class="history-row"><span class="type">${esc(r.type)}</span><span class="who">${esc(r.actor?.id ?? '')}</span> <span class="outcome">${esc(r.outcome ?? '')}</span> <span class="who">${dateTime(r.at)}</span></li>`).join('');
   return `<ol class="timeline">${timeline}</ol><details class="all-receipts"><summary>All receipts (${rows.length})</summary><ul class="history">${raw}</ul></details>`;
+}
+
+// DH-1735: the workflow runs the History's receipts name, newest first, so the Workflow runs card and History agree: a
+// workflow node's run from its actor id, a `run` receipt's from its actor's session. Each is { run, workflow, verdict,
+// at }: the workflow its first step shows, the `run` receipt's outcome, the time of its newest receipt.
+export function historyRuns(rows) {
+  const runs = new Map();
+  for (const r of rows ?? []) {
+    const node = r.actor?.id?.match(NODE);
+    const id = node?.[1] ?? (r.type === 'run' ? r.actor?.session : null);
+    if (typeof id !== 'string' || !id) continue;
+    const step = node?.[2] ?? 'run';
+    const run = runs.get(id) ?? { run: id, workflow: /^(draft|grill|recheck)/.test(step) ? 'hornbook-groom' : /^(review|run$)/.test(step) ? 'hornbook-task' : null, verdict: null, at: null };
+    if (r.type === 'run') run.verdict = r.outcome ?? run.verdict;
+    run.at = r.at ?? run.at;
+    runs.set(id, run);
+  }
+  return [...runs.values()].reverse();
 }

@@ -14,7 +14,7 @@ import { standInBin } from './bench-replay-standins.mjs';
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds'];
+const FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds', 'grader', 'score'];
 const PATH = [standInBin(), path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter);
 
 function hb(args, { project = tmp(), env = {} } = {}) {
@@ -30,7 +30,7 @@ function report(work) {
 
 // A card as DH-1448 writes it: [task, size, kind, harness solved, regressed, wall, cost, direct solved, regressed, wall, cost].
 const card = (t, arm, size, kind, solved, regressed, wallSeconds, costUsd, model = 'claude/m1', effort = 'high') => ({
-  task: t, arm, sizeClass: size, kind, model, effort, solved, regressed, wallSeconds, costUsd, reviewRounds: arm === 'harness' ? 2 : 0,
+  task: t, arm, sizeClass: size, kind, model, effort, solved, regressed, wallSeconds, costUsd, reviewRounds: arm === 'harness' ? 2 : 0, grader: 'tests', score: null,
 });
 const pair = ([t, size, kind, hs, hr, hw, hc, ds, dr, dw, dc], model, effort) => [
   card(t, 'harness', size, kind, hs, hr, hw, hc, model, effort), card(t, 'direct', size, kind, ds, dr, dw, dc, model, effort),

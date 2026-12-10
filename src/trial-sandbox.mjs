@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { treeHash, walk } from './util.mjs';
+import { copyFolder } from './copy-folder.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { spawn } from 'node:child_process';
@@ -117,7 +118,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
     if (path.isAbsolute(component.source.path) && inBuilder(from)) continue;
     if (from === path.parse(from).root) throw new Error('sandbox: refusing to copy a filesystem root');
     await fs.mkdir(path.dirname(mapped(from)), { recursive: true });
-    await fs.cp(from, mapped(from), { recursive: true });
+    copyFolder(from, mapped(from));
   }
   const project = mapped(parentProject);
   await fs.copyFile(lockPath(parentProject), path.join(project, lockName(parentProject)));
@@ -168,7 +169,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
 async function prepareProject({ root, source, fixture, manifest, lock, parentProject, env, arm, selected }) {
   const project = path.join(root, 'project');
   const origin = path.join(root, 'origin.git');
-  await fs.cp(fixture, project, { recursive: true });
+  copyFolder(fixture, project);
   const git = (...args) => execFileAsync('git', args, { cwd: project, env });
   await git('init', '-q', '-b', 'main');
   await git('config', 'user.name', 'Trial setup');

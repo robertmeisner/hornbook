@@ -352,7 +352,7 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
 // With the page clock T0 on 2026-12-01, the three weekly reads are those of the Metrics view (TREND in test/ui-metrics.test.mjs).
 const WEEKLY = [['--since', '2026-11-25', '--until', '2026-12-02'], ['--since', '2026-11-11', '--until', '2026-11-18'], ['--since', '2026-10-28', '--until', '2026-11-04']];
 const COHORT = 'hornbook-task.review=claude/claude-opus-5-5 high';
-const TITLE = 'claude/claude-opus-5-5 · effort high';
+const TITLE = 'Builds · claude-opus-5-5 high';
 const HOUR = 3600000;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // A report with one window per week ({ lead, pass }; null: the cohort has no row that week).

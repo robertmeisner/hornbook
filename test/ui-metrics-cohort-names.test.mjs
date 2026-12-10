@@ -54,7 +54,7 @@ test('cohorts that differ only in their workflow get different names in the pick
     assert.ok(chart.includes(`>${name}</span>`), `the chart names a bar ${name}`);
   }
   assert.ok(!chart.includes('cohort-setup'), 'each bar has one name line');
-  assert.match(html, /Most runs: Builds · claude-opus-5-5 high \(9\)/);
+  assert.match(html, /Most runs: <span title="[^"]*">Builds · claude-opus-5-5 high<\/span> \(9\)/);
   assert.ok(!html.includes('claude/claude-opus-5-5 · effort high'), 'the old setup name is gone');
 });
 

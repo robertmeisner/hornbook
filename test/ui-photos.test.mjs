@@ -26,6 +26,7 @@ test('hb carries six credited photos, each in a dark and a light WebP of at most
   assert.equal(CREDITS.licenceUrl, 'https://unsplash.com/license');
   for (const files of scenes) {
     assert.deepEqual(files.map((f) => f.file.slice(f.file.lastIndexOf('-'))).sort(), ['-dark.webp', '-light.webp'], `${files[0].file}: a dark and a light grade`);
+    assert.ok(files[0].family && files.every((f) => f.family === files[0].family), `${files[0].file}: one view family for both grades`);
     for (const f of files) {
       const bytes = fs.readFileSync(path.join(ASSETS, f.file));
       assert.ok(bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP', `${f.file} is a WebP`);
@@ -35,6 +36,7 @@ test('hb carries six credited photos, each in a dark and a light WebP of at most
       assert.match(f.profile, /^https:\/\/unsplash\.com\//, `${f.file} links its photographer`);
     }
   }
+  assert.equal(new Set(scenes.map(([f]) => f.family)).size, 6, 'each photo serves its own view family');
   // A photo can be graded again the same way.
   for (const mode of ['dark', 'light']) assert.match(CREDITS.recipe?.[mode]?.command ?? '', /^ffmpeg /, `the ${mode} grading recipe`);
 });
@@ -51,6 +53,9 @@ test('hb ui serves each named photo as a WebP and answers any other name as miss
     assert.match(res.headers.get('cache-control') ?? '', /max-age=\d+/);
     assert.ok(Buffer.from(await res.arrayBuffer()).equals(fs.readFileSync(path.join(ASSETS, file))), `${file} is the bundled file`);
   }
+  const head = await fetch(new URL(`/hb-ui/photo/${CREDITS.files[0].file}`, url), { method: 'HEAD' });
+  assert.equal(head.status, 200, 'HEAD answers the photo');
+  assert.equal(head.headers.get('content-type'), 'image/webp');
   // The folder, an unknown name, a file beside the photos and paths that climb out with encoded dots or slashes.
   for (const name of ['', 'nope.webp', 'credits.json', '..%2Fui.mjs', '%2E%2E%2Fui-photos.mjs', '..%2F..%2Fpackage.json', 'trails-dark.webp%2F']) {
     const res = await fetch(new URL(`/hb-ui/photo/${name}`, url));

@@ -22,6 +22,7 @@
   "files": [
     {
       "file": "figure-dark.webp",
+      "family": "Overview and Pipeline",
       "photo": "https://unsplash.com/photos/a-blurry-image-of-a-person-holding-a-cell-phone-EmMtpJYoHK4",
       "photographer": "Vladyslav Tobolenko",
       "profile": "https://unsplash.com/@tobolenkoph",
@@ -29,6 +30,7 @@
     },
     {
       "file": "figure-light.webp",
+      "family": "Overview and Pipeline",
       "photo": "https://unsplash.com/photos/a-blurry-image-of-a-person-holding-a-cell-phone-EmMtpJYoHK4",
       "photographer": "Vladyslav Tobolenko",
       "profile": "https://unsplash.com/@tobolenkoph",
@@ -36,6 +38,7 @@
     },
     {
       "file": "trails-dark.webp",
+      "family": "Tasks and Decisions",
       "photo": "https://unsplash.com/photos/gray-suspension-bridge-with-streaks-of-light-time-lapse-photography-SWGW-rW0zeE",
       "photographer": "Anders Jildén",
       "profile": "https://unsplash.com/@andersjilden",
@@ -43,6 +46,7 @@
     },
     {
       "file": "trails-light.webp",
+      "family": "Tasks and Decisions",
       "photo": "https://unsplash.com/photos/a-blurry-photo-of-a-train-on-a-track-rQiwf0nVjlY",
       "photographer": "Freddy Kearney",
       "profile": "https://unsplash.com/@fredasem",
@@ -50,6 +54,7 @@
     },
     {
       "file": "tunnel-dark.webp",
+      "family": "Workflows and runs",
       "photo": "https://unsplash.com/photos/time-lapse-photo-of-lights-5RHbXOXNd5w",
       "photographer": "Mathew Schwartz",
       "profile": "https://unsplash.com/@cadop",
@@ -57,6 +62,7 @@
     },
     {
       "file": "tunnel-light.webp",
+      "family": "Workflows and runs",
       "photo": "https://unsplash.com/photos/a-blurry-image-of-a-rainbow-colored-background-C_NJKfnTR5A",
       "photographer": "Sean Sinclair",
       "profile": "https://unsplash.com/@seanwsinclair",
@@ -64,6 +70,7 @@
     },
     {
       "file": "prism-dark.webp",
+      "family": "Metrics and Improvements",
       "photo": "https://unsplash.com/photos/purple-and-blue-light-digital-wallpaper-51DFzesAY-s",
       "photographer": "Nikolay Trebukhin",
       "profile": "https://unsplash.com/@yo_hoho",
@@ -71,6 +78,7 @@
     },
     {
       "file": "prism-light.webp",
+      "family": "Metrics and Improvements",
       "photo": "https://unsplash.com/photos/abstract-rainbow-color-blur-cZgVpseeazg",
       "photographer": "Sean Sinclair",
       "profile": "https://unsplash.com/@seanwsinclair",
@@ -78,6 +86,7 @@
     },
     {
       "file": "dancer-dark.webp",
+      "family": "Documents, Manual and Help",
       "photo": "https://unsplash.com/photos/woman-dancing-time-lapse-photography-lVNjROfGm8Q",
       "photographer": "Ahmad Odeh",
       "profile": "https://unsplash.com/@aoddeh",
@@ -85,6 +94,7 @@
     },
     {
       "file": "dancer-light.webp",
+      "family": "Documents, Manual and Help",
       "photo": "https://unsplash.com/photos/woman-in-flowing-dress-walking-3DpaBpxenGE",
       "photographer": "Tristan Davison",
       "profile": "https://unsplash.com/@tristandavison",
@@ -92,6 +102,7 @@
     },
     {
       "file": "horizon-dark.webp",
+      "family": "Setup and All projects",
       "photo": "https://unsplash.com/photos/a-blurry-photo-of-a-sunset-over-the-ocean-PBKWzc7JWVI",
       "photographer": "Chelsea Audibert",
       "profile": "https://unsplash.com/@chelseaaudibert",
@@ -99,6 +110,7 @@
     },
     {
       "file": "horizon-light.webp",
+      "family": "Setup and All projects",
       "photo": "https://unsplash.com/photos/a-blurry-photo-of-a-sunset-over-the-ocean-PBKWzc7JWVI",
       "photographer": "Chelsea Audibert",
       "profile": "https://unsplash.com/@chelseaaudibert",

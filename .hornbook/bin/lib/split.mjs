@@ -94,15 +94,21 @@ const nodeActor = (record, node) => ({
   session: `${record.run}:${node}`,
 });
 
+// The draft numbers 1..count a finding's text cites as `split/<j>.md`; the digits must end at `.md`, so 1 never matches 10.
+export function citedDrafts(text, count) {
+  return new Set([...String(text ?? '').matchAll(/split\/([1-9][0-9]*)\.md/g)].map((m) => Number(m[1])).filter((j) => j <= count));
+}
+
 // The last round's draft and each of its reviewers' grill receipts, bound to the child's final version. `grills` holds each
 // reviewer's findings as the round saved them, one reviewer on the combined grill route; a settled round leaves only nits.
-export function childReceipts(record, round, version, grills) {
+// Child k of `count` keeps a finding that cites its own draft or no draft, so a sibling's finding never reaches it.
+export function childReceipts(record, round, version, grills, k, count) {
   const base = { run: record.run, ...(Number.isSafeInteger(record.attempt) && record.attempt > 0 ? { attempt: record.attempt } : {}) };
   const draftNode = `draft-r${round}`;
   const receipts = [{ type: 'draft', role: 'drafter', actor: nodeActor(record, draftNode), fields: { ...base, node: draftNode, taskVersion: version } }];
   for (const reviewer of Object.keys(grills)) {
     const node = `${reviewer}-r${round}`;
-    receipts.push({ type: 'grill', role: 'reviewer', actor: nodeActor(record, node), fields: { ...base, node, taskVersion: version, findings: grills[reviewer], round } });
+    receipts.push({ type: 'grill', role: 'reviewer', actor: nodeActor(record, node), fields: { ...base, node, taskVersion: version, findings: grills[reviewer].filter((f) => { const cited = citedDrafts(f.text, count); return !cited.size || cited.has(k); }), round } });
   }
   return receipts;
 }

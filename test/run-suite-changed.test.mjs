@@ -1,5 +1,7 @@
 // DH-1501: tests that start the UI exercise every view through src/ui.mjs or the startUi helper and import no view
 // module, so the changed tier selects them when a src/ui-*.mjs view module changes, and not for their UI start alone.
+// DH-1703: a change to a document the copied-documents rule reads selects test/backlog-documents.test.mjs.
+// DH-1777: a change to a shipped workflow file selects the workflow description tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,6 +31,14 @@ write('test/ui-entry.test.mjs', "import { openUi } from '../src/ui.mjs';\nopenUi
 write('test/ui-start.test.mjs', "import { startUi } from './ui-page-helpers.mjs';\nstartUi(null, [], {});\n");
 write('test/ui-decisions.test.mjs', "import { decisions } from '../src/ui-decisions.mjs';\n");
 write('test/other.test.mjs', "import { other } from '../src/other.mjs';\n");
+// Documents the copied-documents rule reads, one it does not, and the rule's test.
+for (const doc of ['README.md', 'docs/guide.md', 'docs/guide/local-remote.md', 'docs/costs.md']) write(doc, '# doc\n');
+write('test/backlog-documents.test.mjs', '\n');
+// A shipped workflow file, another file in its folder, and the workflow description tests.
+write('components/workflows/demo/demo.yaml', 'name: demo\n');
+write('components/workflows/demo/notes.md', '# notes\n');
+write('test/workflow-about-shipped.test.mjs', '\n');
+write('test/workflow-about.test.mjs', '\n');
 // Two unrelated tests keep the three UI tests within the two-thirds cap.
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
@@ -52,4 +62,30 @@ test('a view module change selects the tests that start the UI, within the cap',
 test('a change outside the UI modules does not select a test for its UI start alone', () => {
   change('src/other.mjs', 'export const other = 2;\n', 'change another module');
   assert.deepEqual(changedSelection(base, dir).files, ['test/other.test.mjs']);
+});
+
+test('a change to a document the copied-documents rule reads selects its test', () => {
+  for (const doc of ['docs/guide/local-remote.md', 'README.md', 'docs/guide.md']) {
+    change(doc, '# changed\n', `change ${doc}`);
+    assert.ok(changedSelection(base, dir).files.includes('test/backlog-documents.test.mjs'), doc);
+  }
+});
+
+test('a change to a document the copied-documents rule does not read does not select its test', () => {
+  change('docs/costs.md', '# changed\n', 'change docs/costs.md');
+  assert.ok(!changedSelection(base, dir).files.includes('test/backlog-documents.test.mjs'));
+});
+
+const ABOUT_TESTS = ['test/workflow-about-shipped.test.mjs', 'test/workflow-about.test.mjs'];
+
+test('a change to a shipped workflow file selects the workflow description tests', () => {
+  change('components/workflows/demo/demo.yaml', 'name: demo\ndescription: changed\n', 'change a shipped workflow');
+  const { files } = changedSelection(base, dir);
+  for (const file of ABOUT_TESTS) assert.ok(files.includes(file), file);
+});
+
+test('a change to another file beside a shipped workflow does not select the workflow description tests', () => {
+  change('components/workflows/demo/notes.md', '# changed\n', 'change a file beside a workflow');
+  const { files } = changedSelection(base, dir);
+  for (const file of ABOUT_TESTS) assert.ok(!files.includes(file), file);
 });

@@ -49,12 +49,14 @@ test('a home that cannot hold the hb folder never stops a run', (t) => {
 });
 
 const STEPS = [{ node: 'implement', provider: 'claude', model: 'm' }];
+// Archon reads no PATH (DH-1626): each check names its executable in CLAUDE_BIN_PATH, with a home and Archon home of its own.
+const checkEnv = (extra) => ({ PATH: '/usr/bin:/bin', HOME: path.join(root, 'empty home'), ARCHON_HOME: path.join(root, 'empty archon home'), ...extra });
 
 test('the Claude Code CLI check refuses only a CLI that cannot start or exits non-zero; anything less clear warns and the run starts', () => {
   const target = process.platform === 'win32' ? 'C:\\bin\\claude.exe' : '/bin/claude';
   const check = (version) => {
     const warned = [];
-    const problem = agentCliProblem(STEPS, { warn: (line) => warned.push(line), spawn: (cmd, args) => (args[0] === 'claude' ? { status: 0, stdout: `${target}\n`, stderr: '' } : version) });
+    const problem = agentCliProblem(STEPS, { env: checkEnv({ CLAUDE_BIN_PATH: target }), warn: (line) => warned.push(line), spawn: (cmd, args) => (cmd === target && args[0] === '--version' ? version : assert.fail(`${cmd} must not be started`)) });
     return { problem, warned };
   };
   const cannotStart = check({ status: null, signal: null, error: Object.assign(new Error('spawnSync claude EACCES'), { code: 'EACCES' }), stdout: '', stderr: '' });
@@ -74,34 +76,37 @@ test('the Claude Code CLI check refuses only a CLI that cannot start or exits no
     assert.match(r.warned[0], /^hb: warning: could not confirm that the Claude Code CLI at .* runs \(.+\); the run starts anyway, and if that CLI does not run, every model step of this run fails\. .*Repair it: npm install -g @anthropic-ai\/claude-code/);
   }
   assert.deepEqual(check({ status: 0, signal: null, stdout: '2.1.319 (Claude Code)\n', stderr: '' }), { problem: null, warned: [] });
-  // A CLI that is not on PATH is not judged, and a run with no Claude Code step asks nothing.
-  assert.equal(agentCliProblem(STEPS, { spawn: () => ({ status: 1, stdout: '', stderr: '' }) }), null);
+  // With nothing where Archon looks the run is refused naming CLAUDE_BIN_PATH, and a run with no Claude Code step asks nothing.
+  assert.match(agentCliProblem(STEPS, { env: checkEnv(), spawn: () => ({ status: 1, stdout: '', stderr: '' }) }), /CLAUDE_BIN_PATH is not set.*nothing launched/);
   assert.equal(agentCliProblem([{ node: 'x', provider: 'codex', model: 'm' }], { spawn: () => { throw new Error('not asked'); } }), null);
 });
 
-test('a claude on PATH that links to a file that is gone, as a cut-off update leaves it, refuses the run and says how to repair it', { skip: process.platform === 'win32' }, () => {
-  const bin = path.join(root, 'dangling bin');
-  fs.mkdirSync(bin);
-  const link = path.join(bin, 'claude');
+test('a <HOME>/.local/bin/claude that links to a file that is gone, as a cut-off update leaves it, refuses the run and says how to repair it', { skip: process.platform === 'win32' }, () => {
+  const home = path.join(root, 'dangling home');
+  const link = path.join(home, '.local', 'bin', 'claude');
+  fs.mkdirSync(path.dirname(link), { recursive: true });
   fs.symlinkSync(path.join(root, 'versions', '2.1.320'), link);
-  const env = { ...process.env, PATH: bin };
-  const problem = agentCliProblem(STEPS, { env, spawn: (cmd) => (cmd === 'which' ? { status: 1, stdout: '', stderr: '' } : assert.fail(`${cmd} must not be started`)) });
+  const env = checkEnv({ HOME: home });
+  const problem = agentCliProblem(STEPS, { env, spawn: (cmd) => assert.fail(`${cmd} must not be started`) });
   assert.match(problem, new RegExp(`^the Claude Code CLI at ${link.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} cannot be started \\(it is a link to .*2\\.1\\.320, which does not exist\\), so every model step of this run would fail; nothing launched\\.`));
   assert.match(problem, /Repair it: npm install -g @anthropic-ai\/claude-code/);
-  // A link that resolves is left to the lookup, which found nothing here: not judged.
+  // A link that resolves is probed like any other executable.
   fs.mkdirSync(path.join(root, 'versions'));
   fs.writeFileSync(path.join(root, 'versions', '2.1.320'), '');
-  assert.equal(agentCliProblem(STEPS, { env, spawn: () => ({ status: 1, stdout: '', stderr: '' }) }), null);
+  assert.equal(agentCliProblem(STEPS, { env, spawn: (cmd) => (cmd === link ? { status: 0, stdout: '2.1.320 (Claude Code)\n', stderr: '' } : assert.fail(`${cmd} must not be started`)) }), null);
 });
 
 test('a failed check is not remembered: a repaired CLI is seen by the next launch of the same process', { skip: process.platform === 'win32' }, () => {
-  const bin = path.join(root, 'cli bin');
-  fs.mkdirSync(bin);
-  const claude = path.join(bin, 'claude');
-  const env = { ...process.env, PATH: [bin, process.env.PATH].join(path.delimiter) };
+  const claude = path.join(root, 'cli bin', 'claude');
+  fs.mkdirSync(path.dirname(claude));
+  const env = checkEnv({ CLAUDE_BIN_PATH: claude });
   fs.writeFileSync(claude, '#!/bin/sh\necho "native binary not installed" >&2\nexit 1\n', { mode: 0o755 });
   assert.match(agentCliProblem(STEPS, { env }), /does not run \(exit status 1: native binary not installed\)/);
   assert.match(agentCliProblem(STEPS, { env }), /does not run/, 'asked again, not answered from memory');
   fs.writeFileSync(claude, '#!/bin/sh\necho "2.1.319 (Claude Code)"\n', { mode: 0o755 });
   assert.equal(agentCliProblem(STEPS, { env }), null);
+  // A passed probe is remembered for that executable only: another one is still probed.
+  const other = path.join(root, 'cli bin', 'other-claude');
+  fs.writeFileSync(other, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.match(agentCliProblem(STEPS, { env: checkEnv({ CLAUDE_BIN_PATH: other }) }), /does not run \(exit status 1\)/);
 });

@@ -1,6 +1,6 @@
 name: hornbook-conflict
-# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in, merges clashing docs word by word, and one fresh agent resolves what is left. Started by hb run hornbook-conflict or hb pump --land. If the merge fails one check, one more fresh agent repairs it once and the checks rerun; it makes one checked merge commit.
-description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge, lists the files git left conflicted, merges each conflicted Markdown or YAML file word by word as the batch landing does and lists those it fully merged as wordMerged, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only when a conflicted file is left does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge. The check gate runs these checks first; when the agent's resolution fails only a check, not timed out, the merge stays in progress and one more fresh agent repairs it from that check's output, then the final gate runs them again and hands off a second failure naming the first as earlier, and hb run publishes the branch as it does a build's. A clean merge, or one whose conflicts the word merge resolved, is committed with no agent call. Message is "<task id>"; hb run sets it.
+# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in, merges clashing docs word by word, and a fresh agent resolves the rest. Started by hb run hornbook-conflict or hb pump --land. If the merge fails a check, one more fresh agent repairs it and the checks rerun; a merge that still fails is committed for a build.
+description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge, lists the files git left conflicted, merges each conflicted Markdown or YAML file word by word as the batch landing does and lists those it fully merged as wordMerged, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only when a conflicted file is left does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge. The check gate runs these checks first; when the agent's resolution fails only a check, not timed out, the merge stays in progress and one more fresh agent repairs it from that check's output, then the final gate runs them again and commits a repaired merge that still fails a check, not timed out, for a build; conflict-build.json names both failures, the first as earlier, and the pump starts a hornbook-task build that fixes the check and is reviewed again. hb run publishes the branch as it does a build's. A clean merge, or one whose conflicts the word merge resolved, is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
@@ -62,8 +62,9 @@ nodes:
       End with a short summary: each conflicted, carried and taskChanged file you changed or left conflicted, and how you resolved it, or why you left it.
 
   # Runs after a skipped resolve too (a clean merge). Prints exactly `merged` (committed and checked) or `repair` (the
-  # resolver's merge failed one check and stays in progress, conflict-check-repair.json names it); any other refusal writes
-  # conflict-handoff.json and fails here. conflict-finish checks the merged tree against the release origin/<integration>
+  # resolver's merge failed one check and stays in progress, conflict-check-repair.json names it; a repaired merge that
+  # still fails a check is then committed for a build by the final gate); any other refusal writes conflict-handoff.json
+  # and fails here. conflict-finish checks the merged tree against the release origin/<integration>
   # holds, not this run's release, so hb run starts this workflow on a task branch one release behind when the branch's
   # own copy carries the line below.
   # hb:conflict-merged-release-check
@@ -91,13 +92,14 @@ nodes:
 
       Do not commit, stage, merge, rebase, reset, stash or abort; do not edit any other file; do not push.
 
-      Check your repair: when .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once first; then run, one file at a time, the failing test files and the test files that cover each file you changed. Never run a whole check tier, a configured check command, `npm test` or `node --test` without a file: the final gate runs the project's configured checks again under the machine's heavy-check slot. When a test still fails, repair the file and run it again, at most 3 repair rounds. Hand off a failure that still fails after 3 rounds, or that you cannot fix in the files you may change: name the check and the file in your answer. The final gate then commits nothing and hands the merge to the coordinator, naming both failures.
+      Check your repair: when .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once first; then run, one file at a time, the failing test files and the test files that cover each file you changed. Never run a whole check tier, a configured check command, `npm test` or `node --test` without a file: the final gate runs the project's configured checks again under the machine's heavy-check slot. When a test still fails, repair the file and run it again, at most 3 repair rounds. Hand off a failure that still fails after 3 rounds, or that you cannot fix in the files you may change: name the check and the file in your answer. The final gate then commits the repaired merge for a build, naming both failures in conflict-build.json, and the build fixes the failing check.
 
       End with a short summary: the cause of the failure, each file you changed and how.
 
-  # Runs after a skipped repair too: commits the repaired merge, accepts the check gate's commit or repeats its refusal.
+  # Runs after a skipped repair too: commits the repaired merge (for a build when a check still fails, conflict-build.json),
+  # accepts the check gate's commit or repeats its refusal.
   - id: final-gate # hb:gate
-    # hb:about Saves the repaired merge once the checks pass again. It accepts the check gate's commit or repeats its refusal, then checks the branch's commits and a clean worktree.
+    # hb:about Saves the repaired merge once the checks pass, or for a build if a check still fails. It accepts the check gate's commit or repeats its refusal, then checks the branch's commits and a clean worktree.
     # hb:lane Gates
     depends_on: [check, repair]
     trigger_rule: all_done

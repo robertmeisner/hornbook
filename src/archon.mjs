@@ -5509,7 +5509,8 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
 
 // A passed hornbook-conflict run hands its merge to hb/task/<id> as a build's delivery does: fast-forward only, on the run's
 // route, while the task is claimed, and only with the host launch proof `hb run` recorded for this task and run branch on
-// that route. It records no receipt; a failed run delivers nothing and its conflict-handoff.json says why (DH-1360).
+// that route. It records no receipt; a failed run delivers nothing and its conflict-handoff.json says why (DH-1360). A
+// delivered run that left conflict-build.json carries `build`: the failed check and the build command (DH-1789).
 const CONFLICT_BRANCH = /^hb\/hornbook-conflict-\d+$/;
 export function conflictDelivery(project, record, trustedId) {
   if (!trustedId) return { skipped: `${CONFLICT} run names no task; nothing delivered` };
@@ -5524,7 +5525,13 @@ export function conflictDelivery(project, record, trustedId) {
   if (!cause && !resolved.ok) cause = 'run branch is missing';
   const head = cause ? null : resolved.stdout.trim();
   const status = cause ? {} : taskScript(project, ['status', trustedId, '--json']);
-  return { task: trustedId, delivery: deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route) };
+  const delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route);
+  // DH-1789: a delivered merge that still fails a check names the build that fixes it, which hb pump --land starts.
+  let failed = null;
+  // An unreadable file still names a build: the merge it describes was delivered.
+  if (delivery.outcome !== 'refused' && record.artifacts) try { failed = readJson(path.join(record.artifacts, 'conflict-build.json'), null); } catch { failed = {}; }
+  const build = failed && { check: failed.check?.name ?? null, next: `hb run hornbook-task --task ${trustedId} --as ${status.claim?.actor?.id ?? '<claimant>'}` };
+  return { task: trustedId, delivery, ...(build && { build }) };
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.

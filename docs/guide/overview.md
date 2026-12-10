@@ -71,6 +71,7 @@ flowchart TD
       conflict["hornbook-conflict"]
       integrate["hornbook-integrate"]
       retro["hornbook-retro"]
+      maintain["hornbook-maintain"]
       selftest["hornbook-selftest"]
     end
   end
@@ -124,6 +125,7 @@ flowchart TD
 - **hornbook-conflict:** exists to merge the integration branch into a task branch that conflicts with it, with an agent resolving the conflicted files and the `carried` files the other side moved their code into.
 - **hornbook-integrate:** exists to merge checked work into the integration branch and record that it was verified.
 - **hornbook-retro:** exists to write a read-only delivery retrospective of the last seven days against the seven before, with proposals the coordinator decides on; see [delivery retrospective](retro.md).
+- **hornbook-maintain:** exists to find what fills the disk and which upkeep is overdue, and to propose fixes that pass their proofs, which the coordinator applies; see [maintenance](maintain.md).
 - **hornbook-selftest:** exists to check that the installed release and its workflows still run.
 - **Claude Code** and **Codex:** are the hosts where people and agents work, and both get the same policy and skills.
 - **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.

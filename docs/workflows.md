@@ -2,7 +2,7 @@
 
 `<store>` is the [selected user store](guide/overview.md#user-store), separate from project state.
 
-The harness ships eight workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships nine workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 On a release compiled from a `providerProfiles` policy, a fresh run of a model-bearing workflow selects one approved account and model with `hb run <workflow> --profile <id>`; an omitted option takes the first allowed profile. The run executes that profile's compiled variant, and its settlement and continuation stay bound to it. A roster-only release, a model-free workflow and a protected recheck refuse an explicit profile. See [provider profiles](guide/models.md#provider-profiles).
 
@@ -295,6 +295,7 @@ Some steps use a full AI agent only to pick one answer from a few, such as wheth
 | `hornbook-conflict.resolve` | edited conflicted files that the finish gate commits | agent | prose and code |
 | `hornbook-conflict.repair` | the resolution, repaired once from the failed check's output, that the final gate checks again and commits | agent | prose and code |
 | `hornbook-retro.report` | the retrospective report and its proposals, which the coordinator reads | agent | prose |
+| `hornbook-maintain.report` | draft maintenance proposals and source-fix task proposals, which the guard checks and the report quotes | agent | prose |
 | `hornbook-adjudicate.propose` | one disposition and its cited evidence references per finding | Jev | a choice and yes/no questions over handed evidence |
 | `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
 | `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the task, the summary and each criterion's evidence |
@@ -783,6 +784,69 @@ In the run's artifacts folder: `provenance.json`, `evidence.json`, `retro-report
 ### Time and tokens
 
 Not yet measured: no `hornbook-retro` run has been recorded in a release that contains it.
+
+## `hornbook-maintain`: Propose disk and upkeep maintenance
+
+### What it is for
+
+It finds what fills the disk and which upkeep is overdue: leftover worktrees and temporary folders, git temporary files, old releases, run records, left-over processes, idle claims, overdue optimisation entries and overlapping tasks. It proposes a fix for each, keeps only the proposals whose proofs pass, and writes a report that leads with free disk, hours until full and the bytes the kept proposals would free. It changes no file, task, process, branch or remote; the coordinator applies what it accepts. The guide's [maintenance page](guide/maintain.md) says what it reads, the proofs and tiers, and how to read the report.
+
+### Commands
+
+```bash
+hb run hornbook-maintain --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+- It needs no `--task` and no message.
+
+### Checks before it starts
+
+Only the general ones: an active release, Archon installed, and a sign-in or key for the `report` step.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> evidence["evidence<br/>read-only reads of disk, git, /proc and the ledger"]
+  evidence --> report["report<br/>model, fresh, read-only"]
+  report --> save["save"]
+  save --> guard["guard<br/>proofs per kind"]
+  guard --> render["render<br/>maintenance-report.md"]
+  render --> final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
+| `evidence` | script | Runs `maintain-evidence.mjs gather`: measures free disk and the folders that grew in the last day, and lists each kind of leftover and overdue item with read-only file system, git, `/proc` and ledger reads, into `evidence.json`. A kind it cannot read is marked unavailable; the step still passes. |
+| `report` | model | One fresh agent reads `evidence.json` as leads, may read the checkout, and returns draft proposals (kind, target, apply command, reason) and source-fix task proposals for the top writers. It changes nothing. |
+| `save` | script | Writes the agent's output as `draft-proposals.json`. |
+| `guard` | script | Runs `maintain-guard.mjs guard`: measures every draft again, keeps it only when the proofs of its kind pass, sets its tier from the kind, and writes `proposals.json` with the kept and dropped proposals. |
+| `render` | script | Runs `maintain-report.mjs render`: writes `maintenance-report.md` from `evidence.json` and the kept proposals. |
+| `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, a well-formed `proposals.json` (`maintain-guard.mjs check`) and a clean worktree. |
+
+### What it records
+
+Nothing on the ledger and nothing on a remote. The result is the files in the run's artifacts.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed | `maintenance-report.md` and `proposals.json` in the artifacts. | Read the report and apply the proposals you accept, batch tiers first. |
+| Refused: shape | `final-gate` failed with `maintain-guard check: <entry>: missing <field>`. | Run it again; if it repeats, read the `guard` step's log in hb ui. |
+| Failed Archon run | Status `failed` for another reason, such as a provider error or a `save` that found no proposals list. | Read the failed node's log in hb ui, fix the cause, and run again. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `evidence.json`, `draft-proposals.json`, `proposals.json` and `maintenance-report.md`. In hb ui, the run is listed as `hornbook-maintain`, with seven nodes.
+
+### Time and tokens
+
+Not yet measured: no `hornbook-maintain` run has been recorded in a release that contains it.
 
 ## `hornbook-task`: Implement and review a task
 

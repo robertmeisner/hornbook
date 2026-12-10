@@ -182,6 +182,13 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [The report and the proposals](guide/retro.md#the-report-and-the-proposals)
   - [Filing](guide/retro.md#filing): `hb retro <run-id>` lists the proposals and `--file <n>` files one as an idea task; it never publishes
   - [What it never does](guide/retro.md#what-it-never-does)
+- [`guide/maintain.md`](guide/maintain.md): the read-only `hornbook-maintain` workflow, started by hand with `hb run hornbook-maintain --as <you>`, which proposes fixes for what fills the disk and for overdue upkeep, keeps those whose proofs pass and writes `maintenance-report.md`; it changes nothing.
+  - [Running it](guide/maintain.md#running-it)
+  - [What it reads](guide/maintain.md#what-it-reads)
+  - [Proofs and tiers](guide/maintain.md#proofs-and-tiers)
+  - [Keeping a folder](guide/maintain.md#keeping-a-folder): an empty `.hb-keep` file keeps a folder and everything below it out of every proposal
+  - [The report](guide/maintain.md#the-report)
+  - [What it never does](guide/maintain.md#what-it-never-does)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
   - [A task branch built on an older release](guide/updating.md#keeping-the-harness-up-to-date): `hb run` and `hb deliver` bring it to the active release themselves when the merge is clean; a conflict stops with the files named, and `hb pump`'s failed-start refresh remains the fallback.

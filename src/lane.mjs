@@ -17,6 +17,7 @@ import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
+import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
 import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
@@ -34,6 +35,7 @@ const stateFile = (project) => path.join(home(project), 'current.json');
 const folder = (project, lane) => path.join(home(project), lane.id);
 const now = () => new Date().toISOString();
 const short = (sha) => String(sha ?? 'none').slice(0, 12);
+const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
 const singletonFailureAdvice = (task) => 'A one-task lane cannot be split; fix the cause and run hb lane check again, or remove the lane with hb lane drop and rebuild it with hb lane prep ' + task;
 // The refusal of laneLand when origin's branch moved after the lane started; hb pump --land recognizes it by this alone.
@@ -215,6 +217,9 @@ export function clearAbortedMerge(lane, task) {
   return rest.map((e) => e.slice(3));
 }
 
+// Why a fast-lane task cannot join, naming the command that attests its diff where one would (DH-1717).
+const fastLaneWhy = (f) => (f.next ? `${f.reason}; inspect the diff and attest it with ${f.next}` : f.reason);
+
 // Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder. `earlier` holds
 // the steps of the lane this one replaces: a step with the same base and reviewed head is fast-forwarded to, not merged
 // again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
@@ -228,7 +233,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: lfs });
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
   if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
-  if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
+  if (d.fastLane && !d.fastLane.eligible) return skip(fastLaneWhy(d.fastLane));
   if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
   const open = openIntegration(project, task);
   if (open) return skip(`it has an unfinished integration ${open.j.run ?? open.j.launch}; finish or close that first`);
@@ -627,13 +632,16 @@ export function laneLand(project, { actor }) {
       // of the lane, ending at T; a push is of the whole lane, so T is H whenever this call may push.
       const k = tip ? heldOf(project, lane, tip) : 0;
       const pushed = k > 0, steps = pushed ? lane.steps.slice(0, k) : lane.steps, T = steps.at(-1)?.merge ?? H, ids = steps.map((s) => s.task);
+      // The ledger commit the latest read saw: reads run one after another, so it is the newest any of them saw.
+      let newest = null;
+      const readLedgerOf = (args) => { const r = fresh(project, args); newest = r.ledger; return r; };
       // The authority rule of hornbook-integrate, read from the ledger now and before anything is written.
-      const read = () => steps.map((s) => {
-        const show = fresh(project, ['show', s.task, '--json']);
+      const readShow = (s) => {
+        const show = readLedgerOf(['show', s.task, '--json']);
         if (!(show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).includes(actor)) throw new Error(`${actor} is not the coordinator (${show.meta.coordinator || 'none'}) or PO (${show.meta.po || 'none'}) of ${s.task}; nothing is pushed or recorded`);
         return show;
-      });
-      let shows = read();
+      };
+      const shows = steps.map(readShow);
       if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`], actor);
       // Only the steps being landed are read: a later merge origin does not hold may have been pruned.
       steps.forEach((s, i) => {
@@ -672,28 +680,45 @@ export function laneLand(project, { actor }) {
       // recorded for it twice.
       const givenUp = new Set((lane.givenUp ?? []).map((g) => g.task));
       const held = steps.map((s) => pushed && (givenUp.has(s.task) || holds(project, lane, s)));
-      let owed, left = [];
-      for (let attempt = 0; ; attempt++) {
-        if (attempt) shows = read();
-        owed = steps.map((s, i) => ({ s, show: shows[i] })).filter((_, i) => !held[i]);
+      // Reads taken at different ledger commits stand together when only other tasks' records moved between them
+      // (DH-1699): only a task whose own records moved is read again, in at most 5 rounds with a growing wait. A fence
+      // push lost to unrelated writes is built again on the new tip without new reads, up to the limit for those.
+      const ranges = steps.map(() => null);
+      let owed, left = [], again = steps.map((_, i) => i), round = 0, lost = 0;
+      for (;;) {
+        owed = steps.map((s, i) => ({ s, i, show: shows[i] })).filter(({ i }) => !held[i]);
         const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
           : integrationOf(show) !== lane.integration ? `${s.task} integrates into ${integrationOf(show)}, not ${lane.integration}`
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
-              : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${d.fastLane.reason}` : null));
+              : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${fastLaneWhy(d.fastLane)}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));
-        const ranges = owed.map(({ s }, i) => (faults[i] ? null : fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json'])));
-        const why = owed.map(({ s }, i) => faults[i] ?? (ranges[i].ok ? null : `${s.task}: ${ranges[i].problems.join('; ')}${ranges[i].problems.some((p) => p.includes('has no recheck'))
+        owed.forEach(({ s, i }, k) => {
+          if (again.includes(i)) ranges[i] = faults[k] ? null : readLedgerOf(['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
+        });
+        const why = owed.map(({ s, i }, k) => faults[k] ?? (ranges[i].ok ? null : `${s.task}: ${ranges[i].problems.join('; ')}${ranges[i].problems.some((p) => p.includes('has no recheck'))
           ? `. Its merge commit ${s.merge} needs an independent recheck, recorded by the reviewer: ${recheckRoute(s)}. Material: ${materialOf(project, lane, s.task)}` : ''}`));
         if (!pushed && why.some(Boolean)) throw new Error(`the ledger does not accept the batch, nothing is pushed: ${why.filter(Boolean).join(' | ')}`);
-        const ledger = shows[0].ledger;
-        if (![...shows, ...ranges.filter(Boolean)].every((x) => x.ledger === ledger)) {
-          if (attempt < 4) continue;
-          throw new Error('the ledger kept advancing during validation; run hb lane land again');
+        const ledger = newest, moves = new Map();
+        const ownMove = (from, id) => {
+          if (!moves.has(`${from} ${id}`)) moves.set(`${from} ${id}`, ledgerMoves(project, from, ledger, [id]));
+          return moves.get(`${from} ${id}`);
+        };
+        let last = null;
+        again = steps.map((s, i) => i).filter((i) => [shows[i].ledger, ranges[i]?.ledger].some((from) => {
+          const m = from && from !== ledger && ownMove(from, steps[i].task);
+          if (m?.own) last = m.last;
+          return m?.own;
+        }));
+        if (again.length) {
+          if (++round >= 5) throw new Error(`the ledger kept changing the records of ${again.map((i) => steps[i].task).join(' ')} during validation, last by ${last}; nothing is pushed or recorded; run hb lane land again`);
+          pause(raceWait(round - 1));
+          for (const i of again) shows[i] = readShow(steps[i]);
+          continue;
         }
         if (pushed) {
           // The head is on origin already: a task that cannot take its receipt now does not hold back the others.
-          left = why.map((w, i) => w && { task: owed[i].s.task, why: w }).filter(Boolean);
-          owed = owed.filter((_, i) => !why[i]);
+          left = why.map((w, k) => w && { task: owed[k].s.task, why: w }).filter(Boolean);
+          owed = owed.filter((_, k) => !why[k]);
           break;
         }
         const nonce = randomBytes(8).toString('hex');
@@ -707,8 +732,14 @@ export function laneLand(project, { actor }) {
           lines.push(`pushed ${short(H)} to ${lane.integration}`);
           break;
         }
-        if (sent.ledgerRace && attempt < 4) continue;
-        throw new Error(`the push was refused, nothing is recorded: ${sent.ambiguous ?? sent.error}`);
+        if (!sent.ledgerRace) throw new Error(`the push was refused, nothing is recorded: ${sent.ambiguous ?? sent.error}`);
+        // The next round compares every read with the new tip: a change of a lane task's records is read again there.
+        newest = fetchLedger(project, route);
+        const m = ledgerMoves(project, ledger, newest, ids);
+        if (!m.own) {
+          if (++lost >= UNRELATED_ATTEMPTS) throw new Error(`the fenced push lost to other ledger writes ${lost} times, last to ${m.last}; nothing is pushed or recorded; run hb lane land again`);
+          pause(raceWait(lost - 1));
+        }
       }
       const after = targetTip(project, lane.integration, route);
       if (!after || !isAncestor(project, T, after)) throw new Error(`${on(lane)} at ${short(after)} does not contain the lane commit ${T}; nothing is recorded`);

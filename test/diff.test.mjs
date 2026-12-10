@@ -77,9 +77,12 @@ test('hb diff emits recorded versioned guidance and retains existing diff data',
 
 
 test('missing release directory gives a useful fallback', () => {
-  const result = spawnSync(process.execPath, ['bin/hb.mjs', 'diff', a, path.join(store, 'missing')], { encoding: 'utf8', windowsHide: true });
+  const missing = path.join(store, 'missing');
+  const result = spawnSync(process.execPath, ['bin/hb.mjs', 'diff', a, missing], { encoding: 'utf8', windowsHide: true });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /release history unavailable.*current hb guide/i);
+  // DH-1620: the error names the argument that is not a release and still points to the current hb guide.
+  assert.ok(result.stderr.includes(missing), result.stderr);
+  assert.match(result.stderr, /current hb guide/i);
 });
 
 

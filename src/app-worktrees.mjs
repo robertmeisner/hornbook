@@ -51,13 +51,30 @@ function defaultRef(project, route, env) {
 }
 
 // The guidance a person can run as is: a fast-forward for a behind worktree, a merge that keeps the commits of a divergent one.
+export const updateCommand = (e, ref) => `git -C "${e.path}" merge ${e.state === 'divergent' ? '' : '--ff-only '}${ref}`;
+
 function line(e, ref, mainPath) {
   const head = `${e.path} (${e.branch ?? 'detached'})${e.current ? ' (this checkout)' : ''}`;
-  if (e.state === 'divergent') return `${head}: lacks ${e.behind} commit(s) of ${ref} and holds ${e.ahead} of its own; bring it up to date keeping its commits: git -C "${e.path}" merge ${ref}`;
-  const merge = `git -C "${e.path}" merge --ff-only ${ref}`;
+  const merge = updateCommand(e, ref);
+  if (e.state === 'divergent') return `${head}: lacks ${e.behind} commit(s) of ${ref} and holds ${e.ahead} of its own; bring it up to date keeping its commits: ${merge}`;
   if (!e.dirty) return `${head}: behind ${ref} by ${e.behind} commit(s), clean; bring it up to date: ${merge}`;
   return `${head}: behind ${ref} by ${e.behind} commit(s), with uncommitted changes; bring it up to date: ${merge} (the uncommitted changes stay in place, and git refuses the merge if it would overwrite them), or start the session in the main checkout at ${mainPath}`;
 }
+
+// When a person last worked in a worktree, as ISO time: its index's change time (add, commit, checkout, merge), else its
+// folder's; null when neither reads.
+function changedAt(dir) {
+  try {
+    const gitdir = fs.readFileSync(path.join(dir, '.git'), 'utf8').match(/^gitdir: (.+)$/m)[1].trim();
+    return fs.statSync(path.resolve(dir, gitdir, 'index')).mtime.toISOString();
+  } catch {
+    try { return fs.statSync(dir).mtime.toISOString(); } catch { return null; }
+  }
+}
+
+// The brief's order (DH-1771): each entry with its `changed` time, the most recently changed first.
+export const recentFirst = (result) => ({ ...result, entries: result.entries.map((e) => ({ ...e, changed: changedAt(e.path) }))
+  .sort((a, b) => (b.changed ?? '').localeCompare(a.changed ?? '')) });
 
 // { ref, entries } for each linked app worktree that lacks commits of the default; { ref: null, entries: [] } when no
 // app worktree remains, without reading the default. Throws when the default or a worktree cannot be read.

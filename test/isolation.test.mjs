@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { storeDir } from '../src/util.mjs';
+import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { isolatedEnv, testRoot } from './run-suite.mjs';
 
@@ -87,11 +88,7 @@ test('npm test gives a test process that never imports temp-root an isolated env
   fs.copyFileSync(path.join(repoRoot, 'test', 'run-suite.mjs'), path.join(project, 'test', 'run-suite.mjs'));
   fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
   fs.copyFileSync(path.join(repoRoot, 'test', 'process-leaks.mjs'), path.join(project, 'test', 'process-leaks.mjs'));
-  fs.mkdirSync(path.join(project, 'src'), { recursive: true });
-  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repoRoot, 'src', file), path.join(project, 'src', file));
-  const lib = path.join(project, 'components', 'backlog', 'lib');
-  fs.mkdirSync(lib, { recursive: true });
-  fs.copyFileSync(path.join(repoRoot, 'components', 'backlog', 'lib', 'process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
+  copyRunnerImports(project);
   // The probe imports only Node built-ins: it is isolated by the runner, not by temp-root.
   fs.writeFileSync(path.join(project, 'test', 'env.test.mjs'), `import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

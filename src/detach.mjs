@@ -36,11 +36,13 @@ const proof = (token, challenge, status) => createHmac('sha256', token).update(`
 // A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused. A run continued by
 // a later recovery has more than one launch line; the latest is the supervisor that is watching it now.
 export async function cancelDetached(project, run) {
+  // hb run --retire settles a run Archon reports pending with no owner, which no supervisor will ever answer (DH-1707).
+  const retire = `; a run Archon reports pending with no owner is settled with hb run --retire ${run} --as <you> --reason "<why>"`;
   let lines;
   try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
-  catch { throw new Error('no launch journal for this run'); }
+  catch { throw new Error(`no launch journal for this run${retire}`); }
   const line = lines.at(-1);
-  if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) throw new Error('supervisor ownership is missing, ambiguous or remote');
+  if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) throw new Error(`supervisor ownership is missing, ambiguous or remote${retire}`);
   const { token } = line;
   const challenge = randomBytes(24).toString('hex');
   return new Promise((resolve, reject) => {

@@ -11,7 +11,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
+import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
@@ -32,7 +32,7 @@ import { changesText, countLine, hbId, projectsList, projectsText, readingList, 
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
+import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -211,7 +211,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     reports a misplaced positional task ID as unmet and shows the --task ID correction
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
-    retire a settled run whose artifacts are gone, so the brief stops asking for its check
+    retire a settled run whose artifacts are gone, so the brief stops asking for its check, or
+    abandon and retire a pending run that never started (no owner, no step, over 30 minutes old)
   run --park <run-id> --reason "<why>" --as host:name
     park a paused run you coordinate: hb watch --all and hb brief show who and why, and nothing
     in Archon changes; unlike --handoff it moves the run to no other provider profile
@@ -398,7 +399,7 @@ function localOrientationGate(projectDir, name, rest, flags, called, personOnly,
   // The way out of gate 1 passes gate 2 too (there the hb run forms that wait for, check or cancel a run count as reads),
   // or an agent could neither update the project nor orient.
   if (name !== 'run' && wayOut(name, rest, flags)) return;
-  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), session });
+  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), as: flags.as, session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
   return { state: gate.state, active: JSON.stringify(active) };
@@ -560,7 +561,7 @@ const EXAMPLE = {
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
   release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
-  diff: 'hb diff {state}/releases/<release-a> {state}/releases/<release-b>',
+  diff: 'hb diff <release-a> <release-b> (release ids under {state}/releases, or release directory paths)',
   validate: 'hb validate {state}/build/<release-id>',
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
@@ -838,7 +839,8 @@ function hostForRun(id) {
   }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
-  const bound = hostRelease(project, { baseline, provenance });
+  // A hornbook-conflict run on a branch one release behind is bound to the integration head it merged (DH-1701).
+  const bound = hostRelease(project, { baseline, provenance, ...conflictAnchor(project, id, detail) });
   return { bound, detail, provenance, query };
 }
 
@@ -996,6 +998,11 @@ const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.ar
 // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
 const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
+// Each declared deliverable hb could not keep, with its recovery (DH-1635); it never changes the exit code.
+const deliverablesNote = (r) => {
+  if (r.deliverables?.status !== 'incomplete') return;
+  for (const i of r.deliverables.items) if (i.recovery) console.error(`deliverables: incomplete: ${i.path}: ${i.status}; ${i.recovery}`);
+};
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
@@ -1193,10 +1200,15 @@ const commands = {
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');
-    const dirs = args.map((arg) => path.resolve(arg));
-    if (dirs.some((dir) => !exists(path.join(dir, 'release.json')))) {
-      throw new Error('release history unavailable: a release directory is missing; read the current hb guide and available history');
-    }
+    // Each argument is a release directory path, else a bare release id under the project's releases folder.
+    const dirs = args.map((arg) => {
+      const dir = path.resolve(arg);
+      if (exists(path.join(dir, 'release.json'))) return dir;
+      const id = path.basename(arg) === arg && arg !== '.' && arg !== '..' ? releasePath(project, arg) : null;
+      if (id && exists(path.join(id, 'release.json'))) return id;
+      const releases = stateRel(project, 'releases');
+      throw new Error(`${arg} is neither a release id nor a release directory: hb diff takes a release id from ${releases} or a release directory path, for example hb diff ${releases}/<old> ${releases}/<new>; read the current hb guide and available history`);
+    });
     const result = diffReleases(dirs[0], dirs[1], readActive(project).history ?? []);
     if (opts.json) show(result);
     else printDiff(result);
@@ -1619,10 +1631,12 @@ const commands = {
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
         suggestions: r.suggestions ?? null,
         taskRecord: r.taskRecord ?? null,
+        deliverables: r.deliverables ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
+      deliverablesNote(r);
       quotaNote(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
@@ -1660,6 +1674,8 @@ const commands = {
       suggestions: r.suggestions ?? null,
       // The build's record noted on the run's task; a failed note never changes the exit code either.
       taskRecord: r.taskRecord ?? null,
+      // The run's declared deliverables kept in the project; one that could not be kept never changes the exit code.
+      deliverables: r.deliverables ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     quotaNote(r);
@@ -1693,6 +1709,7 @@ const commands = {
     }
     show(summary);
     taskRecordFailure(r);
+    deliverablesNote(r);
     if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));
@@ -1940,7 +1957,12 @@ if (asked) {
           }
           // A run Archon failed at launch is recorded once and reported; every other run keeps the refusal.
           const report = err.detail && err.starting === undefined && await recordLaunchFailure(project, runId, err.detail, actor);
-          throw report ? Object.assign(new Error(report), { exitCode: 1 }) : err;
+          if (report) throw Object.assign(new Error(report), { exitCode: 1 });
+          // An ended run with no provenance whose verdict is already recorded is reported as recorded, and nothing is written (DH-1702).
+          const settled = opts.check !== undefined && err.detail && err.starting === undefined
+            && await withRecordLock(project, runId, () => journalLines(project).filter((row) => row.run === runId).map(settledRunLine).filter(Boolean).at(-1));
+          if (settled) throw Object.assign(err, { recordedResult: { run: runId, status: err.detail.status ?? null, verdict: settled.verdict, problems: [], recorded: { unchanged: true } } });
+          throw err;
         }
         retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
@@ -2043,7 +2065,11 @@ if (asked) {
     } else await handler();
   } catch (err) {
     if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
-    else {
+    else if (err.recordedResult) {
+      if (opts.json) show(err.recordedResult);
+      else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
+      console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
+    } else {
       if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;

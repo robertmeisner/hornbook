@@ -128,6 +128,17 @@ function restartRoute(state, req, res) {
   return sendJson(res, 202, { state: 'starting' });
 }
 
+// DH-1761: POST /hb-ui/stop, the footer's Turn off button, guarded as the restart route is. Any other method answers 405,
+// a foreign Host, Origin or a wrong token 403, else 202 with the start command; the page stops only once that is sent.
+function stopRoute(state, req, res) {
+  if (req.method !== 'POST') return send(res, 405, '<!doctype html><p>Method not allowed.</p>', req.method);
+  const port = state.pagePort;
+  const host = String(req.headers.host ?? '').toLowerCase();
+  if ((host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) || !restartAllowed(req.headers, { port, token: state.restartToken })) return sendJson(res, 403, { state: 'refused' });
+  res.once('finish', () => state.stop());
+  return sendJson(res, 202, { state: 'off', command: commandOf(state) });
+}
+
 // The views whose reads the page starts in the background right after it listens (DH-1285). Setup's warm answer waits
 // only for its quick reads; its doctor, `start` and `brief` reads keep running (DH-1415).
 const WARM = ['tasks', 'improvements', 'decisions', 'setup'];
@@ -188,7 +199,9 @@ function handler(state) {
     state.requests += 1;
     try {
       const method = req.method ?? 'GET';
-      if (String(req.url ?? '').split('?')[0] === '/hb-ui/restart') return restartRoute(state, req, res);
+      const route = String(req.url ?? '').split('?')[0];
+      if (route === '/hb-ui/restart') return restartRoute(state, req, res);
+      if (route === '/hb-ui/stop') return stopRoute(state, req, res);
       if (method !== 'GET' && method !== 'HEAD') return send(res, 405, '<!doctype html><p>Method not allowed.</p>', method);
       const port = state.pagePort;
       const host = String(req.headers.host ?? '').toLowerCase();
@@ -224,7 +237,7 @@ function handler(state) {
       // it counts the page's project, or every named one on All projects (DH-1604).
       const running = runningCount(all ? state.projects : [project], state.ownRuns);
       const found = await answer(state, project, parts, url.searchParams);
-      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot }), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { views: state.views, pagePort: port, running: await running, all, notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) } }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
       const status = /task: no task|no task |no decision |^No such run\.$|^No such workflow\.$/.test(String(e.message)) ? 404 : 500;
@@ -239,7 +252,8 @@ function handler(state) {
 // Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing). `named` holds the
 // --project values in command order; none means the current folder. `restart` holds the hb command's restart facts
 // ({ execve, execPath, execArgv, entry }, DH-1599): a valid restart POST stops the page, leaving a console it started
-// running, and calls execve, resolving 1 when it throws and 0 when an injected one returns.
+// running, and calls execve, resolving 1 when it throws and 0 when an injected one returns. A valid stop POST (DH-1761)
+// stops the page the same way and resolves 0, its kept consoles released (unref).
 export async function openUi(named = [], options = {}) {
   const {
     port = 3090, cwd = process.cwd(), health = readUiHealth,
@@ -299,6 +313,7 @@ export async function openUi(named = [], options = {}) {
   const handlers = {};
   for (const signal of ['SIGINT', 'SIGTERM']) signals.on(signal, (handlers[signal] = () => { if (!stopping) { stopping = true; stopped(signal); } }));
   state.restart = () => { if (!stopping) { stopping = true; stopped('restart'); } };
+  state.stop = () => { if (!stopping) { stopping = true; stopped('stop'); } };
   const off = () => { for (const [signal, handler] of Object.entries(handlers)) signals.off(signal, handler); };
   let ended = false;
   // DH-1399: one refresh per project at a time, from the tick or a task route; a failed one keeps the old views and the
@@ -410,7 +425,15 @@ export async function openUi(named = [], options = {}) {
     if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);
     warmed.then(() => { if (!stopping && !ended) say('hb: ui start reads done; each view now answers from memory'); });
-    if (await stoppedPromise !== 'restart') {
+    const why = await stoppedPromise;
+    if (why === 'stop') {
+      // DH-1761: Turn off leaves a console the page started running, released so it does not keep `hb ui` alive.
+      await finish({ keepConsoles: true });
+      for (const child of consoles) child.unref();
+      say('hb: ui: turned off from the page');
+      return 0;
+    }
+    if (why !== 'restart') {
       await finish();
       return 0;
     }

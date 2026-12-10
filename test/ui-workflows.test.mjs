@@ -306,6 +306,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
 });
 
 // DH-1316: one plain line under the heading says what the run is for and where it stands.
+const whyStopped = (body) => (body.match(/<section class="run-outcome-box[^"]*"[\s\S]*?<dt>Why it stopped<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '').replace(/<[^>]+>/g, '');
 const summaryLine = (body) => {
   const all = [...body.matchAll(/<p class="run-summary">([^<]*)<\/p>/g)];
   assert.equal(all.length, 1, 'the page holds one summary line');
@@ -344,7 +345,9 @@ test('run summary: a failed, a waiting, an unknown workflow and a journal-only r
     { run: ID(9), task: 'DH-1', verdict: 'passed', at: iso(35 * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 0.5, usd: 0.5 },
   ]);
   const text = async (id) => summaryLine(await page(s.url, `/p/shop/workflows/run/${id}`)).text;
-  assert.ok((await text(ID(5))).includes('failed at synthesis-r3: GATE FAILED: the proposal named no acceptance criteria'), 'a failed run names its failed step and reason');
+  // DH-1739: the summary names the failed step; its reason moved to the outcome block's "Why it stopped".
+  assert.ok((await text(ID(5))).endsWith('failed at synthesis-r3'), 'a failed run names its failed step');
+  assert.match(whyStopped(await page(s.url, `/p/shop/workflows/run/${ID(5)}`)), /failed at synthesis-r3: GATE FAILED: the proposal named no acceptance criteria/, 'the outcome block gives the reason');
   assert.ok((await text(ID(6))).includes('waiting for an answer at synthesis-r3'), 'a waiting run names the step that waits');
   assert.ok((await text(ID(8))).startsWith(`fixture-flow of ${ID(8).slice(0, 8)}`), 'an unknown workflow keeps its name, a run with no task its short id');
   assert.equal(await text(ID(9)), 'Build of DH-1: passed', 'a run Archon does not list shows its noun, task and verdict only');
@@ -760,7 +763,8 @@ test('recorded failure', async (t) => {
   assert.match(bar, /data-state="failed"/);
   assert.match(hover(bar), /GATE FAILED: the branch holds a commit outside the task paths/, 'the failed step gives its reason from nodeErrors on hover');
   assert.equal(roundChip(body, 1), '1 blocker', 'the review round band shows its chip');
-  assert.match(summaryLine(body).text, /failed at final-gate: GATE FAILED/);
+  assert.match(summaryLine(body).text, /failed at final-gate$/);
+  assert.match(whyStopped(body), /failed at final-gate: GATE FAILED: the branch holds a commit outside the task paths/, 'the outcome block gives the reason (DH-1739)');
 });
 
 test('console adds live state', async (t) => {
@@ -1149,6 +1153,18 @@ test('available workflows', async (t) => {
   assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'Project', '1', 'not measured yet']);
   assert.ok(body.indexOf('<table class="runs"') < 0 || body.indexOf('<table class="runs"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
+});
+
+// DH-1669: a release built before DH-1421 has no # hb:about line, only the workflow's top-level description: key.
+test('available workflows: a workflow with no # hb:about line shows its description: value; a marker still wins', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const file = path.join(s.dir, '.archon', 'workflows', 'hornbook', 'hornbook-old', 'hornbook-old.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'name: hornbook-old\ndescription: Builds the task. # a comment\nnodes:\n  - id: sweep\n    description: not the workflow\'s\n    bash: |\n      true\n');
+  const body = await page(s.url, '/p/shop/workflows');
+  assert.equal(catalogueRow(body, 'hornbook-old')[1], 'Builds the task.', 'the description: value, not no description');
+  assert.equal(catalogueRow(body, 'hornbook-groom')[1], GROOM_ABOUT, 'the marker\'s text, not the description: value');
 });
 
 test('definition page', async (t) => {

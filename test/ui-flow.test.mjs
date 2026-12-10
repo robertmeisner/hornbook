@@ -80,6 +80,27 @@ test('bookkeeping disclosure', () => {
   assert.equal(folded(renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run')), null, 'no bookkeeping step, no disclosure');
 });
 
+// DH-1793: a bookkeeping step is a small mark at its level in the Gates lane, named in its hover text, and an item at
+// its level in the phone list; no disclosure lists them.
+test('bookkeeping in place', () => {
+  const html = renderFlow(groom(), 'run', { stepHref: (id) => `?step=${id}` });
+  const chart = html.slice(0, html.indexOf('<ol class="flow-list">'));
+  const phone = html.match(/<ol class="flow-list">([\s\S]*?)<\/ol>/)[1];
+  for (const [id, level] of [['provenance', 0], ['loop-check-r1', 5]]) {
+    assert.ok(chart.includes(`data-node="${id}"`), `${id} is in the Flow chart`);
+    const mark = barOf(chart, id);
+    assert.match(mark.split('>')[0], /class="flow-bar [^"]*\bdiamond\b/, `${id} is a mark`);
+    assert.match(mark, /data-lane="Gates"/, `${id} sits in the Gates lane`);
+    assert.match(mark, new RegExp(`data-level="${level}"`), `${id} sits at its level ${level}`);
+    assert.ok(!mark.includes('class="name"'), `${id}'s mark shows no name`);
+    assert.match(mark, /class="s-icon i-completed"/, `${id}'s mark shows its state by its sign`);
+    assert.match(mark, new RegExp(`title="${id}, completed`), `${id}'s hover text names it and its state`);
+    const at = phone.match(new RegExp(`<li class="fl-level[^"]*" data-level="${level}">((?:(?!</li>)[\\s\\S])*)</li>`))?.[1] ?? '';
+    assert.ok(at.includes(`data-phone="${id}"`), `${id} is an item at level ${level} of the phone list`);
+  }
+  assert.ok(!html.includes('flow-folded') && !/bookkeeping steps?</.test(html), 'no bookkeeping disclosure');
+});
+
 test('flow and time', () => {
   const nodes = [
     step('prepare', [], { durationMs: MIN }),

@@ -71,3 +71,28 @@ test('dense phone time line', () => {
   const hidden = [...narrow.matchAll(/([^{}]+)\{display:none\}/g)].flatMap((m) => m[1].split(',').map((s) => s.trim()));
   assert.ok(hidden.length && !hidden.some((s) => /(^|[\s~>+])\.time-off\b/.test(s)), `the Time unavailable line shows on a phone (hidden there: ${hidden})`);
 });
+
+// DH-1793: the Flow is one chart with every dependency drawn, its bookkeeping steps marks in narrow columns.
+const edgesOf = (html) => new Set([...html.matchAll(/<g class="edge" data-from="([^"]+)" data-to="([^"]+)">/g)].map((m) => `${m[1]}>${m[2]}`));
+test('one piece', () => {
+  const html = renderFlow(graph, 'run');
+  assert.equal([...html.matchAll(/class="flow-chart"/g)].length, 1, 'one Flow chart');
+  assert.ok(!html.includes('continued below'), "no 'continued below' line");
+  const edges = edgesOf(html);
+  for (const link of ['implement-continue>implement-continue-check', 'implement-continue-check>implement-result', 'implement-result>verify']) assert.ok(edges.has(link), `a line for ${link}`);
+  assert.deepEqual([...edges].sort(), graph.nodes.flatMap((n) => n.deps.map((d) => `${d}>${n.id}`)).sort(), 'a line for every dependency');
+});
+
+test('narrow bookkeeping columns', () => {
+  const html = renderFlow(graph, 'run');
+  const flow = html.slice(0, html.indexOf('<ol class="flow-list">'));
+  const marks = [...flow.matchAll(/<(?:a|div) class="flow-bar ([^"]*)" data-node="([^"]+)"[^>]*? data-level="(\d+)"[^>]*? style="([^"]*)"/g)]
+    .map((m) => ({ mark: /\bdiamond\b/.test(m[1]), id: m[2], level: Number(m[3]), fx: Number(m[4].match(/--fx:([\d.]+)%/)[1]) }));
+  assert.equal(marks.length, graph.nodes.length, 'every step is in the chart');
+  const start = new Map(marks.map((b) => [b.level, b.fx]));
+  const width = (l) => (start.get(l + 1) ?? 100) - start.get(l);
+  const quiet = [...start.keys()].filter((l) => marks.filter((b) => b.level === l).every((b) => b.mark));
+  const wide = width(marks.find((b) => b.id === 'implement').level);
+  assert.ok(quiet.length >= 10, `columns of bookkeeping marks only (${quiet.length})`);
+  for (const l of quiet) assert.ok(width(l) < wide / 2, `column ${l} is ${width(l)}% wide, implement's ${wide}%`);
+});

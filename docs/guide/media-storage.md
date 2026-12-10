@@ -29,3 +29,17 @@ made by: storyboard v2, voice take 1
 ```
 
 `sha256sum` (Linux), `shasum -a 256` (macOS) or `Get-FileHash` (Windows) prints the hash. For a file in Git LFS it is the same value as the `oid sha256:` line of the file's pointer, so a reviewer can match a receipt to its media without downloading the content. Give each attempt a new file name rather than overwriting the last one, so earlier attempts stay citable, and cite an attempt in task notes and findings by its receipt and the commit that holds it.
+
+## Sparse run worktrees
+
+A run worktree is a full copy of the project, so a run that reviews three clips still carries every other media file. A domain workflow of the project's own can narrow its run worktree to the paths it reads, with a bash node before its other steps:
+
+```sh
+node .archon/workflows/hornbook/.shared/sparse.mjs 'renders/intro/**' 'scripts/intro.md'
+```
+
+Each argument is a gitignore-style pattern, and Archon's own variables may fill them. The worktree then keeps the files those patterns match and, so that hb and the run's steps still work, every file at the project root (such as `hornbook.json`, `AGENTS.md`, `package.json` and `.gitattributes`), the `.archon/`, `.claude/` and `.agents/` folders, the whole project state folder (normally `.hornbook/`) and every file the release ledger lists. It leaves out every other tracked file, gives the kept LFS files their content from the machine's own LFS store without a download (an object missing from the store stays a pointer), and prints each pattern and how many tracked files it left out. The person's own checkout and other worktrees keep every file. No shipped workflow calls it, and a workflow that does not call it works as before.
+
+The script refuses and changes nothing in two cases. In the project's main worktree, such as a `--no-worktree` run, it refuses, because it narrows only a linked run worktree, never the person's own checkout. And when the repository lacks `extensions.worktreeConfig = true` it refuses, because without that setting Git would write the sparse checkout into the whole repository's config; hb never sets it, so the person runs `git config extensions.worktreeConfig true` once in the project checkout.
+
+Pair it with `"lfs": { "runs": "pointers" }` in `hornbook.json` (see [Git LFS content in run worktrees](checks.md#git-lfs-content-in-run-worktrees)): the run worktree then starts with pointers, and only the media the workflow declares gets its content.

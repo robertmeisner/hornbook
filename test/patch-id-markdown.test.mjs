@@ -77,14 +77,18 @@ test('AC #4 the history replay does not reuse a patch answer an earlier release 
     }),
   ]);
   const file = path.join(f.project, '.git', 'hb', 'cache', 'history-answers.json');
+  const own = path.join(f.project, '.git', 'hb', 'cache', 'history-answers-2.json');
   const key = `p:${f.baseCommit}:${head}`;
   const now = asker(f.project).patchId(f.baseCommit, head);
   assert.match(now, /^[0-9a-f]{40}$/);
   // The answers file as the release before DH-1781 wrote it, with a made-up id for the Markdown-only range.
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ format: 1, answers: { [key]: 'a'.repeat(40) } }));
+  const old = JSON.stringify({ format: 1, answers: { [key]: 'a'.repeat(40) } });
+  fs.writeFileSync(file, old);
   readLedgerHistory(f.project);
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).answers[key], now);
+  // DH-1809: the format-1 file stays the older release's; this release keeps its answer in its own file.
+  assert.equal(JSON.parse(fs.readFileSync(own, 'utf8')).answers[key], now);
+  assert.equal(fs.readFileSync(file, 'utf8'), old);
 });
 
 // Under -U0 git trims the common tail of both files in 1 KiB blocks before diffing, so the length of the closing

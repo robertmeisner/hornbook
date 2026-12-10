@@ -93,8 +93,7 @@ const QUICK_NAMES = [
   'stall-dump',
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
   'stand-in-binary',
-  // DH-1778 moved the tree-wide .harness literal rule here so builds run it; it ran in 0.4 s wall (64 ms in node --test) solo at load 7.5 on 2026-12-10.
-  'state-folder-literal', 'suggestions-split',
+  'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard',
   // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
@@ -104,6 +103,15 @@ const QUICK_NAMES = [
   'wordmerge', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
+
+// DH-1784: every *.test.mjs file directly in test/scan/ joins the quick tier by path, read from the folder when the runner runs,
+// so a fast rule that reads a whole tree needs no entry above. Returns QUICK's existing files and those, each once, sorted.
+export function quickFiles(cwd = process.cwd()) {
+  const exists = (f) => fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile();
+  let scan = [];
+  try { scan = fs.readdirSync(path.join(cwd, 'test/scan')).filter((n) => n.endsWith('.test.mjs')).map((n) => `test/scan/${n}`); } catch {}
+  return [...new Set([...QUICK, ...scan])].filter(exists).sort();
+}
 
 // With HB_TEST_RESULTS set, the run also writes the per-file results list to that file through test/test-results-reporter.mjs,
 // given as the reporter's destination so no test process needs the variable. Given a destination, it also writes the durations of the
@@ -305,7 +313,7 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
-  const quick = skippedQuick ? [] : QUICK.filter((f) => fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
+  const quick = skippedQuick ? [] : quickFiles(cwd);
   const union = [...new Set([...quick, ...files])].sort();
   const suite = mjsFiles(cwd, 'test').filter(testFile).length;
   // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
@@ -498,7 +506,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
   }
-  const files = quick ? QUICK : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
+  const files = quick ? quickFiles(process.cwd()) : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
   const problem = argumentProblem(args);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).

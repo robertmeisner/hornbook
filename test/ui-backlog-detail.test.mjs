@@ -138,7 +138,7 @@ test('Workflow runs case: a passed run in the History is listed once, beside the
   ];
   const runs = section(await paneFor({ id: 'DH-1', meta: { title: 'T' }, sections: { description: 'D' }, derived: { stage: 'VERIFY' } }, history, dir), 'Workflow runs');
   assert.ok(runs.includes(`href="/p/shop/workflows/run/${RUN}"`), `the run links its page: ${runs}`);
-  assert.match(runs, /<span class="verdict v-passed">passed<\/span>/, 'with its verdict');
+  assert.match(runs, /<span class="sign sign-done"><span class="sign-icon" aria-hidden="true">✓<\/span>Passed<\/span>/, 'with its verdict');
   assert.ok(!runs.includes('No recorded runs'), 'and the card does not say there are none');
   assert.equal(runs.split(`/workflows/run/${RUN}"`).length - 1, 1, 'the run in the journal, its run receipt and its review receipt are one entry');
   assert.deepEqual([...runs.matchAll(/\/workflows\/run\/([^"]+)"/g)].map((m) => m[1]), [NEWER, RUN, OLDER], 'newest first, across the journal and the History');

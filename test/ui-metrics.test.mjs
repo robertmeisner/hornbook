@@ -193,10 +193,10 @@ test('ladder case: the effort, class and provider views are separate and labelle
       assert.deepEqual(reader.calls.at(-1), call, `${tail} reads its own view with the default selection`);
       assert.match(body, /<th colspan="4">Quality<\/th><th colspan="4">Cost<\/th><th>Time<\/th>/, 'quality sits beside cost and time');
       for (const head of ['First-pass build rate', 'Median review rounds', 'Blocker findings', 'Rework', 'Step USD', 'Run USD', 'Step tokens', 'Run tokens', 'Median run wall time']) assert.ok(body.includes(`<th>${head}</th>`), `${tail} shows ${head}`);
-      assert.match(body, /<strong>0\.5<\/strong> <span class="unit">rate<\/span>/);
-      assert.match(body, /<strong>1\.75<\/strong> <span class="unit">USD<\/span>/, 'step USD is as the report gives it');
-      assert.match(body, /input <strong>1000<\/strong> <span class="unit"><\/span> <span class="meta">sample 5<\/span>/);
-      assert.match(body, /<strong>120500<\/strong> <span class="unit">ms<\/span>/);
+      assert.match(body, /<strong>50 %<\/strong> <span class="meta">/);
+      assert.match(body, /<strong>\$1\.75<\/strong> <span class="meta">/, 'step USD reads as dollars with cents (DH-1808)');
+      assert.match(body, /input <strong>1,000<\/strong> <span class="meta">sample 5<\/span>/);
+      assert.match(body, /<strong>2\.0 min<\/strong> <span class="meta">/);
       assert.match(body, /<span class="gap">missing<\/span> <span class="meta">sample 2<\/span>/, 'a value the report leaves null is named missing');
       assert.match(body, /1 unknown run, 0 unknown tasks, 3 mixed tasks and 2 runs outside the selection/);
       assert.match(body, /from runs\.jsonl, each run-record\.json and the pinned ledger/);
@@ -350,6 +350,25 @@ test('a request while the read is pending answers at once with a self-refreshing
     assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
     assert.deepEqual(reader.calls.map((c) => c.args), [[], COMPARE, ...TREND], 'one default read, the comparison read and the trend reads, all from the first request');
   }, FIXED);
+});
+
+// DH-1686: the waiting place shows the sliding bar, a clock from the read's start and a countdown to the next look.
+test('a report read started 130 seconds ago shows the sliding bar, 2m 10s so far and the countdown to the next look', async (t) => {
+  const reader = heldReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
+  const clock = { at: Date.parse('2026-12-01T15:00:00Z') };
+  await withPage(t, reader, async ({ at }) => {
+    await fetchPage(at('/p/shop/metrics'));
+    clock.at += 130_000;
+    const { body } = await fetchPage(at('/p/shop/metrics'));
+    const place = /<div class="waiting" role="status">[\s\S]*?<\/div>/.exec(body)?.[0] ?? assert.fail(`no waiting place: ${body}`);
+    assert.match(place, /<span class="waiting-bar" aria-hidden="true"><\/span>/, 'the sliding bar');
+    assert.match(place, /The report is being computed: <time class="ticking" datetime="2026-12-01T15:00:00\.000Z">2m 10s<\/time> so far/, 'the clock counts from the read\'s start');
+    assert.match(place, /this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/, 'the countdown to the next look');
+    assert.match(body, /<meta http-equiv="refresh" content="5">/, 'the page still reloads every 5 seconds');
+    assert.match(body, /<script id="live-clocks">/, 'the page carries the script that moves the clock and the countdown');
+    reader.release();
+    assert.ok(!(await ready(at('/p/shop/metrics'))).body.includes('class="waiting"'), 'the settled report shows no waiting place');
+  }, { now: () => new Date(clock.at) });
 });
 
 test('a reader that fails on its first read leaves the page serving, and the page aborts its reads when it stops', async (t) => {
@@ -595,7 +614,7 @@ test('dashboard comparison: the provider view by effort, a pending read leaves t
   const gate = new Promise((r) => { release = r; });
   await withPage(t, dashReader(() => gate.then(providerReport)), async ({ at }) => {
     const { body } = await ready(at('/p/shop/metrics'));
-    assert.match(body, /Model comparison<\/h3><meta http-equiv="refresh" content="5"><p class="empty">The comparison is being computed/);
+    assert.match(body, /Model comparison<\/h3><meta http-equiv="refresh" content="5"><div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="empty">The comparison is being computed: <time class="ticking" [^>]*>[^<]*<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/);
     assert.match(tile(body, 'Cost per task'), /\$7\.10/, 'the tiles render while the comparison is pending');
     assert.match(body, /class="line-chart"/);
     assert.match(body, /class="bar-chart"/);

@@ -46,7 +46,7 @@ function lanePanel(key, state) {
   const nodes = state.steps.map((s) => `<li class="pl-node ${s.samePatch ? 'pl-clean' : 'pl-differs'}">${MARK[s.samePatch ? 'clean' : 'warn']}${taskLink(key, s.task)}<span class="pl-state">${s.samePatch ? 'merged cleanly' : 'patch differs, land needs its recheck'}</span></li>`);
   const off = state.conflicts.map((c) => `<li class="pl-node pl-off">${MARK.warn}${taskLink(key, c.task)}<span class="pl-state">left out, conflict on ${files(c.files ?? [])}, ${when(c.at)}</span></li>`);
   return panel(key, 'Open lane', 'open-lane', `<p class="pl-sub">Lane <code>${esc(state.lane)}</code> for <code>${esc(state.integration)}</code></p>
-${nodes.length ? `<div class="pl-scroll"><ol class="pl-track" aria-label="Tasks in lane order">${nodes.join('')}</ol></div>` : '<p class="pl-sub">No task joined the lane.</p>'}
+${nodes.length ? `<ol class="pl-track" aria-label="Tasks in lane order">${nodes.join('')}</ol>` : '<p class="pl-sub">No task joined the lane.</p>'}
 ${off.length ? `<ul class="pl-offs" aria-label="Tasks the lane left out">${off.join('')}</ul>` : ''}
 <dl class="pl-facts"><dt>Lane check</dt><dd>${esc(state.checks)}, ${esc(state.stage)} ${when(state.since)}</dd><dt>Next</dt><dd><code>${esc(state.next)}</code></dd></dl>`);
 }
@@ -67,7 +67,8 @@ function groupsOf(conflicted) {
 // The VERIFY tasks that are not steps of the open lane: ready (no recorded conflict) or in conflict groups.
 function verifyPanel(key, tasks, state, conflicts) {
   const steps = new Set((state.steps ?? []).map((s) => s.task));
-  const waiting = tasks.filter((t) => t.stage === 'VERIFY' && !steps.has(t.id)).sort((a, b) => idNumber(a.id) - idNumber(b.id));
+  // A parent never lands itself (its stage follows its children), so it never waits here.
+  const waiting = tasks.filter((t) => t.stage === 'VERIFY' && !steps.has(t.id) && !t.children?.length).sort((a, b) => idNumber(a.id) - idNumber(b.id));
   if (!waiting.length) return oneLine(key, 'Waiting at VERIFY', 'waiting-at-verify', 'No reviewed task waits at VERIFY outside the open lane.');
   const byTask = new Map(conflicts.map((c) => [c.task, c]));
   const ready = waiting.filter((t) => !byTask.has(t.id));
@@ -80,14 +81,15 @@ function verifyPanel(key, tasks, state, conflicts) {
 export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
 .pl-head,.pl-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.pl-head{margin:0 0 10px}.pl-panel h2{margin:0;font-size:16px}
 .pl-none,.pl-sub{color:var(--muted);font-size:14px}.pl-sub{margin:0 0 8px}
-.pl-stages{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
-.pl-stage{position:relative;display:flex;flex-direction:column;gap:4px;padding:8px 10px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;min-width:0}
-.pl-stage-name{font-size:12px;letter-spacing:.05em;color:var(--muted)}.pl-count{font-size:22px;font-weight:650}
+.pl-stages{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.pl-stage{position:relative;display:flex;flex-direction:column;gap:4px;padding:8px 10px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;flex:1 1 0;min-width:max-content}
+.pl-stage-name{font-size:12px;letter-spacing:.05em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}.pl-count{font-size:22px;font-weight:650}
 .pl-bar{display:block;height:6px;background:var(--bg);border-radius:999px;overflow:hidden}.pl-bar>span{display:block;height:100%;background:var(--accent)}
 .pl-pile{border-color:var(--warn);box-shadow:inset 0 -3px 0 var(--warn)}.pl-pile .pl-bar>span{background:var(--warn)}.pl-pile-note{font-size:12px;font-weight:650;color:var(--warn)}
-.pl-scroll{overflow-x:auto;padding:4px 0}
-.pl-track{list-style:none;margin:0;padding:0;display:flex;gap:0;width:max-content;min-width:100%}
-.pl-node{display:flex;align-items:center;gap:6px;font-size:14px}.pl-track .pl-node{position:relative;flex:0 0 auto;padding:8px 22px 8px 0}
+.pl-panel .task-link{white-space:nowrap;overflow-wrap:normal;flex:none}
+.pl-track{list-style:none;margin:0;padding:4px 0;display:flex;flex-wrap:wrap;gap:0}
+.pl-node{display:flex;align-items:center;gap:6px;font-size:14px}.pl-node .pl-state{min-width:0}.pl-offs .pl-node{align-items:flex-start}
+.pl-track .pl-node{position:relative;flex:0 1 auto;min-width:0;padding:8px 22px 8px 0}
 .pl-track .pl-node::after{content:"";position:absolute;left:18px;right:0;top:50%;border-top:2px solid var(--line);z-index:0}.pl-track .pl-node:last-child::after{display:none}
 .pl-track .pl-node>*{position:relative;z-index:1}.pl-track .pl-state{background:var(--panel);padding-right:6px}
 .pl-mark{flex:0 0 16px}.pl-state{color:var(--muted)}.pl-differs .pl-state,.pl-off .pl-state{color:var(--warn)}
@@ -99,7 +101,7 @@ export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:14px 16px;backg
 .pl-group{padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:8px;min-width:0}
 .pl-members{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:14px}.pl-members .pl-state{display:block;font-size:13px}
 .pl-first{color:var(--warn);font-size:12px}.pl-panel code{overflow-wrap:anywhere}
-@media (max-width:600px){.pl-stages{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}.pl-panel{padding:12px}.pl-facts{grid-template-columns:1fr}}`;
+@media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid var(--line)}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:12px}.pl-facts{grid-template-columns:1fr}}`;
 
 // What the page shows on `/p/<project>/pipeline`; `now` is the page clock that ages closed lanes' conflicts.
 export function pipelineView(project, { read, now }) {

@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.416",
+  "version": "0.12.417",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -67,6 +67,11 @@
   "implementMaxTries": 15,
   "pump": {
     "release": true
+  },
+  "deliveryRetro": {
+    "everyHours": 24,
+    "everyAccepted": null,
+    "everyLanded": null
   },
   "release": {
     "checks": {

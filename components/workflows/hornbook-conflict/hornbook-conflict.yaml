@@ -63,7 +63,9 @@ nodes:
 
   # Runs after a skipped resolve too (a clean merge). Prints exactly `merged` (committed and checked) or `repair` (the
   # resolver's merge failed one check and stays in progress, conflict-check-repair.json names it; a repaired merge that
-  # still fails a check is then committed for a build by the final gate); any other refusal writes conflict-handoff.json
+  # still fails a check is then committed for a build by the final gate). A merge made without an agent (state clean) whose
+  # check fails with an exit code in time is committed for a build here and prints `merged` (conflict-build.json, DH-1853);
+  # any other refusal writes conflict-handoff.json
   # and fails here. conflict-finish checks the merged tree against the release origin/<integration>
   # holds, not this run's release, so hb run starts this workflow on a task branch one release behind when the branch's
   # own copy carries the line below.

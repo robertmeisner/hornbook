@@ -34,7 +34,7 @@ Read the longest bar first: that step is where the run spent its time. Compare i
 
 ### What it shows
 
-The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with its state's sign icon and colour (a step waiting for an answer takes the paused sign, never running's), its name, a shield for a [gate](glossary.md#gate), `pass N of M` for a loop, its state in words (`done`, `running now`, `waiting`, `failed`, `stopped`, `skipped` or `not yet`) and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with its result as a state sign such as `✕ 1 blocker` or `✓ approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. A run's bookkeeping steps, the quiet script steps that are no gate, keep their place in the flow as small, muted marks in the Gates lane: a mark's sign shows its state, and hovering it gives the step's name and state in words. The Time view leaves them out. A workflow's own page draws them as small diamonds in the Gates lane.
+The run drawn as a lane chart. Each lane is one role, such as Prepare, Implementer or Reviewer; each step is one bar in its lane with its state's sign icon and colour (a step waiting for an answer takes the paused sign, never running's), its name, a shield for a [gate](glossary.md#gate), an AI step's model and effort, `pass N of M` for a loop, its state in words (`done`, `running now`, `waiting`, `failed`, `stopped`, `skipped` or `not yet`) and its duration. A line runs from each step to each step that waited for it. Each round that ran is a shaded band labelled `Round N`, with its result as a state sign such as `✕ 1 blocker` or `✓ approved`; a bracket above the chart names each round cycle with its limit and the round it settled in. A run's bookkeeping steps, the quiet script steps that are no gate, keep their place in the flow as small, muted boxes in their own lane: a box's sign shows its state, and hovering it gives the step's name and state in words. The Time view leaves them out. Each kind of step looks the same here and on the workflow's own page: a script step is a shaded box, an AI step has an accent edge and shows its model and effort as the workflow's definition gives them, a step that waits for a person has a green edge, and a gate carries its shield; a run's page adds only the step's state sign and colour.
 
 ### The rule
 
@@ -76,7 +76,7 @@ Use it to find out why a step was slow or failed: open the step, look at its fai
 
 ### What it shows
 
-Every workflow installed in the project, shipped with hb or the project's own: its name, its description, its source, its number of steps and its usual time and cost. A name opens the workflow's own page, which shows how it works as one column of step cards.
+Every workflow installed in the project, shipped with hb or the project's own: its name, its description, its source, its number of steps and its usual time and cost. A name opens the workflow's own page, which shows how it works as one column of step cards, each kind of step drawn with the same look as on a run's page: a shaded box for a script step, an accent edge with the model and effort for an AI step, a green edge for a step that waits for a person, and a shield for a gate.
 
 ### The rule
 

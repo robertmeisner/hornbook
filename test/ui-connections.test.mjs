@@ -14,6 +14,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { STAGES } from '../src/ui-components.mjs';
+import { shell } from '../src/ui-shell.mjs';
 import { LINKS_STYLE, connections } from '../src/ui-connections.mjs';
 import { TASKS_VIEW, tasksBoard, tasksHref } from '../src/ui-tasks.mjs';
 import { taskRunStates } from '../src/ui-workflows.mjs';
@@ -672,7 +673,7 @@ test('DH-1394: the open-work view carries the finished tasks on open paths as hi
   assert.ok(!openOnly.includes('finished task'), 'no finished task: no line');
   assert.match(render(HISTORY.slice(1, 4)).body, /1 finished task is hidden:/, 'one: singular');
   for (const query of [{ allDone: true }, { allDone: true, selected: 'DH-3' }]) {
-    const body = render(HISTORY, query).body;
+    const body = render(HISTORY, query).body.replace(/<script>[\s\S]*?<\/script>/, '');
     assert.ok(!body.includes('ended') && !body.includes('finished task'), `${JSON.stringify(query)}: no finished cards and no line`);
   }
 });
@@ -690,7 +691,7 @@ test('DH-1566: a selected path\'s compact Done and Closed cards show their statu
     const inner = new RegExp(`data-id="${id}"[^>]*>([\\s\\S]*?)</a>`).exec(page)[1];
     assert.equal(/<title>([^<]*)<\/title>/.exec(inner)[1], `${id}, ${label}: ${title}`, `${id}: the title says the status too`);
     const head = [...inner.matchAll(/<text class="([^"]+)" x="(\d+)" y="(\d+)"[^>]*>([^<]*)<\/text>/g)].filter((m) => m[3] === '20').map((m) => [m[1], m[4]]);
-    assert.deepEqual(head, [['node-id', id], ['node-stage', label]], `${id}: the status sits on the id's line`);
+    assert.deepEqual(head, [['node-id', id], ['node-stage', `${stage === 'DONE' ? '✓' : '✕'} ${label}`]], `${id}: the status sits on the id's line after its mark`);
   }
 });
 
@@ -893,4 +894,86 @@ test('thousands of finished cards', { timeout: 20_000 }, async (t) => {
     const ys = list.map((c) => c.y).sort((a, b) => a - b);
     for (let i = 1; i < ys.length; i += 1) assert.ok(ys[i] - ys[i - 1] >= 48, `cards at x ${x} overlap at ${ys[i - 1]} and ${ys[i]}`);
   }
+});
+
+// DH-1681: HISTORY_8 with DH-2 CLOSED: DH-3's path holds DONE DH-1 and CLOSED DH-2; DONE DH-8 hangs off DH-1, off the path.
+const CLOSED_8 = HISTORY_8.map((t) => (t.id === 'DH-2' ? { ...t, stage: 'CLOSED' } : t));
+const endedHeads = (body) => [...body.matchAll(/<text class="column-head ended" data-ended="([^"]+)" x="(\d+)" y="18">([^<]*)<\/text>/g)]
+  .map(([, stage, x, text]) => ({ stage, x: Number(x), text }));
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+test('DH-1681: a lit path\'s Done and Closed tasks stand under their own headings right of the stage columns, no two cards overlapping', () => {
+  const { body } = render(CLOSED_8, { selected: 'DH-3' });
+  const last = Math.max(...nodes(body).map((n) => card(body, n.id)).map((c) => c.x + c.w));
+  const heads = endedHeads(body);
+  assert.deepEqual(heads.map((h) => [h.stage, h.text]), [['DONE', 'DONE · 2'], ['CLOSED', 'CLOSED · 1']], 'a DONE then a CLOSED heading with its count, like a stage column\'s');
+  assert.ok(heads[0].x > last && heads[1].x > heads[0].x, `the headings at ${heads.map((h) => h.x)} stand right of the stage columns, which end at ${last}`);
+  for (const [id, head] of [['DH-1', heads[0]], ['DH-8', heads[0]], ['DH-2', heads[1]]]) assert.equal(card(body, id).x, head.x, `${id} stands under the ${head.stage} heading`);
+  const all = ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-8'].map((id) => ({ id, ...card(body, id) }));
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(!overlap(a, b), `${a.id} and ${b.id} do not overlap`);
+  assert.deepEqual(endedHeads(render(HISTORY_8).body).map((h) => h.stage), ['DONE'], 'a status with no finished card has no heading');
+  const { svg, node } = live([...CLOSED_8, { id: 'DH-12', title: 'Alone', stage: 'IDEA' }], {});
+  const head = (stage) => svg.querySelectorAll('.column-head').find((h) => h.getAttribute('data-ended') === stage);
+  fire(node('DH-3'), 'click');
+  for (const [stage, text] of [['DONE', 'DONE · 1'], ['CLOSED', 'CLOSED · 1']]) {
+    assert.ok(head(stage).classList.contains('ended') && !head(stage).classList.contains('faded'), `${stage}: the heading shows with the selection`);
+    assert.equal(head(stage).textContent, text, `${stage}: it counts the lit cards only`);
+  }
+  fire(node('DH-8'), 'click');
+  assert.equal(head('DONE').textContent, 'DONE · 2', 'DH-8 lights DH-1 and itself');
+  fire(node('DH-12'), 'click');
+  for (const stage of ['DONE', 'CLOSED']) assert.ok(head(stage).classList.contains('faded'), `${stage}: a column with no lit card shows no heading`);
+  assert.match(STYLE, /\.conn-graph \.ended\{display:none\}/, 'the headings hide with the finished cards');
+});
+
+// The value of each custom property set by the shell for `theme` (light or dark).
+function palette(theme) {
+  const page = shell([], { key: 'shop', name: 'shop' }, 'tasks', '', { views: [] });
+  const block = new RegExp(`:root\\[data-theme=${theme}\\]\\{color-scheme:${theme};([^}]*)\\}`).exec(page)[1];
+  return Object.fromEntries([...block.matchAll(/(--[\w-]+):([^;]+)/g)].map((m) => [m[1], m[2]]));
+}
+
+test('DH-1681: a finished card carries a check mark before Done or a cross before Closed, on a muted surface with a muted title in light and dark', () => {
+  const { body } = render(CLOSED_8, { selected: 'DH-3' });
+  for (const [id, status] of [['DH-1', '✓ Done'], ['DH-2', '✕ Closed']]) {
+    const inner = new RegExp(`data-id="${id}"[^>]*>([\\s\\S]*?)</a>`).exec(body)[1];
+    assert.equal(text(inner, 'node-stage'), status, `${id}: the mark comes before its status`);
+  }
+  const fill = (re, what) => { const m = re.exec(STYLE); assert.ok(m, what); return m[1]; };
+  const openBox = fill(/\n\.node-box\{fill:var\((--[\w-]+)\)/, 'an open card\'s surface');
+  const openTitle = fill(/\.conn-graph text\{fill:var\((--[\w-]+)\)/, 'an open card\'s text');
+  const endedBox = fill(/\.node\.ended \.node-box\{fill:var\((--[\w-]+)\)\}/, 'a finished card\'s surface');
+  const endedTitle = fill(/\.conn-graph \.node\.ended \.node-title[^{]*\{fill:var\((--[\w-]+)\)\}/, 'a finished card\'s title');
+  for (const theme of ['light', 'dark']) {
+    const v = palette(theme);
+    for (const name of [openBox, openTitle, endedBox, endedTitle]) assert.match(v[name] ?? '', /^#[0-9a-f]{3,6}$/, `${theme}: ${name} is set`);
+    assert.notEqual(v[endedBox], v[openBox], `${theme}: the finished surface ${v[endedBox]} differs from the open ${v[openBox]}`);
+    assert.notEqual(v[endedTitle], v[openTitle], `${theme}: the finished title ${v[endedTitle]} differs from the open ${v[openTitle]}`);
+  }
+});
+
+test('DH-1681: with all tasks shown every Done task is in the DONE column and every Closed task in the CLOSED column, the last two', () => {
+  const tasks = [...CLOSED_8, { id: 'DH-10', title: 'Gone', stage: 'CLOSED' }, { id: 'DH-11', title: 'Odd', stage: 'PARKED' }];
+  const { body } = render(tasks, { allDone: true });
+  assert.deepEqual(columns(body), ['IDEA', 'READY', 'PARKED', 'DONE', 'CLOSED'], 'DONE and CLOSED come last, after a stage hb does not know');
+  const groups = Object.fromEntries([...body.matchAll(/<g class="stage-column" data-stage="([^"]+)"><text class="column-head" x="\d+" y="18">([^<]*)<\/text>([\s\S]*?)<\/g>/g)]
+    .map(([, stage, head, inner]) => [stage, { head, ids: [...inner.matchAll(/data-id="([^"]+)"/g)].map((m) => m[1]).sort() }]));
+  for (const stage of ['DONE', 'CLOSED']) {
+    const want = tasks.filter((t) => t.stage === stage).map((t) => t.id).sort();
+    assert.deepEqual(groups[stage], { head: `${stage} · ${want.length}`, ids: want }, `every ${stage} task under its heading`);
+  }
+});
+
+test('DH-1681: a crowded status spreads into further columns under its one heading, and CLOSED stands right of them all', () => {
+  const done = Array.from({ length: 6 }, (_, i) => ({ id: `DH-${i + 2}`, title: `Done ${i + 2}`, stage: 'DONE' }));
+  const tasks = [{ id: 'DH-1', title: 'Open', stage: 'IDEA', dependencies: [...done.map((t) => t.id), 'DH-9'] }, ...done, { id: 'DH-9', title: 'Gone', stage: 'CLOSED' }];
+  const { body } = render(tasks, { selected: 'DH-1' });
+  const heads = endedHeads(body);
+  assert.deepEqual(heads.map((h) => h.stage), ['DONE', 'CLOSED'], 'one heading per status');
+  const xs = done.map((t) => card(body, t.id).x);
+  assert.ok(new Set(xs).size > 1, `the six Done cards wanting one height spread over columns at ${[...new Set(xs)]}`);
+  assert.equal(Math.min(...xs), heads[0].x, 'the Done columns start under the DONE heading');
+  assert.ok(heads[1].x > Math.max(...xs) && card(body, 'DH-9').x === heads[1].x, `CLOSED at ${heads[1].x} stands right of every Done column`);
+  const all = [...done.map((t) => t.id), 'DH-1', 'DH-9'].map((id) => ({ id, ...card(body, id) }));
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(!overlap(a, b), `${a.id} and ${b.id} do not overlap`);
 });

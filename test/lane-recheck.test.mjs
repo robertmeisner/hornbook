@@ -2,14 +2,14 @@
 // already rechecked. The starter of each recheck run is a fake the test settles, so only the lane's decisions are under
 // test: which merges it starts, that it starts them together, and that it needs neither the lane lock nor a write.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { lanePrep, laneRecheck } from '../src/lane.mjs';
+import { lanePrep, laneRecheck, startRecheck } from '../src/lane.mjs';
 import { lockDir } from '../src/integrate.mjs';
 import { runAsync } from '../src/util.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
@@ -89,4 +89,42 @@ test('runAsync, the start the recheck runs use, reports output and exit status w
   const missing = await runAsync('hb-no-such-program-dh-1304', []);
   assert.equal(missing.ok, false);
   assert.equal(missing.error?.code, 'ENOENT');
+});
+
+// DH-1700: hb lane recheck --profile <id> starts each recheck run on that profile; without it the runs start as before.
+test('--profile reaches every recheck start and its hb run; without it nothing changes', async () => {
+  const seen = [];
+  const r = await laneRecheck(p.project, { actor: COORD, profile: 'claude-subscription', start: (s) => { seen.push(s); return Promise.resolve({ run: 'run-p' }); } });
+  assert.equal(r.ok, true, r.lines.join('\n'));
+  const m = merges();
+  assert.deepEqual(seen, [{ task: 'DH-2', merge: m['DH-2'], actor: COORD, profile: 'claude-subscription' }, { task: 'DH-3', merge: m['DH-3'], actor: COORD, profile: 'claude-subscription' }]);
+  // The real start, with a fake process runner: hb run hornbook-recheck carries --profile only when one is given.
+  const argvs = async (profile) => {
+    const runs = [];
+    const run = async (_cmd, argv) => {
+      runs.push(argv.slice(1));
+      return { ok: true, stdout: JSON.stringify(argv.includes('--wait') ? { verdict: 'passed' } : { run: 'run-1' }), stderr: '' };
+    };
+    assert.deepEqual(await startRecheck(p.project, { task: 'DH-2', merge: 'abc', actor: COORD, ...(profile && { profile }) }, run), { run: 'run-1', digest: null });
+    return runs;
+  };
+  const [withProfile, without] = [await argvs('claude-subscription'), await argvs()];
+  assert.deepEqual(withProfile[0], ['run', 'hornbook-recheck', '--task', 'DH-2', '--subject', 'code', '--head', 'abc', '--as', COORD, '--profile', 'claude-subscription', '--json', '--project', p.project]);
+  assert.deepEqual(without[0], ['run', 'hornbook-recheck', '--task', 'DH-2', '--subject', 'code', '--head', 'abc', '--as', COORD, '--json', '--project', p.project]);
+  // The wait takes no profile: it follows the run it names.
+  assert.deepEqual(withProfile[1], without[1]);
+});
+
+test('the CLI takes --profile for hb lane recheck only; every other hb lane command refuses it as before', () => {
+  const hb = (...args) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'lane', ...args, '--profile', 'claude-subscription', '--project', p.project], { encoding: 'utf8', windowsHide: true });
+  for (const sub of ['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh']) {
+    const r = hb(sub);
+    assert.equal(r.status, 1, `${sub}: ${r.stderr}`);
+    assert.match(r.stderr, /^hb: --profile applies only to hb run, hb deliver and hb pump$/m, sub);
+  }
+  // The same check refuses the others before anything else, so hb lane recheck passing it shows the option is taken;
+  // this fixture records no active release, so what stops it afterwards is that.
+  const recheck = hb('recheck', '--as', COORD);
+  assert.doesNotMatch(recheck.stderr, /--profile applies only/);
+  assert.match(recheck.stderr, /no active record/);
 });

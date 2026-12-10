@@ -1,19 +1,19 @@
 name: hornbook-selftest
-# hb:about Proves, without any model, that the harness gates stop a run: a message with FAIL must fail the required check, and one with REJECT must fail the verdict gate. The coordinator starts it with hb run hornbook-selftest after installing or activating a release, or when blocking is in doubt. It produces the check results and either a passed run or one blocked at the expected gate.
+# hb:about Proves, without any AI model, that the harness's safety checks really stop a run. A message with FAIL must fail the required check, and one with REJECT must fail the verdict gate. The coordinator starts it with hb run hornbook-selftest after installing or activating a release, or when blocking is in doubt; it produces the check results and either a passed run or one blocked at the expected gate.
 description: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
 provider: codex
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.415 86b59bd602eb0f067e1aaf159584706d4d594c5e8033d5e3aaab1a5e4ff071fd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.419 54f6501371b5f2de60306200816eca910c6714bdb59e91560e9257e8fd6bf837
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-selftest "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: required-check # hb:gate
-    # hb:about Fails on purpose when the message holds FAIL; otherwise runs the project checks, proving that a failing check blocks the run.
+    # hb:about Fails on purpose when asked and otherwise runs the project's checks, to prove that a failing check stops the run. It fails when the message holds FAIL.
     # hb:lane Checks
     depends_on: [provenance]
     bash: |
@@ -22,10 +22,10 @@ nodes:
       case "$message" in
         *FAIL*) echo "deliberate failure requested" >&2; exit 7 ;;
       esac
-      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" required-check
 
   - id: structured
-    # hb:about Prints a structured verdict without a model: reject when the message holds REJECT, approve otherwise.
+    # hb:about Gives a stand-in reviewer's verdict without an AI model: reject when asked, approve otherwise. It rejects when the message holds REJECT.
     # hb:lane Checks
     depends_on: [required-check]
     output_format:
@@ -43,7 +43,7 @@ nodes:
       esac
 
   - id: verdict-gate # hb:gate
-    # hb:about Passes only when the verdict is approve, proving that a rejecting verdict blocks the run.
+    # hb:about Passes only when the verdict is approve, to prove that a rejecting verdict stops the run.
     # hb:lane Gates
     depends_on: [structured]
     bash: |
@@ -52,9 +52,9 @@ nodes:
       test "$verdict" = approve
 
   - id: final-gate # hb:gate
-    # hb:about Checks the harness files again; it runs only when every earlier step completed.
+    # hb:about A last safety check, run only when every earlier step completed. It checks the harness files again.
     # hb:lane Gates
     depends_on: [verdict-gate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.415 86b59bd602eb0f067e1aaf159584706d4d594c5e8033d5e3aaab1a5e4ff071fd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.419 54f6501371b5f2de60306200816eca910c6714bdb59e91560e9257e8fd6bf837

@@ -179,7 +179,8 @@ describe('cases that wait for a stall limit', { concurrency: true }, () => {
 test('the dump folder: HB_TEST_STALL_DIR, else stall-dumps under the test root', () => {
   assert.equal(stallFolder({ HB_TEST_STALL_DIR: 'dumps', HB_TEST_TMP: '/t' }, '/h'), path.resolve('dumps'));
   assert.equal(stallFolder({ HB_TEST_TMP: path.resolve('/t') }, '/h'), path.join(path.resolve('/t'), 'stall-dumps'));
-  assert.equal(stallFolder({ HB_TEST_STALL_DIR: '' }, '/h'), path.join('/h', '.dev-harness', 'test-tmp', 'stall-dumps'));
+  // A machine with no RAM-backed temporary folder (DH-1726), so this keeps checking the disk root.
+  assert.equal(stallFolder({ HB_TEST_STALL_DIR: '' }, '/h', { platform: 'darwin' }), path.join('/h', '.dev-harness', 'test-tmp', 'stall-dumps'));
 });
 
 test('#4 stallDumpDir answers HB_TEST_STALL_DIR, else stall-dumps beside HB_TEST_RESULTS, else nothing', () => {

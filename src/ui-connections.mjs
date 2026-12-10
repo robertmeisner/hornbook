@@ -9,6 +9,7 @@ import { idleLine, isIdle } from './ui-workflows.mjs';
 const ORDER = [...STAGES, 'CLOSED'];
 const ENDED = new Set(['DONE', 'CLOSED']);
 const W = 230, H = 96, GAP_X = 90, GAP_Y = 14, HEAD = 34, LINE = 34, EH = 48;
+const MARK = { DONE: '✓', CLOSED: '✕' };
 const RUN = { running: 'run in progress', waiting: 'waits on a decision' };
 const KINDS = [['parent', 'Parent and child'], ['dependency', 'Depends on / blocks'], ['related', 'Related (references)']];
 // DH-1380: the link ends on one side of a card step down from its top in drawing order, so their labels never share a
@@ -79,12 +80,13 @@ function node(link, t, run, x, y) {
 }
 
 // DH-1394: a finished task's compact card, hidden until a selection lights it; no data-stage, so no stage hook keys on it.
-// DH-1566: its status, Done or Closed, sits right of the id and in its accessible name.
+// DH-1566: its status, Done or Closed, sits right of the id and in its accessible name; DH-1681: after a check mark or
+// a cross, on a muted card (LINKS_STYLE).
 function endedCard(link, t, x, y) {
   const status = t.stage.charAt(0) + t.stage.slice(1).toLowerCase();
   const name = `${t.id}, ${status}: ${t.title ?? ''}`;
   return `<a class="node ended" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
-    + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="20" text-anchor="end">${esc(status)}</text>`
+    + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="20" text-anchor="end">${MARK[t.stage]} ${esc(status)}</text>`
     + `<text class="node-title" x="14" y="38">${esc(cut(t.title ?? ''))}</text></a>`;
 }
 
@@ -107,7 +109,8 @@ function edge(e, at, slot, cls = '') {
 // The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes. `link(id)` is
 // a card's address; the script selects the drawn task `selected` on load.
 function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null, key = name) {
-  const stages = [...ORDER, ...new Set(nodes.map((t) => t.stage).filter((s) => !ORDER.includes(s)))];
+  // DH-1681: DONE and CLOSED are the last two columns, as the finished cards' columns are without ?done=all.
+  const stages = [...ORDER.filter((s) => !ENDED.has(s)), ...new Set(nodes.map((t) => t.stage).filter((s) => !ORDER.includes(s))), ...ENDED];
   const columns = stages.map((stage) => [stage, nodes.filter((t) => t.stage === stage)]).filter(([, list]) => list.length);
   const at = new Map();
   const cols = columns.map(([stage, list], c) => {
@@ -117,13 +120,17 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   });
   const width = columns.length * (W + GAP_X) - GAP_X + 70;
   const height = HEAD + Math.max(...columns.map(([, list]) => list.length)) * (H + GAP_Y);
-  // DH-1394: the finished cards, in columns right of the last and outside the width and height, are placed breadth-first
-  // from the open cards, wanting the mean height of their open neighbours, else of the card that reached them. DH-1442:
-  // each takes the free height nearest that in the column where the move plus one card step per column further right is
-  // least, so a crowded height spreads into a next column instead of stacking far below.
+  // DH-1394: the finished cards, right of the last column and outside the width and height, are placed breadth-first
+  // from the open cards, wanting the mean height of their open neighbours, else of the card that reached them, and take
+  // the free height nearest that. DH-1442: in the column where the move plus one card step per column further right is
+  // least, so a crowded height spreads into a next column instead of stacking far below. DH-1681: the columns of each
+  // status, DONE then CLOSED, stand under one heading like a stage column's, which the script shows with its lit count
+  // while a selection lights a card in it; their x is known once every card has its column.
   const ex = columns.length * (W + GAP_X), byId = new Map(ended.map((t) => [t.id, t])), queue = nodes.map((t) => t.id);
-  const reached = new Map(), stacks = [], cards = [], step = EH + GAP_Y, empty = new Map();
-  // DH-1466: each card's linked tasks in link order, read once, and each extra column's tops keyed by slot (top / step),
+  const ends = [...ENDED].filter((s) => ended.some((t) => t.stage === s));
+  const stacks = new Map(ends.map((s) => [s, []]));
+  const reached = new Map(), placedIds = [], step = EH + GAP_Y, empty = new Map();
+  // DH-1466: each card's linked tasks in link order, read once, and each finished column's tops keyed by slot (top / step),
   // so the placement probes slots instead of scanning every link and placed card. The tops are whole: a fractional mean
   // made stepping past a card measure just under one step, and the search below never ended.
   const links = new Map(), add = (id, other) => (links.get(id) ?? links.set(id, []).get(id)).push(other);
@@ -143,24 +150,28 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
     if (byId.has(id)) {
       const near = (links.get(id) ?? []).filter((o) => !byId.has(o));
       const want = Math.round(Math.max(HEAD, near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y));
+      const subs = stacks.get(byId.get(id).stage);
       let best = null;
-      for (let c = 0; c <= stacks.length && (!best || c * step < best.cost); c += 1) {
-        const y = nearest(stacks[c] ?? empty, want), cost = Math.abs(y - want) + c * step;
+      for (let c = 0; c <= subs.length && (!best || c * step < best.cost); c += 1) {
+        const y = nearest(subs[c] ?? empty, want), cost = Math.abs(y - want) + c * step;
         if (!best || cost < best.cost) best = { c, y, cost };
       }
-      (stacks[best.c] ??= new Map()).set(Math.floor(best.y / step), best.y);
-      const x = ex + best.c * (W + GAP_X);
-      at.set(id, { x, y: best.y, h: EH });
-      cards.push(endedCard(link, byId.get(id), x, best.y));
+      (subs[best.c] ??= new Map()).set(Math.floor(best.y / step), best.y);
+      at.set(id, { c: best.c, y: best.y, h: EH });
+      placedIds.push(id);
     }
     for (const other of links.get(id) ?? []) if (byId.has(other) && !reached.has(other)) { reached.set(other, id); queue.push(other); }
   }
+  let next = ex;
+  const xs = new Map(ends.map((s) => { const x = next; next += stacks.get(s).length * (W + GAP_X); return [s, x]; }));
+  const cards = placedIds.map((id) => { const t = byId.get(id), p = at.get(id); p.x = xs.get(t.stage) + p.c * (W + GAP_X); return endedCard(link, t, p.x, p.y); });
+  const heads = ends.filter((s) => stacks.get(s).length).map((s) => `<text class="column-head ended" data-ended="${esc(s)}" x="${xs.get(s)}" y="18">${esc(s)} · ${ended.filter((t) => t.stage === s).length}</text>`);
   const used = new Map();
   // A link end steps down the card's side, never below its last 8 units.
   const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return Math.min(END(i), at.get(id).h - 8); };
   const markers = KINDS.map(([kind]) => `<marker id="arrow-${kind}" class="arrow-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>`).join('');
   return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}" data-project="${esc(key)}"${selected !== null && at.has(selected) ? ` data-selected="${esc(selected)}"` : ''} width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
-    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}${endedEdges.map((e) => edge(e, at, slot, ' ended')).join('')}</g>${cols.join('')}${cards.join('')}</svg></div>`
+    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}${endedEdges.map((e) => edge(e, at, slot, ' ended')).join('')}</g>${cols.join('')}${heads.join('')}${cards.join('')}</svg></div>`
     + '<p class="conn-more" hidden>The diagram continues past the box: drag to pan.</p>';
 }
 
@@ -220,6 +231,7 @@ function pan(box, dx, dy, scale) {
   if (!scroll || !svg || !bar || !more) return;
   const first = svg.getAttribute('viewBox'), base = first.split(' ').map(Number);
   const nodes = Array.from(svg.querySelectorAll('.node'));
+  const heads = Array.from(svg.querySelectorAll('.column-head')).filter((h) => h.getAttribute('data-ended'));
   const links = Array.from(svg.querySelectorAll('.edge'), (el) => ({ el, from: el.getAttribute('data-from'), to: el.getAttribute('data-to'), related: el.classList.contains('edge-related') }));
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
   // DH-1680: each view is kept for the tab; storage can be missing or refuse a write, which only loses the keeping.
@@ -316,6 +328,12 @@ function pan(box, dx, dy, scale) {
     svg.classList.toggle('has-selection', !!t);
     for (const n of nodes) { n.classList.toggle('faded', !!t && !t.ids.has(n.getAttribute('data-id'))); n.classList.toggle('selected', n === chosen); }
     for (const l of links) l.el.classList.toggle('faded', !!t && !t.edges.has(l));
+    // DH-1681: a finished column's heading counts its lit cards and hides when none is lit.
+    for (const h of heads) {
+      const s = h.getAttribute('data-ended'), n = nodes.filter((x) => x.getAttribute('data-ended') === s && !x.classList.contains('faded')).length;
+      h.textContent = s + ' · ' + n;
+      h.classList.toggle('faded', !n);
+    }
     selection.hidden = !t;
     if (!t) return;
     label.textContent = chosen.getAttribute('aria-label');
@@ -388,6 +406,9 @@ export const LINKS_STYLE = `
 .conn-graph .ended{display:none}
 .conn-graph.has-selection .ended:not(.faded){display:inline}
 .node.selected .node-box{stroke:var(--accent);stroke-width:3}
+.node.ended .node-box{fill:var(--panel-2)}
+.conn-graph .node.ended .node-title,.conn-graph .node.ended .node-stage{fill:var(--muted)}
+.conn-graph .node.ended[data-ended=DONE] .node-stage{fill:var(--done)}
 .conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .conn-scroll.pannable:active{cursor:grabbing}
 .conn-scroll.pannable .conn-graph{overflow:visible}

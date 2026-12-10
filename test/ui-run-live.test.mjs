@@ -1,0 +1,93 @@
+// DH-1763: a run in progress that no console draws takes its step states and times from Archon's own run state (`workflow
+// get`, read through hb ui's `runRead` option, here a stand-in), and a paused run's started step reads waiting. Fixtures
+// are real harness projects; no model call, no real Archon and not the person's Archon home.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { refine, setup, snapshot } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { openUi } from '../src/ui.mjs';
+import { EventEmitter, MIN, T0, box, eventsFor, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+
+process.env.HB_HOME = path.join(TEST_TMP, 'home');
+const shop = () => snapshot('ui-wf-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
+const NOW = T0 + 12 * MIN;
+const ID = '00000001-0000-4000-8000-000000000001';
+const STEPS = ['load', 'plan', 'draft', 'check', 'tests', 'implement', 'verify', 'land'];
+
+// The installed hornbook-task definition: one agent step after another.
+function installDefinition(dir) {
+  const lines = ['name: hornbook-task', 'nodes:', ...STEPS.flatMap((id, i) => [`  - id: ${id}`, ...(i ? [`    depends_on: [${STEPS[i - 1]}]`] : []), '    prompt: |', '      do the step'])];
+  const file = path.join(dir, '.archon', 'workflows', 'hornbook', 'hornbook-task', 'hornbook-task.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+}
+
+// A project with the definition and a launch row for the run, its stub console (`up`: opened) and a started page whose
+// run list names the run in progress with `status`, and whose run read is `runRead`.
+async function start(t, { up = false, status = 'running', runRead }) {
+  const b = box('live');
+  const dir = install(shop());
+  const checkout = fs.realpathSync(dir);
+  installDefinition(dir);
+  writeJournal(dir, b, [{ run: ID, task: 'DH-1' }]);
+  const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
+  t.after(() => stub.close());
+  const run = runObject({ id: ID, status, origin: checkout, codebase: stub.codebases[0], startedAt: 0 });
+  const runList = async () => ({ runs: [{ ...run, current_step_name: 'implement' }] });
+  const out = output();
+  const signals = new EventEmitter();
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(NOW), runList, ...(runRead ? { runRead } : {}) } }));
+  promise.catch(() => {});
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  const url = await pageUrl(out);
+  if (up) await openConsole(url);
+  return { url, stub, run };
+}
+
+// Archon's `workflow get --verbose --json` answer: five steps done, `implement` started 4 minutes before the page clock.
+const answer = (status) => ({
+  ...runObject({ id: ID, status, origin: '/x', codebase: { id: 'cb1' } }),
+  nodes: [...STEPS.slice(0, 5).map((nodeId, i) => ({ nodeId, state: 'completed', startedAt: iso(i * MIN), durationMs: MIN })),
+    { nodeId: 'implement', state: 'running', startedAt: iso(8 * MIN), durationMs: null }],
+});
+
+const summaryOf = (body) => body.match(/<p class="run-summary">([^<]*)<\/p>/)?.[1] ?? '';
+const panelOf = (body) => body.slice(body.indexOf('<aside class="run-panel"')).split('</aside>')[0];
+const states = (body) => [...body.matchAll(/class="flow-bar [^"]*" data-node="([^"]+)"[^>]*data-state="(\w+)"/g)].map((m) => [m[1], m[2]]);
+
+test('live states without the console', async (t) => {
+  const reads = [];
+  const s = await start(t, { runRead: async (dir, runId) => { reads.push(runId); return answer('running'); } });
+  const body = await page(s.url, `/p/shop/workflows/run/${ID}`);
+  assert.match(summaryOf(body), / · 5 of 8 steps done · running implement$/, 'the summary counts the steps Archon has done and names the running one');
+  assert.deepEqual(reads, [ID], 'the page reads the run once from Archon');
+  const panel = panelOf(body);
+  assert.ok(panel.includes('<dt>Current step</dt><dd>implement</dd>'), 'the panel names the running step');
+  assert.match(panel, /<li data-step="implement">[\s\S]*?<span class="t-time">4m 00s<\/span><\/li>/, 'the running step has run 4 minutes');
+  assert.ok(!body.includes('No console is running'), 'no console note');
+  assert.equal(s.stub.requests.length, 0, 'no console is read');
+});
+
+test('state unreadable', async (t) => {
+  const s = await start(t, { runRead: async () => { throw new Error('archon exited 1'); } });
+  const body = await page(s.url, `/p/shop/workflows/run/${ID}`);
+  assert.equal((body.match(/Archon&#39;s run state is unavailable: archon exited 1\./g) ?? []).length, 1, 'one line names the failed read and its reason');
+  const drawn = states(body);
+  assert.ok(drawn.length >= 1 && drawn.every(([, state]) => state === 'pending'), `every step is pending: ${JSON.stringify(drawn)}`);
+  assert.match(summaryOf(body), / · 0 of 8 steps done$/);
+});
+
+test('paused step waits', async (t) => {
+  // With the console, its events start `implement` and never end it; without it, Archon's run state says it runs.
+  const live = await start(t, { up: true, status: 'paused' });
+  live.stub.runs.set(ID, { run: live.run, events: eventsFor({ load: { state: 'completed', ms: MIN }, implement: { state: 'running' } }) });
+  const idle = await start(t, { status: 'paused', runRead: async () => answer('paused') });
+  for (const [s, how] of [[live, 'with the console'], [idle, 'without the console']]) {
+    const body = await page(s.url, `/p/shop/workflows/run/${ID}`);
+    assert.match(summaryOf(body), /waiting for an answer at implement$/, `the summary names the step as waiting (${how})`);
+    assert.ok(panelOf(body).includes('<dt>Current step</dt><dd>implement (waiting)</dd>'), `the panel's current step waits (${how})`);
+    assert.ok(!/running implement/.test(body), `the page never says it runs (${how})`);
+  }
+});

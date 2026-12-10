@@ -129,8 +129,9 @@ describe('test temporary root', () => {
     assert.equal(testRoot({ HB_TEST_TMP: 'rel' }, home), path.resolve('rel'));
     const abs = path.resolve('abs');
     assert.equal(testRoot({ HB_TEST_TMP: abs }, home), abs);
-    assert.equal(testRoot({}, home), path.join(home, '.dev-harness', 'test-tmp'));
-    assert.equal(testRoot({ HB_TEST_TMP: '' }, home), path.join(home, '.dev-harness', 'test-tmp'));
+    // A machine with no RAM-backed temporary folder (DH-1726), so these keep checking the disk root.
+    assert.equal(testRoot({}, home, { platform: 'darwin' }), path.join(home, '.dev-harness', 'test-tmp'));
+    assert.equal(testRoot({ HB_TEST_TMP: '' }, home, { platform: 'darwin' }), path.join(home, '.dev-harness', 'test-tmp'));
   });
 
   test('a relative HB_TEST_TMP is resolved and written back, so a later working folder sees the same root', () => {

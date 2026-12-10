@@ -67,6 +67,14 @@ function keep(bytes, dest) {
   return 'preserved';
 }
 
+// hb-deliverables/ stays out of git: its .gitignore ignores everything in it.
+function ignoreFolder(checkout) {
+  const ignore = path.join(checkout, FOLDER, '.gitignore');
+  if (exists(ignore)) return;
+  fs.mkdirSync(path.dirname(ignore), { recursive: true });
+  try { fs.writeFileSync(ignore, '*\n', { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+}
+
 // A file committed at the end of the run's branch: its sha256, or its status.
 function committed(checkout, ref, rel) {
   if (!ref || !git(checkout, 'rev-parse', '-q', '--verify', `${ref}^{commit}`).ok) return { status: 'missing', gone: true };
@@ -120,11 +128,7 @@ export function preserveDeliverables(record, { project = record?.workingPath } =
     if (!record.artifacts || !exists(record.artifacts)) return result(prior);
     const declaration = path.join(record.artifacts, DECLARATION);
     if (!lstat(declaration)) return null;
-    const ignore = path.join(checkout, FOLDER, '.gitignore');
-    if (!exists(ignore)) {
-      fs.mkdirSync(path.dirname(ignore), { recursive: true });
-      try { fs.writeFileSync(ignore, '*\n', { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    }
+    ignoreFolder(checkout);
     const entries = lstat(declaration).isFile() ? entriesOf(fs.readFileSync(declaration, 'utf8')) : null;
     const ctx = { run: runId, checkout, dir, artifacts: record.artifacts, ref: record.provenance?.branch ?? null, prior: Array.isArray(prior?.items) ? prior.items : [] };
     const items = entries ? entries.map((e) => itemOf(e, ctx))
@@ -137,4 +141,106 @@ export function preserveDeliverables(record, { project = record?.workingPath } =
     return { run: runId, task, status: 'incomplete', manifest: null,
       items: [{ path: DECLARATION, source: 'artifact', status: 'failed', location: null, sha256: null, error, recovery: RECOVERY.failed({ run: runId, error }) }] };
   }
+}
+
+// The run's declared files whose only copy is its artifacts (DH-1637): [{ run, task, path }], recomputed from the
+// declaration and hb-deliverables/ without trusting a manifest. Reads only. No task, no declaration, a declaration hb
+// rejects and a file that is gone or unsafe hold nothing; a file hb cannot read holds the run, naming it.
+export function deliverablesHeld(artifacts, project) {
+  const run = path.basename(path.resolve(artifacts));
+  const held = (task, p) => [{ run, task, path: p }];
+  let task = null;
+  try {
+    const declaration = path.join(artifacts, DECLARATION);
+    const provenance = path.join(artifacts, 'provenance.json');
+    if (!lstat(declaration) || !lstat(provenance)) return [];
+    try { task = taskIdOf({ provenance: readJson(provenance) }); } catch { return held(null, 'provenance.json'); }
+    if (!task) return [];
+    const entries = lstat(declaration).isFile() ? entriesOf(fs.readFileSync(declaration, 'utf8')) : null;
+    const checkout = mainCheckout(project);
+    const out = [];
+    for (const e of (entries ?? []).filter((x) => x.source === 'artifact' && relative(x.path))) {
+      try {
+        const src = artifactBytes(artifacts, e.path);
+        if (src.status) continue;
+        const dest = path.join(checkout, FOLDER, task, run, 'files', e.path);
+        if (!lstat(dest)?.isFile() || sha256(fs.readFileSync(dest)) !== sha256(src.bytes)) out.push({ run, task, path: e.path });
+      } catch { out.push({ run, task, path: e.path }); }
+    }
+    return out;
+  } catch { return held(task, DECLARATION); }
+}
+
+// A task's protected references (DH-1636): fixed copies of files the task depends on, under
+// hb-deliverables/<task>/references/, each recorded in that folder's manifest.json.
+const REFERENCES = 'references';
+const referencesManifest = (checkout, task) => path.join(checkout, FOLDER, task, REFERENCES, 'manifest.json');
+
+// The manifest's items; [] when there is none. An unreadable or malformed manifest throws, naming it.
+function referenceItems(checkout, task) {
+  const file = referencesManifest(checkout, task);
+  let items;
+  try { items = readJson(file, { items: [] }).items; } catch (e) { throw new Error(`cannot read the references manifest ${file}: ${String(e.message).split('\n')[0]}`); }
+  if (!Array.isArray(items) || items.some((i) => !i || !bareFileName(i.name) || typeof i.file !== 'string' || !/^[0-9a-f]{64}$/.test(i.sha256))) {
+    throw new Error(`cannot read the references manifest ${file}: it is not a list of references`);
+  }
+  return items;
+}
+
+const roleHolders = (show, role) => (show.roles ? show.roles[role]?.actors ?? [] : role === 'coordinator' ? [show.meta?.coordinator, ...(show.coordinators ?? [])] : [show.meta?.[role]]);
+
+// Copies one file into the task's references and records it; `show` is the task as `hb task show --json` gives it.
+// Returns { added, item, manifest }. A refusal throws, naming its cause, before anything is written.
+export function protectReference(project, source, { task, actor, show, now = new Date() }) {
+  if (!bareFileName(task) || show?.id !== task) throw new Error(`task ${task} does not exist`);
+  if (['DONE', 'CLOSED'].includes(show.derived?.stage)) throw new Error(`${task} is ${show.derived.stage}; only an open task takes references`);
+  if (![...roleHolders(show, 'coordinator'), ...roleHolders(show, 'po')].includes(actor)) throw new Error(`${actor} is neither ${task}'s coordinator nor its PO`);
+  const from = path.resolve(String(source));
+  const st = lstat(from);
+  if (!st) throw new Error(`${from} does not exist`);
+  if (st.isSymbolicLink()) throw new Error(`${from} is a symbolic link; protect the file it points to`);
+  if (!st.isFile()) throw new Error(`${from} is not a regular file`);
+  const checkout = mainCheckout(project);
+  const items = referenceItems(checkout, task);
+  const bytes = fs.readFileSync(from);
+  const sum = sha256(bytes);
+  const manifest = referencesManifest(checkout, task);
+  const same = items.find((i) => i.sha256 === sum);
+  if (same) return { added: false, item: same, manifest };
+  const name = `${sum.slice(0, 12)}-${path.basename(from)}`;
+  const dest = path.join(path.dirname(manifest), name);
+  ignoreFolder(checkout);
+  if (keep(bytes, dest) !== 'preserved') throw new Error(`${dest} already holds other bytes; move it aside`);
+  const item = { name, file: posix(path.relative(checkout, dest)), sha256: sum, source: from, actor, at: now.toISOString() };
+  writeJsonAtomic(manifest, { task, items: [...items, item] });
+  return { added: true, item, manifest };
+}
+
+// One run-message line per protected reference of the task, for the provenance gate to verify and copy (DH-1636).
+export function referenceLines(project, task) {
+  const checkout = mainCheckout(project);
+  const dir = path.dirname(referencesManifest(checkout, task));
+  return referenceItems(checkout, task).map((i) => `Reference: source ${JSON.stringify(path.join(dir, i.name))} (SHA-256 ${i.sha256}) as ${JSON.stringify(i.name)}. The provenance gate verifies and copies it to $ARTIFACTS_DIR/references/${i.name}; read that copy.`);
+}
+
+// Protected references and preserved outputs, one task or all: { kind, path, sha256, task, run?, status? }.
+export function listDeliverables(project, { task } = {}) {
+  const checkout = mainCheckout(project);
+  const root = path.join(checkout, FOLDER);
+  if (task !== undefined && !bareFileName(task)) throw new Error(`invalid task id ${task}`);
+  const tasks = task !== undefined ? [task] : (exists(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : []);
+  const out = [];
+  for (const t of tasks) {
+    for (const i of referenceItems(checkout, t)) out.push({ kind: 'reference', path: i.file, sha256: i.sha256, task: t });
+    const dir = path.join(root, t);
+    const runs = exists(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name !== REFERENCES).map((d) => d.name).sort() : [];
+    for (const r of runs) {
+      const file = path.join(dir, r, 'manifest.json');
+      if (!exists(file)) continue;
+      let m;
+      try { m = readJson(file); } catch (e) { throw new Error(`cannot read ${file}: ${String(e.message).split('\n')[0]}`); }
+      for (const i of Array.isArray(m?.items) ? m.items : []) out.push({ kind: 'output', path: i.location ?? null, sha256: i.sha256 ?? null, task: t, run: r, status: i.status });
+    }
+  }
+  return out;
 }

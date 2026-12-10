@@ -1,5 +1,5 @@
-// DH-1023: the release after-step runs the drain helper with --unless-retired, so a recorded retirement notes and exits 0
-// instead of failing every release, while a plain run keeps the DH-890 refusal. The helper seam is tested with a stand-in
+// DH-1023: the drain helper with --unless-retired notes a recorded retirement and exits 0, while a plain run keeps the
+// DH-890 refusal; DH-1818 took the helper out of release.after. The helper seam is tested with a stand-in
 // ledger that reports a retired head, so the skip happens before any comparison, push or lock.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -12,10 +12,11 @@ const root = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(root, 'scripts/sync-legacy-integration.mjs');
 const RETIRED = 'a'.repeat(40);
 
-test('the release after-step runs the drain helper with --unless-retired', () => {
+test('a release runs no step for the retired legacy branch and keeps the tag step', () => {
   const { release } = JSON.parse(fs.readFileSync(path.join(root, 'hornbook.json'), 'utf8'));
-  const helper = release.after.filter((line) => line.includes('scripts/sync-legacy-integration.mjs'));
-  assert.deepEqual(helper, ['node scripts/sync-legacy-integration.mjs --apply --as "$HB_RELEASE_ACTOR" --unless-retired']);
+  // DH-1818: the legacy branch is retired, so a release no longer spends time running the drain helper.
+  assert.ok(!release.after.some((line) => line.includes('scripts/sync-legacy-integration.mjs')), 'no release.after line runs the drain helper');
+  assert.ok(release.after.some((line) => line.includes('refs/tags/')), 'the tag step stays');
   // DH-1333: a release never moves the shared clone; the coordinator moves it every few major releases.
   assert.ok(!release.after.some((line) => line.includes('tools/hornbook')), 'no release.after line moves the shared clone');
 });

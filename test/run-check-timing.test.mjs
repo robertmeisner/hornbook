@@ -74,9 +74,23 @@ test('the cached result equals the uncached one, and a changed, touched or new r
   assert.equal(again.reads, RUNS + 1);
 });
 
-test('the timing line names the record, cost record and retire milliseconds, and only under HB_CHECK_TIMING=1', () => {
+test('the timing line names the record with its verify, receipt and filing, the cost record with its task sizes, and retire, only under HB_CHECK_TIMING=1', () => {
   assert.equal(typeof archon.checkTimingLine, 'function');
-  const times = { record: 1234.4, costRecord: 5.6, retire: 0 };
-  assert.equal(archon.checkTimingLine(times, { HB_CHECK_TIMING: '1' }), 'check timing: record 1234 ms, cost record 6 ms, retire 0 ms');
+  const times = { record: 1234.4, verify: 100.2, receipt: 800.6, filing: 300, costRecord: 5.6, taskSizes: 4.4, retire: 0 };
+  assert.equal(archon.checkTimingLine(times, { HB_CHECK_TIMING: '1' }), 'check timing: record 1234 ms (verify 100 ms, receipt 801 ms, filing 300 ms), cost record 6 ms (task sizes 4 ms), retire 0 ms');
+  // A phase the check did not reach is 0.
+  assert.equal(archon.checkTimingLine({ record: 5, costRecord: 2 }, { HB_CHECK_TIMING: '1' }), 'check timing: record 5 ms (verify 0 ms, receipt 0 ms, filing 0 ms), cost record 2 ms (task sizes 0 ms), retire 0 ms');
   assert.equal(archon.checkTimingLine(times, {}), null);
+});
+
+test('the cost record adds the time of its task-size read to the timing object it is given', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'timing-costs-'));
+  fs.mkdirSync(path.join(dir, 'docs'));
+  fs.writeFileSync(path.join(dir, 'docs/costs.md'), '# Costs\n<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n');
+  const timing = {};
+  let reads = 0;
+  const result = archon.updateCostRecord(dir, () => ({ runs: [], total: 0, counts: {}, scopeFallback: false }), () => { reads++; return null; }, undefined, () => new Map(), () => new Map(), { only: 'costs', timing });
+  assert.equal(result.error, undefined);
+  assert.equal(reads, 1);
+  assert.ok(Number.isFinite(timing.taskSizes) && timing.taskSizes >= 0, `task sizes ${timing.taskSizes}`);
 });

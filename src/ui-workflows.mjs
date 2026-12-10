@@ -201,8 +201,8 @@ function skipWhy(d) {
   return d?.reason ? String(d.reason).replaceAll('_', ' ') : 'skipped';
 }
 
-// A settled or pending script step that is no gate is bookkeeping: folded out of a run's chart into one list under it
-// (DH-1584), a diamond in a definition's Gates lane (DH-1424).
+// A settled or pending script step that is no gate is bookkeeping: a small mark in a run's Flow chart, left out of its
+// Time chart (DH-1793, DH-1584).
 const QUIET = new Set(['completed', 'skipped', 'pending']);
 
 // DH-1423: each step's facts from a run record: its duration (the last timing, readStepTiming), its tokens and cost (the
@@ -482,7 +482,7 @@ function split(table, panel, graph) {
 // A run page: its panel and the selected step's card in one wrapping row, then the step graph at full width; no list of
 // other runs (DH-1473, DH-1584).
 const runTop = (panel, card, graph) => `<div class="run-top">${panel}${card}</div>${graph}`;
-// The run's step graph as the lane chart (DH-1424); bookkeeping steps fold into one list under it (DH-1584). On a run
+// The run's step graph as the lane chart (DH-1424), its bookkeeping steps small marks in place (DH-1793). On a run
 // page (`page`, DH-1425) the run header and time block lead it and a bar opens its step's card.
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };

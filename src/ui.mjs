@@ -220,15 +220,15 @@ function missing(parts, message = '') {
 
 // DH-1829: a stale address answers 404 inside the page frame: one sentence names what is missing and one link leads back
 // to the view that owns the address (Tasks for a task page), else the project's Overview, else `/` for an unknown
-// project or an address outside `/p/`.
-async function notFound(state, res, method, project, parts, what) {
+// project or an address outside `/p/`. `counting` is the frame's running count when the caller already started it.
+async function notFound(state, res, method, project, parts, what, counting = null) {
   const owner = project ? state.views.find((v) => (v.on ?? [v.id]).includes(parts[2] === 'task' ? 'tasks' : parts[2])) : null;
   const overview = state.views.find((v) => v.id === 'overview');
   const key = project && encodeURIComponent(project.key);
   const back = owner ? [`/p/${key}/${encodeURIComponent(owner.id)}`, owner.label] : [project ? `/p/${key}/overview` : '/', overview.label];
   const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
   const frame = project ?? state.projects[0];
-  const running = await runningCount([frame], state.ownRuns).catch(() => null);
+  const running = await (counting ?? runningCount([frame], state.ownRuns)).catch(() => null);
   return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, frameOf(state, running)), method);
 }
 
@@ -290,8 +290,7 @@ function handler(state) {
         return res.end(method === 'HEAD' ? undefined : found.body.bytes);
       }
       if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, frameOf(state, await running, all)), method);
-      await running.catch(() => {});
-      return notFound(state, res, method, project, parts, missing(parts));
+      return notFound(state, res, method, project, parts, missing(parts), running);
     } catch (e) {
       const message = String(e.message);
       try {

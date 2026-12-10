@@ -77,22 +77,27 @@ test('narrow shell: the project switcher sits in the sidebar, outside the folded
   assert.deepEqual(hides, [], 'below 760px no rule hides the switcher');
 });
 
-test('narrow board: one stage control per column, in order, and a narrow window shows only the selected column', () => {
+test('stage chips: one per column, in order, at every width; a narrow window shows only the selected column', () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
   const body = boardView(project, { read: () => ({ tasks }), now: 0, dates: () => new Map() });
-  const cols = [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">/g)].map((m) => m[1]);
+  const cols = [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)"[^>]*>/g)].map((m) => m[1]);
   const tabs = /<nav class="stage-tabs" aria-label="Stages"[^>]*>([\s\S]*?)<\/nav>\s*<div class="stage-scroll"[^>]*>/.exec(body);
-  assert.ok(tabs, 'the stage controls sit just before the board box');
-  const controls = [...tabs[1].matchAll(/<button type="button" data-stage="([^"]+)" aria-pressed="(true|false)">/g)];
-  assert.deepEqual(controls.map((m) => m[1]), cols, 'one control per column, in the same order');
-  assert.deepEqual(controls.map((m) => m[2]), cols.map((c) => String(c === 'IDEA')), 'with Needs you empty, the first stage holding a task is selected first (DH-1480)');
+  assert.ok(tabs, 'the stage chips sit just before the board box');
+  const controls = [...tabs[1].matchAll(/<a href="#stage-([^"]+)" data-stage="\1"( aria-current="true")?>/g)];
+  assert.deepEqual(controls.map((m) => m[1]), cols, 'one chip per column, in the same order, linking its column');
+  assert.deepEqual(controls.map((m) => Boolean(m[2])), cols.map((c) => c === 'IDEA'), 'with nothing waiting and no VERIFY task, the first stage holding a task is marked first (DH-1480)');
   assert.equal(cols[0], 'needs-you');
   const small = narrow(BOARD_STYLE);
   assert.match(small, /(?:^|[}\n])\.stage-col\{display:none[;}]/, 'a narrow window hides the columns');
   assert.match(small, /(?:^|[}\n])\.stage-col\.shown\{display:block[;}]/, 'and shows the selected one');
-  assert.match(small, /(?:^|[}\n])\.stage-tabs\{display:flex[;}]/, 'the controls show on a narrow window');
-  assert.match(BOARD_STYLE, /^\.stage-scroll\{[^}]*overflow-x:auto[;}]/m, 'the wide row scrolls in its box (DH-1480)');
-  assert.match(BOARD_STYLE, /^\.stage-tabs\{display:none\}$/m, 'a wide window hides the controls');
+  assert.match(small, /(?:^|[}\n])\.stage-tabs \[aria-current=true\]\{/, 'a narrow window marks the current chip');
+  const wide = wideOf(BOARD_STYLE);
+  assert.match(wide, /^\.stage-scroll\{[^}]*overflow-x:auto[;}]/m, 'the wide row scrolls in its box (DH-1480)');
+  // DH-1750 criterion 2: the chips show on a wide window too.
+  assert.match(wide, /^\.stage-tabs\{display:flex[;}]/m, 'the chips show on a wide window');
+  const hides = rules(wide).filter(([sels, decl]) => sels.some((s) => /(?:^|[\s>])\.stage-tabs$/.test(s)) && /(?:^|;)(?:display:none|visibility:hidden)(?:;|$)/.test(decl));
+  assert.deepEqual(hides, [], 'outside the 760 px block no rule hides the chips');
+  assert.ok(!rules(wide).some(([sels]) => sels.some((s) => s.includes('aria-current'))), 'a wide window marks no chip current');
 });
 
 test('font floor: the base style and every registered view hold no font size under 12px', () => {

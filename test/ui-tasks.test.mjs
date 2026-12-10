@@ -64,7 +64,7 @@ const groups = (list) => [...list.matchAll(/<details class="stage-group" data-st
 const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span>(?:<span class="cond-chip">([^<]+)<\/span>)?(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
   .map(([, selected, href, id, title, condition, reason]) => ({ selected: Boolean(selected), href, id, title, condition: condition ?? null, reason: reason === undefined ? null : decode(reason) }));
 // DH-1440: the board layout's stage columns as { stage, html }, and the cards marked current in them as [stage, id].
-const stageCols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
+const stageCols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
 const cardIds = (html) => [...html.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]);
 const marked = (body) => stageCols(body).flatMap((c) => [...c.html.matchAll(/<li class="stage-card selected" aria-current="page"><div class="stage-card-head"><a class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => [c.stage, m[1]]));
 const boardOf = (body) => part(body, /<div class="stage-board[^"]*">([\s\S]*?)<\/div><\/div>(?:<\/div>)?\n?(?:<article|<\/main>|$)/, 'a stage board');
@@ -72,6 +72,8 @@ const boardOf = (body) => part(body, /<div class="stage-board[^"]*">([\s\S]*?)<\
 const hrefs = (html) => [...html.matchAll(/class="task-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
 const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="layout-switch" aria-label="Layout">([\s\S]*?)<\/nav>/, 'a Board, List and Links switch')
   .matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]+)<\/a>/g)].map(([, href, on, label]) => [label, [decode(href), Boolean(on)]]));
+// DH-1750: the List's waiting groups, ahead of its stage groups.
+const WAITS = ['needs-you', 'with-agents'];
 const BOARD_ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 // DH-1749: the Find form, and the Find results as [id, address].
 const findOf = (body) => part(body, /<form class="task-find"[^>]*>([\s\S]*?)<\/form>/, 'a Find field');
@@ -94,9 +96,9 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   const tasks = await at('/p/shop/tasks?layout=list');
   const list = listOf(tasks);
   const stages = groups(list);
-  assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['REFINING', 'REFINING', 2], ['READY', 'READY', 1], ['IMPLEMENTING', 'IMPLEMENTING', 1]], 'tasks sit in stage groups, in stage order');
-  const all = rows(list);
-  assert.deepEqual(all.map((r) => r.id).sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task has one row');
+  assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 2], ['REFINING', 'REFINING', 2], ['READY', 'READY', 1], ['IMPLEMENTING', 'IMPLEMENTING', 1]], 'Needs you leads, then the tasks in stage groups, in stage order (DH-1750)');
+  const all = stages.filter((g) => !WAITS.includes(g.stage)).flatMap((g) => rows(g.rows));
+  assert.deepEqual(all.map((r) => r.id).sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task has one row in its stage group');
   for (const g of stages) assert.ok(!g.rows.includes('stage-chip'), `${g.stage}: no row repeats the group's stage chip (DH-1480)`);
   for (const g of stages) for (const r of rows(g.rows)) {
     assert.equal(decode(r.href), `/p/shop/tasks?task=${r.id}&layout=list`, `${r.id}: the id selects the task and keeps the list layout`);
@@ -124,8 +126,8 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
 
   // /p/shop/task/DH-1?layout=list holds the list and the detail pane together.
   const detail = await at('/p/shop/task/DH-1?layout=list');
-  const detailRows = rows(listOf(detail));
-  assert.equal(detailRows.length, 4, 'the task page holds the whole list');
+  const detailRows = groups(listOf(detail)).filter((g) => !WAITS.includes(g.stage)).flatMap((g) => rows(g.rows));
+  assert.equal(detailRows.length, 4, 'the task page holds the whole list, each task in its stage group');
   assert.deepEqual(detailRows.filter((r) => r.selected).map((r) => r.id), ['DH-1'], "DH-1's row is selected");
   assert.match(detail, /<li class="task-row selected" aria-current="page"><a class="task-link" href="\/p\/shop\/tasks\?task=DH-1&amp;layout=list">/);
   const pane = paneOf(detail);
@@ -163,7 +165,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   for (const address of ['/p/shop/tasks', '/p/shop/tasks?layout=nonsense']) {
     const body = await at(address);
     assert.deepEqual(stageCols(body).map((c) => c.stage), BOARD_ORDER, `${address}: Needs you and With agents first, then one column per stage`);
-    assert.match(body, /<nav class="stage-tabs" aria-label="Stages"[^>]*><button type="button" data-stage="needs-you" aria-pressed="true">/, `${address}: the stage tabs`);
+    assert.match(body, /<nav class="stage-tabs" aria-label="Stages"[^>]*><a href="#stage-needs-you" data-stage="needs-you" aria-current="true">/, `${address}: the stage chips`);
     assert.ok(!body.includes('class="task-list"') && !body.includes('class="stage-group"'), `${address}: no grouped list`);
     assert.match(body, /<h1>Tasks<\/h1><a class="how-link" href="\/p\/shop\/manual\/tasks#stage-columns">How this works<\/a>\n<p class="lead">Every task of shop /, `${address}: the Tasks heading and a lead naming the project`);
     assert.ok(body.includes('<details class="ledger-more"><summary>Ledger</summary>'), `${address}: the ledger toggle`);
@@ -234,10 +236,28 @@ test('with only agent items no task is selected, the pane says no task needs a p
   const waiting = [{ id: 'DH-1', outcome: 'PO approval', result: 'Task 1', waitsOn: 'claude:coord', person: false, since: '2026-12-01T09:00:00Z' },
     { id: 'DH-2', outcome: 'Decision', result: 'Which one?', waitsOn: 'claude:coord', person: false, since: '2026-12-01T10:00:00Z' }];
   const body = tasksView({ key: 'shop', name: 'shop', ledger: 'abc', ...splitWaiting(waiting) }, { read: () => ({ tasks }), selected: null, ctx: {} });
-  const all = rows(listOf(body));
-  assert.deepEqual(all.filter((r) => r.selected), [], 'no agent item is selected');
+  const all = rows(groups(listOf(body)).find((g) => g.stage === 'REFINING').rows);
+  assert.deepEqual(rows(listOf(body)).filter((r) => r.selected), [], 'no agent item is selected');
   assert.match(paneOf(body), /No task needs a person/, 'the empty pane says so');
+  assert.deepEqual(groups(listOf(body)).map((g) => g.stage), ['with-agents', 'REFINING'], 'With agents leads; an empty Needs you shows no group');
   assert.deepEqual(all.map((r) => r.reason), ['waits on claude:coord for PO approval: Task 1', 'waits on claude:coord for a decision: Which one?'], 'each row names the agent it waits on');
+});
+
+// DH-1750 criterion 5: the List leads with Needs you and With agents, a row per waiting item naming whom it waits on,
+// and a row title wraps to at most two lines.
+test('the List leads with a Needs you group and a With agents group, and a row title clamps to two lines', () => {
+  const tasks = [{ id: 'DH-1', title: 'Idea one', stage: 'IDEA' }, { id: 'DH-2', title: 'Refine two', stage: 'REFINING' }, { id: 'DH-3', title: 'Verify three', stage: 'VERIFY' }];
+  const waiting = [{ id: 'DH-2', outcome: 'Decision', result: 'Pick one', waitsOn: 'human:robert', person: true },
+    { id: 'DH-3', outcome: 'PO approval', result: 'Verify three', waitsOn: 'claude:coord', person: false }];
+  const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', ...splitWaiting(waiting) }, { read: () => ({ tasks }), selected: null, ctx: {} }));
+  const all = groups(list);
+  assert.deepEqual(all.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 1], ['with-agents', 'With agents', 1], ['IDEA', 'IDEA', 1], ['REFINING', 'REFINING', 1], ['VERIFY', 'VERIFY', 1]], 'the waiting groups come first');
+  assert.deepEqual(rows(all[0].rows).map((r) => [r.id, r.href, r.title, r.reason]), [['DH-2', '/p/shop/tasks?task=DH-2&amp;layout=list', 'Refine two', 'waits on human:robert for a decision: Pick one']], 'a Needs you row links its task and names whom it waits on');
+  assert.deepEqual(rows(all[1].rows).map((r) => [r.id, r.title, r.reason]), [['DH-3', 'Verify three', 'waits on claude:coord for PO approval: Verify three']], 'a With agents row too');
+  assert.deepEqual(rows(list).filter((r) => r.selected).map((r) => r.id), ['DH-2'], 'the selected task is marked in its stage group only');
+  const title = /(?:^|\n)\.row-title\{([^}]*)\}/.exec(TASKS_VIEW.style)?.[1] ?? '';
+  assert.match(title, /-webkit-line-clamp:2;line-clamp:2;overflow:hidden/, 'a row title shows at most two lines');
+  assert.ok(!title.includes('white-space:nowrap'), 'and wraps rather than cutting to one line');
 });
 
 // DH-1342: the Tasks route in-process over a fake pinned read; the pane reads find nothing, so it stays small.

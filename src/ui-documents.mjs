@@ -131,7 +131,7 @@ const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(
 const startsBlock = (line, next) => FENCE.test(line) || HEADING.test(line) || RULE.test(line) || /^ {0,3}>/.test(line) || ITEM.test(line)
   || (line.includes('|') && next !== undefined && next.includes('-') && TABLE_RULE.test(next) && next.includes('|'));
 
-const PRESENTATIONAL = /<\/?(?:p|div|span|center|br|img|em|strong|b|i|sub|sup)(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>/gi;
+const PRESENTATIONAL = /<\/?(?:p|div|span|center|br|img|picture|source|em|strong|b|i|sub|sup)(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>/gi;
 const PRESENTATIONAL_LEAD = new RegExp(`^${PRESENTATIONAL.source}`, 'i');
 
 // Blocks: fenced code, headings, rules, tables, quotes, nested lists and paragraphs. Anything else, including raw HTML

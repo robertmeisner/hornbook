@@ -1171,7 +1171,7 @@ function briefPlan(model) {
     parallel.push(t.id);
     picked.push({ paths });
   }
-  const refine = byOrdinal(model).filter((t) => model.derived(t.id).stage === 'REFINING').map((t) => t.id).slice(0, 5);
+  const refine = byOrdinal(model).filter((t) => { const d = model.derived(t.id); return d.stage === 'REFINING' && !d.groomHold; }).map((t) => t.id).slice(0, 5);
   return { claim: candidates.map((t) => t.id).slice(0, 5), parallel, refine };
 }
 
@@ -1626,7 +1626,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing', 'evidence'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing', 'groom-hold', 'evidence'];
 
 // --- refreshing a task branch after a release ---
 
@@ -3675,6 +3675,23 @@ const commands = {
       ? `recorded delegation for ${scope}: effective, ${opts.delegate} acts as ${role} on ${shown}${scope === '*' ? ' (applies only to the tasks where the delegating person holds the role)' : ''}`
       : `recorded delegation for ${scope}, but it grants no authority: ${actor.id} ${scope === '*' ? 'holds the role on no task' : `does not hold the ${role} role of ${scope}`} as a person; ${route}`);
   },
+  // A groom hold (DH-1627): the pump, hb deliver and the brief's refine plan leave a held REFINING task alone until --clear.
+  'groom-hold'(opts) {
+    const id = opts._[0];
+    const reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+    if (!id || !reason) throw new Error('usage: groom-hold <id> --reason "<why>" [--clear] --as <coordinator or PO>');
+    const cleared = !!opts.clear;
+    const actor = makeActor(opts, call.env);
+    write(opts, actor, (model) => {
+      const d = model.derived(task(model, id).id);
+      // A receipt written while the task is paused would not count (validReceipts), so none is written.
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a groom hold is recorded only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
+      if (d.stage !== 'REFINING') throw refuse(`${id} is ${d.stage}; a groom hold is recorded only on a REFINING task`);
+      decides(model, id, actor, ['coordinator', 'po'], 'hold the groom of');
+      return { message: `${cleared ? 'Clear the groom hold of' : 'Hold the groom of'} ${id}`, changes: [newReceipt('groom-hold', id, { reason, ...(cleared && { cleared: true }) }, actor, coordinatorFor(model, task(model, id), actor.id) ? 'coordinator' : 'po')] };
+    });
+    print(opts, { id, type: 'groom-hold', reason, cleared }, cleared ? `cleared the groom hold of ${id}` : `${id} is held from grooming (${reason}); clear it with hb task groom-hold ${id} --clear --reason "<why>"`);
+  },
   override(opts) { control(opts, 'dependency-override', (model, id, actor) => { decides(model, id, actor, ['coordinator', 'po'], 'override'); return { dependency: opts.dependency, reason: opts.reason, channel: opts.channel }; }); },
 
   list(opts) {
@@ -3682,7 +3699,7 @@ const commands = {
     const row = (t, depth) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
-        labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
+        labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), groomHold: d.groomHold ?? null, depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
@@ -4540,6 +4557,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge;
                                        --drift also merges newer target commits into a branch already on the active release
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
+  groom-hold <id> --reason "<why>" [--clear]
+                                       the coordinator or PO holds a REFINING task from automatic grooming (hb pump, hb deliver,
+                                       the brief's refine plan) until --clear; it blocks no record written by hand
   fast-lane <id> --attest observable | --attest signs | --full
                                        coordinator or PO selects after inspecting criteria (observable), selects an eligible
                                        proposal under auto (signs), or returns to the full route

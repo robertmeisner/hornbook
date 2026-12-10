@@ -71,13 +71,13 @@ These steps follow this release’s claim baseline. A fresh claim without its ow
 
 ## Updates
 
-At least once a week run `hb outdated` and check Hornbook builder and base updates by the source procedure. Read release notes, the update delta and changelog; use a tracked normal task and checks; activate after active runs drain. Record date and outcome in task Implementation Notes. Recorded spend and publication or new-recipient authority apply; no automatic global host software updates. The update instructions are in `guide.md`.
+At least once a week run `hb outdated` and check Hornbook builder and base updates by the source procedure. Read release notes, the update delta and changelog; use a tracked normal task and checks; activate right after it lands, with runs in flight. Record date and outcome in task Implementation Notes. Recorded spend and publication or new-recipient authority apply; no automatic global host software updates. The update instructions are in `guide.md`.
 
 ## This release
 
-- Release: `hornbook-0.12.412`.
-- Lock fingerprint: `b7a91b4440bc8f0af2037bc27c8e27fc86797f7f9ae8338de4b6071e9ee8a05a`.
-- Builder version: `0.12.412`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.413`.
+- Lock fingerprint: `2740fde4b25af255ab1c1c78925c40e69a6cbd300881b072bfa1ec7cc32b1b21`.
+- Builder version: `0.12.413`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,9 +90,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-7f227a23c4c1, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-9a794c232a37, enabled.
-- `backlog`: backlog, version local-0060dae9975a, enabled.
-- `delivery`: plugin, version local-e917668bdaa9, enabled.
-- `workflows`: workflows, version local-d3e46ce1c151, enabled.
+- `backlog`: backlog, version local-a767dbbdf6ce, enabled.
+- `delivery`: plugin, version local-52b4a755eaed, enabled.
+- `workflows`: workflows, version local-9da6d1a4f997, enabled.
 - `authoring`: skills, version local-2bb4010a4db8, enabled.
 
 ### Workflows

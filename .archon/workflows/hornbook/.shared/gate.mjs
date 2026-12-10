@@ -1823,6 +1823,8 @@ const observationId = (prefix, criterion) => {
 // (carried.json) and every blocker and should finding of this run's earlier rounds, each with the full reference a
 // reviewer names it by and the draft its citations point into. Every round shows all of them, also those found resolved
 // in an earlier draft, because only a check of the current draft settles a finding.
+// A should finding is listed so a reviewer can name it repaired and it leaves the advice list (DH-1719); a question is not.
+const listable = (f) => ['blocker', 'should'].includes(f.severity) && f.kind !== 'question';
 function openList(outDir, n, run) {
   let carried = [];
   try { carried = readJson(path.join(outDir, 'carried.json')).findings ?? []; } catch { /* nothing carried */ }
@@ -1832,11 +1834,11 @@ function openList(outDir, n, run) {
       let saved;
       try { saved = readJson(path.join(outDir, 'rounds', String(k), `${g}.json`)); } catch { continue; }
       for (const f of saved.findings ?? []) {
-        if (BLOCKING.has(f.severity)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
+        if (listable(f)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
       }
     }
   }
-  return [...carried.filter((f) => typeof f?.ref === 'string' && BLOCKING.has(f.severity)), ...own];
+  return [...carried.filter((f) => typeof f?.ref === 'string' && listable(f)), ...own];
 }
 // The list check-proposal saved for round n; an earlier saved round without one shows nothing.
 const shownList = (outDir, n) => { try { return readJson(path.join(outDir, 'rounds', String(n), 'open.json')).findings ?? []; } catch { return []; } };
@@ -2738,9 +2740,9 @@ async function saveGrill(outDir, node, raw) {
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
-// A round whose reviewers (both, or grill-structure alone on the combined grill route) left no blocker or should finding,
-// whose drafts fit and whose listed earlier findings were all named as resolved has nothing to merge and settles: its
-// synthesis is the reviewers' own nits, and the synthesize
+// A round whose reviewers (both, or grill-structure alone on the combined grill route) left no blocker finding, whose
+// drafts fit and whose listed earlier blocker findings were all named as resolved has nothing to merge and settles, with
+// any should findings left as advice: its synthesis is the reviewers' own should and nit findings, and the synthesize
 // model step is skipped. Any other round goes to the model, because the next round's synthesis continues that session.
 // Returns the quiet round's findings, or null.
 async function quietRound(outDir, n) {

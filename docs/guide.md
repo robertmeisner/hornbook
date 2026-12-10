@@ -183,6 +183,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [Goal questions and reviews](guide/roles.md#goal-questions-and-reviews)
   - [The optimisation log](guide/roles.md#the-optimisation-log)
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
+- [`guide/optimise-review.md`](guide/optimise-review.md): `hb optimise review --as <you>` measures each due optimisation entry from the run records, settles it as works, fails or unclear, and files an improvement or an hb draft for a new drop.
 - [`guide/retro.md`](guide/retro.md): The read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, writes a delivery retrospective and a list of proposals; `hb pump` also starts it at the `deliveryRetro` cadence in `hornbook.json`.
   - [Running it](guide/retro.md#running-it)
   - [Cadence](guide/retro.md#cadence)

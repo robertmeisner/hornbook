@@ -74,6 +74,7 @@ import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, run
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
 import { retroFile, retroList, retroText } from '../src/retro-file.mjs';
+import { optimiseReview, reviewText } from '../src/optimise-review.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -369,6 +370,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   retro <run-id> [--file <n> --as host:name] [--json]
     the numbered proposals of a passed hornbook-retro run; --file files a task or bug proposal as an idea task
     (a bug labelled hb-bug, with its whole draft), once each; it never publishes and a workflow step cannot file
+  optimise review --as host:name [--json]  measure each due optimisation entry, settle it and file the action for a new drop
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
@@ -577,6 +579,7 @@ const HELP = {
   suggestions: 'hb suggestions [--json]',
   intake: 'hb intake github --label <label> --as host:name [--json]',
   retro: 'hb retro <run-id> [--file <n> --as host:name] [--json]',
+  optimise: 'hb optimise review --as host:name [--json]',
   projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
@@ -634,6 +637,7 @@ const EXAMPLE = {
   suggestions: 'hb suggestions --json',
   intake: 'hb intake github --label hb-intake --as claude:coordinator',
   retro: 'hb retro <run-id>, then hb retro <run-id> --file 2 --as claude:coordinator (an optimisation proposal goes to hb task optimise; an hb bug reaches GitHub only on a person\'s approval in chat)',
+  optimise: 'hb optimise review --as claude:coordinator',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
@@ -1478,6 +1482,12 @@ const commands = {
     if (opts.json) return show(r);
     console.log(`filed proposal ${r.proposal} (${r.kind}) as ${r.task}${r.labels.length ? `, labelled ${r.labels.join(', ')}` : ''}: ${r.title}`);
     if (r.kind === 'bug') toStderr(`next: offer ${r.task} to a person in chat; file the GitHub issue only on their approval and record the link and their words in ${r.task}`);
+  },
+  // The optimisation log's due entries measured and settled, and a new drop's action filed (DH-1742).
+  optimise() {
+    if (args.length !== 1 || args[0] !== 'review') throw Object.assign(new Error(`usage: ${HELP.optimise}`), { exitCode: 2 });
+    const r = optimiseReview(project, { actor: opts.as ?? process.env.HB_ACTOR });
+    if (opts.json) show(r); else console.log(reviewText(r));
   },
   projects() {
     const rows = projectsList();

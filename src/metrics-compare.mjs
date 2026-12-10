@@ -113,7 +113,8 @@ function pair(before, after, by, outside) {
       const row = entry[name];
       if (!row) return null;
       const observed = !outside(name, row.measureId);
-      return { value: row.value, sampleSize: row.sampleSize, sourceCoverage: row.sourceCoverage, observed,
+      // eligibleCount is the sample a rate stands on (a first-pass rate's sampleSize counts only the passes).
+      return { value: row.value, sampleSize: row.sampleSize, ...(typeof row.eligibleCount === 'number' && { eligibleCount: row.eligibleCount }), sourceCoverage: row.sourceCoverage, observed,
         complete: row.sourceCoverage === 'complete' && observed };
     };
     const [b, a] = [side('before'), side('after')];

@@ -683,11 +683,13 @@ const ASSESSED = ['hornbook-adjudicate', 'hornbook-recheck'];
 // hb runs recent: this project's ended runs, newest end first, so a long build that just ended is on top. Each row has
 // its end time, task and title, workflow, verdict, duration and the next step the coordinator owes, if one is owed.
 // Read only: it writes no brief snapshot. A part that cannot be read leaves its column empty and says why.
-export function recentRuns(project, { limit = 20, now = new Date().toISOString(), archon } = {}) {
-  const listing = runList(archon ?? defaultArchon(project, 1000));
-  const read = batchReader(project, [briefRead(true, now), LIST_ALL]);
+// The run list is read in the background while the backlog is read, then taken (DH-1631), so the slower read alone counts.
+export function recentRuns(project, { limit = 20, now = new Date().toISOString(), archon, read = null } = {}) {
+  const client = archon ?? prefetchedArchon(project, 1000);
+  read ??= batchReader(project, [briefRead(true, now), LIST_ALL]);
   const backlog = part(() => backlogOf(project, { fetch: true, now, read }));
   const tasks = part(() => new Map(read(LIST_ALL).tasks.map((t) => [t.id, t])));
+  const listing = runList(client);
   const unavailable = [backlog, tasks].filter((p) => p.unavailable).map((p) => `backlog: ${p.unavailable}`).slice(0, 1);
   const verdicts = checkedRuns(project);
   // A run the ledger names has its receipts; an assessment is confirmed only that way, as its inspection writes a verdict too.

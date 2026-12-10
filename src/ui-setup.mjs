@@ -600,7 +600,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup code.route-ref{display:inline-block;min-width:14ch;white-space:normal;overflow-wrap:anywhere}
 .setup .auth .type{white-space:nowrap}
 .setup .sub{display:block;margin-top:3px;font-size:12px}
-@container (max-width:620px){table.setup-table thead{display:none}table.setup-table,table.setup-table tbody,table.setup-table tr,table.setup-table td{display:block}table.setup-table tr{padding:6px 0;border-bottom:1px solid var(--line)}table.setup-table tbody tr:last-child{border-bottom:0}table.setup-table td{padding:3px 12px;border-bottom:0}table.setup-table td[data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}table.setup-table code{white-space:normal;overflow-wrap:break-word}}
+@container (max-width:620px){table.setup-table thead{display:none}table.setup-table,table.setup-table tbody,table.setup-table tr,table.setup-table td{display:block}table.setup-table tr{padding:6px 0;border-bottom:1px solid var(--line)}table.setup-table tbody tr:last-child{border-bottom:0}table.setup-table td{padding:3px 12px;border-bottom:0}table.setup-table td[data-label]::before{content:attr(data-label);display:block;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}table.setup-table code{white-space:normal;overflow-wrap:break-word}}
 .setup .state{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 .setup .state.ok{background:var(--state-ok-bg);color:var(--state-ok)}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}

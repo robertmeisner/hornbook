@@ -2,6 +2,7 @@
 // module, so the changed tier selects them when a src/ui-*.mjs view module changes, and not for their UI start alone.
 // DH-1703: a change to a document the copied-documents rule reads selects test/backlog-documents.test.mjs.
 // DH-1777: a change to a shipped workflow file selects the workflow description tests.
+// DH-1854: a change to a guide page or the guide index selects the opening-summary rule's test.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -34,6 +35,7 @@ write('test/other.test.mjs', "import { other } from '../src/other.mjs';\n");
 // Documents the copied-documents rule reads, one it does not, and the rule's test.
 for (const doc of ['README.md', 'docs/guide.md', 'docs/guide/local-remote.md', 'docs/costs.md']) write(doc, '# doc\n');
 write('test/backlog-documents.test.mjs', '\n');
+write('test/guide-index.test.mjs', '\n');
 // A shipped workflow file, another file in its folder, and the workflow description tests.
 write('components/workflows/demo/demo.yaml', 'name: demo\n');
 write('components/workflows/demo/notes.md', '# notes\n');
@@ -74,6 +76,13 @@ test('a change to a document the copied-documents rule reads selects its test', 
 test('a change to a document the copied-documents rule does not read does not select its test', () => {
   change('docs/costs.md', '# changed\n', 'change docs/costs.md');
   assert.ok(!changedSelection(base, dir).files.includes('test/backlog-documents.test.mjs'));
+});
+
+test('a change to a guide page or the guide index selects the opening-summary rule test', () => {
+  for (const doc of ['docs/guide/local-remote.md', 'docs/guide.md']) {
+    change(doc, '# changed\n', `change ${doc}`);
+    assert.ok(changedSelection(base, dir).files.includes('test/guide-index.test.mjs'), doc);
+  }
 });
 
 const ABOUT_TESTS = ['test/workflow-about-shipped.test.mjs', 'test/workflow-about.test.mjs'];

@@ -75,7 +75,7 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
   // A step cannot leave its agent CLI half updated if the step's process tree ends.
   // A Claude step compacts its context at 20 percent of the ~1,000,000-token window Claude Code assumes for Opus 5.5
   // and an unrecognized model ID such as deepseek-flash, about 200,000 tokens, instead of re-reading 300,000-480,000.
-  // The percentage, not CLAUDE_CODE_AUTO_COMPACT_WINDOW, because the pinned Archon 0.17.2 deletes every CLAUDE_CODE_*
+  // The percentage, not CLAUDE_CODE_AUTO_COMPACT_WINDOW, because the pinned Archon 0.18.0 deletes every CLAUDE_CODE_*
   // variable except CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK and CLAUDE_CODE_USE_VERTEX at startup.
   const pct = env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
   return {
@@ -84,8 +84,9 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
   };
 }
 
-// The Claude Code executable the pinned Archon 0.17.2 provider starts, in its order: a non-empty CLAUDE_BIN_PATH, then
-// `assistants.claude.claudeBinaryPath` in its config, then <home>/.local/bin/claude. It never reads PATH. A config file
+// The Claude Code executable Archon's provider starts, in the 0.17.2 order: a non-empty CLAUDE_BIN_PATH, then
+// `assistants.claude.claudeBinaryPath` in its config, then <home>/.local/bin/claude. It never reads PATH; the pinned
+// 0.18.0 also tries the `claude` on PATH after those, which this check does not follow yet (a DH-1802 follow-up). A config file
 // or Archon .env line that names one gives 'configured': only its presence is noticed, as hb has no YAML parser. With
 // nothing found the result is the home file, which the check finds missing.
 export function claudeBinary(env, configFiles = []) {

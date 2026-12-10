@@ -13,14 +13,14 @@ nodes:
     bash: |
       set -euo pipefail
       held=$(node --input-type=module -e "import fs from 'node:fs';import {STATE_DIRS} from './.archon/workflows/hornbook/.shared/names.mjs';const d=STATE_DIRS.find((d)=>fs.existsSync(d+'/ledger.json'));process.stdout.write(d?String(JSON.parse(fs.readFileSync(d+'/ledger.json','utf8')).release):'')")
-      if [ "$held" = "hornbook-0.12.421" ]; then
-        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.421 affc4540d6ecb869621d67c573e1e2ff1a2aa6b8c3f600164db5c7a74c1a5223
+      if [ "$held" = "hornbook-0.12.422" ]; then
+        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.422 387bfc3bdb73a3bd5744af8f57828f91eb5f946b3bde038ba881a6826658475d
         node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
       else
         head=$(git rev-parse --verify "${HB_WORKFLOW_REFS:-refs/remotes/origin}/${HB_INTEGRATION_BRANCH:?HB_INTEGRATION_BRANCH is not set}^{commit}")
         mkdir -p "$ARTIFACTS_DIR/release-gate"
         git archive "$head" .archon/workflows/hornbook/.shared | tar -x -C "$ARTIFACTS_DIR/release-gate"
-        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.421 affc4540d6ecb869621d67c573e1e2ff1a2aa6b8c3f600164db5c7a74c1a5223 "$head"
+        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.422 387bfc3bdb73a3bd5744af8f57828f91eb5f946b3bde038ba881a6826658475d "$head"
         node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS" "$head"
       fi
 
@@ -68,7 +68,9 @@ nodes:
 
   # Runs after a skipped resolve too (a clean merge). Prints exactly `merged` (committed and checked) or `repair` (the
   # resolver's merge failed one check and stays in progress, conflict-check-repair.json names it; a repaired merge that
-  # still fails a check is then committed for a build by the final gate); any other refusal writes conflict-handoff.json
+  # still fails a check is then committed for a build by the final gate). A merge made without an agent (state clean) whose
+  # check fails with an exit code in time is committed for a build here and prints `merged` (conflict-build.json, DH-1853);
+  # any other refusal writes conflict-handoff.json
   # and fails here. conflict-finish checks the merged tree against the release origin/<integration>
   # holds, not this run's release, so hb run starts this workflow on a task branch one release behind when the branch's
   # own copy carries the line below.

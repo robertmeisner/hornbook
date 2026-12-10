@@ -12,6 +12,7 @@ import { setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
 import { dateText } from '../src/ui-components.mjs';
+import { SETUP_VIEW } from '../src/ui-setup.mjs';
 import { HARNESS_GITIGNORE, readJson, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
@@ -134,6 +135,13 @@ const rowOf = (html, name) => {
   assert.ok(at >= 0, `a row names ${name}`);
   return html.slice(html.lastIndexOf('<tr>', at), html.indexOf('</tr>', at));
 };
+// DH-1834: the one Sources and guides fold after the parts, and the row in it that names one part's sources and guides.
+const foldOf = (body) => {
+  const m = /<details class="setup-sources">[\s\S]*?<\/details>/.exec(body);
+  assert.ok(m, 'the view has the Sources and guides fold');
+  return m[0];
+};
+const sourcesOf = (body, title) => rowOf(foldOf(body), `<strong>${title}</strong>`);
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", mdash: '—', ldquo: '“', rdquo: '”', middot: '·' };
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&(#?\w+);/g, (m, e) => ENTITIES[e] ?? m).replace(/\s+/g, ' ').trim();
 
@@ -262,24 +270,23 @@ test('links case: each part links to a guide heading under /p/<project>/ that ex
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at }) => {
     const body = main((await settled(at('/p/shop/setup'))).body);
-    const linked = { release: 'docs/guide/updating.md#keeping-the-harness-up-to-date', components: 'docs/guide/customising.md#guards-in-workflow-steps', roles: 'docs/guide/roles.md#roles-and-the-skill-of-each-role' };
+    const linked = { 'Release and builder': 'docs/guide/updating.md#keeping-the-harness-up-to-date', Components: 'docs/guide/customising.md#guards-in-workflow-steps', 'Roles and delegations': 'docs/guide/roles.md#roles-and-the-skill-of-each-role' };
     for (const [id, target] of Object.entries(linked)) {
-      const head = /<div class="part-head">[\s\S]*?<\/div><\/div>/.exec(partOf(body, id))[0];
-      const href = /<a class="guide-link" href="([^"]+)"/.exec(head)?.[1];
+      const href = /<a class="guide-link" href="([^"]+)"/.exec(sourcesOf(body, id))?.[1];
       assert.equal(href, `/p/shop/docs/${target}`, `${id} links its guide section`);
       const [file, anchor] = href.split('#');
       const doc = await get(at(file));
       assert.equal(doc.status, 200, `${file} is served at the pinned commit`);
       assert.ok(doc.body.includes(`id="${anchor}"`), `${file} has the heading ${anchor}`);
     }
-    const accounts = partOf(body, 'accounts');
+    const accounts = sourcesOf(body, 'Accounts and keys');
     assert.ok(!accounts.includes('class="guide-link"'));
     assert.match(text(accounts), /Guide “Reading hb doctor”: docs\/guide\/getting-started\.md has no such heading/);
-    const models = partOf(body, 'models');
+    const models = sourcesOf(body, 'Models');
     assert.ok(!models.includes('class="guide-link"'), 'a guide file the project lacks is never linked');
     assert.match(text(models), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/);
     assert.ok(!/Spend limits|Jev mode/.test(text(models)), 'the models part names only its own guide link');
-    const settings = partOf(body, 'settings');
+    const settings = sourcesOf(body, 'Settings');
     assert.ok(!settings.includes('class="guide-link"'));
     for (const heading of ['Spend limits', 'Jev mode']) assert.match(text(settings), new RegExp(`Guide “${heading}”: docs/guide/models\\.md is not in this project's committed documents`));
   });
@@ -331,11 +338,81 @@ test('parts case: the part titles read in order, accounts and keys sit in separa
       assert.equal(has, id === 'profiles', `the profile routes table is ${id === 'profiles' ? '' : 'not '}in the ${id} part`);
     }
     for (const id of SECTIONS.slice(0, 4)) {
-      const m = /<\/div><\/div>\s*<p class="part-def">([^<]+)<\/p>/.exec(partOf(body, id));
+      const m = /<\/a><\/div>\s*<p class="part-def">([^<]+)<\/p>/.exec(partOf(body, id));
       assert.ok(m, `the ${id} part opens with its definition`);
       assert.match(m[1], /^[A-Z][^.]+\.$/, `the ${id} definition is one sentence: ${m?.[1]}`);
     }
   });
+});
+
+// DH-1834: the explaining sentences the page no longer shows; the manual's Setup page says them.
+const MOVED_NOTES = [
+  'The pinned versions are shown. Updates on GitHub is checked at most once a day',
+  'A key is named present or missing in the UI process, never shown; its presence does not prove API access.',
+  "A key's presence in the UI process is configuration only; it does not prove API access.",
+];
+// The sources each part was read from, as the fold names them for shop's release.
+const SOURCES = {
+  'How your work runs': ['the release record of rel-shop-7', "the release's provider-profiles.json", 'the run journal runs.jsonl', 'hb doctor --json, read at', 'the page environment (names only)'],
+  'Accounts and keys': ['the release record of rel-shop-7', 'harness.json', 'hb doctor --json, read at', 'the page environment (names only)'],
+  Models: ['the release record of rel-shop-7', "the release's provider-profiles.json", 'the run journal runs.jsonl', 'hb doctor --json, read at'],
+  'Run profiles': ['harness.json', 'hb doctor --json, read at', 'the run journal runs.jsonl', 'the page environment (names only)'],
+  'Release and builder': ['the release record of rel-shop-7', 'hb doctor --json, read at'],
+  Components: ['the release record of rel-shop-7', 'hb doctor --json, read at'],
+  Settings: ['harness.json', "the ledger's hb.json at", 'the task script brief --json'],
+  'Roles and delegations': ['the task script start --json', 'the task script brief --json'],
+};
+
+test('one help link case: each part holds one How this works link and no guide label, its sources and guides sit in one closed fold after the last part, and no part is wide', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    for (const id of SECTIONS) {
+      const part = partOf(body, id);
+      assert.equal(part.split('class="how-link"').length - 1, 1, `the ${id} part holds one help link`);
+      assert.ok(!/guide-link|guide-missing/.test(part), `the ${id} part holds no guide label`);
+      assert.ok(!part.includes('<p class="source">'), `the ${id} part names no sources of its own`);
+    }
+    assert.deepEqual([...body.matchAll(/<section class="([^"]*)" id="/g)].map((m) => m[1]), SECTIONS.map(() => 'setup-part'), 'no part carries the wide class');
+    const folds = body.match(/<details class="setup-sources"[^>]*>/g) ?? [];
+    assert.deepEqual(folds, ['<details class="setup-sources">'], 'one Sources and guides fold, closed');
+    const fold = foldOf(body);
+    assert.ok(body.indexOf(fold) > body.lastIndexOf('</section>'), 'the fold comes after the last part');
+    assert.match(fold, /^<details class="setup-sources"><summary>Sources and guides<\/summary>/);
+    assert.equal((fold.match(/<tr>/g) ?? []).length - 1, TITLES.length, 'one row per part under the header row');
+    for (const title of TITLES) {
+      const row = text(sourcesOf(body, title));
+      assert.ok(row.startsWith(title), `the row names ${title}`);
+      for (const source of SOURCES[title]) assert.ok(row.includes(source), `the ${title} row names ${source}: ${row}`);
+    }
+    assert.match(sourcesOf(body, 'Components'), /<a class="guide-link" href="\/p\/shop\/docs\/docs\/guide\/customising\.md#guards-in-workflow-steps">/, 'a row links its guide section');
+    assert.match(text(sourcesOf(body, 'Models')), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/, 'a missing guide file is named in its row');
+  });
+});
+
+// DH-1834: the rules of the view's own style, each as its selectors and declarations; nested @container rules are read as rules.
+const styleRules = () => [...SETUP_VIEW.style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, decl]) => ({ sel: sel.split(',').map((x) => x.trim()), decl }));
+
+test('table header case: Setup table headers and card labels use the Overview and Workflows header look, with no upper case, letter spacing or grey band', () => {
+  const rules = styleRules();
+  const headers = rules.filter((r) => r.sel.some((x) => /^table\.setup-table (thead )?th$/.test(x) || /td\[data-label\]::before$/.test(x)));
+  assert.ok(headers.some((r) => r.sel.includes('table.setup-table thead th')), 'a header rule exists');
+  assert.ok(headers.some((r) => r.sel.some((x) => x.endsWith('td[data-label]::before'))), 'a card label rule exists');
+  for (const r of headers) {
+    for (const bad of ['text-transform:uppercase', 'letter-spacing', 'background:var(--panel-2)']) assert.ok(!r.decl.includes(bad), `${r.sel.join(',')} holds no ${bad}`);
+  }
+  for (const sel of ['table.setup-table thead th', 'table.setup-table td[data-label]::before']) {
+    const decl = headers.filter((r) => r.sel.includes(sel)).map((r) => r.decl).join(';');
+    assert.match(decl, /font-weight:600/, `${sel} has weight 600`);
+    assert.match(decl, /color:var\(--muted\)/, `${sel} is muted`);
+  }
+});
+
+test('one column case: the parts stack in one column at every width', () => {
+  const setupRule = styleRules().filter((r) => r.sel.includes('.setup'));
+  assert.ok(setupRule.length, 'the view styles .setup');
+  for (const r of setupRule) assert.ok(!/repeat\(|auto-fit/.test(r.decl), `.setup lays out one column: ${r.decl}`);
+  assert.ok(!styleRules().some((r) => r.sel.includes('.setup-part.wide')), 'no rule spreads a wide part');
 });
 
 test('components case: each component is exactly one table row with its three explanations in a closed details element', async (t) => {
@@ -390,7 +467,7 @@ test('dates case: the page text holds no YYYY-MM-DD date, and the fixture reset 
     const body = main((await settled(at('/p/shop/setup'))).body);
     assert.doesNotMatch(text(body), /\d{4}-\d{2}-\d{2}/);
     assert.match(text(partOf(body, 'accounts')), /resets 1 Dec 2026, 18:00 UTC/);
-    assert.match(text(partOf(body, 'release')), /hb doctor --json, read at \d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d UTC/);
+    assert.match(text(sourcesOf(body, 'Release and builder')), /hb doctor --json, read at \d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d UTC/);
   }, { updates: async () => SIGN_IN });
 });
 
@@ -449,7 +526,8 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     const body = main(pending.body);
     assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
     assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td>')), 'owner human:robert');
-    for (const id of ['work', 'accounts', 'models', 'profiles', 'release', 'components']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
+    for (const id of ['work', 'accounts', 'profiles', 'release', 'components']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
+    assert.match(text(sourcesOf(body, 'Models')), /hb doctor --json \(being computed\)/, 'the Models row of the fold notes the doctor read is being computed');
     assert.ok(body.includes(REFRESH_TAG), 'the pending view refreshes itself');
     assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
     for (const value of ['signed in', 'signed out', 'rel-shop-6', '0.12.301', 'resets', 'claude: hook current']) assert.ok(!body.includes(value), `no doctor value is shown while it is pending (${value})`);
@@ -594,7 +672,7 @@ test('doctor cache case: a restart reuses the stored doctor result, names when i
   for (const id of ['work', 'release', 'components', 'accounts', 'profiles']) assert.ok(!text(partOf(first, id)).includes('being computed'), `the ${id} part has its doctor places at once`);
   assert.match(text(partOf(first, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
   assert.match(text(rowOf(partOf(first, 'accounts'), '<strong>claude</strong>')), /^claude the usual sign-in signed in none left/);
-  assert.ok(text(partOf(first, 'release')).includes(`hb doctor --json, read at ${dateText(kept.at)} UTC`), 'the view names when the doctor was read');
+  assert.ok(text(sourcesOf(first, 'Release and builder')).includes(`hb doctor --json, read at ${dateText(kept.at)} UTC`), 'the view names when the doctor was read');
 });
 
 test('cache bounds case: a changed lock file or release record, an old entry and a failed read each make the next start read doctor again', async (t) => {
@@ -673,7 +751,7 @@ test('authentication case: one row per profile route with its type, reference an
     ], 'one row per route: profile, type, reference and readiness; an API key is read from the UI process, not from the stored doctor state');
     assert.equal(auth.split('>Default</span>').length - 1, 2, 'the label sits only on the default profile\'s rows');
     assert.ok(!auth.includes('Used by recent runs'), 'with no run journal no profile is marked as the one recent runs use');
-    assert.ok(text(auth).includes("A key's presence in the UI process is configuration only; it does not prove API access."), 'the note says presence does not prove API access');
+    for (const note of MOVED_NOTES) assert.ok(!text(main(res.body)).includes(note), `DH-1834: the manual, not the page, says "${note}"`);
     assert.ok(text(auth).includes('Next ready fallback: none. Skipped: spare (unavailable), lab (unverified).'), 'DH-1565: the block names no ready fallback and why each profile after the default was skipped');
     for (const word of ['subscription', 'fall back', 'falls back']) assert.ok(!text(auth).toLowerCase().includes(word), `the part never says "${word}"`);
     assert.ok(auth.includes('<div class="setup-table-wrap auth"><table class="setup-table">'), 'the block is a Setup table');

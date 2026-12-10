@@ -736,3 +736,23 @@ test('the lane ranks high, then medium or unset, then low, in the ledger\'s orde
   await p.cycle(true);
   assert.deepEqual(p.lanes()[0], 'lane prep DH-5 DH-3 DH-4 DH-6 DH-1');
 });
+
+// DH-1856: a pump that lands and releases releases first, so the repair of a task the lane left out starts on origin's
+// regenerated files, also when the release finds nothing to release.
+test('with pump.release on, the release of a landed lane comes before the conflict repair of the task it left out', async () => {
+  const activates = [{ step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active; hornbook-0.0.1 was active' }];
+  const unchanged = [{ step: 'upgrade', status: 'unchanged', detail: 'nothing was released: hornbook-0.0.1 is current' }];
+  for (const answer of [activates, unchanged]) {
+    const p = project({ verify: ['DH-1', 'DH-2'], releaseOn: true, releases: [answer] });
+    const lane = p.io.lane;
+    p.io.lane = (sub, tasks) => {
+      if (sub !== 'prep') return lane(sub, tasks);
+      const out = lane(sub, ['DH-1']);
+      return { ...out, lines: ['DH-2: conflicts with the lane on app.mjs'], conflicts: [{ task: 'DH-2', at: new Date(NOW).toISOString() }] };
+    };
+    p.io.start = (workflow, task) => { p.calls.push(`start ${workflow} ${task}`); return { run: `run-${workflow}-${task}` }; };
+    await p.cycle(true);
+    const release = p.calls.indexOf('release main'), repair = p.calls.indexOf('start hornbook-conflict DH-2');
+    assert.ok(release >= 0 && repair > release, p.calls.join('\n'));
+  }
+});

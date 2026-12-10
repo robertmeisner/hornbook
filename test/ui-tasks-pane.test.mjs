@@ -266,14 +266,15 @@ test('long criterion: the lead is about 120 characters and never cuts inside an 
 // An attribute's value as a browser reads it.
 const unescape = (v) => v.replace(/&(amp|quot|lt|gt|#39);/g, (_, n) => ({ amp: '&', quot: '"', lt: '<', gt: '>', '#39': "'" })[n]);
 const VOID = new Set(['meta', 'br', 'hr', 'img', 'input', 'link', 'wbr']);
-const detach = (x) => { if (x.parent) { x.parent.children.splice(x.parent.children.indexOf(x), 1); x.parent = null; } };
+// A browser resets an element's scroll position when it is taken out of the page, as here.
+const detach = (x) => { if (x.parent) { x.parent.children.splice(x.parent.children.indexOf(x), 1); x.parent = null; x.scrollLeft = 0; x.scrollTop = 0; } };
 function parse(html, paneTop) {
   const element = (tag, attrs, parent) => {
     const classes = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
     const listeners = {};
     const only = (sel) => { assert.match(sel, /^\.[\w-]+$/, `the stub answers single-class selectors, not ${sel}`); return sel.slice(1); };
     const e = {
-      tag, attrs, parent, children: [], listeners, scrollLeft: 0, scrolled: 0,
+      tag, attrs, parent, children: [], listeners, scrollLeft: 0, scrollTop: 0, scrolled: 0,
       classList: { contains: (c) => classes.has(c), toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); return on; } },
       getAttribute: (n) => (n in attrs ? attrs[n] : null),
       setAttribute: (n, v) => { attrs[n] = String(v); },
@@ -422,6 +423,7 @@ test('DH-1698 bare board: the first click on a board with no task open wraps the
   const board = doc.querySelector('.stage-board'), scroll = doc.querySelector('.stage-scroll'), box = scroll.parentNode;
   const nodes = [...box.children];
   scroll.scrollLeft = 140;
+  scroll.scrollTop = 90;
   assert.equal(fire(page.cardLink('DH-6'), 'click'), true, 'the click is taken over, not followed');
   await settle();
   assert.deepEqual(calls.fetched, [to]);
@@ -435,7 +437,7 @@ test('DH-1698 bare board: the first click on a board with no task open wraps the
   assert.equal(doc.querySelector('.stage-scroll'), scroll, 'its scroll box is the same');
   assert.equal(scroll.parentNode, view.querySelector('.board-col'), 'inside the board column');
   assert.equal(doc.querySelectorAll('.stage-scroll').length, 1, 'and the fetched board is not added');
-  assert.equal(scroll.scrollLeft, 140, 'its scroll position is kept');
+  assert.deepEqual([scroll.scrollLeft, scroll.scrollTop], [140, 90], 'its scroll position is kept, sideways and down (DH-1750: the box scrolls both ways)');
   assert.deepEqual(page.marked(), [to], 'the opened task card is marked current');
   [win.location.pathname, win.location.search] = [bare, ''];
   win.listeners.popstate({});
@@ -443,7 +445,7 @@ test('DH-1698 bare board: the first click on a board with no task open wraps the
   assert.equal(doc.querySelector('.task-pane'), null, 'Back to the board removes the pane');
   assert.equal(doc.querySelector('.tasks-view'), null, 'and the tasks view');
   assert.deepEqual([...box.children], nodes, 'the board nodes are back where they were');
-  assert.equal(scroll.scrollLeft, 140, 'with the scroll position kept');
+  assert.deepEqual([scroll.scrollLeft, scroll.scrollTop], [140, 90], 'with the scroll position kept');
   assert.deepEqual(page.marked(), [], 'and no card marked');
   assert.deepEqual(calls.assigned, [], 'without navigation');
 });

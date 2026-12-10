@@ -2,6 +2,7 @@
 // (works, fails or unclear) with one `hb task optimise confirm`, and turns a newly failed entry into an action: an
 // improvement task, or an hb issue draft when the entry changed something hb ships. No network: a draft stays local.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { activeRelease, taskScript } from './archon.mjs';
 import { readMetricActivations } from './metrics.mjs';
@@ -10,7 +11,6 @@ import { statePath } from './names.mjs';
 import { checkPublic, projectNames } from './public-text.mjs';
 import { improvementConfig } from './retrospect.mjs';
 import { ownCheckout } from './source-release.mjs';
-import { writeFile } from './util.mjs';
 
 const DAY_MS = 86400000;
 const MAX_DAYS = 28;
@@ -113,11 +113,18 @@ export function optimiseReview(project, { actor, env = process.env, task = taskS
     const target = hb ? fileTo(project) : null;
     // Routed as src/suggestions.mjs routes a `harness` item: a draft unless `project`, an improvement too under `both` or `project`.
     if (!hb || target === 'both' || target === 'project') {
-      const body = statePath(project, 'optimise-review', `optimisation-${e.id}.md`);
-      writeFile(body, improvementBody(e, line));
-      const title = `Optimisation ${e.id} made delivery worse: ${oneLine(e.option)}`;
-      const out = task(project, ['improvement', '--title', title.length > 100 ? `${title.slice(0, 97)}...` : title, '--body', body,
-        '--cause', `optimisation:${e.id}`, '--json', '--as', actor]);
+      // The body goes to a temporary folder, removed after filing: a file in the checkout would leave it dirty.
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-optimise-review-'));
+      let out;
+      try {
+        const body = path.join(dir, `optimisation-${e.id}.md`);
+        fs.writeFileSync(body, improvementBody(e, line));
+        const title = `Optimisation ${e.id} made delivery worse: ${oneLine(e.option)}`;
+        out = task(project, ['improvement', '--title', title.length > 100 ? `${title.slice(0, 97)}...` : title, '--body', body,
+          '--cause', `optimisation:${e.id}`, '--json', '--as', actor]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
       row.improvement = { filed: !!out?.filed, task: out?.task ?? null };
       if (out?.filed) counts.improvementsFiled++;
     }

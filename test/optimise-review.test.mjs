@@ -11,6 +11,7 @@ import { events, fresh, optimise } from './backlog-optimisation-helpers.mjs';
 import { optimiseReview, reviewText, settle } from '../src/optimise-review.mjs';
 import { checkPublic } from '../src/public-text.mjs';
 import { statePath } from '../src/names.mjs';
+import { HARNESS_GITIGNORE } from '../src/util.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const HOUR = 3600000;
@@ -88,7 +89,11 @@ test('4: a new drop naming a hornbook workflow writes one public draft outside h
   const worse = report(row('flow.cycle_time', 20 * HOUR, 40 * HOUR));
   const p = fresh();
   add(p, option, ['--date', '2026-11-01']);
+  // As an installed project has it: the state folder's .gitignore ignores upstream/, where drafts go.
+  fs.writeFileSync(statePath(p.project, '.gitignore'), HARNESS_GITIGNORE);
+  const clean = gitStatus(p.project);
   const r = review(p, { now: at('2026-11-15T12:00:00Z'), compare: worse });
+  assert.equal(gitStatus(p.project), clean);
   const draft = statePath(p.project, 'upstream', 'optimisation-O1.md');
   const text = fs.readFileSync(draft, 'utf8');
   assert.match(text, /^# hornbook-fast: an experiment with it made delivery worse$/m);
@@ -100,7 +105,9 @@ test('4: a new drop naming a hornbook workflow writes one public draft outside h
 
   const own = fresh();
   add(own, option, ['--date', '2026-11-01']);
+  const ownClean = gitStatus(own.project);
   const mine = review(own, { now: at('2026-11-15T12:00:00Z'), compare: worse, own: () => true });
+  assert.equal(gitStatus(own.project), ownClean);
   assert.deepEqual([mine.counts.draftsWritten, mine.counts.improvementsFiled, mine.needsCoordinator.length], [0, 1, 0]);
   assert.equal(fs.existsSync(statePath(own.project, 'upstream', 'optimisation-O1.md')), false);
 });

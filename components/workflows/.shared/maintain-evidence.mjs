@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { statePath } from './names.mjs';
+import { UPKEEP } from './maintain-upkeep.mjs';
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -190,6 +191,7 @@ export const COLLECTORS = {
     return [...ctx.recent].filter(([dir]) => roots.some((r) => inside(dir, r)))
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).map(([dir, bytes]) => ({ path: dir, bytes }));
   },
+  ...UPKEEP, // processes, optimisation, claims, overlaps (DH-1676)
 };
 
 // The workspace a run's artifacts folder lies in: <workspace>/artifacts/runs/<run>.

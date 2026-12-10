@@ -457,7 +457,12 @@ export function validate(m, MANIFEST = 'the manifest') {
       if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) fail(`${id}: overlay.${file} must be an object patch`);
       checkPatchKeys(id, file, patch, fail);
     }
-    if (c.licenseDecision !== undefined && !(typeof c.licenseDecision === 'string' && c.licenseDecision.trim())) fail(`${id}: licenseDecision must be a reason string`);
+    // DH-1618: a plugin's Codex hooks file, a path inside the component that the build reads and copies with its folder.
+    if (c.codexHooks !== undefined) {
+      if (c.kind !== 'plugin') fail(`${id}: codexHooks is for a plugin component`);
+      if (!repoRelative(c.codexHooks)) fail(`${id}: codexHooks ${JSON.stringify(c.codexHooks)} must be a relative path inside the component, with no "." or ".." part`);
+    }
+    if (c.licenseDecision !== undefined &&!(typeof c.licenseDecision === 'string' && c.licenseDecision.trim())) fail(`${id}: licenseDecision must be a reason string`);
     // DH-1391: the texts the Setup view shows for the component.
     for (const f of COMPONENT_TEXTS) if (c[f] !== undefined && !(typeof c[f] === 'string' && c[f].trim())) fail(`${id}: ${f} must be a nonblank string`);
     if (c.source.commit !== undefined) {

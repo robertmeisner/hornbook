@@ -1,4 +1,4 @@
-// DH-1671: readLedgerHistory keeps its stable git answers in <git common dir>/hb/cache/history-answers.json between reads.
+// DH-1671: readLedgerHistory keeps its stable git answers in <git common dir>/hb/cache/history-answers-2.json between reads.
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { makeLedgerFixture } from './ledger-history-fixture.mjs';
 
 const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
-const answersFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-answers.json');
+const answersFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-answers-2.json');
 const readAnswers = (f) => JSON.parse(fs.readFileSync(answersFile(f), 'utf8'));
 
 // The gate git processes (their arguments) readLedgerHistory starts; `onGate(args, n)` runs before the nth one starts.
@@ -81,8 +81,8 @@ test('AC #3 a corrupt or other-format answers file is ignored and replaced', () 
   const f = deliveredTask('bad-cache');
   const fresh = read(f).history;
   const saved = readAnswers(f);
-  assert.equal(saved.format, 1);
-  for (const bad of ['{"format": 1, "answers": {', JSON.stringify({ format: 2, answers: Object.fromEntries(Object.keys(saved.answers).map((k) => [k, 7])) })]) {
+  assert.equal(saved.format, 2);
+  for (const bad of ['{"format": 2, "answers": {', JSON.stringify({ format: 3, answers: Object.fromEntries(Object.keys(saved.answers).map((k) => [k, 7])) })]) {
     fs.writeFileSync(answersFile(f), bad);
     assert.deepEqual(read(f).history, fresh);
     assert.deepEqual(readAnswers(f), saved);
@@ -95,7 +95,7 @@ test('AC #3 an entry that fails its validator is asked again, and a save keeps t
   const saved = readAnswers(f).answers;
   const [count] = Object.keys(saved).filter((k) => k.startsWith('c:'));
   const other = `a:${'1'.repeat(40)}:${'2'.repeat(40)}`;
-  fs.writeFileSync(answersFile(f), JSON.stringify({ format: 1, answers: { ...saved, [count]: -1, [other]: true } }));
+  fs.writeFileSync(answersFile(f), JSON.stringify({ format: 2, answers: { ...saved, [count]: -1, [other]: true } }));
   const again = read(f);
   assert.deepEqual(again.history, fresh);
   assert.deepEqual(again.gates.map((g) => g[0]), ['rev-list']);
@@ -118,7 +118,7 @@ test('AC #4 a read stopped by an error keeps the answers it saved every saveEver
   // The first gate process is the one-process question rev-list --count <base>..<head>.
   assert.deepEqual(first.slice(0, 2), ['rev-list', '--count']);
   const [a, b] = first[2].split('..');
-  assert.deepEqual(heldAtStop, { format: 1, answers: { [`c:${a}:${b}`]: 1 } }, 'saved before the read stopped');
+  assert.deepEqual(heldAtStop, { format: 2, answers: { [`c:${a}:${b}`]: 1 } }, 'saved before the read stopped');
   assert.equal(readAnswers(f).answers[`c:${a}:${b}`], 1);
 });
 
@@ -141,4 +141,30 @@ test('a shallow repository reads and writes no answers file', () => {
   fs.writeFileSync(path.join(f.project, '.git', 'shallow'), `${f.baseCommit}\n`);
   read(f);
   assert.equal(fs.existsSync(path.join(f.project, '.git', 'hb')), false);
+});
+
+// DH-1809: an older release reads and writes the format-1 file history-answers.json; this release keeps its own file.
+const legacyFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-answers.json');
+const legacyText = JSON.stringify({ format: 1, answers: { [`a:${'1'.repeat(40)}:${'2'.repeat(40)}`]: true } });
+const writeLegacy = (f) => {
+  fs.mkdirSync(path.dirname(legacyFile(f)), { recursive: true });
+  fs.writeFileSync(legacyFile(f), legacyText);
+};
+
+test('DH-1809 AC #1 reading and saving answers leaves an older release\'s format-1 file byte for byte unchanged', () => {
+  const f = deliveredTask('legacy-kept');
+  writeLegacy(f);
+  assert.ok(read(f).gates.length > 0, 'the read asks git, so it saves new answers');
+  assert.ok(read(f).gates.length === 0, 'the saved answers are read back');
+  assert.equal(fs.readFileSync(legacyFile(f), 'utf8'), legacyText);
+});
+
+test('DH-1809 AC #2 saved answers, patch ids included, stay warm after an older release writes its format-1 file', () => {
+  const f = deliveredTask('legacy-written');
+  const cold = read(f);
+  assert.ok(cold.gates.some((g) => g[0] === 'patch-id'), 'the fixture asks for a patch id');
+  writeLegacy(f);
+  const warm = read(f);
+  assert.deepEqual(warm.history, cold.history);
+  assert.deepEqual(warm.gates, []);
 });

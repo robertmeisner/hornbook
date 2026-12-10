@@ -904,7 +904,7 @@ test('the sidebar nav follows the mockup order with Tasks current, no Board or B
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
   // DH-1440: Board and Backlog folded into Tasks; DH-1442 folds Connections into it too.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Tasks', 'Pipeline', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Tasks'], 'Tasks is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');
@@ -1147,7 +1147,7 @@ test('DH-1399: a task newer than the page\'s ledger revision answers a notice th
   const url = await pageUrl(out);
   const same = await fetch(new URL('/p/shop/task/DH-2', url));
   assert.equal(same.status, 404, 'with the tip at the pinned revision a missing task stays 404');
-  assert.match(await same.text(), /no task/);
+  assert.match(await same.text(), /hb ui cannot find task DH-2\./);
   task(dir, ['new', 'Newer-Task-Marker'], { as: 'claude:coord' });
   tipNow = localTip(dir);
   assert.notEqual(tipNow, pinned, 'the new task moved the local ledger tip');

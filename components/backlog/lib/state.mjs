@@ -120,6 +120,8 @@ export function validateReceipt(r) {
     if (!Array.isArray(r.files) || r.files.some((f) => !text(f))) problems.push('files must be a list of paths');
     if (!Array.isArray(r.implementers) || !r.implementers.length || r.implementers.some((a) => !/^[a-z]+:\S+$/.test(a ?? ''))) problems.push('implementers must name at least one actor');
     if (!text(r.review?.receipt) || !text(r.review?.reviewer) || r.review.reviewer === r.actor?.id || r.implementers?.includes?.(r.review.reviewer)) problems.push('review must name a review receipt by someone other than the actor and the implementers');
+    // A record of a sibling checkout's commits (hb task direct --repo, DH-1817) names that checkout and its origin URL.
+    if (r.repository !== undefined && (!text(r.repository?.path) || typeof r.repository.url !== 'string')) problems.push('repository must name the sibling checkout path and its origin url');
     if (!sha(r.checksCommit) || !Array.isArray(r.checks) || !r.checks.length || r.checks.some((c) => !text(c?.name) || !text(c?.command) || c.exitCode !== 0)) problems.push('checks must be passed checks with name, command and exit code 0, on a full commit');
   }
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
@@ -1080,9 +1082,23 @@ export function asker(repo, store = memoryStore()) {
       else causes.delete(`${a}..${b}`);
       return res;
     }),
+    // The id with git's context in every file, as before DH-1781; samePatch accepts a match of either id.
+    contextPatchId: (a, b) => ask('q', a, b, () => computePatchId(repo, a, b, gitEnv(), true)),
     // git's error text for the last patch of a..b it could not compute, kept in memory only.
     patchCause: (a, b) => causes.get(`${a}..${b}`),
   };
+}
+
+// Whether a..b and c..d are the same patch: their ids match, or their context-full ids do. Under -U0 git trims the
+// common tail of a file before diffing, so a Markdown blank line can land elsewhere on each side, and no match the
+// context-full comparison found may be lost (DH-636). A patch git cannot compute never matches.
+function samePatch(ask, [a, b], [c, d]) {
+  const x = ask.patchId(a, b);
+  const y = ask.patchId(c, d);
+  if (x === null || y === null) return false;
+  if (x === y) return true;
+  const cx = ask.contextPatchId(a, b);
+  return cx !== null && cx === ask.contextPatchId(c, d);
 }
 
 // The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
@@ -1100,8 +1116,7 @@ export function refreshCover(ask, { reviewed, head, integrationTip, batchBaselin
   }
   if (next !== reviewed) return null;
   const merged = line[0][2];
-  const before = ask.patchId(ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed);
-  return before !== null && before === ask.patchId(merged, head) ? line.map(([commit]) => commit) : null;
+  return samePatch(ask, [ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed], [merged, head]) ? line.map(([commit]) => commit) : null;
 }
 
 // The first claim since the last release wins; a later claim by another actor is superseded. The holder's own later
@@ -1142,7 +1157,8 @@ function reachReasons(ctx, target, { integration, integrated, range }) {
 // The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
 // or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
 export function rangeReasons(ctx, { reviewedHead: named, range }) {
-  const { isAncestor, patchId, mergeBase, patchCause } = ctx.ask();
+  const ask = ctx.ask();
+  const { isAncestor, patchId, mergeBase, patchCause } = ask;
   const cause = (a, b) => { const text = patchCause?.(a, b); return text ? `: ${text}` : ''; };
   const reasons = [];
   let open = [];
@@ -1154,8 +1170,8 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
   if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${reviewedBase?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}${cause(reviewedBase, named)}`);
   if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}${cause(range.base, range.head)}`);
-  const samePatch = reviewed !== null && reviewed === integrated;
-  if (reviewed !== null && integrated !== null && !samePatch) {
+  const same = samePatch(ask, [reviewedBase, named], [range.base, range.head]);
+  if (reviewed !== null && integrated !== null && !same) {
     // A recheck of the integrated head counts only when its material findings are adjudicated.
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
     if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
@@ -1164,7 +1180,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
       if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run hornbook-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
-  return { reasons, open, samePatch };
+  return { reasons, open, samePatch: same };
 }
 
 // Returns { stage, condition, gates, claim, released, inputs } for one task.
@@ -1599,9 +1615,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
-  const directTarget = !historical && directOn && repo ? integrationSha(model, ask, direct.integration) : null;
+  // A sibling record's head lives only in the sibling checkout, so neither its branch nor its reach is read here (DH-1817).
+  const directTarget = !historical && directOn && repo && !direct.repository ? integrationSha(model, ask, direct.integration) : null;
   const directReach = () => {
-    if (!directOn || !repo) return [];
+    if (!directOn || !repo || direct.repository) return [];
     if (!historical) return reachReasons({ ask }, directTarget, direct);
     if (direct.range.head === direct.integrated) return [];
     if (ask().hasCommit(direct.range.head) && ask().hasCommit(direct.integrated)) {
@@ -1674,7 +1691,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The groom hold (DH-1627): the latest counted one, unless it clears, shown while the task is REFINING; not version-bound.
   const hold = valid.findLast((r) => r.type === 'groom-hold');
   const groomHold = !closed && stage === 'REFINING' && hold && !hold.cleared ? { reason: hold.reason, by: hold.actor.id, at: hold.at } : null;
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(groomHold && { groomHold }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(groomHold && { groomHold }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
   stack.delete(id);

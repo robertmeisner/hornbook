@@ -42,9 +42,13 @@ Open the task to see its stage and history, or open the Archon console from the 
 
 The tasks accepted in the last 24 hours, with their id and title; the badge counts them. The first 8 show and the rest fold behind Show N more.
 
+Under them, marked in the trouble colour, come the failed attempts of the same 24 hours: each run that ended without success, with its task, title, workflow (linked to its run), the step where it stopped, when it started and the reason in one line. The reason is the first problem the run recorded, else the first coordinator item its implement stop left, else "no reason recorded"; a long reason opens in full on a click. The heading counts them apart, as `2 failed`, and a task that failed and later passed shows in both lists.
+
 ### The rule
 
 A task counts when it is DONE and its latest owner decision is an acceptance recorded in the 24 hours before the page's report was read. A rejected or older task is not listed.
+
+A failed attempt is a run of any workflow that ended failed, blocked or interrupted in the 24 hours before the page was read; a passed run or an older one is not listed.
 
 ### How to use it
 

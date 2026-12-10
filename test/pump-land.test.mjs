@@ -28,8 +28,9 @@ const ONLY = 'no PO approval for the current version';
 // release() is called (DH-1362); `preps` holds what each prep answers in turn before the ordinary answer (an Error is
 // thrown as its refusal). DH-1437: `stages` overrides a task's stage (VERIFY by default) and `conflicts` is the pump's
 // read of the closed lanes, for the recheck after a conflict repair. DH-1519: `fastLanes` maps a task to the fastLane
-// its status shows; a test changes it between cycles, as a recorded diff attestation does.
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {}, releaseOn, releases = [] } = {}) {
+// its status shows; a test changes it between cycles, as a recorded diff attestation does. DH-1665: `priorities` maps a
+// task at VERIFY to its priority.
+function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {}, releaseOn, releases = [] } = {}) {
   const calls = [], lines = [], rechecks = [], pending = [];
   const latest = new Map(), confirmed = new Set();
   let round = 0;
@@ -52,7 +53,7 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     status,
     splitDrafts: (id) => (approval?.id === id ? approval.drafts ?? null : null),
     ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
-    verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null })),
+    verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null, ...(priorities[id] && { priority: priorities[id] }) })),
     ...(conflicts && { conflicts }),
     // DH-1529: with `releaseOn` set the fake has the release io; each release answers the next of `releases` (an Error is
     // its refusal, a Promise is awaited), and once they are used up one release that activates hornbook-0.0.2.
@@ -88,8 +89,8 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
       if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane lane-1 removed'] }; }
       throw new Error(`unknown lane command ${sub}`);
     },
-    laneAsync(sub) {
-      calls.push(`laneAsync ${sub}`);
+    laneAsync(sub, profile) {
+      calls.push(['laneAsync', sub, ...(profile === undefined ? [] : ['--profile', profile])].join(' '));
       round += 1;
       const results = differs.filter((id) => current?.steps.some((s) => s.task === id)).map((id) => ({ task: id, merge: `${id}-merge`, result: 'done', run: `run-${id}-${round}`, digest: null }));
       const out = recheck ? recheck(results) : { ok: true, results, lines: results.map((r) => `${r.task}: the recheck of its merge ran as ${r.run}`) };
@@ -109,8 +110,8 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
   };
   const memo = { said: new Set(), tried: new Set() };
   // A cycle waits for the landing it started unless `wait` is false, so a test reads the whole lane's flow.
-  const cycle = async (land, actor = PO, { builds = 0, wait = true } = {}) => {
-    const result = await pumpCycle({ actor, builds, grooms: 0, io, memo, now: NOW, say: (l) => lines.push(l), ...(land === undefined ? {} : { land }) });
+  const cycle = async (land, actor = PO, { builds = 0, wait = true, profile } = {}) => {
+    const result = await pumpCycle({ actor, builds, grooms: 0, io, memo, now: NOW, say: (l) => lines.push(l), ...(land === undefined ? {} : { land }), ...(profile && { profile }) });
     if (wait) await result.landing;
     return result;
   };
@@ -246,6 +247,14 @@ test('the pump rechecks while the lane is checked, and again after a refresh', a
   const same = project({ verify: ['DH-1'], differs: ['DH-9'] });
   await same.cycle(true);
   assert.deepEqual(same.calls.filter((c) => c.startsWith('laneAsync')), []);
+});
+
+// DH-1700: a pump started with --profile runs the lane's rechecks on that profile, not the default one.
+test('a pump with --profile passes it to hb lane recheck', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'] });
+  await p.cycle(true, PO, { profile: 'claude-subscription' });
+  assert.deepEqual(p.flow(), ['lane prep DH-1 DH-2', 'laneAsync recheck --profile claude-subscription', 'lane check', 'confirm run-DH-2-1 sha-run-DH-2-1', 'lane land']);
+  assert.deepEqual(p.needs(), []);
 });
 
 // DH-1337: under pumpConfirm the coordinator's pump confirms a recheck with no selected and no new finding, then lands.
@@ -711,4 +720,19 @@ test('a pump that re-executes on a new hb passes --lane on, and a pump without i
   let reads = 0;
   await pump('unused', PO, { ...quiet, io: p.io, cycles: 3, lane: 3, say: (l) => p.lines.push(l), drift: () => ({ release: reads++ === 0 ? 'r1' : 'r2', fingerprint: null }), reexec: async (args) => { handed.push(args); } });
   assert.deepEqual(handed.map((a) => [a.land, a.lane]), [[true, 3]]);
+});
+
+// DH-1665: the lane is filled highest priority first, in the ledger's order within one priority, up to the lane size.
+test('the lane is filled highest priority first, in the ledger\'s order within one priority', async () => {
+  const medium = { 'DH-1': 'medium', 'DH-2': 'medium', 'DH-3': 'medium', 'DH-4': 'medium', 'DH-5': 'medium' };
+  const p = project({ verify: ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6'], priorities: { ...medium, 'DH-6': 'high' } });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes()[0], 'lane prep DH-6 DH-1 DH-2 DH-3 DH-4');
+});
+
+// DH-1665: low comes last, and a task with no priority ranks as medium, in the ledger's order.
+test('the lane ranks high, then medium or unset, then low, in the ledger\'s order within one rank', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6'], priorities: { 'DH-1': 'low', 'DH-2': 'low', 'DH-4': 'medium', 'DH-5': 'high', 'DH-6': 'medium' } });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes()[0], 'lane prep DH-5 DH-3 DH-4 DH-6 DH-1');
 });

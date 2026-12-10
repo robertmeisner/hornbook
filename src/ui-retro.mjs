@@ -1,5 +1,5 @@
 // DH-1461: the Delivery retrospective section of the hb ui Improvements view: the last passed hornbook-retro run with a
-// link to its page and its proposals by kind and title, the deliveryRetro cadence in words, the progress toward each
+// link to its Workflows page and its proposals by kind and title, the deliveryRetro cadence in words, the progress toward each
 // threshold by DH-1459's due rule and how to change it. It reads the project's settings file, run journal and closed
 // lanes, the run's proposals.json and one pinned `report` read; it writes nothing and runs nothing. Text is escaped data.
 import { journalLines } from './archon.mjs';
@@ -9,6 +9,7 @@ import { manifestName } from './names.mjs';
 import { journalRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { retroList } from './retro-file.mjs';
 import { chip, escapeHtml as esc, howLink, problems } from './ui-components.mjs';
+import { runHref } from './ui-workflows.mjs';
 
 const HOUR = 3600000;
 const KEYS = ['everyHours', 'everyAccepted', 'everyLanded', 'off'];
@@ -59,8 +60,8 @@ function nextDue(setting, due) {
 
 export function retroSection(project, { read, now = Date.now() }) {
   const f = facts(project);
-  const runHref = (id) => `/p/${encodeURIComponent(project.key)}/improvements/run/${encodeURIComponent(id)}`;
-  const last = f.run ? `${esc(when(f.lastRetro))} · <a href="${runHref(f.run)}">${esc(f.run)}</a>` : f.problems.some((p) => p.startsWith('the run journal')) ? dash('The run journal cannot be read') : 'Never run';
+  // DH-1832: the Workflows run page reads the whole journal, so it opens a retrospective older than the newest 50 rows.
+  const last = f.run ? `${esc(when(f.lastRetro))} · <a href="${runHref(project, f.run)}" title="${esc(f.run)}">${RETRO}</a>` : f.problems.some((p) => p.startsWith('the run journal')) ? dash('The run journal cannot be read') : 'Never run';
   const rows = [['Last run', last]];
   if (f.setting) {
     let accepted = [];
@@ -89,8 +90,9 @@ export function retroSection(project, { read, now = Date.now() }) {
   let proposals = '';
   if (f.run) {
     try {
-      const items = retroList(project.dir, f.run).proposals.map((p) => `<li>${chip(p.kind || 'unknown')} ${esc(p.title)}</li>`);
-      proposals = `<h3>Proposals of ${esc(f.run)}</h3>${items.length ? `<ul>${items.join('')}</ul>` : '<p class="empty">No proposals.</p>'}`;
+      // DH-1832: each proposal is one row of the page's shared .imp-row layout, its kind beside its title.
+      const items = retroList(project.dir, f.run).proposals.map((p) => `<li class="imp-row"><strong class="imp-title">${chip(p.kind || 'unknown')} ${esc(p.title)}</strong></li>`);
+      proposals = `<h3>Proposals of the last run</h3>${items.length ? `<ul class="imp-items">${items.join('')}</ul>` : '<p class="empty">No proposals.</p>'}`;
     } catch (e) { f.problems.push(oneLine(e)); }
   }
   return `<section class="imp-card imp-retro"><h2>Delivery retrospective</h2>${howLink(project.key, 'improvements', 'delivery-retrospective')}${problems(f.problems)}<dl class="opt-facts">${rows.map(([dt, dd]) => `<dt>${dt}</dt><dd>${dd}</dd>`).join('')}</dl>${proposals}</section>`;

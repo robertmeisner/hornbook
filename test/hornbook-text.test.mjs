@@ -33,7 +33,7 @@ const allowances = {
     legacyNestedWorkspace,
   ],
   'docs/guide/overview.md': [
-    /^The independent test scratch default remains `~\/\.dev-harness\/test-tmp`, even when the user store is `\.hornbook`\.$/,
+    /^Test scratch does not follow the user store: .*?otherwise on disk at `~\/\.dev-harness\/test-tmp`, even when the user store is `\.hornbook`\./,
   ],
   'docs/guide/getting-started.md': [
     /(?<=^\*\*Legacy setup transcript\.\*\* .*?the extra five being )`harness\.json`, `harness\.lock\.json`, `\.harness\/\.gitignore`, `\.harness\/active\.json` and `\.harness\/ledger\.json`,/,
@@ -45,10 +45,10 @@ const allowances = {
     legacyNestedWorkspace,
   ],
   'docs/testing.md': [
-    /(?<=^- \*\*test\/test-root\.mjs\*\* .*?The root is `HB_TEST_TMP` when that is set and not empty, otherwise )`~\/\.dev-harness\/test-tmp`\./,
-    /(?<=^- \*\*test\/test-root\.mjs\*\* .*?)The root sits inside `~\/\.dev-harness`,/,
-    /^- \*\*The count:\*\* each `npm test` run keeps an entry in the `running-suites` folder under the test root \(`HB_TEST_TMP`, or `~\/\.dev-harness\/test-tmp`\)\./,
-    /(?<=^- \*\*Where dumps go\.\*\* .*?the helper uses `stall-dumps` under the test root \()`~\/\.dev-harness\/test-tmp\/stall-dumps`, see Helpers\)/,
+    /(?<=^- \*\*test\/test-root\.mjs\*\* .*?In every other case, and always on Windows and macOS, the root is on disk, )`~\/\.dev-harness\/test-tmp`\./,
+    /(?<=^- \*\*test\/test-root\.mjs\*\* .*?)The disk root sits inside `~\/\.dev-harness`,/,
+    /^- \*\*The count:\*\* each `npm test` run keeps an entry in the `running-suites` folder under the test root \(`HB_TEST_TMP`, else `\/dev\/shm\/hb-test-tmp-<uid>` on Linux where that is safe, else `~\/\.dev-harness\/test-tmp`; see Helpers\)\./,
+    /(?<=^- \*\*Where dumps go\.\*\* .*?the helper uses `stall-dumps` under the test root \(`\/dev\/shm\/hb-test-tmp-<uid>\/stall-dumps` on Linux where that is safe, else )`~\/\.dev-harness\/test-tmp\/stall-dumps`, see Helpers\)/,
     /(?<=^Measured with DH-68, .*?Defender exclusion of )`~\/\.dev-harness`/,
   ],
   'components/authoring/hb-archon/SKILL.md': [

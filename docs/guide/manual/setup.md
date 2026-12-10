@@ -2,7 +2,7 @@
 
 The Setup view shows how the harness is set up for the project: the release, the accounts and keys, the components, the models, the settings and the roles. It opens at `/p/<project>/setup`, with a link per part at the top. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
-The view is read-only: it changes no setting and never shows a key's value. Each part names the sources it was read from and says when one could not be read; a part still being computed says so, and the page refreshes itself until it is done. The facts are read when the page starts and kept until it restarts, and a recent `hb doctor` result, up to 15 minutes old, is reused across a restart.
+The view is read-only: it changes no setting and never shows a key's value. Each part names the sources it was read from and says when one could not be read; while a part is still being computed, the top line and each place that waits for `hb doctor` show a waiting place: a sliding bar, a clock of how long the read has run and a countdown to the page's next look, and the page looks again every 5 seconds until every part has answered (a bar stands still when the system asks for less motion). The facts are read when the page starts and kept until it restarts, and a recent `hb doctor` result, up to 15 minutes old, is reused across a restart.
 
 ## Release and builder
 

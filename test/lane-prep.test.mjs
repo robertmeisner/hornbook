@@ -85,7 +85,7 @@ test('prep refuses while the checkout holds an activation HEAD does not and writ
 
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no
 // proof of its own on the lane head it runs the release's full checks, once. DH-1357: the afterFix command runs once before them, as a
-// quick stop, and never stands in for them; the quick command never runs.
+// quick stop, and never stands in for them. DH-1819: the quick command runs once before it.
 test('a lane head with no proof of its own runs the full tier; the afterFix tier a build owes the suite after never replaces it (DH-969)', () => {
   const p = fixture();
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
@@ -100,10 +100,10 @@ test('a lane head with no proof of its own runs the full tier; the afterFix tier
   assert.deepEqual(checked.checks.map((c) => [c.name, c.command, c.exitCode, c.candidate]), [['test', full.test, 0, prep.head]]);
   assert.equal(checksRun(p), 1);
   const smallerRuns = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
-  assert.equal(smallerRuns(), 1, 'the afterFix command runs once on the lane head, and the quick command never');
+  assert.equal(smallerRuns(), 2, 'the quick and the afterFix commands each run once on the lane head');
   // Only the lane's own passing result for this head is proof: it is kept, and nothing else is run again.
   assert.equal(laneCheck(p.project).reused, true);
-  assert.deepEqual([checksRun(p), smallerRuns()], [1, 1]);
+  assert.deepEqual([checksRun(p), smallerRuns()], [1, 2]);
   assert.equal(laneDrop(p.project).ok, true);
 });
 

@@ -547,9 +547,13 @@ function holds(holder) {
 // DH-1666: `then(result, admitted)`, when given, runs before the slot is given back, so a settle step's reruns and bisect
 // run under the slot the check held: `admitted` is the environment that names them admitted (and, where the check's
 // custody registered, carries its custody token), or {} when no slot is held.
-export function runHostCheck(command, { cwd, project, run, env = process.env, then = (result) => result }) {
-  const holder = acquireHeavyCheckSync({ project, run, env });
-  const wait = admissionOf(holder);
+// DH-1797: with `slot`, a holder the caller already took, the check runs under it and neither takes nor gives back a
+// slot; `wait` says whether this check's result carries that admission's wait. A failed version-2 registration under it
+// marks the holder `kept`, so the caller leaves the slot for a contender as this function does with its own.
+export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, then = (result) => result }) {
+  const holder = slot ?? acquireHeavyCheckSync({ project, run, env });
+  const wait = withWait ? admissionOf(holder) : null;
+  const releaseOwn = () => { if (!slot) holder.releaseSync(); };
   const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);
   const handoff = `${file}.json`;
   const t = performance.now();
@@ -574,7 +578,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, th
   }
   const durationMs = Math.round(performance.now() - t);
   let bytes;
-  try { bytes = fs.readFileSync(file); } catch (error) { holder.releaseSync(); throw error; }
+  try { bytes = fs.readFileSync(file); } catch (error) { releaseOwn(); throw error; }
   let loadAverage = null;
   let note = null;
   try {
@@ -590,7 +594,8 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, th
     return then({ exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);
   } finally {
     // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
-    if (!note || !holder.custody) holder.releaseSync();
+    if (!note || !holder.custody) releaseOwn();
+    else if (slot) slot.kept = true;
   }
 }
 
@@ -647,8 +652,9 @@ export function singleTestOf(project, release) {
 // It runs under the slot the check held, with the environment that names its own runs admitted (DH-1666).
 // DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
 // of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` (DH-1455).
-export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null }) {
-  return runHostCheck(command, { cwd, project, run, env, then: ({ exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
+// DH-1797: `slot` and `wait` pass through to runHostCheck, for checks run under a slot their caller holds.
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, slot = null, wait = true }) {
+  return runHostCheck(command, { cwd, project, run, env, slot, wait, then: ({ exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
     const { folder, id, output } = keepOutput(project, run, outputBytes);
     const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
     let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup, timing });
@@ -791,7 +797,12 @@ export function push(project, j, candidate, runId, nonce, fence, ledger, route =
     && text.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
     && text.includes(` but expected ${ledger}`)
     && (text.match(/cannot lock ref /g) ?? []).length === 1;
-  const ledgerRace = Number.isInteger(res.status) && res.status !== 0 && lines.length === 2 && (stale || transaction);
+  // GitHub's third form (DH-1848): only the ledger line is rejected, though the atomic push moved nothing; the remote
+  // target, read once, must still be at the pinned tip.
+  const lockOnly = lines.length === 1 && ledgerLine
+    && /^\[remote rejected\] \(cannot lock ref 'refs\/heads\/hb\/backlog': is at [0-9a-f]+ but expected ([0-9a-f]+)\)$/.exec(ledgerLine[2] ?? '')?.[1] === ledger;
+  const failed = Number.isInteger(res.status) && res.status !== 0;
+  const ledgerRace = failed && ((lines.length === 2 && (stale || transaction)) || (lockOnly && targetTip(project, j.integration, route) === j.target));
   return { error: text.trim() || `git exited ${res.status}`, ledgerRace };
 }
 

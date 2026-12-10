@@ -275,7 +275,8 @@ test('the list layout and its Board and List switch keep task, layout and done i
   assert.deepEqual(all.map((r) => r.id).sort(), ['DH-2', 'DH-4']);
   for (const r of all) assert.equal(decode(r.href), `/p/shop/tasks?task=${r.id}&layout=list&done=all`, `${r.id}: the row link`);
   assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4&done=all', false], List: ['/p/shop/tasks?task=DH-4&layout=list&done=all', true], Links: ['/p/shop/tasks?task=DH-4&links=1&done=all', false] });
-  assert.ok(!/<script\b/i.test(body), 'the Tasks body holds no script element');
+  // DH-1698: the one script is the pane's, which opens a clicked task in place; every link still works without it.
+  assert.deepEqual(body.match(/<script\b[^>]*>/gi), ['<script id="tasks-pane">'], 'the Tasks body holds only the pane script');
   // A `links` value, when present, stays in every address after the layout.
   const linked = await route(tasks, ['task', 'DH-2'], 'links=on');
   assert.deepEqual(hrefs(stageCols(linked).map((c) => c.html).join('')).map(([, href]) => href).sort(), ['/p/shop/tasks?task=DH-2&links=on', '/p/shop/tasks?task=DH-4&links=on']);

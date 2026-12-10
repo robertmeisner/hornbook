@@ -162,6 +162,8 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 @keyframes hb-attention{from{box-shadow:0 0 0 0 var(--warn)}to{box-shadow:0 0 0 8px transparent}}
 .waiting-bar{display:block;height:3px;border-radius:var(--radius-pill);background:linear-gradient(90deg,transparent,var(--accent),transparent) no-repeat var(--accent-soft);background-size:40% 100%;animation:hb-slide 1.2s linear infinite}
 @keyframes hb-slide{from{background-position:-100% 0}to{background-position:200% 0}}
+/* DH-1686: a place still reading its data: the bar over one line with its clock and its countdown. */
+.waiting{margin:0 0 12px}.waiting>p{margin:6px 0 0}.waiting time{font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion: reduce){.is-loading,.live-dot,.attention,.waiting-bar{animation:none}}
 [data-stage=IDEA]{--dot:#64748b}[data-stage=REFINING]{--dot:#d97706}[data-stage=READY]{--dot:#0d9488}[data-stage=IMPLEMENTING]{--dot:#2563eb}[data-stage=REVIEW]{--dot:#7c3aed}[data-stage=VERIFY]{--dot:#0891b2}[data-stage=ACCEPTANCE]{--dot:#c2410c}[data-stage=DONE]{--dot:#16a34a}[data-stage=CLOSED]{--dot:#9ca3af}
 .card-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
@@ -234,7 +236,7 @@ function switcher(projects, current, view, views, all) {
 // DH-1259: the nav reads in the mockup order; any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
 // On All projects the Overview links `/overview` and every other entry the first named project.
-const NAV_ORDER = ['overview', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
+const NAV_ORDER = ['overview', 'tasks', 'pipeline', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 function nav(views, view, key, all) {
@@ -251,12 +253,22 @@ setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}
 
 // DH-1682: every `time.ticking` counts up each second from its datetime in the server's elapsed format (`duration`,
 // serialised from src/ui-flow.mjs, so both agree); aria-live off keeps a clock in a status region from being read out
-// every second.
-const CLOCK_SCRIPT = `(function(){var duration=${duration};
-function tick(){var t=document.querySelectorAll('time.ticking'),now=Date.now();for(var i=0;i<t.length;i++){var d=duration(now-Date.parse(t[i].getAttribute('datetime')));t[i].setAttribute('aria-live','off');if(d!==null)t[i].textContent=d}}
+// every second. DH-1686: every `time.countdown` (datetime `PT<n>S`) counts down from n seconds after the page loaded,
+// as its refresh tag does, and stops at 0s.
+const CLOCK_SCRIPT = `(function(){var duration=${duration},loaded=Date.now();
+function tick(){var t=document.querySelectorAll('time.ticking'),now=Date.now();for(var i=0;i<t.length;i++){var d=duration(now-Date.parse(t[i].getAttribute('datetime')));t[i].setAttribute('aria-live','off');if(d!==null)t[i].textContent=d}
+var c=document.querySelectorAll('time.countdown');for(var j=0;j<c.length;j++){var m=/^PT(\\d+)S$/.exec(c[j].getAttribute('datetime')||'');c[j].setAttribute('aria-live','off');if(m)c[j].textContent=duration(Math.max(0,m[1]*1000-(now-loaded)))}}
 tick();setInterval(tick,1000);})();`;
-// Only a page holding a ticking clock carries the script, so the other pages keep no timer.
-const TICKING = /<time\b[^>]*\bclass="(?:[^"]*\s)?ticking[\s"]/;
+// Only a page holding a ticking clock or a countdown carries the script, so the other pages keep no timer.
+const TICKING = /<time\b[^>]*\bclass="(?:[^"]*\s)?(?:ticking|countdown)[\s"]/;
+
+// DH-1686: a place whose read still runs: the sliding bar (DH-1682), `what` (HTML) is awaited, a clock counting from the
+// read's start `since` (ms by the page's clock `now`; left out when unknown) and a countdown to the page's next look in
+// `every` seconds, which the caller's refresh tag sets.
+export function waitingFor(what, { since, now, every = 5, cls = 'empty' } = {}) {
+  const clock = Number.isFinite(since) && Number.isFinite(now) ? `: <time class="ticking" datetime="${new Date(since).toISOString()}">${duration(Math.max(0, now - since))}</time> so far` : '';
+  return `<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"></span><p class="${cls}">${what}${clock}; this page looks again in <time class="countdown" datetime="PT${every}S">${duration(every * 1000)}</time>.</p></div>`;
+}
 
 // DH-1430: the newer-release banner, when the active release is no longer the one the page started on. DH-1599: it
 // carries the restart token, and the Restart dashboard button, its status line and script only with an owned restart path.

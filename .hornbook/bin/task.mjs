@@ -13,7 +13,7 @@ import { plainTextFindings } from './lib/plain-text.mjs';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, repairDue, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
@@ -25,7 +25,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { blobPath, readEvidence, sha256 as bytesDigest } from './lib/evidence.mjs';
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from './lib/goals.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
-import { assertStoreSeparate, lockName, manifestName, prospectiveRealpath, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile, within } from './lib/names.mjs';
+import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
@@ -142,6 +142,8 @@ function wrap(model, commit, opts, memo = new Map()) {
   model.commit = commit;
   model.now = now;
   model.route = call.route;
+  // The project's real root: the claim check classifies a task's paths as inside or outside it (DH-1723).
+  model.root = fs.realpathSync(call.project);
   model.refs = refs(call.project, call.route);
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key) : cache());
@@ -201,6 +203,21 @@ export function delivered(project, base, head) {
   const res = git(project, ['diff', '--numstat', '-z', base, head], { allowFail: true });
   return res.ok ? numstatCounts(res.out) : null;
 }
+// The kept counts of `sizes --counts`, by `<base>..<head>`: an unreadable or malformed file is an empty one, and an
+// entry that is not whole counts is read as absent. The file is written whole through a renamed temporary file, and a
+// failed write keeps nothing, as the counts are only a saving.
+const wholeCount = (n) => Number.isInteger(n) && n >= 0;
+function readCounts(file) {
+  try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+function keptCounts(entry) {
+  const l = entry?.lines;
+  return wholeCount(entry?.files) && wholeCount(l?.code) && wholeCount(l?.tests) && wholeCount(l?.docs) ? { files: entry.files, lines: { code: l.code, tests: l.tests, docs: l.docs } } : null;
+}
+function writeCounts(file, counts) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try { fs.writeFileSync(tmp, `${JSON.stringify(counts)}\n`); fs.renameSync(tmp, file); } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* nothing kept */ } }
+}
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 export function ownershipOverlap(a, b, exclusive, platform = process.platform) {
@@ -221,18 +238,6 @@ function checkOwnershipPath(project, value) {
       if (fs.lstatSync(current).isSymbolicLink()) throw new Error(`path-ownership cannot resolve symlink or junction: ${value}`);
     } catch (e) { if (e.code === 'ENOENT') break; throw e; }
   }
-}
-
-// A claimed path is outside the repository when it is outside as text and through its links (DH-1121): it names no
-// repository file, so it is left out of the comparison. Neither the root, below it, nor a folder holding it is outside.
-function outsideRepository(root, value) {
-  const outside = (p) => !within(p, root) && !within(root, p);
-  // A wildcard entry stands for the folder holding its first wildcard segment, so only the part before it is classified.
-  const parts = value.split(process.platform === 'win32' ? /[\\/]/ : '/'), cut = parts.findIndex((part) => /[*?\[\]]/.test(part));
-  if (cut >= 0) value = parts.slice(0, cut).join('/');
-  if (!outside(path.resolve(root, value))) return false;
-  // Unnormalised on purpose: each link is followed before the '..' after it. An unresolvable path stays checked.
-  try { return outside(prospectiveRealpath(path.isAbsolute(value) ? value : `${root}${path.sep}${value}`)); } catch { return false; }
 }
 
 const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
@@ -665,7 +670,7 @@ const linkText = (d) => [
   ...(d.closed ? [`closed as ${d.closed.kind}${d.closed.duplicateOf ? ` of ${d.closed.duplicateOf}` : ''} by ${d.closed.by} at ${d.closed.at}: ${d.closed.reason} (it was ${d.closed.from}; reopen: hb task reopen ${d.id} --channel "<words>" --as <po>)`] : []),
   ...(d.children.length ? [`parent of ${d.children.map((c) => `${c.id} ${c.stage}`).join(', ')}; its stage follows its children`] : []),
   ...(d.parent ? [`child of ${d.parent}`] : []),
-  ...(d.route === 'direct' ? [`delivered directly, outside the workflows: ${d.direct.receipt}; range ${d.direct.range.base}..${d.direct.range.head}; implementers ${d.direct.implementers.join(', ')}; review ${d.direct.review}; checks on ${d.direct.checksCommit}: ${d.direct.checks.map((c) => `${c.name} (${c.command}) exit ${c.exitCode}`).join(', ')}; files: ${d.direct.files.join(', ') || 'none'}`] : []),
+  ...(d.route === 'direct' ? [`delivered directly, outside the workflows: ${d.direct.receipt}${d.direct.repository ? ` in ${d.direct.repository.path} (${d.direct.integration})` : ''}; range ${d.direct.range.base}..${d.direct.range.head}; implementers ${d.direct.implementers.join(', ')}; review ${d.direct.review}; checks on ${d.direct.checksCommit}: ${d.direct.checks.map((c) => `${c.name} (${c.command}) exit ${c.exitCode}`).join(', ')}; files: ${d.direct.files.join(', ') || 'none'}`] : []),
 ].map((l) => `${l}\n`).join('');
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.direct ? ' (direct)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
@@ -1093,6 +1098,8 @@ function nextAction(model, t, d) {
     if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
+  // A reviewed fast-lane task waits on the coordinator's diff attestation while its command would not refuse (DH-1812).
+  if (d.stage === 'VERIFY' && d.fastLane?.next) return `attest: inspect the diff and attest it with ${d.fastLane.next}`;
   if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
@@ -2733,7 +2740,15 @@ const commands = {
       const { t, valid, selection, d, base, result } = inspect(model);
       const roles = [...(model.receipts.get('*') ?? []), ...valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may attest the diff');
-      if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
+      if (opts.attest !== 'eligible') throw refuse('attestation must be eligible and match the inspected diff digest');
+      if (opts.digest !== result.digest) {
+        // DH-1792: say what the wrong value is; the text output opens with the two 40-character commits.
+        const given = typeof opts.digest === 'string' ? opts.digest : '';
+        const want = `--digest needs the 64-character digest printed after "digest" by hb task fast-lane-diff ${id}`;
+        if (given && (given === base || given === d.reviewedHead)) throw refuse(`the given digest is the diff's ${given === base ? 'base' : 'head'} commit, not its digest; ${want}`);
+        if (!/^[0-9a-f]{64}$/.test(given)) throw refuse(`the given digest is not 64 hexadecimal characters (it has ${given.length}); ${want}`);
+        throw refuse(`the given digest is not the digest of the inspected diff, which may have changed; inspect it again with hb task fast-lane-diff ${id} and attest with its 64-character digest`);
+      }
       const reason = typeof opts.reason === 'string' ? opts.reason.trim() : '';
       if (result.supportOver && !reason) throw refuse(`${result.supportOver}; attest the overage with --reason "<why>"`);
       return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base, head: d.reviewedHead, digest: result.digest, attestation: 'eligible', ...(reason && { reason }) }, actor, 'coordinator')] };
@@ -3330,11 +3345,14 @@ const commands = {
   // approving review of that head on the ledger by someone other than the actor and its implementers, and passed checks
   // on that head or on an integration commit that contains it. One ledger write records them all, marked direct, and
   // each task goes to ACCEPTANCE for its owner. The tasks of unfinished runs come only from hb, in-process (call.live).
+  // With --repo and --branch, one task whose every path lies outside this repository is recorded with commits of that
+  // sibling checkout: each commit check reads it and its freshly fetched origin/<branch> instead of this repository (DH-1817).
   direct(opts) {
     const actor = makeActor(opts, call.env);
-    const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
+    const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] [--repo <sibling checkout> --branch <branch>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
     if ((opts.range === undefined) === (opts.from === undefined) || (opts.range !== undefined ? opts._.length !== 1 : opts._.length > 0 || opts.implementer !== undefined)
-      || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined) throw new Error(usage);
+      || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined
+      || ((opts.repo !== undefined || opts.branch !== undefined) && (opts.range === undefined || !String(opts.repo ?? '').trim() || !String(opts.branch ?? '').trim()))) throw new Error(usage);
     const none = checksNoneDeclaration();
     if (none) throw refuse(checksNoneRefusal(none));
     if (opts.range !== undefined && !opts.implementer) throw refuse(`${opts._[0]}: no implementer named; give --implementer <actor>[,<actor>], whoever built the change`);
@@ -3356,8 +3374,22 @@ const commands = {
     }
     const failed = checks.filter((c) => c.exitCode !== 0);
     if (failed.length) throw refuse(`checks ${failed.map((c) => `${c.name} (exit ${c.exitCode})`).join(', ')} did not pass; direct records passed checks only`);
-    const sha = (rev) => git(call.project, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { allowFail: true }).out || null;
-    const ancestor = (a, b) => git(call.project, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
+    const root = fs.realpathSync(call.project);
+    let repo = call.project, repository = null;
+    if (opts.repo !== undefined) {
+      const dir = path.resolve(call.cwd, opts.repo);
+      if (!fs.existsSync(dir) || !git(dir, ['rev-parse', '--is-inside-work-tree'], { allowFail: true }).ok) throw refuse(`${opts.repo} is not a git checkout; --repo names the sibling checkout that holds the change`);
+      if (!outsideRepository(root, dir)) throw refuse(`${opts.repo} lies inside this repository; --repo names a sibling checkout outside it`);
+      repo = dir;
+      // The origin URL as configured, without a user or password: a token there must not reach the ledger.
+      const url = git(dir, ['config', '--get', 'remote.origin.url'], { allowFail: true }).out;
+      let shown = url;
+      try { const u = new URL(url); if (u.username || u.password) { u.username = ''; u.password = ''; shown = u.href; } } catch { /* a path or scp-style address has no password */ }
+      repository = { path: opts.repo, url: shown };
+    }
+    const where = repository ? ` of ${repository.path}` : '';
+    const sha = (rev) => git(repo, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { allowFail: true }).out || null;
+    const ancestor = (a, b) => git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
     const fetched = new Set();
     const res = write(opts, actor, (model) => {
       const problems = [], changes = [];
@@ -3384,27 +3416,29 @@ const commands = {
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
         const implementers = new Set([...named, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-        const integration = liveBranch(model.hb, t.meta.integration) || defaultBranch(model);
+        // DH-1723's classification: a sibling record is for a task whose every path lies outside this repository.
+        if (repository && !(t.meta.paths?.length && t.meta.paths.every((p) => outsideRepository(root, p)))) { no(`it is not external: --repo records only a task whose every path lies outside this repository, and ${t.meta.paths?.length ? 'its paths do not' : 'it names no paths'}`); continue; }
+        const integration = repository ? opts.branch : liveBranch(model.hb, t.meta.integration) || defaultBranch(model);
         if (!fetched.has(integration)) {
-          const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
-          if (!f.ok) throw new Error(fetchFailure(integration, f.err));
+          const f = lockRetry(() => git(repo, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
+          if (!f.ok) throw new Error(fetchFailure(`${integration}${where}`, f.err));
           // The stage check below reads the ref listing, so it is listed again to see the tip the admission checks see.
-          staleRefs(call.project);
+          if (!repository) staleRefs(call.project);
           fetched.add(integration);
         }
-        const tip = refs(call.project).get(`refs/remotes/origin/${integration}`) ?? `refs/remotes/origin/${integration}`;
+        const tip = (repository ? sha(`refs/remotes/origin/${integration}`) : refs(call.project).get(`refs/remotes/origin/${integration}`)) ?? `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
         for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined, d.settled)) no(gap);
-        if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in this repository`); continue; }
-        if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}, its integration branch`);
+        if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in ${repository ? repository.path : 'this repository'}`); continue; }
+        if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}${where}, ${repository ? 'the branch --branch names' : 'its integration branch'}`);
         if (base === head || !ancestor(base, head)) no(`its range ${base.slice(0, 12)}..${head.slice(0, 12)} is empty, or its base is not an ancestor of its head`);
         // The review covers exactly this range, as the normal gate's review covers the batch from its baseline.
         const review = valid.filter((r) => approves(r) && r.base === base && r.head === head && r.actor.id !== actor.id && !implementers.has(r.actor.id)).at(-1);
         if (!review) no(`no approving review of ${base.slice(0, 12)}..${head.slice(0, 12)} on the ledger by anyone but ${actor.id} and its implementers (${[...implementers].join(', ')}); the reviewer records one with: hb task record ${id} review --file <file holding {"base": "${base}", "head": "${head}", "verdict": "approve", "findings": []}> --as <reviewer>`);
-        if (!checked || !(checked === head || (ancestor(head, checked) && ancestor(checked, tip)))) no(`the checks ran on ${ran.commit}, which is neither its head nor a commit on origin/${integration} that contains it`);
+        if (!checked || !(checked === head || (ancestor(head, checked) && ancestor(checked, tip)))) no(`the checks ran on ${ran.commit}, which is neither its head nor a commit on origin/${integration}${where} that contains it`);
         if (problems.some((p) => p.startsWith(`${id}: `))) continue;
-        const files = git(call.project, ['diff', '--name-only', base, head]).out.split('\n').filter(Boolean);
-        changes.push(newReceipt('direct', id, { route: 'direct', taskVersion: t.version, integrated: head, integration, range: { base, head }, files, implementers: named,
+        const files = git(repo, ['diff', '--name-only', base, head]).out.split('\n').filter(Boolean);
+        changes.push(newReceipt('direct', id, { route: 'direct', taskVersion: t.version, integrated: head, integration, ...(repository && { repository }), range: { base, head }, files, implementers: named,
           review: { receipt: review.file, reviewer: review.actor.id }, checks, checksCommit: checked, channel: String(opts.channel).trim(), ...ownerInForce(model, t) }, actor, role));
       }
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
@@ -3717,21 +3751,35 @@ const commands = {
     print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
-  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
+  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds. With
+  // --counts <file> the delivered counts of each range are kept in that file, so a later call diffs only new ranges
+  // (DH-1791): the diff of two fixed commits never changes. The printed result is the same either way.
   sizes(opts) {
     const model = loadLocal(opts);
     runBudget(model.hb);
+    const counts = opts.counts ? readCounts(opts.counts) : null;
+    let learned = false;
+    const deliveredOf = (base, head) => {
+      if (!counts) return delivered(call.project, base, head);
+      const key = `${base}..${head}`;
+      const kept = keptCounts(counts[key]);
+      if (kept) return kept;
+      const diff = delivered(call.project, base, head);
+      if (diff) { counts[key] = diff; learned = true; }
+      return diff;
+    };
     const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
       const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
       const finding = taskCheckFinding(model.tasks.get(id), model.hb);
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
-      const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
+      const diff = verify ? deliveredOf(verify.range.base, verify.range.head) : null;
       const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
       const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
       return { id, chars, class: cls, criteria, checks: finding.checks, finding: finding.message, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
         groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
     });
+    if (learned) writeCounts(opts.counts, counts);
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
   },
 
@@ -4063,7 +4111,11 @@ const commands = {
     if (only !== undefined && only !== '*') task(model, only);
     const { mismatches } = callerGroups(model);
     const differing = new Set(mismatches.map((m) => m.actor));
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }) })))
+    // An adjudication row names its run; a one-task read also says whether it still counts (a reject or reopen sets it
+    // aside), computed for that task alone so an unfiltered read keeps its cost (DH-811).
+    const counted = only && only !== '*' ? new Set(countedReceipts(model, only).valid.map((r) => r.file)) : null;
+    const adjudication = (r) => r.type === 'adjudication' && { run: r.run ?? null, ...(counted && { counted: counted.has(r.file) }) };
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...adjudication(r) })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
     print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');
@@ -4512,6 +4564,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
+                                       --counts <file> keeps the delivered counts of each verified range in <file> and diffs
+                                       only the ranges not kept there; it writes that file and nothing else
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   reads [--json] [--no-fetch] -- <read> [-- <read>]...
@@ -4688,7 +4742,7 @@ function prepare(args, sync) {
   const opts = parseTaskArgs(args);
   // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
-  for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
+  for (const k of ['file', 'out', 'proposal', 'artifacts', 'counts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
   call.sub = opts._[0];
   // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.

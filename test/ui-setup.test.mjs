@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setup, snapshot, task } from './backlog-helpers.mjs';
-import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
 import { HARNESS_GITIGNORE, readJson, writeJson } from '../src/util.mjs';
 
@@ -97,8 +97,8 @@ function doctorOf(name) {
   };
 }
 
-// Starts the page over the named projects with counting readers; `extra` replaces any reader.
-async function withPage(t, dirs, body, extra = {}) {
+// Starts the page over the named projects with counting readers; `extra` replaces any reader and `page` adds page options.
+async function withPage(t, dirs, body, extra = {}, page = {}) {
   const out = output();
   const signals = new EventEmitter();
   const calls = { doctor: 0 };
@@ -107,7 +107,7 @@ async function withPage(t, dirs, body, extra = {}) {
     env: { GEMINI_API_KEY: SENTINEL, PATH: '/usr/bin' },
     ...extra,
   };
-  const done = startUi(t, dirs, optionsFor(boxFor('setup'), out, { signals, extra: { setup: setupReaders } }));
+  const done = startUi(t, dirs, optionsFor(boxFor('setup'), out, { signals, extra: { setup: setupReaders, ...page } }));
   const url = await pageUrl(out);
   try { await body({ at: (rest) => new URL(rest, url).toString(), out, calls }); } finally { signals.emit('SIGINT'); await done; }
 }
@@ -381,6 +381,29 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     assert.ok(!done.includes('being computed'), 'nothing is being computed once the doctor settles');
     assert.equal(doctor.calls, 1, 'the doctor is read once');
   }, { doctor: doctor.read });
+});
+
+// DH-1686: the places that wait for the health check show the sliding bar, a clock from the doctor read's start and the
+// countdown to the next look; the page clock is injected, so the clock reads 42s.
+test('pending doctor places: the top line and each place that waits for hb doctor show the sliding bar, the clock and the countdown', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const doctor = deferredDoctor();
+  const clock = { at: Date.parse('2026-12-10T09:00:00Z') };
+  await withPage(t, [shop], async ({ at }) => {
+    await until(() => doctor.calls === 1, 'the doctor read the page starts', 30000);
+    clock.at += 42_000;
+    const body = main((await get(at('/p/shop/setup'))).body);
+    const places = body.match(/<div class="waiting" role="status">[\s\S]*?<\/div>/g) ?? [];
+    const sign = /^<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="note">[^<]*: <time class="ticking" datetime="2026-12-10T09:00:00\.000Z">42s<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>\.<\/p><\/div>$/;
+    assert.match(places[0] ?? '', /Some parts are still being computed/, `the top line comes first: ${body}`);
+    for (const place of places) assert.match(place, sign, 'the sliding bar, the clock from the read\'s start and the countdown');
+    assert.match(partOf(body, 'accounts'), /<h3>Workflow authentication<\/h3><div class="waiting"[^>]*>[\s\S]*?hb doctor is being computed/, 'the Workflow authentication place');
+    assert.match(partOf(body, 'models'), /<h3>Provider profiles<\/h3><div class="waiting"[^>]*>[\s\S]*?hb doctor is being computed/, 'the Provider profiles place');
+    assert.ok(body.includes(REFRESH_TAG), 'the page still reloads every 5 seconds');
+    doctor.resolve(doctorOf('shop'));
+    await turn();
+    assert.ok(!main((await settled(at('/p/shop/setup'))).body).includes('class="waiting"'), 'a settled view shows no waiting place');
+  }, { doctor: doctor.read }, { now: () => new Date(clock.at) });
 });
 
 test('failed doctor case: a doctor read that fails is named in each part that uses it, the refresh stops and the other parts render', async (t) => {

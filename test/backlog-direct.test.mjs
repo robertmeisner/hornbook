@@ -292,6 +292,8 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
   const r = direct(p, ['DH-1', ...range(p, 1)]);
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stderr, new RegExp(`DH-1: accepted findings need independent repair evidence: ${blocker.replace(/[.]/g, '\\.')}#B1`));
+  // The repair build is named before the adjudication route for a repair that is not code (DH-1705).
+  assert.match(r.stderr, /DH-1: accepted findings need independent repair evidence: \S+#B1; repair them with hb run hornbook-task --task DH-1 --as <claimant>, [^;]*; if the repair is not code, run hb run hornbook-adjudicate --task DH-1 --subject code/);
 
   refine(p.project, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
   p.review('DH-2', 2);

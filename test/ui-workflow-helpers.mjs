@@ -47,11 +47,14 @@ export function fakeConsole() {
 
 const fakeEnd = (child) => { child.emit('exit', null); child.emit('close', 0); return Promise.resolve(); };
 
+// DH-1763: Archon's run state answers no run unless a test names its own read.
+export const noRunState = async () => null;
+
 // `port`: the console port the page is told about; `version`: what /api/health answers there (null: nothing answers).
 export function optionsFor(b, out, { signals, port, version = '0.17.1', extra = {} } = {}) {
   return {
     port: 0, cwd: b.root, health: async (p) => (p === port && version ? { version } : null), consoleSpawn: fakeConsole().spawn, endImpl: fakeEnd, signals,
-    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, ...extra,
+    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, runRead: noRunState, ...extra,
   };
 }
 
@@ -164,7 +167,7 @@ export function runObject({ id, workflow = 'hornbook-task', status = 'completed'
 export function writeJournal(dir, b, rows) {
   const lines = [];
   for (const r of rows) {
-    if (r.launch !== false) lines.push({ launch: `l-${r.run.slice(0, 6)}`, run: r.run, workflow: r.workflow ?? 'hornbook-task', host: 'h', ...(r.task ? { task: r.task } : {}) });
+    if (r.launch !== false) lines.push({ launch: `l-${r.run.slice(0, 6)}`, run: r.run, workflow: r.workflow ?? 'hornbook-task', host: 'h', ...(r.task ? { task: r.task } : {}), ...(r.archonHome ? { archonHome: r.archonHome } : {}) });
     if (!r.verdict) continue;
     const artifacts = path.join(b.root, 'artifacts', r.run);
     for (const [rel, body] of Object.entries(r.files ?? {})) {

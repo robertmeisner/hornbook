@@ -84,9 +84,11 @@ test('never run: a project with no retrospective says never run and shows the by
   assert.match(s, /Due now/);
 });
 
-test('link: the section links the latest retrospective run\'s page and lists its proposals by kind and title, escaped', () => {
+test('link: the section links the latest retrospective run\'s Workflows page and lists its proposals by kind and title, escaped', () => {
   const s = retroSection(project('link'));
-  assert.ok(s.includes('href="/p/shop/improvements/run/retro-1"'), 'the run page link');
+  // DH-1832: the Workflows run page reads the whole journal, so it opens an older retrospective too.
+  assert.ok(s.includes('<a href="/p/shop/workflows/run/retro-1" title="retro-1">hornbook-retro</a>'), 'the Workflows run page link, named by its workflow');
+  assert.ok(s.includes('<h3>Proposals of the last run</h3>'), 'the proposals heading names no run id');
   assert.match(s, /task<\/span> Split the long file/);
   assert.match(s, /optimisation<\/span> Cache the suite/);
   assert.ok(s.includes('bug</span> &lt;script&gt;alert(1)&lt;/script&gt; crash'), 'the bug title is escaped');

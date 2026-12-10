@@ -88,8 +88,8 @@ test('the Tasks detail pane beside the board', async (t) => {
   });
 
   await t.test('no scripting', () => {
-    assert.deepEqual(selected.match(/<script\b[^>]*>/gi), ['<script id="theme-switch">', '<script id="release-reload">'], 'the shell theme switch and release reload are the only script tags');
-    assert.ok(!/<script/i.test(selected.replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the pane and the board add no script');
+    assert.deepEqual(selected.match(/<script\b[^>]*>/gi), ['<script id="theme-switch">', '<script id="stop-page">', '<script id="release-reload">'], 'the shell theme switch, Turn off button and release reload are the only script tags');
+    assert.ok(!/<script/i.test(selected.replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="stop-page">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the pane and the board add no script');
   });
 
   signals.emit('SIGINT');

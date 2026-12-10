@@ -20,6 +20,8 @@ export function byStage(tasks) {
   return groups;
 }
 
+// DH-1653: whether an earlier readable project in `projects` reads the same backlog as `p`; an empty identity matches none.
+export const repeatsBacklog = (p, projects) => Boolean(p.backlog) && projects.find((q) => !q.error && q.backlog === p.backlog) !== p;
 export const badge = (text) => `<span class="badge">${esc(text)}</span>`;
 export const chip = (text, cls = 'stage-tag') => `<span class="${esc(cls)}">${esc(text)}</span>`;
 // DH-1479: a task's stage as a chip; its dot takes the stage colour the shell sets for `data-stage`.

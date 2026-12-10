@@ -486,9 +486,10 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .fl-level{margin:0 0 6px}.fl-bracket{padding:2px 0 2px 8px;border-left:2px solid var(--accent);border-radius:4px 0 0 4px}
 .fl-note{display:block;font-size:12px;color:var(--muted)}
 .fl-beside{display:flex;flex-wrap:wrap;gap:6px}
-.fl-step{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:13px;text-decoration:none}
+.fl-step{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:13px;text-decoration:none}
 .fl-step.hot{background:var(--bad-step);border-color:var(--bad)}
 .fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted)}
+.fl-step .st-word,.fl-step .dur{white-space:nowrap}
 .fl-step.fl-quiet{padding:1px 6px;font-size:12px;background:none;color:var(--muted)}.fl-quiet .name{font-weight:400}
 :is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-ai{border-left:4px solid var(--accent)}
 :is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-person{border-left:4px solid var(--ok)}

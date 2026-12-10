@@ -52,7 +52,7 @@ const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray
   && s.files.every((f) => Array.isArray(f) && f.length === 3 && typeof f[0] === 'string' && isId(f[1]) && typeof f[2] === 'string')
   && s.order.every((o) => Array.isArray(o) && o.length === 3 && typeof o[0] === 'string' && Number.isInteger(o[1]) && isId(o[2]));
 
-const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v),
+const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v), q: (v) => v === 'empty' || isId(v),
   f: (v) => Array.isArray(v) && v.every((l) => Array.isArray(l) && l.length > 0 && l.every(isId)),
   // The owner and the version of a task at a ledger commit (state.mjs, pointKey).
   o: (v) => typeof v === 'string', v: (v) => v === null || isId(v) };
@@ -81,8 +81,9 @@ export function readAnswers(common, scriptHash, route) {
 // only ancestry, merge bases, counts, first-parent lists and patch ids, which hold for fixed commits whatever the code
 // version. None in a shallow repository or without a common dir. The file is read once; remember saves every `saveEvery`
 // new answers, merged with the file's current ones, and save writes only when there are new answers.
-// Format 2 (DH-1781): patch ids leave out Markdown context lines, so a format-1 file's patch answers are not reused.
-const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p']);
+// Format 2 (DH-1781): patch ids leave out Markdown context lines, so a format-1 file's patch answers are not reused;
+// `q` answers are the context-full ids the comparison also accepts.
+const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
 const HISTORY_FORMAT = 2;
 const historyAnswer = (k, v) => HISTORY_KINDS.has(k.split(':')[0]) && validAnswer(k, v);
 export function historyAnswers(common, saveEvery = 2000) {

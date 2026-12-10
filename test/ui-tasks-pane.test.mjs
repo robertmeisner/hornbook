@@ -258,3 +258,23 @@ test('long criterion: the lead is about 120 characters and never cuts inside an 
   assert.ok(!shown.includes('`'), `no stray backtick from a cut code span: ${shown}`);
   assert.equal(itemFolds(li).length, 1, 'the rest folds behind Show all');
 });
+
+// DH-1686: a pane whose history read still runs shows the sliding bar, a clock from the read's start and a countdown,
+// and still reloads after 5 seconds; once the read answers, the signs and the reload go.
+test('loading pane: the history read shows the sliding bar, a clock from its start and the countdown, and reloads after 5 seconds', () => {
+  const own = { ...project };
+  let history;
+  const read = (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? showOf() : args[0] === 'findings' ? { advice: [] } : history);
+  const at = Date.parse('2026-12-10T10:00:00Z');
+  const render = (now) => tasksView(own, { read, selected: 'DH-5', ctx: { now }, href: (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over }) });
+  render(at);
+  const body = render(at + 7000);
+  const section = /<section><h2>History<\/h2>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? assert.fail(`no history section: ${body}`);
+  assert.match(section, /<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span>/, 'the sliding bar');
+  assert.match(section, /Loading the history: <time class="ticking" datetime="2026-12-10T10:00:00\.000Z">7s<\/time> so far/, 'the clock counts from the first request that found the read running');
+  assert.match(section, /this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/, 'the countdown');
+  assert.match(body, /<meta http-equiv="refresh" content="5">/, 'the pane still reloads after 5 seconds');
+  history = { history: [] };
+  const done = render(at + 9000);
+  assert.ok(!done.includes('class="waiting"') && !done.includes('http-equiv="refresh"'), 'a pane whose reads answered shows no signs and does not reload');
+});

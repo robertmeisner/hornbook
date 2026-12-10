@@ -13,6 +13,7 @@ import { badge, byStage, chip, criterionLine, dateTime, details, escapeHtml as e
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { historyCard, historyRuns } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
+import { waitingFor } from './ui-shell.mjs';
 import { runRecordReader } from './runs.mjs';
 import { LIMITS, readJournal, recordedRow, runHref, taskRunStates } from './ui-workflows.mjs';
 
@@ -99,6 +100,17 @@ const paneArgs = (project, id) => [['show', id], ['findings', id, '--subject', '
 // A pane that waits for a read reloads the whole page in 5 seconds (DH-1399, DH-1567).
 const RELOAD = '<meta http-equiv="refresh" content="5">';
 
+// DH-1686: when the page first found each pane read still running, by the page's clock, so its clock counts from the
+// read's start (the request that found it running started it); an entry goes once the read has answered.
+const started = new WeakMap();
+function startOf(project, args, now, running) {
+  const mine = started.get(project) ?? started.set(project, new Map()).get(project);
+  const key = args.join('\0');
+  if (!running) return void mine.delete(key);
+  if (!mine.has(key)) mine.set(key, now);
+  return mine.get(key);
+}
+
 // DH-1479: task text split into paragraphs at blank lines.
 const paragraphs = (text) => String(text ?? '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 
@@ -170,7 +182,10 @@ function runsCard(project, taskId, history, ctx) {
 // with values replaced. DH-1567: a code-findings read still running leaves out its advice section and its empty-line
 // name, a history read still running shows a loading line, and the pane then reloads itself.
 function taskPane(project, id, read, ctx, href) {
-  const [show, code, history] = paneArgs(project, id).map(read);
+  const args = paneArgs(project, id);
+  const [show, code, history] = args.map(read);
+  const now = ctx?.now ?? Date.now();
+  const [codeSince, historySince] = [[code, args[1]], [history, args[2]]].map(([got, what]) => startOf(project, what, now, !got));
   const key = project.key;
   const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
   const advice = show.derived?.advice ?? [];
@@ -214,7 +229,8 @@ ${factsRow(project, show, href)}
 <section><h2>Description</h2>${how('description')}${description}</section>
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
-<section><h2>History</h2>${how('history')}${history ? historyCard(history.history, ctx?.now ?? Date.now()) : '<p class="muted pane-loading">Loading the history; this page reloads itself.</p>'}</section>
+${history && !code ? waitingFor('Loading the code-review advice', { since: codeSince, now, cls: 'muted pane-loading' }) : ''}
+<section><h2>History</h2>${how('history')}${history ? historyCard(history.history, now) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
 ${runsCard(project, show.id, history?.history, ctx)}
 </div>`;
 }
@@ -310,7 +326,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', manual: 'tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. On a wide window the stages scroll sideways in their own box; on a narrow screen it shows one stage at a time, opening on the chosen task's stage, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts. A history or code-review advice still being read after a second shows a loading line and the page reloads itself. The pane sits beside the board on a window wider than 1100 pixels and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. Fit sizes the diagram to its box but keeps card text at 11 px or more, panning for the rest, and with a task selected frames its path, at that size too, centred on the task when the path is wider. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; coming back in the same tab shows the view you left; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. On a wide window the stages scroll sideways in their own box; on a narrow screen it shows one stage at a time, opening on the chosen task's stage, with a button per stage to move between them. A card's id opens the task in a pane headed by its id and title, stage and condition chips, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on) and Copy link and Links actions. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts. A history or code-review advice still being read after a second shows a loading line with a sliding bar, a clock of how long it has been read and a countdown to the page's next look, and the page reloads itself every 5 seconds. The pane sits beside the board on a window wider than 1100 pixels and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. Fit sizes the diagram to its box but keeps card text at 11 px or more, panning for the rest, and with a task selected frames its path, at that size too, centred on the task when the path is wider. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; coming back in the same tab shows the view you left; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null

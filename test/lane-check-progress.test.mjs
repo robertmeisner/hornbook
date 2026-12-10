@@ -162,7 +162,8 @@ test('an unrelated process or a stale head never shows checking', { skip }, () =
 
 test('report lists a live lane check under Running', { skip }, () => withSleeper(async (pid) => {
   const dir = laneProject({ checking: { head: STEP.merge, pid, identity: processStart(pid), at: T0 } });
-  const data = await report(dir, { now: T1, since: T0, runs: async () => ({ runs: [] }), balance: async () => null, ui: async () => null });
+  const { DEEPSEEK_API_KEY: _, ...env } = process.env; // DH-1811: a key in the shell must not reach the stubbed balance read
+  const data = await report(dir, { now: T1, since: T0, env, runs: async () => ({ runs: [] }), balance: async () => null, ui: async () => null });
   assert.deepEqual(data.running.filter((i) => i.id === 'lane-1').map((i) => [i.outcome, i.result.split(';')[0]]), [['Lane check', 'checking, 1h 00m']]);
   assert.deepEqual(data.needsYou.filter((i) => /^Lane/.test(i.outcome)), []);
 }));

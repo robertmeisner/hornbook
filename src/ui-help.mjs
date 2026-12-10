@@ -55,9 +55,9 @@ function helpPane({ project, named, views }) {
 <h2>What each view shows</h2>
 <section class="help-grid">
 ${views.map((view) => viewCard(project.key, view)).join('\n')}
-<p class="help-wide">The <strong>Archon console</strong> and <strong>Backlog board</strong> (on a copy of the ledger) links start on the first click; neither is embedded.</p>
+<p class="help-wide">The <strong>Archon console</strong> link starts the console if needed and opens it in a new tab; the <strong>Backlog board</strong> link (on a copy of the ledger) starts the board if needed and opens it in this tab; neither is embedded. The top bar's <strong>need you</strong> and <strong>running</strong> counters link the Overview's Needs you and Running now panels. The theme switch's <strong>Auto</strong>, the default, follows the computer's setting; in Green, links in the page are underlined.</p>
 <article class="help-box"><h2>Project selection and links</h2>
-<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe, and a name two projects share is shown with its folder.</p>
+<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project; its first choice, All projects, opens the Overview of every named project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe, and a name two projects share is shown with its folder.</p>
 </article>
 <article class="help-box"><h2>How to read the backlog</h2>
 <p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>

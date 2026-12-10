@@ -1,5 +1,7 @@
 # Hornbook guide: Evidence behind a decision
 
+`hb task evidence` keeps the files a decision cites with the task on the ledger, under `evidence/<id>/<sha256>`.
+
 When the coordinator, the product owner or the owner approves or accepts work, they often point to files they made while checking it, such as a rerun's output. Such files usually sit in a scratch folder that cleanup later removes. `hb task evidence` keeps chosen text files with the task on the backlog ledger, so a decision can cite them and anyone can read them later.
 
 ## Keeping a file

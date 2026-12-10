@@ -1,5 +1,7 @@
 # Hornbook guide: App worktrees
 
+This page says which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
+
 Desktop agent apps often start each session in a linked worktree of the project (a separate copy made with `git worktree add`). Such a copy can fall behind the project's default branch, and a session started there then works on an old tree without noticing. `hb brief` and `hb doctor` name every such copy and say how to bring it up to date without losing work. The check only reads: it fetches nothing and changes no file, branch, index or worktree.
 
 **Which worktrees are checked.** Every linked worktree of the project counts as an app worktree, on a branch or detached, except these, which are recognised from `git worktree list --porcelain` alone:

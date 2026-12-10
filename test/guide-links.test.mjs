@@ -6,7 +6,8 @@ import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
-import { GUIDE_DIR } from '../src/guide.mjs';
+import { GUIDE_DIR, readTopics } from '../src/guide.mjs';
+import { guideIndex } from '../src/guide-index.mjs';
 import { writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
 
@@ -14,8 +15,11 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const DOCS = path.join(ROOT, 'docs');
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); // CRLF checkouts
 before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the test root is removed at the end by temp-root.mjs
-// The topic pages are the .md files directly in docs/guide/, found there so a task that adds a page leaves this file alone.
+// DH-1783: the topic files are read from the folder, and the index checks run on the Topics list as the next release build
+// generates it (guideIndex), so a page added on a task branch needs no edit to the index or to this file.
 const TOPIC_FILES = fs.readdirSync(path.join(DOCS, 'guide')).filter((f) => f.endsWith('.md')).sort();
+const GUIDE = path.join(DOCS, 'guide.md');
+const index = () => guideIndex(read(GUIDE), readTopics(ROOT));
 // DH-1462: the hb ui manual's own pages, served by the page from the package and not part of the guide skill.
 const MANUAL = 'manual';
 // Anchors that dangled before the guide was split; fixing them is another task.
@@ -60,7 +64,7 @@ test('every relative link in the README and the docs reaches an existing file an
   const problems = [];
   let checked = 0;
   for (const file of documents()) {
-    for (const [no, line] of prose(read(file), true)) {
+    for (const [no, line] of prose(file === GUIDE ? index() : read(file), true)) {
       for (const [, target] of line.matchAll(/\]\(([^)\s]+)(?: "[^"]*")?\)/g)) {
         if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
         checked++;
@@ -76,20 +80,21 @@ test('every relative link in the README and the docs reaches an existing file an
   assert.deepEqual(problems, []);
 });
 
-test('the guide is its index and its topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
-  assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).filter((f) => !TOPIC_FILES.includes(f)), [MANUAL]);
-  const index = read(path.join(DOCS, 'guide.md'));
-  assert.deepEqual(TOPIC_FILES.filter((f) => !index.includes(`](guide/${f})`)), [], 'the index links every topic file');
+test('the guide is its index and the topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
+  assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).filter((f) => !f.endsWith('.md')), [MANUAL]);
+  assert.ok(TOPIC_FILES.length > 30, `only ${TOPIC_FILES.length} topic files`);
   assert.doesNotThrow(() => guideText());
-  assert.equal(index.split('\n').filter((l) => l.startsWith('Applies to builder')).length, 1);
+  const text = index();
+  assert.deepEqual(TOPIC_FILES.filter((f) => !text.includes(`](guide/${f})`)), [], 'the index links every topic file');
+  assert.equal(text.split('\n').filter((l) => l.startsWith('Applies to builder')).length, 1);
   for (const file of ['guide.md', ...TOPIC_FILES.map((f) => `guide/${f}`)]) {
     assert.ok(read(path.join(DOCS, file)).split('\n').length <= 601, `${file} is over 600 lines`);
   }
-  for (const title of ['The Workflows view in hb ui', 'The run detail in hb ui']) assert.ok(index.includes(`[${title}](guide/ui-workflows.md#${slug(title)})`), `the index links ${title} in ui-workflows.md`);
+  for (const title of ['The Workflows view in hb ui', 'The run detail in hb ui']) assert.ok(text.includes(`[${title}](guide/ui-workflows.md#${slug(title)})`), `the index links ${title} in ui-workflows.md`);
 });
 
 test('the index links every heading of every topic file, and the topic file that holds it', () => {
-  const index = read(path.join(DOCS, 'guide.md'));
+  const generated = index();
   const missing = [];
   let count = 0;
   for (const name of TOPIC_FILES) {
@@ -97,12 +102,12 @@ test('the index links every heading of every topic file, and the topic file that
     assert.match(text.split('\n')[0], /^# Hornbook guide: \S/, `${name} starts with its title line`);
     for (const title of headings(text).slice(1)) {
       count++;
-      if (!index.includes(`[${title}](guide/${name}#${slug(title)})`)) missing.push(`${name}: ${title}`);
+      if (!generated.includes(`[${title}](guide/${name}#${slug(title)})`)) missing.push(`${name}: ${title}`);
     }
   }
   assert.ok(count > 70, `only ${count} headings`);
   assert.deepEqual(missing, []);
-  for (const title of ['What it does not promise', 'Where to read more']) assert.ok(index.includes(`\n## ${title}\n`), title);
+  for (const title of ['What it does not promise', 'Where to read more']) assert.ok(generated.includes(`\n## ${title}\n`), title);
 });
 
 test('the agent guide says the guide is an index with its topic files under guide/', () => {
@@ -110,7 +115,7 @@ test('the agent guide says the guide is an index with its topic files under guid
   assert.match(entry, /full user guide, an index with topic files under `guide\/`/);
 });
 
-test('an offline build ships guide.md and its topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
+test('an offline build ships guide.md and the topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
   const project = path.join(TEST_TMP, 'project');
   writeJson(path.join(project, 'harness.json'), { name: 'fixture', version: '1.0.0', agents: ['claude'], components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(ROOT, 'components/policy') } } } });
   const release = await buildRelease(project);

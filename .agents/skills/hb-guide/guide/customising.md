@@ -1,5 +1,7 @@
 # Hornbook guide: customising
 
+This page covers your own workflows and skills, guards, Archon projects and domain harnesses.
+
 ## Making it yours
 
 A consumer customises `hornbook.json` fields, adds its own components and project rules as described below and in [Building a domain harness](#building-a-domain-harness). Installed core and shipped workflows are managed by the harness: report a core defect upstream rather than patching it in the project. If a finding needs a source repair after VERIFY, fix it and obtain an independent recheck on a newer descendant head; follow the route in [Weighing findings](findings.md#weighing-findings).

@@ -32,6 +32,22 @@ test('need you counts the project in view on its own page and every named projec
   assert.ok(bar('overview', 0, true).includes('<span class="counter amber">3 need you</span>'), 'All projects counts both');
 });
 
+// DH-1737: each counter is a link to the Overview panel behind it, on the page's project or on All projects.
+test('need you and running link the Overview\'s Needs you and Running now panels; need you is amber only above 0', () => {
+  const link = (html, re) => re.exec(html)?.[1];
+  const needs = /<a class="counter-link" href="([^"]*)"><span class="counter(?: amber)?">\d+ need you<\/span><\/a>/;
+  const runs = /<a class="counter-link" href="([^"]*)"><span class="counter running">(?:<span class="live-dot" aria-hidden="true"><\/span>)?\d+ running<\/span><\/a>/;
+  assert.equal(link(bar('tasks', 0), needs), '/p/shop/overview#needs-you', 'need you links Shop\'s Needs you panel');
+  assert.equal(link(bar('tasks', 2), runs), '/p/shop/overview#running-now', 'running links Shop\'s Running now panel');
+  assert.equal(link(bar('overview', 0, true), needs), '/overview#needs-you', 'All projects links its own Overview');
+  assert.equal(link(bar('overview', 0, true), runs), '/overview#running-now');
+  assert.ok(bar('tasks', { count: 1, paused: 1 }).includes('<a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span></a>'), 'paused links Running now too');
+  const none = { ...shop, needsYou: [] };
+  const zero = topBar(shell([none], none, 'tasks', '', { views: REGISTERED, pagePort: 1, running: 0 }));
+  assert.ok(zero.includes('<span class="counter">0 need you</span>'), `0 need you takes the neutral style: ${zero}`);
+  assert.ok(bar('tasks', 0).includes('<span class="counter amber">2 need you</span>'), '2 need you stays amber');
+});
+
 test('the counters\' title names their scope: the project on its page, all projects on All projects', () => {
   const own = counters(bar('tasks', 0));
   assert.equal(own.title, 'in Shop');
@@ -39,7 +55,7 @@ test('the counters\' title names their scope: the project on its page, all proje
   assert.equal(every.title, 'across all projects');
   for (const { inner } of [own, every]) {
     assert.match(inner, /<span class="counter running">0 running<\/span>/, 'the running counter is in the group');
-    assert.match(inner, /<span class="counter amber">\d need you<\/span>/, 'the need-you counter is in the group');
+    assert.match(inner, /<a class="counter-link" href="[^"]*#needs-you"><span class="counter amber">\d need you<\/span><\/a>/, 'the need-you counter is in the group, a link');
   }
 });
 

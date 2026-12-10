@@ -6,7 +6,7 @@ The Workflows view shows the runs of this checkout's workflows: which ran, how t
 
 ### What it shows
 
-One row per run: the task, the workflow with when it started or settled, the round and step, the elapsed time, the verdict, the tokens and the cost. The verdict is a state sign, an icon and the run's own word, the same on every page: done ✓ (passed, completed), running ◌ (its icon pulses), paused ⏸ (paused, or a step waiting for an answer), failed ✕ (failed, blocked), stopped ■ (interrupted, retired, stopped, cancelled), skipped ⊘ and not yet ○ (pending, queued, or any other name). Active runs come first, then the recorded runs, newest first, 25 to a page; the first 8 rows show and the rest fold behind Show N more. A filter form above the table narrows it by task, workflow and verdict.
+One row per run, the same row the Overview's Running now and a task's Workflow runs draw: Task, Workflow (hover it for the run id and attempt), State (the verdict), Step (the round and step of a run in progress, a dash for a settled run), When, Elapsed, then Tokens and Cost. When is relative, such as `9 min ago`: the start of a run in progress, the end of a settled one; hover it for which and the exact time, such as `Ended 9 Dec 2026, 04:10 UTC`. Elapsed and every duration read as `45 s`, `9 min 35 s` or `1 h 05 min`. The verdict is a state sign, an icon and the run's own word, the same on every page: done ✓ (passed, completed), running ◌ (its icon pulses), paused ⏸ (paused, or a step waiting for an answer), failed ✕ (failed, blocked), stopped ■ (interrupted, retired, stopped, cancelled), skipped ⊘ and not yet ○ (pending, queued, or any other name). Active runs come first, then the recorded runs, newest first, 25 to a page; the first 8 rows show and the rest fold behind Show N more. A filter form above the table narrows it by task, workflow and verdict.
 
 ### The rule
 
@@ -20,7 +20,7 @@ Filter by task to see every [build](glossary.md#build), [groom](glossary.md#groo
 
 ### What it shows
 
-The panel above a run's graph, headed by the run's task: its workflow, current step, elapsed time, verdict (as its state sign) and task, then Step timings, one bar per step that ran, its width proportional to the step's duration, each step with its state's icon and its bar in its state's colour. The skipped steps fold into one `N skipped` line.
+The panel above a run's graph, headed by the run's task: its workflow, current step, elapsed time (as `9 min 35 s`), verdict (as its state sign) and task, then Step timings, one bar per step that ran, its width proportional to the step's duration, each step with its state's icon and its bar in its state's colour. The skipped steps fold into one `N skipped` line.
 
 ### The rule
 

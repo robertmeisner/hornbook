@@ -3551,6 +3551,18 @@ async function resumedStop(outDir, file, stop) {
   return still;
 }
 
+const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+
+// true when the verify run wrote a fresh classification in which at least one failure is a `regression` and every other is
+// `regression`, `suite-only` or `known`; a missing, unreadable or unchanged file, or any other label, is false (DH-1805).
+function ownRegressions(file, earlier) {
+  const text = readText(file);
+  if (text === null || text === earlier) return false;
+  let labels;
+  try { labels = JSON.parse(text).evidence.map((x) => x.classification); } catch { return false; }
+  return labels.includes('regression') && labels.every((x) => ['regression', 'suite-only', 'known'].includes(x));
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
@@ -3607,6 +3619,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   // Checks that could not start end the tries (DH-689): at once when the project's own check says so, and otherwise
   // when the same cause comes back, because the first time the implementer's own change may have caused it.
   let cannot = null;
+  // A failed verify check that only this change's own regressions explain goes to the next try on the fast lane too (DH-1805).
+  let ownFailure = false;
   if (!decisions.length && !error && status.complete) {
     writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running', checks: 'not-run' });
     const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
@@ -3626,10 +3640,14 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
         items.push(`run: checks gate: ${`${quick.stdout ?? ''}${quick.stderr ?? ''}`.trim() || 'process failed'}`);
       } else if (tierConfig()) {
         fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
+        // The classification as it was before verify: an unchanged file is no evidence about this verify run (DH-1805).
+        const classified = path.join(outDir, 'classification/results.json');
+        const earlier = readText(classified);
         // The verify phase runs the project's afterFix tier when it names one, and the full tier otherwise (DH-969).
         const verified = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], caller);
         if (verified.status !== 0) {
           checksState = 'failed';
+          ownFailure = ownRegressions(classified, earlier);
           items.push(`run: ${tierOf(tierConfig(), 'verify')} checks failed; read classification/results.json and checks.json: ${`${verified.stdout ?? ''}${verified.stderr ?? ''}`.trim()}`);
         } else checksState = 'passed';
       } else checksState = 'passed';
@@ -3639,7 +3657,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
-  const fastFailure = checksState === 'failed' ? fastLaneContext(outDir) : null;
+  const fastFailure = checksState === 'failed' && !ownFailure ? fastLaneContext(outDir) : null;
   const rule = decisions.length ? 'coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree)'  : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
   // Not a coordinator stop: nothing in the task has to change before the next run, so `blocked` stays false.
   const stop = cannot && !rule ? `${blockedText(cannot)}; this is not a result about the change, so no further try, review or check is spent on it. Fix the cause, then start the run again` : '';

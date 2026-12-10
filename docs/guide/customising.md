@@ -272,6 +272,25 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the manifest version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
 
+#### Codex hooks from a plugin
+
+Claude Code loads a plugin's own `hooks/hooks.json`. For Codex, a `plugin` component names its hooks file with `codexHooks`, a path inside the component, so a guard such as a `PreToolUse` hook that blocks writes to retained media runs on both hosts from one release:
+
+```json
+"media-guard": { "kind": "plugin", "source": { "type": "local", "path": "plugins/media-guard" }, "codexHooks": "hooks/codex.json" }
+```
+
+The file has the Codex `hooks.json` shape, and every handler is a `command`:
+
+```json
+{ "hooks": { "PreToolUse": [{ "matcher": "apply_patch", "hooks": [{ "type": "command", "command": "node \"${HB_HOOK_ROOT}/protect.mjs\"" }] }] } }
+```
+
+- **Build.** When the release's `agents` include codex, `hb build` checks the file (it must exist in the component and parse, each event holds a list of groups with an optional string `matcher` and a `hooks` list, and each handler is `{"type": "command", "command": "<text>"}`, with no `prompt`, `agent`, `mcp_tool` or `commandWindows`), copies the files of its folder into the release as `codex-hooks/<component id>/` and records the file name under `codexHooks` in `release.json`. A failed check stops the build with an error naming the component.
+- **Install.** `hb apply` and `hb sync` install that folder as `.hornbook/codex-hooks/<component id>/` and merge each handler into `.codex/hooks.json` under its event, beside the RTK hook and your own entries. `${HB_HOOK_ROOT}` in a command becomes the absolute forward-slash path of the installed folder, so a hook works from any subfolder. Each handler is recorded in `.hornbook/local.json`, and the file stays out of git through `.git/info/exclude`.
+- **Removal.** A handler goes from `.codex/hooks.json` when a release no longer carries it, for example after the component is disabled, and on `hb uninstall`; your own entries stay.
+- **Skips.** hb leaves a tracked `.codex/hooks.json` alone and reports `.codex/hooks.json is tracked; component Codex hooks not added` while the file is tracked; add the handlers to it yourself, or untrack it and run `hb sync`. A file that is not valid JSON, or whose event lists hb writes to have the wrong shape, is left alone too, as for the RTK hook.
+
 ### Where each setting comes from
 
 A `hornbook.json` that extends another file is a layer over it: a project over a domain harness, a domain harness over the builder's profile. For each setting, the table says how a layer's value combines with the layer below, whether hb reads the merged result or only the project's own file, and which `hb diff` output shows a change. `src/manifest.mjs` (`loadManifest`) does the merge; a setting read from the project's own file only has no effect when a domain layer sets it.

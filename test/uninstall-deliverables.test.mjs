@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import * as deliverables from '../src/deliverables.mjs';
+import { deliverablesHeld } from '../src/deliverables.mjs';
 import { apply, format, plan } from '../src/uninstall-all.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -85,7 +85,7 @@ test('a saved or gone deliverable does not keep it', () => {
 test('a run without a task holds nothing, and an unreadable provenance holds the run', () => {
   const f = fixture();
   fs.rmSync(path.join(f.run, 'provenance.json'));
-  assert.deepEqual(deliverables.deliverablesHeld(f.run, f.p), []);
+  assert.deepEqual(deliverablesHeld(f.run, f.p), []);
   writeFile(path.join(f.run, 'provenance.json'), '{ not json');
-  assert.deepEqual(deliverables.deliverablesHeld(f.run, f.p), [{ run: RUN, task: null, path: 'provenance.json' }]);
+  assert.deepEqual(deliverablesHeld(f.run, f.p), [{ run: RUN, task: null, path: 'provenance.json' }]);
 });

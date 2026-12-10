@@ -25,6 +25,7 @@ import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, sta
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
+import { runStateReader } from './ui-run-state.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
@@ -182,7 +183,7 @@ async function started(state, project, parts) {
 // The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
 // report still runs (DH-1578).
 async function answer(state, project, parts, query) {
-  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, loading: state.starting.has(project) };
+  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, loading: state.starting.has(project) };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string') return { view, body };
@@ -261,7 +262,7 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
-    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, runList,
+    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, runList, runRead,
     restart = null, updateCheck = {}, updateMs = 60000,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -301,7 +302,7 @@ export async function openUi(named = [], options = {}) {
   const release = { at: now().getTime(), id: startRelease };
   // DH-1600: the Updates on GitHub check, started only by its own timer below, with its own run-list reader bounded at 30 s.
   const updates = updateChecker({ runs: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: LIST_MS }), now: () => now().getTime(), signal: reads.signal, ...updateCheck });
-  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
+  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), runState: runStateReader({ read: runRead, now: () => now().getTime() }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
   const started = [];
   // A console the page started is kept apart from the boards: a restart leaves it running (DH-1599).
   const consoles = [];

@@ -264,6 +264,8 @@ export function buildGraph({ definition, events, run, record, now }) {
     const s = at(id);
     if (!s.d && s.state === 'pending' && typeof state === 'string') s.state = state;
   }
+  // DH-1763: Archon's run state (`workflow get`) gives each step's start time and duration where no console event does.
+  const times = isObject(record?.nodeTimes) ? record.nodeTimes : {};
   const facts = recordFacts(record);
   const errors = isObject(record?.nodeErrors) ? record.nodeErrors : {};
   const settled = !ACTIVE.has(run?.status);
@@ -282,8 +284,9 @@ export function buildGraph({ definition, events, run, record, now }) {
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
     const model = d.binding?.model;
-    const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt);
-    const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : f.durationMs);
+    const t = isObject(times[id]) ? times[id] : {};
+    const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt ?? t.startedAt);
+    const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
     const kind = d.node?.kind ?? def.kind ?? (f.provider ? 'agent' : null);
     const gate = gates.has(id) || def.kind === 'approval';
@@ -338,7 +341,8 @@ function summarize(drawn, ctx, record = null) {
   const current = busy.length ? busy : graph.nodes.filter((n) => ['failed', 'stopped'].includes(n.state));
   const round = Math.max(0, ...graph.nodes.filter((n) => n.round !== null && n.state !== 'pending').map((n) => n.round));
   const unread = drawn.errors.some((e) => e.source.startsWith('Archon run detail'));
-  const step = unread ? 'not read' : current.length ? current.map((n) => n.id).join(', ') : 'none running';
+  // DH-1763: a step that waits says so, so a paused run never reads as running it.
+  const step = unread ? 'not read' : current.length ? current.map((n) => (n.state === 'waiting' ? `${n.id} (waiting)` : n.id)).join(', ') : 'none running';
   return {
     graph, step, unread, roundStep: round && !unread ? `Round ${round} · ${step}` : step,
     tokens: sum(graph.nodes.map((n) => (n.tokens ? (n.tokens.input ?? 0) + (n.tokens.output ?? 0) : null))), usd: sum(graph.nodes.map((n) => n.cost)),
@@ -664,6 +668,12 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
 <p class="lead">${lead}.${first ? ` Task ${taskLink(project, first.task)}.` : ''}</p>${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}</section>`;
 }
 
+// DH-1763: a `workflow get` answer's nodes as the run record's step states (`nodes`) and times (`nodeTimes`) buildGraph reads.
+function archonNodes(detail) {
+  const nodes = (Array.isArray(detail.nodes) ? detail.nodes : []).filter((n) => typeof n?.nodeId === 'string');
+  return { nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])), nodeTimes: Object.fromEntries(nodes.map((n) => [n.nodeId, { startedAt: n.startedAt, durationMs: n.durationMs }])) };
+}
+
 async function runView(project, ctx, id, q, query) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, live, active, cache, drawnById, liveById } = await readRuns(project, ctx, () => []);
@@ -679,14 +689,18 @@ async function runView(project, ctx, id, q, query) {
   const sources = first ? runSources(project, id, verdictRow(journal, id), readRecord) : null;
   const record = sources?.record ?? (first?.record ? { gates: first.record.gates } : null);
   const listed = drawnById.get(id) ?? (found && !live.legacy ? withDefinition(project, await drawRun(live, found, cache), workflow) : null);
-  const drawn = listed ?? withDefinition(project, { run: { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
-    definition: null, errors: sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : [] }, workflow);
-  const summary = summarize(drawn, ctx, record);
+  // DH-1763: a run in progress the console does not draw takes its status and step states from Archon's run state.
+  const state = !listed && inProgress && ctx.runState ? await ctx.runState(project, id) : null;
+  const detail = state?.detail;
+  const errors = [...(sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : []), ...(state?.error ? [{ source: "Archon's run state", reason: state.error }] : [])];
+  const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
+    definition: null, errors }, workflow);
+  const summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
   // The run's own row: its active row, else its newest verdict row.
   const row = [...activeRows(project, ctx, active.filter((x) => x.id === id), drawnById, journal), ...settledRows(settled, liveById, ctx)][0];
   if (row && summary && row.roundStep === 'not read' && ACTIVE.has(found?.status)) Object.assign(row, { roundStep: summary.roundStep, tokens: summary.tokens, usd: summary.usd });
   // A run with no verdict that the console does not draw shows its defined steps as pending, and says why.
-  const note = first || listed ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
+  const note = first || listed || state ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
     : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
   // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
   const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;

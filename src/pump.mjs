@@ -996,9 +996,11 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     const b = last('hornbook-task', task), build = memo.repairBuilds?.get(r.id), key = `repair-build:${r.id}`;
     if (b && b.started >= r.ended) { if (!b.live) memo.conflicts.delete(task); return; }
     if (busy(task) || memo.tried.has(key)) return;
-    const next = build?.next ?? `hb run hornbook-task --task ${task} --as ${holders.get(task) ?? '<claimant>'}`;
+    // The brief lists no claim of a VERIFY task (DH-1862), so the holder comes from the task's own status.
+    const holder = readStatus(task)?.claim?.actor?.id ?? null;
+    const next = `hb run hornbook-task --task ${task} --as ${holder ?? '<claimant>'}`;
     const failing = `check ${build?.check ?? '(unnamed)'} fails on the merge the ${CONFLICT_RUN} run ${r.id} committed`;
-    if (holders.get(task) !== actor) return need(key, `${task}: ${failing}, and its claim is held by ${holders.get(task) ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
+    if (holder !== actor) return need(key, `${task}: ${failing}, and its claim is held by ${holder ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
     if (!mine(task, 'its build after the conflict repair') || live('hornbook-task').length >= builds || held(task, 'build') || heldRoutes('hornbook-task').length) return;
     once(key);
     const result = await started(`build (${failing})`, 'hornbook-task', task, undefined, undefined, true);

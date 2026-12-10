@@ -123,7 +123,7 @@ The earlier automatic doctor-line and acceptance-batch update rule is superseded
 
 ## Documentation
 
-A change people can see updates `docs/guide.md` (and `docs/guide/features.md` where it lists the feature) in the same change; the README changes only when its value summary, its pictures or its Quickstart change. The shipped documentation duty is project-neutral. Tracked by DH-624 and DH-1536.
+A change people can see updates its own topic page under `docs/guide/` (and `docs/guide/features.md` where it lists the feature) in the same change, never the topic list in `docs/guide.md`, which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change. The shipped documentation duty is project-neutral. Tracked by DH-624, DH-1536 and DH-1783.
 
 ## Test files and shipped workflows
 
@@ -156,8 +156,9 @@ The views of `hb ui` are for people, and people should enjoy working with them. 
 5. It cuts nothing off.
 6. It explains itself in Help rather than in paragraphs on the page.
 7. It reads as well on a phone as on a wide window.
+8. It is elegant: it uses the shared type scale, spacing and parts, and shows each fact once, with every number written in one form. Explanation is left to Help.
 
-Acceptance of a task that changes a view includes the coordinator's look at the view in a browser at 1440 and 390 pixels wide, in dark and in light mode. A look that finds the view tiring to use is a reason to send the task back. `human:robert` set this rule in the coordinator session on 2026-12-03. Tracked by DH-1468.
+Acceptance of a task that changes a view includes the coordinator's look at the view in a browser at 1440 and 390 pixels wide, in dark and in light mode. A look that finds the view tiring to use is a reason to send the task back. `human:robert` set this rule in the coordinator session on 2026-12-03. Tracked by DH-1468. `human:robert` added the eighth point, elegance, in the Claude Code desktop coordinator session on 2026-12-10: "Interface must be elegant". Tracked by DH-1828.
 
 ## Project deliverables
 

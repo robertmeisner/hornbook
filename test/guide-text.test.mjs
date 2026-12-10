@@ -1,4 +1,5 @@
-// DH-991: guideText returns the whole user guide as one text: guide.md, then its linked topic files in link order.
+// DH-991: guideText returns the whole user guide as one text: guide.md, then its linked topic files in link order,
+// then (DH-1783) the topic files it does not link, by file name.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,9 +38,11 @@ test('AC1: a link with no file throws and names the file', () => {
   assert.throws(() => guideText(dir), (e) => e.message.includes(path.join(dir, 'guide', 'gone.md')));
 });
 
-test('AC1: a .md file in guide/ that guide.md does not link throws and names the file', () => {
-  const dir = docs('[a](guide/a.md)\n', { 'a.md': 'A', 'stray.md': 'S' });
-  assert.throws(() => guideText(dir), (e) => e.message.includes(path.join(dir, 'guide', 'stray.md')));
+// DH-1783: a page added on a task branch before the next release build regenerates the index still reads.
+test('a .md file in guide/ that guide.md does not link follows the linked ones, by file name', () => {
+  const guide = '[z](guide/z.md)\n';
+  const dir = docs(guide, { 'z.md': 'Z', 'm.md': 'M', 'a.md': 'A' });
+  assert.equal(guideText(dir), `${guide}\nZ\nA\nM`);
 });
 
 test('with no argument it reads the builder docs: docs/guide.md comes first', () => {

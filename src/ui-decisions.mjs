@@ -2,7 +2,7 @@
 // ledger revision. PO approvals and owner acceptances are read on each task's page and History, not here (DH-1395).
 // Nothing here writes: the decision itself stays in the chat. Every value is escaped.
 import { errorView, listArgs } from './ui-backlog.mjs';
-import { chip, escapeHtml as esc, howLink, stableLink, taskLink } from './ui-components.mjs';
+import { chip, escapeHtml as esc, howLink, markdown, stableLink, taskLink } from './ui-components.mjs';
 import { firstSentence } from './ui-documents.mjs';
 
 const FOLD_AT = 8;
@@ -67,37 +67,30 @@ function readableDate(value) {
 }
 const dateTag = (date) => (date ? `<time class="decision-date" datetime="${esc(date)}">${esc(readableDate(date))}</time>` : '');
 
-// DH-1728: a row's sentence is the whole first sentence of what was decided, never quoted text. A sentence with a double
-// quotation mark is cut back to the last comma before it and ends in a full stop; with no comma before it no sentence
-// shows, and the row's title stands in. Apostrophes are plain text and stay.
-function rowSentence(decision) {
-  const first = firstSentence(decision, Infinity);
-  const quote = first.search(/["“”„«»]/);
-  if (quote < 0) return first;
-  const comma = first.lastIndexOf(',', quote);
-  return comma > 0 ? `${first.slice(0, comma).trimEnd()}.` : '';
-}
-
 // The full record, Decision first, then Consequences and the related decisions, with Context in a closed fold. `h` is
-// the heading level: 2 on the decision's own page, 3 inside a row.
+// the heading level: 2 on the decision's own page, 3 inside a row. DH-1830: each text is rendered as the shared markdown,
+// which escapes markup.
 function record(project, data, d, h) {
-  const part = (name, cls) => (d.sections[name] ? `<div class="${cls}"><h${h}>${esc(name[0].toUpperCase() + name.slice(1))}</h${h}><p>${esc(d.sections[name])}</p></div>` : '');
+  const md = (name) => markdown(project.key, text(d.sections[name]));
+  const part = (name, cls) => (d.sections[name] ? `<div class="${cls}"><h${h}>${esc(name[0].toUpperCase() + name.slice(1))}</h${h}>${md(name)}</div>` : '');
   const links = relations(d.fields).map(([label, id]) => `<li><span class="type">${esc(label)}</span> ${decisionLink(project, data, id)}</li>`).join('');
-  return `${part('decision', 'record-part')}${part('consequences', 'record-part')}${links ? `<ul class="decision-relations">${links}</ul>` : ''}${d.sections.context ? `<details class="more record-context"><summary>Context</summary><p>${esc(d.sections.context)}</p></details>` : ''}`;
+  return `${part('decision', 'record-part')}${part('consequences', 'record-part')}${links ? `<ul class="decision-relations">${links}</ul>` : ''}${d.sections.context ? `<details class="more record-context"><summary>Context</summary>${md('context')}</details>` : ''}`;
 }
 
-// DH-1728: one compact row a click unfolds: date, title, the row sentence, status and task; an earlier decision names
-// the decision that replaced it. No id shows on the row; the unfolded record links the decision's own page.
+// DH-1728: one compact row a click unfolds: date, title and task; an earlier decision names the decision that replaced
+// it. DH-1830: the title already says what was decided, so the Decision text shows only in the unfolded record, and a
+// status chip shows only when it is not accepted. No id shows on the row; the unfolded record links the decision's page.
 function decisionRow(project, data, d) {
   const f = d.fields;
-  const sentence = rowSentence(text(d.sections.decision));
+  const status = text(f.status);
   const replaced = superseded(d) && f.superseded_by ? `<span class="replaced">Replaced by ${decisionLink(project, data, text(f.superseded_by))}</span>` : '';
-  const summary = `${dateTag(text(f.date))}<span class="decision-title">${esc(text(f.title))}</span>${chip(text(f.status))}${f.task ? `<span class="decision-task">${knownTask(project, data, text(f.task))}</span>` : ''}${sentence ? `<span class="decision-summary">${esc(sentence)}</span>` : ''}${replaced}`;
+  const summary = `${dateTag(text(f.date))}<span class="decision-title">${esc(text(f.title))}</span>${status === 'accepted' ? '' : chip(status)}${f.task ? `<span class="decision-task">${knownTask(project, data, text(f.task))}</span>` : ''}${replaced}`;
   return `<li class="decision-row"><details><summary>${summary}</summary><div class="record">${record(project, data, d, 3)}<p class="decision-page"><a href="${pageHref(project, d.id)}">Open this decision's page</a></p></div></details></li>`;
 }
 
 // DH-1728: each task with an open question for a decider (the report's Decision items, on people and agents), one line
-// per task: its first question's first sentence, who decides and the task link.
+// per task: its first question's first sentence, who decides and the task link. DH-1830: with none, or while it loads,
+// the part is one line with no heading.
 function waitingSection(project, loading) {
   const byTask = new Map();
   for (const item of [...(project.needsYou ?? []), ...(project.agentQueue ?? [])]) {
@@ -108,9 +101,8 @@ function waitingSection(project, loading) {
     const question = firstSentence(String(item.result ?? '').split(' — write the decision')[0], Infinity);
     return `<li class="waiting">${taskLink(project.key, item.id)}<span class="question">${esc(question)}</span><span class="who">${esc(item.waitsOn || 'the owner')} decides</span></li>`;
   });
-  const body = loading ? '<p class="empty">Loading what waits for a decision; reload the page in a moment.</p>'
-    : lines.length ? `<ul class="decision-rows">${lines.join('')}</ul>` : '<p class="empty">Nothing waits for a decision.</p>';
-  return `<section class="waiting-for"><h2>Waiting for a decision</h2>${body}</section>`;
+  const one = loading ? 'Loading what waits for a decision; reload the page in a moment.' : lines.length ? '' : 'Nothing waits for a decision.';
+  return `<section class="waiting-for">${one ? `<p class="empty">${one}</p>` : `<h2>Waiting for a decision</h2><ul class="decision-rows">${lines.join('')}</ul>`}</section>`;
 }
 
 function decisionsView(project, data, loading) {
@@ -152,15 +144,14 @@ const DECISIONS_STYLE = `
 .decision-row>details>summary{cursor:pointer;list-style:none}
 .decision-row>details>summary::-webkit-details-marker{display:none}
 .decision-row>details>summary::before{content:'▸';color:var(--muted)}.decision-row>details[open]>summary::before{content:'▾'}
-.decision-rows .decision-date,.decision-facts .decision-date{font-size:13px;font-weight:650;color:var(--text)}
+.decision-rows .decision-date,.decision-facts .decision-date{font-size:13px;font-weight:400;color:var(--muted)}
 .decision-row .decision-title{font-weight:600;color:var(--text)}
-.decision-row .decision-summary,.decision-rows .question{flex:1 1 100%;min-width:0;color:var(--muted);font-size:13px}
-.decision-rows .question{order:2;color:var(--text);font-size:14px}
+.decision-rows .question{flex:1 1 100%;min-width:0;order:2;color:var(--text);font-size:14px}
 .decision-rows .who,.decision-row .replaced,.decision-task{color:var(--muted);font-size:12px}
 .decision-rows .who{order:3}
 .decision-rows .stage-tag,.decision-facts .stage-tag{padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
 .decision-row .record{margin-top:10px}.decision-row .record h3{margin:10px 0 4px;font-size:14px}
-.record-part p,.record-context p{margin:0 0 8px;white-space:pre-line}
+.record-part :is(p,ul,ol),.record-context :is(p,ul,ol){margin:0 0 8px}
 .decision-relations{list-style:none;margin:0 0 8px;padding:0;font-size:13px}.decision-relations .type{color:var(--muted)}
 .fold>summary{cursor:pointer;color:var(--muted);margin:8px 0;font-size:13px}
 .detail.full{max-width:none}

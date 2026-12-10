@@ -8,7 +8,7 @@ Everything here is recorded text shown as data: the view changes nothing and run
 
 ### What it shows
 
-One row per active [optimisation entry](glossary.md#optimisation-entry), grouped under Overdue for a re-check, Still measuring, Keep, Drop and Other, five per group with the rest folded. A row gives the experiment's short title, its decision, up to two before and after numbers and its next check. Opening a row shows its card: Why, Measured, Decision, Next check and the evidence lines.
+One row per active [optimisation entry](glossary.md#optimisation-entry), grouped under Overdue for a re-check, Still measuring, Keep, Drop and Other, five per group with the rest folded. A row gives the experiment's short title, wrapped to at most two lines, its next check on the right and, under the title, its latest evidence with up to two before and after numbers. The group heading names the decision, so only a row under Overdue for a re-check or Other shows its decision too, and an evidence line that starts with its own day shows that day once. Opening a row shows its card: Why, Measured, Decision, Next check and the evidence lines.
 
 ### The rule
 
@@ -22,7 +22,7 @@ Start with Overdue for a re-check: each entry there needs a new measurement or a
 
 ### What it shows
 
-Up to eight suggestions that recent workflow runs left, newest run first: the change in bold, its evidence under it, and the run's task and the run's page beside it. A muted line links the other runs that left suggestions or a retrospective, and another counts the runs whose files could not be read.
+Up to eight suggestions that recent workflow runs left, newest run first: the change in bold, its evidence under it, and the run's task and the run's page beside it, the run named by its workflow, such as `hornbook-task`. A muted line links the other runs that left suggestions or a retrospective, and another counts the runs whose files could not be read.
 
 ### The rule
 
@@ -50,7 +50,7 @@ Use the list to see which improvements are waiting and what was learned about th
 
 ### What it shows
 
-When the delivery retrospective last ran, how often it is set to run, the progress towards the next one and when it is due, then the latest run's proposals.
+When the delivery retrospective last ran, linked to that run's page in Workflows, how often it is set to run, the progress towards the next one and when it is due, then the latest run's proposals.
 
 ### The rule
 

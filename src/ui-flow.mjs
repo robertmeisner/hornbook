@@ -35,7 +35,6 @@ const hoverOf = (n) => {
 };
 
 const CHECK = /^(.*)-check-r\d+$/;
-const MIN = 1.5; // the Time width, in percent of the chart, of a step with no or a tiny duration
 export const CHAR_WIDTH = 7.2; // px, one character of a bar's 12 px monospace name
 const TEXT_WIDTH = 6.7; // px, one character of the 12 px text beside it (pass, duration)
 const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth, so a rounded width never falls short
@@ -73,34 +72,47 @@ function schedule(nodes, level, length) {
 }
 
 // Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `fixed` sets
-// the track (px) instead of the Flow columns' sum, for a run's Time chart, whose bars show no state word. DH-1793: a Flow column is as wide as its
-// widest step needs, plus GAP, so a column of bookkeeping marks only is narrow.
+// the box (px) of a run's Time chart, whose bars show no state word, instead of the Flow columns' sum. DH-1793: a Flow
+// column is as wide as its widest step needs, plus GAP, so a column of bookkeeping marks only is narrow. DH-1795: a Time
+// bar is laid out in px, as wide as its time on one scale across the box or its name needs, starting where the bars it
+// waits for end as drawn; the track grows past the box instead of clamping a bar.
 function place(nodes, level = levels(nodes), fixed = null) {
-  const real = (n) => n.durationMs ?? 0;
+  const real = (n) => (n.state === 'pending' ? 0 : n.durationMs ?? 0); // a step that has not started has no time
   const first = schedule(nodes, level, real);
   const long = nodes.filter((n) => real(n) > first.wall / 2);
-  let plan = first, squeezed = null;
+  let plan = first, squeezed = null, cap = Infinity;
   if (long.length === 1) {
-    const rest = Math.max(first.wall - real(long[0]), ...nodes.filter((n) => n !== long[0]).map(real));
-    if (rest > 0) { squeezed = long[0].id; plan = schedule(nodes, level, (n) => (n.id === squeezed ? rest : real(n))); }
+    const other = Math.max(0, ...nodes.filter((n) => n !== long[0]).map(real));
+    const rest = Math.max(first.wall - real(long[0]), other);
+    // At least the rest's length and twice the longest other step, never past its own time.
+    const cut = Math.min(real(long[0]), Math.max(rest, 2 * other));
+    if (rest > 0) { squeezed = long[0].id; plan = schedule(nodes, level, (n) => (n.id === squeezed ? cut : real(n))); }
+    else cap = fixed / 2; // the only timed step leaves half the box to the steps waiting after it
   }
   const cols = Math.max(0, ...level.values()) + 1;
-  const wall = plan.wall || 1;
   const min = new Map(nodes.map((n) => [n.id, minOf(n, squeezed, fixed === null)]));
-  // Each Flow column's bar width (px) and where it starts; a Time bar is widened to its --min as a percent of the track.
+  // Each Flow column's bar width (px) and where it starts.
   const bar = Array(cols).fill(0);
   for (const n of nodes) bar[level.get(n.id)] = Math.max(bar[level.get(n.id)], min.get(n.id));
   const at = bar.map((_, l) => bar.slice(0, l).reduce((x, w) => x + w + GAP, 0));
-  const track = fixed ?? at[cols - 1] + bar[cols - 1] + GAP;
+  // Each Time bar's start and width (px).
+  const tx = new Map(), tw = new Map(), scale = fixed / (plan.wall || 1);
+  if (fixed !== null) {
+    for (const n of [...nodes].sort((a, b) => level.get(a.id) - level.get(b.id))) {
+      tx.set(n.id, Math.max(0, ...n.deps.map((d) => (tx.get(d) ?? 0) + (tw.get(d) ?? 0))));
+      tw.set(n.id, Math.max(min.get(n.id), Math.min(cap, scale * (plan.end.get(n.id) - plan.start.get(n.id)))));
+    }
+  }
+  const track = fixed === null ? at[cols - 1] + bar[cols - 1] + GAP : Math.max(fixed, ...nodes.map((n) => tx.get(n.id) + tw.get(n.id)));
   const pos = new Map(nodes.map((n) => {
     const l = level.get(n.id);
-    const tw = Math.max(MIN, (100 * (plan.end.get(n.id) - plan.start.get(n.id))) / wall, up2((min.get(n.id) * 100) / track));
-    return [n.id, { fx: (100 * at[l]) / track, fw: up2((100 * bar[l]) / track), tx: Math.min((100 * plan.start.get(n.id)) / wall, 100 - tw), tw, level: l, min: min.get(n.id) }];
+    const time = fixed === null ? {} : { tx: (100 * tx.get(n.id)) / track, tw: up2((100 * tw.get(n.id)) / track) };
+    return [n.id, { fx: (100 * at[l]) / track, fw: up2((100 * bar[l]) / track), ...time, level: l, min: min.get(n.id) }];
   }));
   return { pos, cols, squeezed, wall: first.wall, track };
 }
 
-const TIME = 960; // px, a run's Time track: with its 120 px lane label within the 1,098 px chart box at a 1440 px window
+const TIME = 960; // px, a run's Time box: with its 120 px lane label within the 1,098 px chart box at a 1440 px window
 
 const overlap = (a, b, x, w) => a[x] < b[x] + b[w] - 0.01 && b[x] < a[x] + a[w] - 0.01;
 // Per mode: its position and width keys, its row key and its connector class.
@@ -448,7 +460,7 @@ export const FLOW_STYLE = `
 .i-completed{color:var(--ok)}.i-running,.i-waiting{color:var(--accent)}.i-failed,.i-stopped{color:var(--bad)}
 :is(.flow-bar,.time-bar).st-completed{background:var(--ok-step);border-color:var(--ok-step-line)}
 :is(.flow-bar,.time-bar):is(.st-running,.st-waiting){background:var(--accent-soft);border-color:var(--accent)}
-:is(.flow-bar,.time-bar):is(.st-skipped,.st-pending){opacity:.7}
+:is(.flow-bar,.time-bar):is(.st-skipped,.st-pending){color:var(--muted)}
 :is(.flow-bar,.time-bar).hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
 .flow-bar.diamond{border:0;background:none;box-shadow:none;padding:0;justify-content:center;overflow:visible}
 .flow-bar.diamond::before{content:"";position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%) rotate(45deg);border:1px solid var(--line);background:var(--panel-2)}
@@ -458,7 +470,7 @@ export const FLOW_STYLE = `
 .band{top:0;bottom:0;background:color-mix(in srgb,var(--accent) 7%,transparent);border-left:1px dashed var(--line);border-right:1px dashed var(--line)}
 .band-label{position:absolute;top:4px;left:4px;font-size:12px;font-weight:650;white-space:nowrap}
 .cycle{top:4px;height:calc(var(--row) - 8px);box-sizing:border-box;border:1px solid var(--muted);border-bottom:0;border-radius:5px 5px 0 0;font-size:12px;text-align:center;color:var(--muted);white-space:nowrap}
-.flow-edges{position:absolute;left:var(--label);top:calc(2 * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:2}
+.flow-edges{position:absolute;left:var(--label);top:calc(2 * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:0}
 .flow-edges path{fill:none;stroke:var(--muted);stroke-width:1.2;vector-effect:non-scaling-stroke}
 .flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
 .round-skip{margin:6px 0 0}

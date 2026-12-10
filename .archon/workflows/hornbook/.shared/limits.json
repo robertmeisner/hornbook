@@ -98,6 +98,12 @@
       }
     },
     "hornbook-integrate": {},
+    "hornbook-maintain": {
+      "report": {
+        "usd": 9999,
+        "samples": 0
+      }
+    },
     "hornbook-recheck": {
       "review": {
         "usd": 9999,

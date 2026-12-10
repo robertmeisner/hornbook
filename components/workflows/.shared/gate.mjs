@@ -518,7 +518,9 @@ function checkLimit(budget) {
 const tierConfig = () => fs.existsSync(`${SHARED}/check-tiers.json`) ? readJson(`${SHARED}/check-tiers.json`) : null;
 // A project's optional afterFix tier replaces the full tier at the post-fix step (DH-931) and at verify, the stop check's
 // verify phase and the first verify (DH-969); its results carry their own tier name in the key. The final gate and landing keep the full tier.
-const tierOf = (tiers, step) => step === 'implement' ? 'quick' : (step === 'post-fix' || step === 'verify') && tiers.afterFix ? 'afterFix' : 'full';
+// The self-test's required-check step runs the quick tier, since the lane check already ran the whole suite on the released head;
+// a call with no step keeps the full tier, and without tiers that step runs checks.json (DH-1799).
+const tierOf = (tiers, step) => step === 'implement' || step === 'required-check' ? 'quick' : (step === 'post-fix' || step === 'verify') && tiers.afterFix ? 'afterFix' : 'full';
 const selectedChecks = (tiers, step) => tiers ? tiers[tierOf(tiers, step)] : readJson(`${SHARED}/checks.json`);
 const checkKeyConfig = (tiers, step, config) => tiers ? { tier: tierOf(tiers, step), contract: tiers } : config;
 const checkKey = (tree, keyConfig, release) => sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32);

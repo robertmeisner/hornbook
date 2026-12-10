@@ -87,6 +87,8 @@ const QUICK_NAMES = [
   // DH-1164's usage fixtures call the metrics reader in-process and start two hb processes; the file ran in 0.4 s solo on 2026-11-29.
   'metrics-costs', 'metrics-reliability', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
   'process-leaks-start-time', 'process-leaks', 'pump',
+  // DH-1632's fake-io pump cases ran in 0.8 s solo through the runner on 2026-12-09.
+  'pump-adjudication-recorded',
   // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
   'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
   'run-builder', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',

@@ -245,11 +245,11 @@ table.ov-table .ov-project{color:inherit;font-weight:650;text-decoration:none}
 table.ov-table .ov-project:hover{color:var(--accent)}
 table.ov-table td.ov-num a{color:var(--accent);font-weight:650;text-decoration:none}
 table.ov-table td.ov-num a:hover{text-decoration:underline}
-.ov-stage-row{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+.ov-stage-row{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(144px,1fr));gap:8px}
 .ov-stage{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;text-decoration:none}
 .ov-stage:hover{border-color:var(--accent)}
 .ov-stage-count{color:var(--accent);font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
-.ov-stage-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--muted)}
+.ov-stage-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}
 .ov-stage-name::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
 .ov-trend-wait{height:96px;margin:0 0 8px}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}

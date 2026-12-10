@@ -18,6 +18,7 @@ import { readActive, releasePath } from './project.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
+import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
@@ -401,7 +402,8 @@ export const checkLine = (name, r, tier) => {
 };
 
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
-// waits for a shared full-check slot and keeps the raw output, as an integration run does. A failed check that listed
+// waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
+// integration run does. A failed check that listed
 // failed test files reruns each alone before the lane fails (DH-1000). The release's afterFix commands (the tests of the
 // changed files, from the lane's first merge base) run first; when one still fails, the whole suite does not run and its
 // records are the lane result (DH-1357).
@@ -443,7 +445,7 @@ export function laneCheck(project) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null;
+      let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -480,6 +482,8 @@ export function laneCheck(project) {
           let log = '';
           const r = keptHostCheck(project, lane.id, {
             name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
+            // The first record alone carries the admission's wait, so metrics count one admission per lane check.
+            slot, wait: !waitKept,
             settle: (rec, admitted) => {
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');
@@ -493,6 +497,7 @@ export function laneCheck(project) {
               return out;
             },
           });
+          waitKept = true;
           lines.push(checkLine(name, r, tier), ...notes);
           if (r.exitCode !== 0) {
             failure = log;
@@ -503,6 +508,8 @@ export function laneCheck(project) {
         // A passed afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone, except
         // that a passed afterFix record marked wholeSuite stands in its full check's place, which does not run (DH-1455).
         const changed = [];
+        // One slot from the first check command through the last (DH-1797); none is taken when the setup failed.
+        if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env });
         for (const [name, command] of failure === null ? afterFixOf(project, release) : []) {
           changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: steps[0].base }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
@@ -514,6 +521,7 @@ export function laneCheck(project) {
           if (failure !== null) break;
         }
       } finally {
+        if (slot && !slot.kept) slot.releaseSync();
         const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };
         if (removed.ok) fs.rmSync(dir, { recursive: true, force: true });
         if (!cleanupConfirmed) lines.push(`setup process cleanup unconfirmed; worktree retained at ${wt}`);

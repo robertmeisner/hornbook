@@ -3,7 +3,6 @@
 // origin steps) its hb branches on origin, the local remote and the project's files and records. Origin is deleted from
 // only when it is exactly the folder hb init --local-remote derives for this project.
 import fs from 'node:fs';
-import { engineHomes } from './archon-home.mjs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,9 +17,8 @@ import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
 import { exists, git, storeDir, walk } from './util.mjs';
 import { startEnv } from './identity.mjs';
+import { key, real, sizeText, workspaceFolders } from './run-records.mjs';
 
-const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
-const real = (p) => { try { return key(fs.realpathSync(p)); } catch { return key(p); } };
 // A failed git command in one line: the error when git could not be started, else the lines that give git's cause (not the
 // hint: lines, which advise --force), else its last line.
 export const tail = (r) => {
@@ -82,7 +80,7 @@ const doomedBranches = ({ localBranches = [] }) => new Set(localBranches.filter(
 const sizeOf = (dir) => {
   try {
     const bytes = walk(dir, new Set()).reduce((n, f) => n + fs.lstatSync(path.join(dir, f)).size, 0);
-    return bytes < 2 ** 20 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 2 ** 30 ? `${(bytes / 2 ** 20).toFixed(1)} MB` : `${(bytes / 2 ** 30).toFixed(1)} GB`;
+    return sizeText(Math.max(bytes, 1024));
   } catch (e) { return `size unknown (${e.code ?? e.message})`; }
 };
 
@@ -97,14 +95,6 @@ const unique = (project, sha, branch) => {
   const r = sha ? git(project, 'rev-list', '--count', sha, '--not', ...(branch ? [`--exclude=${branch}`] : []), '--branches', '--remotes') : { ok: false };
   return r.ok ? Number(r.stdout) : null;
 };
-
-// The workspaces/<owner>/<repo> folders of every known Archon engine home whose source link resolves to this project's
-// folder (DH-1152): the legacy base and each versioned engine home that exists.
-function workspaceFolders(project) {
-  const subdirs = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name)).sort(); } catch { return []; } };
-  const here = real(project);
-  return engineHomes().flatMap(({ home }) => subdirs(path.join(home, 'workspaces')).flatMap(subdirs)).filter((dir) => real(path.join(dir, 'source')) === here);
-}
 
 // The first entry under dir that keeps a workspace folder from being removed: a listed worktree that is still there, or
 // anything this repository does not list. Empty folders, and folders holding only them, do not count. gone: the keys of the

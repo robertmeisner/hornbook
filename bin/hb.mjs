@@ -1272,7 +1272,7 @@ const commands = {
     let recovery;
     try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
     catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
-    const r = doctor(project);
+    const r = doctor(project, { records: true });
     if (recovery) r.warnings.push(recovery);
     if (opts.json) show(r);
     else printDoctor(r);

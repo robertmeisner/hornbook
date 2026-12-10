@@ -3558,7 +3558,43 @@ export function taskOf(run) {
 // the run can still be checked, so the call refuses toward hb run --check instead, unless that check cannot verify the
 // run's release (runRelease, as checkRun reads it); the line's reason then quotes why. A paused run whose task is DONE or
 // CLOSED is retired too, without the Archon read: its supervisor may be gone, and nothing is left to decide (DH-1532).
-export function retireSettledRun(project, { runId, actor, reason, runs, stageOf = (task) => taskScript(project, ['show', task, '--json']).derived?.stage } = {}) {
+// A pending run with no execution owner and no current step, started over NEVER_STARTED_MS ago, never started: a pump
+// stopped right after asking Archon for it (DH-1707). The limit is well above the 5-minute launch confirmation in
+// src/detach.mjs, so a launch still being confirmed is never taken for one.
+export const NEVER_STARTED_MS = 30 * 60 * 1000;
+export function neverStarted(r, now = Date.now()) {
+  const at = Date.parse(r?.started_at);
+  return r?.status === 'pending' && !r.metadata?.execution_owner && !r.current_step_name
+    && Number.isFinite(at) && new Date(now).getTime() - at > NEVER_STARTED_MS;
+}
+
+// A pending run that never started is abandoned in Archon through the home that owns it, and retired only once Archon
+// reads it back settled; an unreadable or still active status records nothing. A working folder that holds uncommitted
+// files, or whose status cannot be read, refuses before the abandon, which would delete them (ABANDON_EFFECT).
+function retirePending(project, run, id, by, why, now) {
+  let found;
+  try { found = runHomeFor(project, id); } catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing abandoned, nothing recorded`); }
+  const bin = found?.bin ?? archonBin(project);
+  const env = found?.home ? { ...archonEnv(found.version ?? undefined), ARCHON_HOME: found.home } : archonEnv(activeRelease(project));
+  const detail = found?.detail ?? archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], STATUS_READ_MS, env);
+  if (!detail || typeof detail !== 'object') throw new Error(`run ${id} cannot be read from Archon; nothing abandoned, nothing recorded`);
+  if (!neverStarted(detail, now)) throw new Error(`run ${id} is ${detail.status ?? 'unknown'} in Archon and has an owner, a current step or a start under ${NEVER_STARTED_MS / 60000} minutes ago, so it may still start; nothing abandoned, nothing recorded`);
+  const wt = typeof detail.working_path === 'string' ? detail.working_path : '';
+  if (wt && exists(wt)) {
+    const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+    if (!dirty.ok) throw new Error(`run ${id}'s working folder ${wt} has a git status that cannot be read, so its uncommitted files are unknown; nothing abandoned, nothing recorded`);
+    const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+    if (files.length) throw new Error(`run ${id}'s working folder ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}${files.length > 20 ? ', …' : ''}), which workflow abandon would delete; copy them out first; nothing abandoned, nothing recorded`);
+  }
+  archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
+  const status = archonTry(bin, project, ['workflow', 'get', id, '--json'], STATUS_READ_MS, env)?.status ?? null;
+  if (!TERMINAL_RUN.includes(status)) throw new Error(`run ${id} was asked to abandon, but Archon reports it ${status ?? 'unreadably'}, not settled; nothing recorded; run hb run --retire again once Archon reports it cancelled`);
+  const line = { run: id, workflow: run.workflow_name ?? run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+  appendRunsLine(project, line);
+  return line;
+}
+
+export function retireSettledRun(project, { runId, actor, reason, runs, now = Date.now(), stageOf = (task) => taskScript(project, ['show', task, '--json']).derived?.stage } = {}) {
   const id = String(runId ?? '');
   const by = String(actor ?? '').trim();
   const why = String(reason ?? '').trim();
@@ -3567,7 +3603,8 @@ export function retireSettledRun(project, { runId, actor, reason, runs, stageOf 
   const run = (Array.isArray(runs) ? runs : []).find((r) => r.id === id);
   if (!run) throw new Error(`run ${id || '(none)'} is not one of this project's runs; nothing recorded`);
   const paused = run.status === 'paused';
-  if (!TERMINAL_RUN.includes(run.status) && !paused) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, or a paused run of a DONE or CLOSED task, can be retired; nothing recorded`);
+  const pending = neverStarted(run, now);
+  if (!TERMINAL_RUN.includes(run.status) && !paused && !pending) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, a paused run of a DONE or CLOSED task, or a pending run that never started (no execution owner, no current step, started over ${NEVER_STARTED_MS / 60000} minutes ago) can be retired; nothing recorded`);
   for (const row of journalLines(project)) {
     if (row.run !== id) continue;
     const settled = settledRunLine(row);
@@ -3576,6 +3613,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs, stageOf 
       ? `run ${id} is already retired; nothing recorded`
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
   }
+  if (pending) return retirePending(project, run, id, by, why, now);
   if (paused) {
     const task = taskOf(run);
     let stage = null;

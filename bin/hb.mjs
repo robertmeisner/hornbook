@@ -210,7 +210,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     reports a misplaced positional task ID as unmet and shows the --task ID correction
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
-    retire a settled run whose artifacts are gone, so the brief stops asking for its check
+    retire a settled run whose artifacts are gone, so the brief stops asking for its check, or
+    abandon and retire a pending run that never started (no owner, no step, over 30 minutes old)
   run --park <run-id> --reason "<why>" --as host:name
     park a paused run you coordinate: hb watch --all and hb brief show who and why, and nothing
     in Archon changes; unlike --handoff it moves the run to no other provider profile

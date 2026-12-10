@@ -2,14 +2,19 @@
 // since src/pump.mjs cannot be edited now. A person's stop ends the process; only a hand-over starts a successor.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { fenceSuccessor, handOver, sessionArg } from './pump-handoff.mjs';
 import { observePump } from './pump-status.mjs';
 
-// Hands over to `hb pump --continuous` on the hb now on disk, as reexecPump does for a finite pump, with no --cycles.
-export async function reexecContinuous(project, { actor, builds, grooms, profile, land, lane }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
+// Hands over to `hb pump --continuous` on the hb now on disk, as reexecPump does for a finite pump, with no --cycles,
+// and with the release, hb and session the successor must find (DH-1606).
+export async function reexecContinuous(project, { actor, builds, grooms, profile, land, lane, expectRelease, expectHb, carried }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
   const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--continuous',
-    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project], { stdio: 'inherit' });
+    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project,
+    ...(expectRelease === undefined ? [] : ['--expect-release', expectRelease]), ...(expectHb === undefined ? [] : ['--expect-hb', expectHb]),
+    ...(sessionArg(carried) ? ['--carry-session', sessionArg(carried)] : [])], { stdio: 'inherit' });
   await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
   child.unref();
+  return child; // DH-1607: the hand-over checks that this child took over
 }
 
 // pump()'s two lines that would name Infinity cycles, said for a pump with no limit.
@@ -18,10 +23,15 @@ const plain = (line) => line
   .replace(/the pump re-executes on the current hb for the Infinity cycles left$/, 'the pump re-executes on the current hb as a continuous pump');
 
 // hb pump --continuous. Same arguments as observePump, less cycles and once; `start` replaces the successor's spawn.
-export function continuousPump(project, actor, { say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), start, ...options } = {}) {
+// carried: the agent session that started the chain's first pump; expectRelease and expectHb: what a successor must
+// find before it takes the lock; handoff: the hand-over's clock, sleep and readers, for tests.
+export async function continuousPump(project, actor, {
+  say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), start, carried = null, expectRelease, expectHb, handoff = {}, ...options
+} = {}) {
+  fenceSuccessor(project, { expectRelease, expectHb, carried }, handoff);
   return observePump(project, actor, {
     ...options, cycles: Infinity, once: false, continuous: true,
     say: (line) => say(plain(line)),
-    reexec: (args) => reexecContinuous(project, args, start),
+    reexec: (args, held) => handOver(project, args, held, { ...handoff, carried, say, spawn: (a) => reexecContinuous(project, a, start) }),
   });
 }

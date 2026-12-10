@@ -3,7 +3,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
-import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
@@ -394,7 +394,9 @@ export async function deliver(project, id, actor, {
       const recorded = new Set(entries.filter((r) => proven.has(r.run) && ['pushed', 'unchanged'].includes(r.delivery?.outcome)).map((r) => r.run));
       const unresolved = entries.filter((r) => r.run && !recorded.has(r.run)).map((r) => r.run);
       const unknown = [...new Set([...unresolved, ...matching.filter((r) => !proven.has(r.id)).map((r) => r.id ?? '(unknown run id)')])].filter((run) => !stale.has(run));
-      const candidates = [...new Set(proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run))];
+      // A run stopped before its implement step wrote anything leaves nothing to resume; a new build starts in its place (DH-1718).
+      const lines = proofs.some((r) => !recorded.has(r.run)) ? journal(project) : [];
+      const candidates = [...new Set(proofs.filter((r) => !recorded.has(r.run) && !nothingToContinue(lines, r.run)).map((r) => r.run))];
       const unsettled = unknown.length ? [...new Set([...unknown, ...candidates])] : candidates;
       if (classify && unsettled.length) {
         const going = new Set(all.filter((r) => [...ACTIVE, 'paused'].includes(r.status)).map((r) => r.id));

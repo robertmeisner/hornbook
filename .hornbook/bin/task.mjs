@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
@@ -788,7 +788,15 @@ function intakeProblem(e) {
 // notes by hand (hb task save) does not count, and hb task lesson refuses a line that starts with the marker.
 const GOAL_FIT_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\):/i;
 const PO_ANSWER_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?PO answer to\b/i;
-const hasGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
+// A child with no record of its own counts its parent's while both name the same coordinator, so a split needs no new
+// record per child; a link to a task that does not exist counts as no record.
+const ownGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
+const hasGoalFit = (model, id) => {
+  if (ownGoalFit(model, id)) return true;
+  const meta = model.tasks.get(id)?.meta ?? {};
+  const parent = model.tasks.get(String(meta.parent_task_id ?? '').trim());
+  return Boolean(parent) && (parent.meta.coordinator ?? '') === (meta.coordinator ?? '') && ownGoalFit(model, parent.meta.id);
+};
 const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
 const goalFitMissingText = (id) => `${id} has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${goalFitHow(id)}`;
 
@@ -2030,9 +2038,9 @@ const commands = {
         ownerWrite(actor, child.id, before, ownerOf(model, parseTask(child.text)));
       }
       const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
-      for (const child of children) {
+      for (const [i, child] of children.entries()) {
         changes.push([`tasks/${child.file}`, child.text]);
-        for (const r of childReceipts(record, n, child.reviewedVersion, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
+        for (const r of childReceipts(record, n, child.reviewedVersion, grills, i + 1, children.length)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
       }
       return { message: `Split ${id} from run ${run.slice(0, 8)} into ${ids.join(', ')}`, result: ids, changes };
     });
@@ -3994,7 +4002,7 @@ const commands = {
     try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }
     try { parallelMax = parallelSettings(model.hb).max; } catch (e) { parallelError = e.message; }
     const lease = model.lease(d.id);
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, dependencyWaits: dependencyWaits(model, d.id), lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, dependencyWaits: dependencyWaits(model, d.id), lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.fastLane?.next ? `\n  fast lane: ${d.fastLane.reason}; inspect the diff and attest it with ${d.fastLane.next}` : ''}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
     // The one clock the output reads: a stored result is stale once the lease could expire (DH-1272).
     return lease && !lease.expired ? lease.expires : null;
   },
@@ -4560,7 +4568,9 @@ const HELP = `usage: task.mjs <command> [args]
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>
-  pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
+  pause <id> --reason R
+    a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's chat words with hb task resume <id> --person human:<name> --words "..." --source "..."
+  resume <id> --channel C | scope-change <id> --reason R [--regrill]
   handover <task...|*> --authorization FILE --as <appointed-agent>  record explicit human words/source for existing tasks atomically
   appoint-coordinator <task|*> --delegate <actor> --channel <appointment>  record a human owner's appointment
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
@@ -4633,6 +4643,7 @@ function helpOf(sub) {
 function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live, keepModel } = {}) {
   call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live, keepModel };
   setGitEnv(env);
+  setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
 }
 
@@ -4689,6 +4700,7 @@ function end() {
   const { stdout, stderr, status, store } = call;
   call = null;
   setGitEnv();
+  setRefNotice();
   clearRefs();
   store?.flush();
   return { stdout: stdout.join(''), stderr: stderr.join(''), status };

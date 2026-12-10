@@ -137,3 +137,9 @@ test('#5 two open tasks naming src/a.mjs are one overlap with that path; a task 
   assert.deepEqual(ev.overlaps, [{ id: 'DH-10+DH-11', tasks: ['DH-10', 'DH-11'], paths: ['src/a.mjs'] }]);
   for (const c of calls(f)) assert.ok(c.includes('--no-fetch'), JSON.stringify(c));
 });
+
+test("hb's long-running commands are told from other commands by their arguments", async () => {
+  const { hbLongRunning } = await import('../components/workflows/.shared/maintain-upkeep.mjs');
+  for (const args of [['node', '/p/bin/hb.mjs', 'pump'], ['hb', 'ui'], ['node', '/x/bin/hb', 'watch', '--all'], ['node', '/h/src/detach.mjs', '--supervise']]) assert.ok(hbLongRunning(args), args.join(' '));
+  for (const args of [['node', '/p/bin/hb.mjs', 'task', 'list'], ['node', '/p/server.mjs', 'pump'], ['node', '/h/src/detach.mjs']]) assert.ok(!hbLongRunning(args), args.join(' '));
+});

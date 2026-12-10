@@ -33,8 +33,10 @@ function stat(pid) {
 const argv = (pid) => { try { return fs.readFileSync(`${PROC}/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean); } catch { return []; } };
 const ownerUid = (status) => Number(status.match(/^Uid:\s+(\d+)/m)?.[1]);
 const leftToInit = (ppid) => ppid === 1 || ['init', '/init'].includes(argv(ppid)[0]);
-// hb ui, hb pump and hb watch run for hours on purpose: an argument naming hb, followed by one of those commands.
-const hbLongRunning = (args) => args.some((a, i) => /(^|[\\/])hb(\.mjs)?$/.test(a) && HB_LONG_RUNNING.has(args[i + 1]));
+// hb ui, hb pump and hb watch run for hours on purpose (an argument naming hb, followed by one of those commands), and so
+// does the supervisor of each hb run in progress (src/detach.mjs --supervise).
+export const hbLongRunning = (args) => args.some((a, i) => (/(^|[\\/])hb(\.mjs)?$/.test(a) && HB_LONG_RUNNING.has(args[i + 1]))
+  || (/(^|[\\/])src[\\/]detach\.mjs$/.test(a) && args.includes('--supervise')));
 function ancestors() {
   const out = new Set();
   for (let pid = process.pid; pid > 1 && !out.has(pid);) { out.add(pid); pid = Number(stat(pid)?.[1]); }
@@ -85,7 +87,7 @@ function processes(ctx) {
     } catch { /* fds unreadable: no ports known */ }
     const startedMs = bootMs + (Number(s[19]) / TICKS) * 1000;
     out.push({
-      pid, startTime: s[19], startedAt: iso(startedMs), ageSeconds: Math.round((ctx.now - startedMs) / 1000),
+      pid, startTime: s[19], startedAt: iso(startedMs), ageSeconds: Math.max(0, Math.round((ctx.now - startedMs) / 1000)),
       rssBytes: Number(status.match(/^VmRSS:\s+(\d+)\s+kB/m)?.[1] ?? 0) * 1024, ports: [...held].sort((a, b) => a - b),
       command: args.join(' '), cwd,
     });

@@ -102,6 +102,9 @@ const QUICK_NAMES = [
   'stall-dump',
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
   'stand-in-binary',
+  // DH-1648's store test makes one small offline repository with a linked worktree and starts hb 11 times; it ran in 4.1 s in node --test
+  // solo at load about 10 (with 15 starts), and 5.3 to 5.8 s at load 23, on 2026-12-10.
+  'store',
   'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard',

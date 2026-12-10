@@ -1,4 +1,4 @@
-// DH-1671: readLedgerHistory keeps its stable git answers in <git common dir>/hb/cache/history-answers.json between reads.
+// DH-1671: readLedgerHistory keeps its stable git answers in <git common dir>/hb/cache/history-answers-2.json between reads.
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { makeLedgerFixture } from './ledger-history-fixture.mjs';
 
 const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
-const answersFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-answers.json');
+const answersFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-answers-2.json');
 const readAnswers = (f) => JSON.parse(fs.readFileSync(answersFile(f), 'utf8'));
 
 // The gate git processes (their arguments) readLedgerHistory starts; `onGate(args, n)` runs before the nth one starts.

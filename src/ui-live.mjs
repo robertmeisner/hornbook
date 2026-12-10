@@ -45,16 +45,17 @@ export function folds(part) {
 }
 
 export const LIVE_SCRIPT = `(() => {
-  const DRIFT = ${JSON.stringify(DRIFT)}, duration = ${duration}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
+  const DRIFT = ${JSON.stringify(DRIFT)}, FIELD = 'input,select,textarea,[contenteditable]', FOCUS = 'a,summary,button', duration = ${duration}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
   const status = document.getElementById('live-status');
   let last = Date.now(), reason = '', busy = false, timer = null;
   const show = () => { if (status) status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago'; };
-  // A person selecting text or typing in a live part is not interrupted: the update waits for the next turn.
+  // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.
+  // A focused link or summary (a click focuses it) does not hold the update; the swap puts its focus back.
   const waits = () => {
     const sel = typeof getSelection === 'function' ? getSelection() : null;
     if (sel && String(sel)) return true;
     const f = document.activeElement;
-    return Boolean(f && f.closest && f.closest('[data-live]'));
+    return Boolean(f && f.closest && f.closest('[data-live]') && f.matches(FIELD));
   };
   const fresh = (from) => { for (const s of from.querySelectorAll('script')) s.remove(); return [...from.childNodes].map((n) => document.importNode(n, true)); };
   const swap = (part, next) => {
@@ -62,7 +63,13 @@ export const LIVE_SCRIPT = `(() => {
     for (const [k, d] of folds(part)) open[k] = d.open;
     const picked = part.querySelector('.stage-col.shown'), stage = picked && picked.getAttribute('data-stage');
     const box = part.parentNode, left = box ? box.scrollLeft : 0, x = scrollX, y = scrollY;
+    // The focused element, as the keyed item it sits in and its place among that item's focusable elements.
+    const f = document.activeElement, owner = f && f.closest && f.closest('[data-live]') === part ? f.closest('[data-key]') : null;
+    const focusKey = owner && owner.getAttribute('data-key'), focusAt = owner ? [owner, ...owner.querySelectorAll(FOCUS)].indexOf(f) : -1;
     part.replaceChildren(...fresh(next));
+    const again = focusKey && [...part.querySelectorAll('[data-key]')].find((e) => e.getAttribute('data-key') === focusKey);
+    const target = again && focusAt >= 0 && [again, ...again.querySelectorAll(FOCUS)][focusAt];
+    if (target) target.focus({ preventScroll: true });
     for (const [k, d] of folds(part)) if (k in open) d.open = open[k];
     const cols = [...part.querySelectorAll('.stage-col')];
     if (stage && cols.some((c) => c.getAttribute('data-stage') === stage)) for (const c of cols) c.classList.toggle('shown', c.getAttribute('data-stage') === stage);

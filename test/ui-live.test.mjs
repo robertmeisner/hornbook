@@ -92,6 +92,23 @@ test('criterion 2: an update waits while text is selected or a field in the live
   assert.equal(p.calls.fetched.length, 1, 'the next turn updates');
 });
 
+test('criterion 2: a focused link or summary in the live part does not hold the update, and keeps its focus across it', async () => {
+  const item = (id) => `<li class="stage-card" data-key="IMPLEMENTING:${id}"><a class="task-link" href="?task=${id}">${id}</a><details><summary>More</summary></details></li>`;
+  const board = `<div data-live="board"><ul>${item('DH-1')}${item('DH-2')}</ul></div>`;
+  const p = live(board, { answer: answer(board) });
+  const old = p.doc.querySelectorAll('.task-link')[1];
+  p.doc.activeElement = old;
+  await p.tick();
+  assert.equal(p.calls.fetched.length, 1, 'a focused link (a card the person clicked) does not hold the update');
+  assert.notEqual(p.doc.activeElement, old, 'the link was replaced');
+  assert.equal(p.doc.activeElement.getAttribute('href'), '?task=DH-2', "the same card's link has the focus again");
+  p.doc.activeElement = p.doc.querySelectorAll('summary')[0];
+  await p.tick();
+  assert.equal(p.calls.fetched.length, 2, 'a focused summary (a fold the person opened) does not hold it either');
+  assert.equal(p.doc.activeElement.closest('[data-key]').getAttribute('data-key'), 'IMPLEMENTING:DH-1');
+  assert.equal(p.doc.activeElement.tag, 'summary');
+});
+
 test('criterion 3: a changed and a new item are highlighted, an unchanged one is not and does not pulse again', async () => {
   const clockA = (text) => ` <time class="ticking" datetime="2026-12-10T09:00:00.000Z">${text}</time>`;
   const before = OVERVIEW(card('DH-1', 'Accept result', clockA('1h 00m')) + card('DH-2', 'Approve READY'));

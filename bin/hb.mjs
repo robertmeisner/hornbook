@@ -296,10 +296,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     report past runs by UTC day and workflow
   replay [--limit <n>] [--release <id>] [--json]
     re-derive the newest recorded runs' verdicts under a release's gates; exit 1 when one differs; read only
-  ablate list [--json] | ablate plan --out <dir> [--json] | ablate report --full <work> --variants <dir> [--json]
-    what each AGENTS.md ## section and hb-* skill is worth: list them with their size, write one variant per item
-    with it absent (--out outside the project, new or empty), and compare replay cards of the full set and each variant
-    (pass rate, review rounds, wall time, cost; overall and per kind of work); read only, no model call
+  ablate list [--json] | ablate plan --out <dir> [--json] | ablate report --full <work> --variants <dir> [--arm <name>] [--json]
+    what each AGENTS.md ## section, hb-* skill and skill named by ablate.skills in hornbook.json is worth: list them
+    with their size, write one variant per item with it absent (--out outside the project, new or empty), and compare
+    one arm's replay cards (--arm, default harness) of the full set and each variant (pass rate, review rounds, wall
+    time, cost; overall and per kind of work); cards of different graders are not compared; read only, no model call
   metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods, or the periods either side of a named change, per model cohort and never pooled;
     --view sets cohorts side by side on purpose (cross-cohort comparison)
@@ -505,7 +506,7 @@ const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   replay: 'hb replay [--limit <n>] [--release <id>] [--json]',
-  ablate: 'hb ablate list [--json] | hb ablate plan --out <dir> [--json] | hb ablate report --full <work> --variants <dir> [--json]',
+  ablate: 'hb ablate list [--json] | hb ablate plan --out <dir> [--json] | hb ablate report --full <work> --variants <dir> [--arm <name>] [--json]',
   profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
   metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
@@ -559,7 +560,7 @@ const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
   replay: 'hb replay --release <candidate-release-id> --json',
-  ablate: 'hb ablate list, then hb ablate plan --out ../ablation, replay the tasks once per variant, then hb ablate report --full ../replay/work --variants ../ablation',
+  ablate: 'hb ablate list, then hb ablate plan --out ../ablation, replay the tasks once per variant, then hb ablate report --full ../replay/work --variants ../ablation [--arm <name>] (own skills via ablate.skills in hornbook.json; cards of different graders are not compared)',
   profile: 'hb profile APP-3; hb profile --since 2026-11-01 --json',
   metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',

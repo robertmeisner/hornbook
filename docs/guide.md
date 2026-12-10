@@ -112,7 +112,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on): the `hb ui` page, with its Light, Dark and Green themes and the Turn off button that stops only the page
   - [Replaying recent runs under a release](guide/runs.md#replaying-recent-runs-under-a-release): `hb replay` re-derives recent runs' verdicts under a release's gates and fingerprints the differences
-  - [Measuring what each rule and skill is worth](guide/runs.md#measuring-what-each-rule-and-skill-is-worth): `hb ablate` lists the AGENTS.md sections and hb-* skills, writes one variant per item with it absent, and compares replay cards to propose what to remove or shorten
+  - [Measuring what each rule and skill is worth](guide/runs.md#measuring-what-each-rule-and-skill-is-worth): `hb ablate` lists the AGENTS.md sections, hb-* skills and the project's own skills named by `ablate.skills`, writes one variant per item with it absent, and compares one arm's replay cards (`--arm`, default `harness`; cards of different graders are not compared) to propose what to remove or shorten
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
   - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history): lead and cycle time (median milliseconds), time by stage, human decision wait, work in progress and throughput, grouped by UTC day, Monday week or release, with coverage gaps
   - [Comparing token and USD usage](guide/runs.md#comparing-token-and-usd-usage)

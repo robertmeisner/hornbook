@@ -24,6 +24,7 @@ const report = (...comparisons) => () => ({ projects: [{ comparisons }] });
 const runTask = (project, args) => task(project, args);
 const add = (p, option, extra = []) => optimise(p, ['add', '--option', option, '--effect', 'faster builds', '--evidence', 'first look', '--status', 'unclear', ...extra]);
 const review = (p, opts) => optimiseReview(p.project, { actor: 'claude:coord', env: {}, task: runTask, own: () => false, ...opts });
+const gitStatus = (dir) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: dir, encoding: 'utf8' }).stdout;
 const improvements = (p) => task(p.project, ['list', '--all', '--json']).tasks.filter((t) => t.title.startsWith('Optimisation O1'));
 
 test('1: only the due entry gets one confirmation, with one a -> b per counted comparison', () => {
@@ -70,8 +71,11 @@ test('3: a new drop files one improvement, and a later drop of the same entry fi
   const p = fresh();
   add(p, 'Run the suite twice', ['--date', '2026-11-01']);
   const worse = report(row('quality.first_pass_builds', 0.8, 0.4));
+  const clean = gitStatus(p.project);
   const first = review(p, { now: at('2026-11-15T12:00:00Z'), compare: worse });
   assert.equal(first.counts.improvementsFiled, 1);
+  // The improvement's body file leaves nothing in the checkout: a dirty checkout refuses protected launches.
+  assert.equal(gitStatus(p.project), clean);
   const [filed] = improvements(p);
   assert.match(task(p.project, ['show', filed.id, '--json']).sections.description, /^Cause: optimisation:O1$/m);
   const again = review(p, { now: at('2026-11-22T12:00:00Z'), compare: worse });

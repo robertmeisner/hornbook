@@ -90,6 +90,10 @@ Why step 5 matters: every workflow starts with `verify` in `components/workflows
 - Every workflow needs a `# hb:gate` (enforced at build). After a run, `verifyRun` blocks the run with "gate <id> is <state>" when a gate did not complete and with "workflow has no declared gates" when the release declares none (`src/archon.mjs`).
 - Add domain-specific workflows in a component of your own. Propose changes to shipped workflows upstream; never give a project workflow a shipped name or put `.shared/` files in a second component.
 
+## Deliverables a run keeps
+
+A step that makes a file the project needs after the run names it in `$ARTIFACTS_DIR/deliverables.json`: `{ "files": [<path relative to $ARTIFACTS_DIR>], "project": [<path relative to the project root>] }`. Both keys are optional arrays of strings with at least one entry; anything else is malformed (one `unsafe` item, `deliverables.json`). After a final run, `hb run` and `hb run --check` copy each `files` entry into the main checkout at `hb-deliverables/<task id>/<run id>/files/<path>`, kept private by `hb-deliverables/.gitignore`, and write `manifest.json` beside `files/`. A `project` entry is recorded, not copied, when the run's branch holds it. Statuses: `preserved`, `in-project`, `missing` (recovery: start a new run of the task), `unsafe` (absolute, `..`, a symbolic link, not a regular file or malformed; recovery: correct the declaration in a new run, since a re-check gives the same result), `conflict` (a different file at the destination stays; recovery: move it aside, then `hb run --check <run>`). The summary's `deliverables` field and a stderr line report them; the verdict and exit code do not change. The harness fixes only how files are declared and kept, never what a deliverable holds. See the guide's "Workflow deliverables" section in `docs/guide/runs.md`.
+
 ## Editing rules from Harness2
 
 From Harness2 (arXiv 2610.14224, Appendix H), used as stated in DH-7; the paper was not fetched:

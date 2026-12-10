@@ -1,0 +1,126 @@
+// DH-1556: a checkout whose remote Archon has registered at another folder. hb doctor names that registration with the
+// exact relocation command in place of the leftover advice. The Archon project list and the command's parts are injected:
+// no Archon binary, no network and no person's ARCHON_HOME.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { doctor } from '../src/doctor.mjs';
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+
+// The checkout doctor runs in, with the issue's SSH-form origin, and one linked worktree of it.
+const CHECKOUT = path.join(TEST_TMP, 'checkout');
+const LINKED = path.join(TEST_TMP, 'linked');
+fs.mkdirSync(CHECKOUT);
+git(CHECKOUT, 'init', '-q');
+git(CHECKOUT, 'commit', '-q', '--allow-empty', '-m', 'start');
+git(CHECKOUT, 'remote', 'add', 'origin', 'git@github.com:Example/Demo');
+git(CHECKOUT, 'worktree', 'add', '-q', '--detach', LINKED);
+
+const GONE = path.join(TEST_TMP, 'gone-clone');
+const PRESENT = path.join(TEST_TMP, 'old-clone');
+fs.mkdirSync(PRESENT);
+const REMOTE = 'https://github.com/example/demo.git';
+const PARTS = { bin: '/opt/archon/archon', home: '/srv/archon-home', provider: 'codex' };
+const UPDATE = `/update-project "demo" "${path.resolve(CHECKOUT)}"`;
+const LEFTOVER = ': remove it in the Archon Web UI';
+// Every relocation line says whose registration it is about.
+const MARK = "for this checkout's remote";
+
+const probe = {
+  platform: 'linux-x64',
+  onPath: () => false,
+  cli: () => ({ state: 'absent' }),
+  origin: () => ({}),
+  auth: () => ({ claude: false, codex: false }),
+  plugins: () => [],
+  claude: () => ({}),
+  codexTrusted: () => false,
+  claudeHook: () => null,
+  local: () => ({ entries: [], skipped: [] }),
+  toolInstalled: () => false,
+  jevLauncher: () => null,
+};
+
+function report(projects, { relocation = () => PARTS, project = CHECKOUT } = {}) {
+  const calls = [];
+  const external = {
+    spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }),
+    projects: () => projects,
+    relocation: () => { calls.push(1); return relocation(); },
+  };
+  const r = doctor(project, { probe, external, env: process.env });
+  return { r, calls, archon: r.warnings.filter((w) => w.includes('Archon project')) };
+}
+
+test('a gone registration of this remote gets one line with the exact relocation command and no leftover line', () => {
+  const { r, archon } = report([{ name: 'demo', repository_url: REMOTE, default_cwd: GONE }]);
+  assert.equal(archon.length, 1, archon.join('\n'));
+  const [line] = archon;
+  assert.ok(line.includes(MARK), line);
+  assert.match(line, /Archon project demo /);
+  assert.ok(line.includes(`${GONE}, which is gone`), line);
+  assert.ok(line.includes(`ARCHON_HOME=${PARTS.home} DEFAULT_AI_ASSISTANT=codex ${PARTS.bin} chat '${UPDATE}'`), line);
+  assert.equal(line.includes(LEFTOVER), false, line);
+  assert.equal(r.archonProjects, undefined);
+});
+
+test('a present registration says to relocate only when this checkout replaces it, else its own ARCHON_HOME or a worktree', () => {
+  const { archon } = report([{ name: 'demo', repository_url: REMOTE, default_cwd: PRESENT }]);
+  assert.equal(archon.length, 1, archon.join('\n'));
+  const [line] = archon;
+  assert.ok(line.includes(MARK), line);
+  assert.ok(line.includes(`${PRESENT}, which still exists`), line);
+  assert.match(line, /relocate it only if this checkout replaces that clone/);
+  assert.match(line, /its own ARCHON_HOME/);
+  assert.match(line, /worktree/);
+  assert.ok(line.includes(UPDATE), line);
+  // The clone lies under the test temporary root, which doctor otherwise names as a leftover.
+  assert.equal(line.includes('is in a temporary folder'), false, line);
+});
+
+test('a relocation command that cannot be built gives the line with the reason and no command', () => {
+  const relocation = () => { throw new Error('the Archon home /srv/archon-home holds no provider receipt'); };
+  const { r, archon } = report([{ name: 'demo', repository_url: REMOTE, default_cwd: GONE }], { relocation });
+  assert.equal(archon.length, 1, archon.join('\n'));
+  const [line] = archon;
+  assert.ok(line.includes(MARK), line);
+  assert.match(line, /Archon project demo /);
+  assert.ok(line.includes(GONE), line);
+  assert.match(line, /holds no provider receipt/);
+  assert.equal(line.includes('/update-project'), false, line);
+  assert.equal(r.archonProjects, undefined);
+});
+
+test('no relocation line for a project registered here, in the registered clone\'s own worktree, or on another host', () => {
+  const here = report([
+    { name: 'demo', repository_url: REMOTE, default_cwd: CHECKOUT },
+    { name: 'other', repository_url: REMOTE, default_cwd: GONE },
+  ]);
+  assert.deepEqual(here.archon.filter((w) => w.includes(MARK)), []);
+  // A project no relocation line names keeps today's leftover line.
+  assert.ok(here.archon.includes(`Archon project other at ${GONE} has no folder${LEFTOVER}; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`), here.archon.join('\n'));
+  assert.equal(here.calls.length, 0);
+  const linked = report([{ name: 'demo', repository_url: REMOTE, default_cwd: CHECKOUT }], { project: LINKED });
+  assert.deepEqual(linked.archon.filter((w) => w.includes(MARK)), []);
+  const host = report([{ name: 'demo', repository_url: 'https://gitlab.com/example/demo.git', default_cwd: GONE }]);
+  assert.deepEqual(host.archon.filter((w) => w.includes(MARK)), []);
+  assert.equal(host.calls.length, 0);
+});
+
+test('two registrations of this remote give one line naming both folders and no command', () => {
+  const { archon, calls } = report([
+    { name: 'demo', repository_url: REMOTE, default_cwd: GONE },
+    { name: 'demo-2', repository_url: 'ssh://git@github.com/example/demo/', default_cwd: PRESENT },
+  ]);
+  assert.equal(archon.length, 1, archon.join('\n'));
+  const [line] = archon;
+  assert.ok(line.includes(MARK), line);
+  assert.ok(line.includes(GONE) && line.includes(PRESENT), line);
+  assert.equal(line.includes('/update-project'), false, line);
+  assert.equal(line.includes(LEFTOVER), false, line);
+  assert.equal(calls.length, 0);
+});

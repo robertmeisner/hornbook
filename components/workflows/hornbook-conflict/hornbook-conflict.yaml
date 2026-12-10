@@ -5,22 +5,35 @@ provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
 nodes:
+  # A task branch one release behind holds older gate scripts than this workflow (DH-1701): the integration head's own
+  # .shared folder, extracted under $ARTIFACTS_DIR, checks the release that head holds and records it as integrationHead.
   - id: provenance # hb:gate
-    # hb:about Checks that the harness is the release this run started on, so the run can be traced. It records the release in provenance.json.
+    # hb:about Checks that the harness is the release this run started on, so the run can be traced. On a branch one release behind it checks the integration head's release, and records it in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
+      held=$(node --input-type=module -e "import fs from 'node:fs';import {STATE_DIRS} from './.archon/workflows/hornbook/.shared/names.mjs';const d=STATE_DIRS.find((d)=>fs.existsSync(d+'/ledger.json'));process.stdout.write(d?String(JSON.parse(fs.readFileSync(d+'/ledger.json','utf8')).release):'')")
+      if [ "$held" = "{{releaseId}}" ]; then
+        node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+        node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
+      else
+        head=$(git rev-parse --verify "${HB_WORKFLOW_REFS:-refs/remotes/origin}/${HB_INTEGRATION_BRANCH:?HB_INTEGRATION_BRANCH is not set}^{commit}")
+        mkdir -p "$ARTIFACTS_DIR/release-gate"
+        git archive "$head" .archon/workflows/hornbook/.shared | tar -x -C "$ARTIFACTS_DIR/release-gate"
+        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify {{releaseId}} {{coreDigest}} "$head"
+        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS" "$head"
+      fi
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files, the carried files and the task's changed files (taskChanged).
   - id: prepare
-    # hb:about Starts the merge and finds where the two sides clash. Fetches the integration branch, refuses a dirty worktree or a branch that already has it, and lists conflicted, carried and task-changed files.
+    # hb:about Starts the merge and finds the clashes. Merges the head provenance names (else the tip), refuses a dirty worktree or a branch that has it, and lists conflicted, carried, task-changed files.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs conflict-prepare "$ARTIFACTS_DIR" "$ARGUMENTS"
+      gate=.archon/workflows/hornbook/.shared/gate.mjs
+      if [ -f "$ARTIFACTS_DIR/release-gate/$gate" ]; then gate="$ARTIFACTS_DIR/release-gate/$gate"; fi
+      node "$gate" conflict-prepare "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   # One fresh agent, only when git left a conflict. It edits the conflicted, carried and task-changed files; the finish gate judges and commits.
   - id: resolve

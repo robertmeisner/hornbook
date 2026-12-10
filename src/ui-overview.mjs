@@ -5,7 +5,7 @@
 // them. It shows no question text and offers no action: decisions are made in chat. DH-1603: Quality and cost (the 7-day
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
-import { badge, chip, escapeHtml as esc, howLink, problems, table, taskLink } from './ui-components.mjs';
+import { badge, chip, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
@@ -93,8 +93,10 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
   const runRows = runs.flatMap((r) => r.rows);
   const titles = await Promise.all(readable.map((p) => titlesOf(p, read)));
-  const done = readable.flatMap((p, i) => doneRows(p, titles[i]));
-  const needs = readable.flatMap((p, i) => (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])));
+  // DH-1653: a backlog an earlier checkout reads adds no cards or Done rows; the earlier checkout's stand.
+  const once = (p) => !repeatsBacklog(p, readable);
+  const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i]) : []));
+  const needs = readable.flatMap((p, i) => (once(p) ? (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])) : []));
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
   const summary = scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')));

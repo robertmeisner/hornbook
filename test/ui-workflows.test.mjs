@@ -260,8 +260,9 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
   assert.match(grill, /<span class="dur">1m 00s<\/span>/, 'the bar shows its duration');
   // DH-1425: on the run page a bar opens the step's card, and the card links its transcript in Archon, in a new tab.
-  assert.ok(grill.startsWith('<a ') && grill.includes(`href="/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2"`), 'a step opens its card');
-  const card = (await page(s.url, `/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2`)).split('<aside class="step-card"')[1]?.split('</aside>')[0] ?? '';
+  // DH-1794: the card is on the page, so the link names it and loads nothing.
+  assert.ok(grill.startsWith('<a ') && grill.includes('href="#card-grill-structure-r2"'), 'a step opens its card');
+  const card = (await page(s.url, `/p/shop/workflows/run/${ID(5)}?step=grill-structure-r2`)).split('<aside class="step-card" data-card="grill-structure-r2"')[1]?.split('</aside>')[0] ?? '';
   assert.ok(card.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'the card links its transcript in Archon, in a new tab');
   assert.match(hover(barOf(chart, 'provenance')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
   const wait = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
@@ -377,7 +378,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   assert.match(chart, /<div class="lane" data-lane="Gates"/, 'a Gates lane holds the marks');
   assert.deepEqual(markIds(chart), [['prep', 'completed'], ['tidy', 'skipped']], 'the completed and skipped script steps that are no gate are marks with their state');
   assert.ok(!chart.includes('flow-folded') && !/bookkeeping steps?</.test(chart), 'no bookkeeping disclosure');
-  for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-node="${id}"[^>]*href="/p/shop/workflows/run/${ID(70)}\\?step=${id}"`), `${id}'s mark opens its card`);
+  for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-node="${id}"[^>]*href="#card-${id}"`), `${id}'s mark opens its card on the page (DH-1794)`);
   assert.ok(!chart.includes('Show all steps') && !chart.includes('bookkeeping steps hidden') && !chart.includes('steps=all'), 'no toggle and no hidden-steps line');
   assert.ok(!/<script\b/.test(chart.replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the chart needs no script');
   const old = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
@@ -408,25 +409,27 @@ test('run page cards', async (t) => {
   assert.match(visible(body.slice(header, chart)).replace(/\s+/g, ' '), /Wall time 20m 00s/, 'with the recorded wall time');
   assert.ok(body.slice(section, chart).includes('Where the time went'), 'the time block is in the graph section');
   const href = `/p/shop/workflows/run/${ID(7)}?step=review-r1`;
-  assert.ok(barOf(body, 'review-r1').includes(`href="${href}"`), 'a step bar links its card');
-  assert.ok(!body.includes('<aside class="step-card"') && !body.includes('aria-current="step"'), 'no card and no selected bar without ?step');
+  // DH-1794: a bar links its card on the page; an old ?step= address still opens that card and marks its bar.
+  assert.ok(barOf(body, 'review-r1').includes('href="#card-review-r1"'), 'a step bar links its card');
+  assert.ok(!body.includes(' data-open>') && !body.includes('aria-current="step"'), 'no card open and no selected bar without ?step');
   const open = await page(s.url, href);
-  const card = open.split('<aside class="step-card"')[1]?.split('</aside>')[0] ?? '';
-  assert.match(card, /^ data-card="review-r1"/, "the step's card is shown");
+  const card = open.split('<aside class="step-card" data-card="review-r1"')[1]?.split('</aside>')[0] ?? '';
+  assert.match(card, /^ id="card-review-r1" data-open>/, "the step's card is shown");
   assert.ok(card.includes('href="#step-review-r1"'), 'it links the step on the run detail');
   assert.match(barOf(open, 'review-r1'), /aria-current="step"/, 'the selected bar is marked');
   assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
-test('run page order: the run panel and the step card lead, the chart follows at full width and no runs table follows (DH-1473, DH-1584); the list page keeps the table first', async (t) => {
+test('run page order: the run panel leads, the chart follows at full width, the step cards sit in the pinned panel and no runs table follows (DH-1473, DH-1584, DH-1794); the list page keeps the table first', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
   s.add(run, eventsFor({ provenance: { state: 'completed', ms: 1000 }, implement: { state: 'running', ms: 0, ...claude } }), buildDef);
   writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }, ...[62, 63, 64].map((n, i) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }))]);
   const where = (body, ...marks) => marks.map((m) => { const at = body.indexOf(m); assert.ok(at >= 0, `the page has ${m}`); return at; });
   const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}?step=implement`);
-  const [panel, card, chart] = where(body, '<aside class="run-panel"', '<aside class="step-card"', '<div class="flow"');
-  assert.ok(panel < chart && card < chart, 'the run panel and the step card come before the chart');
+  const [panel, chart, cards] = where(body, '<aside class="run-panel"', '<div class="flow"', '<div class="step-panel">');
+  assert.ok(panel < chart, 'the run panel comes before the chart');
+  assert.ok(chart < cards && !body.slice(0, cards).includes('<aside class="step-card"'), 'the step cards follow it, in the pinned panel, not above the chart');
   assert.ok(!body.includes('<table class="runs"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
   const list = await page(s.url, '/p/shop/workflows');
   const [listTable, listGraph, listPanel] = where(list, '<table class="runs"', '<section class="graph-section">', '<aside class="run-panel"');

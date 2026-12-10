@@ -90,10 +90,13 @@ test('on a release drift a continuous pump re-executes as a continuous pump, and
     setImmediate(() => child.emit('spawn'));
     return child;
   };
-  await continuousPump(dir, ACTOR, options({ io: fakeIo({ max: 2 }), builds: undefined, grooms: 1, profile: 'p', land: true, drift, start, say: (l) => lines.push(l) }));
+  // DH-1606: a successor that is safe at once (readers of a current release), so the hand-over does not wait.
+  const handoff = { readActive: () => ({ release: 'hornbook-0.0.2' }), pending: () => null, own: () => false, me: () => ({ fingerprint: 'x' }) };
+  const expect = ['--expect-release', 'hornbook-0.0.2', '--expect-hb', 'x'];
+  await continuousPump(dir, ACTOR, options({ io: fakeIo({ max: 2 }), builds: undefined, grooms: 1, profile: 'p', land: true, drift, start, handoff, say: (l) => lines.push(l) }));
   assert.equal(started.length, 1);
   assert.equal(started[0].cmd, process.execPath);
-  assert.deepEqual(started[0].argv.slice(1), ['pump', '--as', ACTOR, '--builds', '2', '--grooms', '1', '--continuous', '--profile', 'p', '--land', '--project', dir]);
+  assert.deepEqual(started[0].argv.slice(1), ['pump', '--as', ACTOR, '--builds', '2', '--grooms', '1', '--continuous', '--profile', 'p', '--land', '--project', dir, ...expect]);
   assert.ok(lines.some((l) => l.startsWith('pump started with no cycle limit')), lines.join('\n'));
   assert.ok(lines.some((l) => l.endsWith('the pump re-executes on the current hb as a continuous pump')), lines.join('\n'));
   assert.ok(lines.every((l) => !l.includes('Infinity')), lines.join('\n'));
@@ -102,8 +105,8 @@ test('on a release drift a continuous pump re-executes as a continuous pump, and
   // Without --profile or --land the successor gets neither.
   drifts = 0;
   started.length = 0;
-  await continuousPump(dir, ACTOR, options({ io: fakeIo(), drift, start }));
-  assert.deepEqual(started[0].argv.slice(1), ['pump', '--as', ACTOR, '--builds', '1', '--grooms', '0', '--continuous', '--project', dir]);
+  await continuousPump(dir, ACTOR, options({ io: fakeIo(), drift, start, handoff }));
+  assert.deepEqual(started[0].argv.slice(1), ['pump', '--as', ACTOR, '--builds', '1', '--grooms', '0', '--continuous', '--project', dir, ...expect]);
 });
 
 test('a finite pump whose sleep throws reads error; one that ends after its default 360 cycles reads limit', async () => {

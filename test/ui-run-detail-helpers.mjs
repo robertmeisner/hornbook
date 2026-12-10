@@ -105,8 +105,59 @@ function bigRun(f) {
   return { id, art };
 }
 
+// DH-1739: a small installed workflow, so a run's steps that never ran are drawn as not reached.
+const FLOW = ['prepare', 'implement', 'checks', 'review', 'finish'];
+function installFlow(dir) {
+  const lines = ['name: fixture-build', 'nodes:', ...FLOW.flatMap((id, i) => [`  - id: ${id}`, ...(i ? [`    depends_on: [${FLOW[i - 1]}]`] : []), '    bash: |', '      true'])];
+  const file = path.join(dir, '.archon', 'workflows', 'hornbook', 'fixture-build', 'fixture-build.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+}
+
+// A failed run (6), modelled on DH-1703: its implement diagnostic names one failing test and the command to run next,
+// and its Archon log holds a multi-line heredoc command and a long one-line command.
+export const HEREDOC = "cat > notes.md <<'EOF'\nHeredoc-Body-Marker line two\nline three\nEOF";
+export const LONG_CALL = `node --test test/a.test.mjs ${'--test-name-pattern=Long-Call-Marker '.repeat(4)}`.trim();
+function failedRun(f) {
+  const id = ID(6);
+  const art = path.join(f.ws, 'artifacts', 'runs', id);
+  writeJson(path.join(art, 'run-record.json'), { run: id, workflow: 'fixture-build', status: 'failed', verdict: 'blocked', startedAt: at(0), completedAt: at(300),
+    nodes: { prepare: 'completed', implement: 'failed' }, nodeErrors: { implement: 'the implement diagnostic blocked the run' } });
+  writeJson(path.join(art, 'implement-diagnostic.json'), { ok: false, blocked: true, count: 1, checks: ['test'],
+    message: 'fast lane check failed; use hb task fast-lane DH-1 --full --as <coordinator-or-po>, then hb deliver DH-1 for full route repair; '
+      + 'run: checks gate: checks key 66eb\ncheck limit 9000 s\nFAIL test (npm run test:quick)\n✔ a passing test (2.1ms)\n✖ failing tests:\n\ntest at test/fetch-window.test.mjs:31:3\n✖ reads inside the window (1335.76ms)' });
+  writeJsonl(path.join(f.ws, 'logs', `${id}.jsonl`), [
+    { type: 'workflow_start', workflow_id: id, workflow_name: 'fixture-build' },
+    { type: 'node_start', step: 'implement', ts: at(10) },
+    sub(id, 'implement', 'h1', 'started', 20, HEREDOC),
+    sub(id, 'implement', 'h1', 'completed', 21),
+    sub(id, 'implement', 'h2', 'started', 30, LONG_CALL),
+    sub(id, 'implement', 'h2', 'failed', 40),
+  ]);
+  return { id, art };
+}
+
+// A cancelled run (7): stopped while `implement` ran, the rest never reached.
+function cancelledRun(f) {
+  const id = ID(7);
+  const art = path.join(f.ws, 'artifacts', 'runs', id);
+  writeJson(path.join(art, 'run-record.json'), { run: id, workflow: 'fixture-build', status: 'cancelled', verdict: 'cancelled', startedAt: at(0), completedAt: at(120),
+    nodes: { prepare: 'completed', implement: 'running' }, problems: ['Cancel-Reason-Marker: the operator cancelled the run in the console'] });
+  return { id, art };
+}
+
+// A paused run (8): waiting at `implement` for a coordinator decision, as hb records one.
+function pausedRun(f) {
+  const id = ID(8);
+  const art = path.join(f.ws, 'artifacts', 'runs', id);
+  writeJson(path.join(art, 'run-record.json'), { run: id, workflow: 'fixture-build', status: 'paused', verdict: 'paused', startedAt: at(0),
+    nodes: { prepare: 'completed', implement: 'running' }, decisionWait: { node: 'implement', form: 'coordinator', items: ['coordinator: Decision-Item-Marker'] },
+    problems: [`paused for a coordinator decision: coordinator: Decision-Item-Marker; record each answer, then continue with hb run --answer ${id} --as <you>`] });
+  return { id, art };
+}
+
 // The page and its runs: 1 the main run, 2 an unreadable Archon log and a missing session, 3 artifacts outside the Archon
-// home, 4 a workspace of another checkout, 5 a 5,000-entry log. `extra` adds page options, such as a `metrics` reader.
+// home, 4 a workspace of another checkout, 5 a 5,000-entry log, 6 a failed, 7 a cancelled and 8 a paused run (DH-1739). `extra` adds page options, such as a `metrics` reader.
 export async function detailFixture(extra = {}) {
   const b = box('detail');
   const dir = install(snapshot('ui-detail-shop', () => setup(1)), {});
@@ -115,6 +166,10 @@ export async function detailFixture(extra = {}) {
   const f = { b, dir, checkout, claudeDir, root: b.root, ws: workspace('shop', checkout), claudeFolder: (wp) => path.join(claudeDir, 'projects', wp.replace(/[^A-Za-z0-9]/g, '-')) };
   f.main = mainRun(f);
   f.big = bigRun(f);
+  installFlow(dir);
+  f.failed = failedRun(f);
+  f.cancelled = cancelledRun(f);
+  f.paused = pausedRun(f);
   // A run whose Archon log is unreadable (a folder) and whose Claude session file is missing.
   const art2 = path.join(f.ws, 'artifacts', 'runs', ID(2));
   writeJson(path.join(art2, 'run-record.json'), { run: ID(2), workflow: 'hornbook-task', workingPath: path.join(f.ws, 'worktrees', ID(2)), claudeConfig: { dir: claudeDir },
@@ -132,6 +187,11 @@ export async function detailFixture(extra = {}) {
     { launch: `l${i}`, run, workflow: 'hornbook-task', task: 'DH-1' },
     { run, workflow: 'hornbook-task', verdict: 'passed', artifacts, at: at(700 + i), claudeConfig: { dir: claudeDir } },
   ]);
+  // DH-1739: the failed, cancelled and paused runs, each with its own verdict and start.
+  for (const [i, { id, art }, verdict, end] of [[5, f.failed, 'blocked', 300], [6, f.cancelled, 'cancelled', 120], [7, f.paused, 'paused', 200]]) {
+    journal.push({ launch: `l${i}`, run: id, workflow: 'fixture-build', task: 'DH-1' },
+      { run: id, workflow: 'fixture-build', task: 'DH-1', verdict, artifacts: art, at: at(end), startedAt: at(0), ...(verdict === 'paused' ? {} : { completedAt: at(end) }), claudeConfig: { dir: claudeDir } });
+  }
   writeJsonl(statePath(dir, 'runs.jsonl'), journal);
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }], version: '0.17.1' });
   const out = output();

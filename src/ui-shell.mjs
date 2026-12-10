@@ -207,7 +207,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:nowrap;padding:10px 14px}.breadcrumb{min-width:0}.counters{flex:none;flex-wrap:nowrap;gap:6px}.main{padding:18px}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.project-switcher{flex:1 1 120px;min-width:0;padding:0}.project-switcher>span{display:none}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:nowrap;padding:10px 14px}.breadcrumb{min-width:0}.counters{flex:none;flex-wrap:nowrap;gap:6px}.main{padding:18px}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only.
@@ -245,12 +245,16 @@ const releaseBanner = ({ running, active, command, token = '', owned = false }, 
 // some projects answered, the count with a muted mark whose hover names each unread project and why.
 const unread = (why) => `Active runs are not counted: Archon's run list cannot be read (${why}). The next page load asks again`;
 const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archon run list cannot be read (${u.error})`).join('; ')}. The next page load asks again`;
-const runningCounter = (running) => (typeof running === 'number' ? `<span class="counter running">${running} running</span>`
-  : Array.isArray(running?.unread) ? `<span class="counter running">${running.count} running <span class="dash" title="${escape(partly(running.unread))}">?</span></span>`
-    : `<span class="counter running unread">${dash(unread(running?.error ?? 'no answer'))} running</span>`);
+// DH-1604: `{ count, paused }` adds a paused counter when any run is paused; a bare number is a count with none paused.
+function runningCounter(running) {
+  const { count, paused = 0, unread: some, error } = typeof running === 'number' ? { count: running } : running ?? {};
+  if (!Number.isInteger(count)) return `<span class="counter running unread">${dash(unread(error ?? 'no answer'))} running</span>`;
+  const mark = Array.isArray(some) ? ` <span class="dash" title="${escape(partly(some))}">?</span>` : '';
+  return `<span class="counter running">${count} running${mark}</span>${paused ? `<span class="counter paused">${paused} paused</span>` : ''}`;
+}
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
-// sidebar lays out as before.
+// sidebar lays out as before. DH-1604: the project switcher stays outside it, in the header row beside the button.
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given.
 export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null }) {
@@ -261,8 +265,9 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1336: the board's open route starts the project's Backlog.md board on a scratch copy of its pinned ledger.
   const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
-  const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
-  const counters = `${runningCounter(running)}<span class="counter amber">${needYou} need you</span>`;
+  // DH-1604: the counters count the page's project, or every named one on All projects, and their title says which.
+  const needYou = (all ? projects : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
+  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running)}<span class="counter amber">${needYou} need you</span></div>`;
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -276,9 +281,9 @@ ${THEME_SCRIPT}
 <div class="app">
 <aside class="sidebar">
 ${BRAND}
+${switcher(projects, current, view, views, all)}
 <button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="this.setAttribute('aria-expanded',this.parentNode.classList.toggle('open'))">${ICONS.menu} Menu</button>
 <div class="side-body" id="side-body">
-${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
 ${nav(views, view, key, all)}
 </nav>
@@ -294,7 +299,7 @@ ${THEME_SWITCH}
 </div>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
+<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p>${counters}</header>
 ${notice ? releaseBanner(notice, boot) : ''}<main class="main">${content}</main>
 </div>
 </div>

@@ -169,11 +169,11 @@ test('with no console, the counter and Running now list the runs in progress fro
   for (const n of [1, 2]) assert.ok(running.includes(`href="/p/shop/workflows/run/${ID(n)}"`), `the workflow links run ${n}'s page`);
   assert.ok(!running.includes('No console is running') && !body.includes('elsewhere-flow') && !body.includes('DH-9'), 'no console notice; another checkout is left out');
   assert.match(await read(s.url, `/p/shop/workflows/run/${ID(2)}`), /hornbook-groom/, 'the run page answers for a run only the list holds');
-  // A paused run is still in progress: the counter counts it, Running now lists it marked paused.
+  // A paused run is still in progress: the top bar counts it apart (DH-1604), Running now lists it marked paused.
   const paused = listed('approve', { id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, message: 'Backlog task DH-2 (version x): Task 2' });
   const p2 = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs: [...runs, paused] }) });
   const withPaused = await read(p2.url, '/p/shop/overview');
-  assert.ok(withPaused.includes('<span class="counter running">3 running</span>'), 'the paused run is counted');
+  assert.ok(withPaused.includes('<span class="counter running">2 running</span><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
   assert.deepEqual(first.map(text), ['DH-2', 'hornbook-task Paused', 'approve', '8m 00s']);
   assert.match(first[1], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');

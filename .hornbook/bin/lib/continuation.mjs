@@ -70,8 +70,10 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   const itemsOf = (dir) => {
     try { return read(path.join(dir, 'implement-stop.json')).coordinatorItems ?? read(path.join(dir, 'implement-diagnostic.json')).coordinatorItems; } catch { return null; }
   };
+  // A resumed stop that failed the commits gate with every item answered was sent to a fresh run (gate.mjs resumedStop).
+  const implementLeft = (dir) => { try { return read(path.join(dir, 'implement-diagnostic.json')).implementLeft === true; } catch { return false; } };
   const otherStops = sources.slice(0, -1).filter((s) => s.proof.version === version && s.proof.claimReceipt === claim?.receipt && s.record?.status === 'failed'
-    && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')) && !interpreted(s.run, itemsOf(s.artifacts)));
+    && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')) && !interpreted(s.run, itemsOf(s.artifacts)) && !implementLeft(s.artifacts));
   if (otherStops.length) return blocked(`more than one stopped source could belong to this claim: ${[...otherStops.map((s) => s.run), run].join(', ')}; check each run before choosing`, run);
   if (proof.version !== version) return fresh('the task version changed; the old run cannot resume; use a fresh run after current READY and claim gates pass', run);
   // A run paused at the decision wait is not a stopped run: it continues in place once every item is answered.
@@ -84,6 +86,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   }
   const spent = record.stopped || rows.some((r) => r.run === run && r.stopped);
   // hb run hornbook-task applies its own gates in place of the resume-only checks below.
+  if (!spent && diagnostic?.implementLeft === true && questions.every((q) => answer(run, q))) return fresh('every exact coordinator item is answered, but the resumed run failed the commits gate: the implement step has work left, and --resume reruns the gates only, so a fresh run runs that step and pins the answers', run);
   if (!spent && interpreted(run, questions)) return fresh('every exact coordinator item is answered and one by a criterion interpretation, which only the implement step applies; --resume reruns the gates only, so a fresh run pins the answers and applies them', run);
   if (record.status !== 'failed') return blocked(`the recorded source is ${record.status}; --resume continues a failed run only`, run, `hb run --check ${run} --as ${actor}`);
   if (!claim?.receipt || proof.claimReceipt !== claim.receipt || proof.actor !== actor || proof.claimBaseline !== claim.baseline) return blocked('the source claim or claimant changed; recovery never creates or transfers a claim', run);

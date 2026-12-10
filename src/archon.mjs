@@ -261,6 +261,8 @@ function savedListing(all, entry, limit, marks) {
   if (entry.selected) return null;
   const saved = all?.[entry.home];
   const runs = saved?.listing?.runs;
+  // DH-1591: a saved fallback (an earlier release's, or one whose --all proof failed) is read live and proven again.
+  if (saved?.listing?.scopeFallback === true) return null;
   if (!Number.isInteger(saved?.limit) || !Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
   if (saved.limit < limit && !isWhole(saved.listing)) return null;
   return runs.every((r) => FINISHED.has(r?.status)) ? { ...saved.listing, runs: runs.slice(0, limit) } : null;
@@ -319,7 +321,7 @@ export function engineListings(project, { limit = 1000, timeout = LIST_MS, relea
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
     if (saved) return { ...entry, listing: saved };
-    const listing = (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry));
+    const listing = provenEmpty(project, entry, (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)), limit, timeout);
     if (save) saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
   }));
@@ -351,6 +353,15 @@ export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } =
     }
     return { ...entry, listing: { runs, total: HOLDING_STATUSES.reduce((n, s) => n + counts[s], 0), scopeFallback: first.scopeFallback } };
   }).filter((e) => !holdsNone(e)));
+}
+
+// DH-1591: an unselected home whose list falls back to another scope has no record of this project. It counts as empty
+// only when Archon's explicit all-projects query answers whole, with no rows and no fallback of its own; any other
+// answer, a failure included, leaves the fallback listing, which keeps the merged list refusing.
+function provenEmpty(project, entry, listing, limit, timeout) {
+  if (entry.selected || listing?.scopeFallback !== true) return listing;
+  const all = archonTry(entry.bin, project, ['workflow', 'runs', '--all', '--limit', String(limit), '--json'], timeout, listEnv(entry));
+  return Array.isArray(all?.runs) && all.runs.length === 0 && all.total === 0 && all.scopeFallback !== true ? { runs: [], total: 0 } : listing;
 }
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
@@ -407,7 +418,7 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = 
         const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
         result = { value: mergeListings(usedListings(project, entries.map(({ entry, marks, saved }, i) => {
           if (saved) return { ...entry, listing: saved };
-          const listing = answer(children[i].out);
+          const listing = provenEmpty(project, entry, answer(children[i].out), limit, timeout);
           saveListing(project, entry, limit, marks, listing);
           return { ...entry, listing };
         }))) };
@@ -491,6 +502,7 @@ export async function installTools(project, { exec = run, onProvider = () => {},
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,
 // a spawn error or invalid JSON. SIGKILL on timeout, so a call that ignores SIGTERM still ends.
 export function archonTry(bin, project, args, timeout, env = archonEnv()) {
+  stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
   return tryAnswer(run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }), args);
 }
 function tryAnswer(r, args) {
@@ -605,6 +617,7 @@ export const STATUS_READ_MS = 60000;
 // A call that names no release still runs the selected engine, so it reads the home that engine writes (DH-1152); a
 // bound route (withArchonHome) supplies its own binary and home.
 export const archonJson = (project, args, timeout = 120000, release) => {
+  stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
   const selected = release ?? (boundBin() ? undefined : activeRelease(project));
   return JSON.parse(run(boundBin() ?? archonBinFor(selected), [...args, '--json'], { env: archonEnv(selected), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 };
@@ -2971,7 +2984,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
   const quotaDomain = launchHoldDomain(aiSteps, env);
   const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
-  const brokenCli = agentCliProblem(aiSteps);
+  // The run's own environment and the files where Archon may name the Claude Code executable (DH-1626).
+  const archonHomeDir = env.ARCHON_HOME || archonBase(env);
+  const brokenCli = agentCliProblem(aiSteps, { env, configFiles: [path.join(archonHomeDir, 'config.yaml'), path.join(archonHomeDir, '.env'), path.join(project, '.archon', 'config.yaml'), path.join(project, '.archon', 'config.yml')] });
   if (brokenCli) throw new Error(brokenCli);
   // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
   // instead of asking Archon again (DH-1493).
@@ -5279,8 +5294,14 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
     if (record.problems?.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'))) return { id, batch };
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
+    // In attempt 1 or later the reviewer's attempt-less reference to its own earlier round means this attempt's round (DH-1630).
+    const own = new Set(reviews.map((r) => `run:${record.run}:review-r${r.n}`));
+    const mapped = (c) => {
+      const [ref, ...finding] = typeof c?.receipt === 'string' ? c.receipt.split('#') : [];
+      return attempt > 0 && own.has(ref) ? { ...c, receipt: [`run:${record.run}@${attempt}:${ref.slice(`run:${record.run}:`.length)}`, ...finding].join('#') } : c;
+    };
     reviews.forEach((r, i) => {
-      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: r.coverage }) };
+      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: Array.isArray(r.coverage) ? r.coverage.map(mapped) : r.coverage }) };
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });
     return { id, batch };

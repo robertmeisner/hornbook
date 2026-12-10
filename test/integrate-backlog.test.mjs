@@ -187,6 +187,8 @@ test('integration-check blocks by name when the integrated patch cannot be compu
   const res = check(p, unknown, reviewedHead);
   assert.equal(res.ok, false);
   assert.ok(res.problems.some((x) => /cannot compute the patch of the integrated range/.test(x)), res.problems.join('; '));
+  // The reason carries git's own error text (DH-1713).
+  assert.ok(res.problems.some((x) => /cannot compute the patch of the integrated range.*bad object ffffffffffff/.test(x)), res.problems.join('; '));
   assert.equal(res.samePatch, false);
 });
 

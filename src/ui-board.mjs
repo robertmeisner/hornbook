@@ -33,7 +33,8 @@ export const BOARD_STYLE = `
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .stage-card.selected{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
 .stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
-.stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn)}
+.stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn);animation:hb-attention 1.2s ease-out 1}
+@media (prefers-reduced-motion: reduce){.stage-col[data-stage=needs-you] .stage-card{animation:none}}
 .stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:12px;text-decoration:none;overflow-wrap:anywhere}
 .stage-card .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
@@ -131,12 +132,11 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
-  // DH-1685: a card waiting for a person carries the brief attention highlight (DH-1682).
-  const waiting = (person) => (n) => {
+  const waiting = (n) => {
     const when = age(n.since, now);
-    return `<li class="stage-card${person ? ' attention' : ''}"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
+    return `<li class="stage-card"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
-  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting(true))), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting(false)))];
+  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting)), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting))];
   for (const [stage, list] of groups) {
     if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
     const done = [...list].sort(byOrdinalDesc);

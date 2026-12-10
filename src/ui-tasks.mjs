@@ -335,8 +335,9 @@ export const TASKS_VIEW = {
     const at = { task: id, list, links: query?.get('links') ?? null, allDone };
     const href = (over) => tasksHref(project.key, { ...at, ...over });
     // DH-1685: the board's live lines read the runs in progress the top bar counts; a list that cannot be read leaves the
-    // cards without them, as the top bar's counter already names it.
-    const own = !list && !links && ctx?.ownRuns ? ctx.ownRuns(project) : null;
+    // cards without them, as the top bar's counter already names it. While the start report runs (the start's warm reads
+    // of every project, DH-1285) none is read: the page reloads itself and reads them then.
+    const own = !list && !links && !loading && ctx?.ownRuns ? ctx.ownRuns(project) : null;
     let runs = null;
     if (links) try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
     const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });

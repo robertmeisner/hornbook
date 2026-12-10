@@ -287,9 +287,13 @@ test('a task being groomed reads grooming, another workflow shows its name, a pa
 test('cards waiting for a person carry the attention highlight; agent and stage cards do not', () => {
   const tasks = WAITING.map((w, i) => ({ id: w.id, title: w.result, stage: 'REFINING', ordinal: i + 1 }));
   const { needsYou, agentQueue } = splitWaiting(WAITING);
-  const cols = columns(fake(tasks, new Map(), needsYou, 'abc123', agentQueue).body());
-  assert.equal((cols[0].cards.match(/<li class="stage-card attention">/g) ?? []).length, 2, 'every Needs you card');
-  assert.ok(!cols.slice(1).some((c) => c.cards.includes('attention')), 'no other card');
+  const body = fake(tasks, new Map(), needsYou, 'abc123', agentQueue).body();
+  const needs = columns(body).find((c) => c.stage === 'needs-you');
+  assert.equal((needs.cards.match(/<li class="stage-card">/g) ?? []).length, 2, 'the Needs you cards');
+  // The highlight is the shared one-off flash (DH-1682), drawn only on the cards of the Needs you column.
+  const flashed = BOARD_STYLE.split('}').filter((rule) => rule.includes('animation:hb-attention')).map((rule) => rule.split('{').at(-2).trim());
+  assert.deepEqual(flashed, ['.stage-col[data-stage=needs-you] .stage-card'], 'every Needs you card, and no other card');
+  assert.match(BOARD_STYLE, /@media \(prefers-reduced-motion: reduce\)\{\.stage-col\[data-stage=needs-you\] \.stage-card\{animation:none\}/, 'none with reduced motion');
 });
 
 test('the Tasks route reads the runs in progress, finds each run’s task by its journal row or message, and the list asks for none', async () => {
@@ -297,7 +301,7 @@ test('the Tasks route reads the runs in progress, finds each run’s task by its
   const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
   let asked = 0;
   const ownRuns = async () => { asked += 1; return { runs: [run('newest-run-2', 'hornbook-task', 'implement', { user_message: 'Backlog task DH-2 (version 1): Two' }), run('older-run-22', 'hornbook-groom', 'draft', { user_message: 'Backlog task DH-2 (version 0): Two' })] }; };
-  const route = (q, runs = ownRuns) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx: { now: NOW, ownRuns: runs }, read: async () => ({ tasks }) });
+  const route = (q, runs = ownRuns, loading = false) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx: { now: NOW, ownRuns: runs, loading }, read: async () => ({ tasks }) });
   const body = await route('');
   assert.match(cardOf(body, 'DH-2'), /href="\/p\/shop\/workflows\/run\/newest-run-2"[^>]*><span class="live-dot" aria-hidden="true"><\/span>building · implement/, 'the newest run of the task');
   assert.ok(!cardOf(body, 'DH-1').includes('card-live'));
@@ -305,6 +309,8 @@ test('the Tasks route reads the runs in progress, finds each run’s task by its
   asked = 0;
   await route('layout=list');
   assert.equal(asked, 0, 'the list layout reads no runs');
+  await route('', ownRuns, true);
+  assert.equal(asked, 0, 'while the start report runs (the warm reads of every project), the board reads no runs');
   const journal = { launches: new Map([['r-1', { task: 'DH-1' }]]) };
   assert.deepEqual([...runsByTask([{ id: 'r-1', user_message: 'Backlog task DH-2 (x)' }, { id: 'r-2', user_message: 'other' }], journal).keys()], ['DH-1'], 'the journal row wins over the message, and a run with no task is left out');
 });

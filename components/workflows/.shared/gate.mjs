@@ -1684,10 +1684,19 @@ function commits(outDir) {
     if (parents.length !== 2 || parents[0] !== start || !onRef) die(`hornbook-conflict commits exactly one merge of ${ref} on the run's start commit ${short}; HEAD has parents ${parents.map(sha).join(' ') || 'none'}`);
     return console.log(`merge of ${ref} (${sha(other)}) on the run's start commit ${short}`);
   }
-  const merges = list('--merges', `${start}..HEAD`);
+  // A merge of the integration branch the coordinator made before hb run --answer is listed in answered-merges.json
+  // (DH-1711). Each listed merge is checked again here; the commits it brought in are not the run's own.
+  const answered = answeredMerges(outDir, ref, list);
+  const merges = list('--merges', `${start}..HEAD`).filter((c) => !answered.includes(c));
   if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${short}: another branch's commit came into this branch. ${DURING}`);
+  const ownRange = ['HEAD', '--not', start, ...answered.map((c) => `${c}^2`)];
+  let own = count;
+  if (answered.length) {
+    own = list('--no-merges', ...NOT_CHECKPOINT, ...ownRange).length;
+    if (!own) die(`this branch holds no commit of its own since the start commit ${short}: only the answered merge of ${ref}`);
+  }
   const theirs = new Set(list(ref, '--not', start));
-  const shared = list('HEAD', '--not', start).find((c) => theirs.has(c));
+  const shared = list(...ownRange).find((c) => theirs.has(c));
   if (shared) die(`this branch holds another branch's commit ${sha(shared)} from ${ref} beyond ${short}. ${DURING}`);
   // A cherry-picked commit has a new hash, so reachability misses it; git cherry finds the same patch. The start
   // commit limits the comparison to the run's own commits, so a commit made before the run is not compared.
@@ -1701,7 +1710,24 @@ function commits(outDir) {
   };
   const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- ') && !empty(l.split(/\s+/)[1]));
   if (copied) die(`this branch holds ${sha(copied.split(/\s+/)[1])}, whose patch is already on ${ref}. ${DURING}`);
-  console.log(`${count} commit(s) since the run started at ${short}`);
+  console.log(answered.length ? `${own} commit(s) of the run's own since the run started at ${short}, and ${answered.length} answered merge(s) of ${ref}` : `${count} commit(s) since the run started at ${short}`);
+}
+
+// The merges of the integration branch hb run --answer recorded in the run's artifacts (DH-1711), or [] when it recorded
+// none. Each is checked again: two parents, the second the recorded one and on the integration ref.
+function answeredMerges(outDir, ref, list) {
+  const file = path.join(outDir, 'answered-merges.json');
+  if (!fs.existsSync(file)) return [];
+  let merges;
+  try { merges = readJson(file).merges; } catch (e) { die(`cannot read ${file}: ${e.message}`); }
+  const hex = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+  if (!Array.isArray(merges) || !merges.every((m) => hex(m?.merge) && hex(m?.theirs))) die(`${file} does not have the shape { "merges": [{ "merge": "<40-hex>", "theirs": "<40-hex>" }] }`);
+  for (const { merge, theirs } of merges) {
+    const parents = (list('--parents', '-n', '1', merge)[0] ?? '').split(' ').slice(1);
+    const onRef = parents.length === 2 && parents[1] === theirs && spawnHidden('git', ['merge-base', '--is-ancestor', theirs, ref], { encoding: 'utf8' }).status === 0;
+    if (!onRef) die(`this branch holds merge commit ${merge.slice(0, 7)}, listed in ${file}, but it is not a merge of ${ref}. ${DURING}`);
+  }
+  return merges.map((m) => m.merge);
 }
 
 function taskCriteria(task) {

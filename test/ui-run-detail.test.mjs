@@ -348,7 +348,8 @@ async function liveRunPage(t) {
   const url = await pageUrl(out);
   return { live: await page(url, `/p/shop/workflows/run/${LIVE_ID}`), settled: await page(url, `/p/shop/workflows/run/${ID(11)}`) };
 }
-const DOT = '<span class="live-dot" aria-hidden="true"></span>';
+// DH-1765: a running step's and run's sign is the shared running sign, whose icon pulses (DH-1684).
+const PULSE = '<span class="sign-icon sign-running" title="running now">◌</span>';
 
 test('live run: a bar of 5 of 28 steps done, the running step pulses, the clock counts and the time is over usual by an hour', async (t) => {
   const { live, settled } = await liveRunPage(t);
@@ -356,13 +357,13 @@ test('live run: a bar of 5 of 28 steps done, the running step pulses, the clock 
   assert.ok(top.includes('<span class="run-steps" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="28" aria-valuenow="5" title="5 of 28 steps done"><span style="width:17.9%"></span></span>'), 'a bar of the steps done out of all of them');
   const barOf = (id) => live.match(new RegExp(`<a class="flow-bar[^"]*" data-node="${id}"[\\s\\S]*?</a>`))[0];
   const bar = barOf('s06');
-  assert.ok(bar.includes(`<span class="s-icon i-running" title="running now">${DOT}</span>`), 'the running step pulses in the step graph');
-  assert.ok(live.slice(live.indexOf('<aside class="step-card" data-card="s06"')).split('</h3>')[0].includes(DOT), 'and on its step card');
-  assert.ok(!barOf('s05').includes('live-dot') && !barOf('s07').includes('live-dot'), 'a done and a pending step do not pulse');
-  assert.ok(live.includes(`<span class="badge">${DOT}Running</span></h1>`), 'the status carries the pulsing dot');
+  assert.ok(bar.includes(PULSE), 'the running step pulses in the step graph');
+  assert.ok(live.slice(live.indexOf('<aside class="step-card" data-card="s06"')).split('</h3>')[0].includes(PULSE), 'and on its step card');
+  assert.ok(!barOf('s05').includes('sign-running') && !barOf('s07').includes('sign-running'), 'a done and a pending step do not pulse');
+  assert.ok(live.includes('<span class="sign sign-running"><span class="sign-icon" aria-hidden="true">◌</span>Running</span></h1>'), 'the status carries the pulsing running sign');
   assert.ok(top.includes(`running for <time class="ticking" datetime="${iso(30 * MIN)}">1h 30m</time>`), 'a clock counting from the run\'s start');
   assert.ok(top.includes('<p class="run-usual over">') && top.includes('usual 30m 00s · <span class="run-over">over usual by 1h 00m</span>'), 'past the usual time it turns amber and says by how much');
   const still = outcome(settled);
   assert.ok(still.includes('Verdict Passed'), 'the passed run\'s page has its outcome block');
-  assert.ok(!/live-dot|ticking|run-steps|run-usual/.test(still), 'a finished run\'s page stays still');
+  assert.ok(!/sign-running|ticking|run-steps|run-usual/.test(still), 'a finished run\'s page stays still');
 });

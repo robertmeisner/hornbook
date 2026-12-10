@@ -20,7 +20,7 @@ const TOPICS = {
   // A summary with page-relative links, a fenced heading and a repeated title.
   'a.md': '# Guide: A\n\nA opens [here](#part-two), with [b](b.md#only), [up](../workflows.md#y) and [web](https://e.com/a.md).\nSecond line.\n\n## Part\n\n```\n## Fenced\n```\n\n### Part\n\n## Part two\n',
   'aa.md': '# Guide: AA\n\nAA is not linked yet.\n',
-  'b.md': '# Guide: B\n\n## Only\n',
+  'b.md': '# Guide: B\n\n### Only\n', // nested below its shallowest heading, not by absolute level
 };
 const ENTRIES = [
   '- [`guide/a.md`](guide/a.md): A opens [here](guide/a.md#part-two), with [b](guide/b.md#only), [up](workflows.md#y) and [web](https://e.com/a.md). Second line.',

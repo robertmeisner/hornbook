@@ -38,23 +38,27 @@ export function pageSummary(text) {
   return out.join(' ');
 }
 
-// One page's entry: the page link with its summary, then a link to each heading after the title, nested by level.
+// One page's entry: the page link with its summary, then a link to each heading after the title, nested by level below
+// the page's shallowest one.
 function entry(page, text) {
   const summary = pageSummary(text).replace(/\]\(([^)\s]+)\)/g, (all, target) => `](${fromDocs(target, page)})`);
-  const out = [`- [\`guide/${page}\`](guide/${page})${summary ? `: ${summary}` : ''}`];
   const lines = text.split(/\r?\n/);
   const seen = new Map();
-  let first = true;
+  const found = [];
   outside(lines).forEach((ok, i) => {
     const m = ok && HEADING.exec(lines[i]);
     if (!m) return;
     const base = slug(m[2]);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    if (first) { first = false; return; } // the title line
-    out.push(`${'  '.repeat(Math.max(1, m[1].length - 1))}- [${m[2]}](guide/${page}#${n ? `${base}-${n}` : base})`);
+    found.push({ level: m[1].length, title: m[2], anchor: n ? `${base}-${n}` : base });
   });
-  return out;
+  const headings = found.slice(1); // the first is the title line
+  const top = Math.min(...headings.map((h) => h.level));
+  return [
+    `- [\`guide/${page}\`](guide/${page})${summary ? `: ${summary}` : ''}`,
+    ...headings.map((h) => `${'  '.repeat(h.level - top + 1)}- [${h.title}](guide/${page}#${h.anchor})`),
+  ];
 }
 
 // The guide with the body of its "## Topics" section rebuilt from `topics` (page name to text, as readGuideSources returns

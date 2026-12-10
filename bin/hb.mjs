@@ -55,6 +55,7 @@ import { platformLine } from '../src/tools.mjs';
 import { addComponent, hasUnmanagedOriginPushTarget, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
+import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
@@ -68,6 +69,7 @@ import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, relea
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { listDeliverables, protectReference } from '../src/deliverables.mjs';
+import { storeGet, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
@@ -127,9 +129,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   uninstall [--remove-records]          remove harness-owned content; the run records stay
     removes the files hb installed and its state files (ledger, active, pending, local, ui and providers .json)
     and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
-    replaced/ and the rest. hb clean also leaves run records and Archon artifacts and logs. A saved release no run
-    used may be rebuilt by hb apply. --remove-records removes the kept records under the state folder too; it does not
-    separately target an Archon workspace outside the state folder. It is refused inside a workflow run
+    replaced/ and the rest. hb clean also leaves run records and Archon artifacts and logs, except as hb clean --records
+    archives them. A saved release no run used may be rebuilt by hb apply. --remove-records removes the kept records
+    under the state folder too; it does not separately target an Archon workspace outside the state folder. It is
+    refused inside a workflow run
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
     lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
     uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
@@ -153,15 +156,18 @@ const USAGE = `hb <command> [--project dir] [--help]
     the task's coordinator or PO keeps a fixed copy of one file the task depends on in
     hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it
   deliverables list [--task <id>] [--json]  protected references and preserved run outputs, with their project paths
+  store put <file> | get <hash> <dest> | verify [<hash>...]
+    keep a large file once by its SHA-256 in <git common dir>/hb-store, shared by every worktree; get and verify rehash it
   bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
     [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
     or grow a seeded sample. The report includes regressions, paired results and harness step costs.
     Set HB_CLAUDE_CONFIG_DIR for a Claude subscription login. Costs are list prices on subscriptions.
     docs/guide/benchmark.md
-  bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]
-    list this project's DONE, landed tasks whose accepted change holds test files, for a replay benchmark;
-    writes only --out, which must be outside every git work tree; read only, no model call
+  bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]
+    list this project's DONE, landed tasks whose accepted change holds test files (--source tests, the default), or
+    every DONE, landed task (--source landed), for a replay benchmark; writes only --out, which must be outside every
+    git work tree; read only, no model call
   bench-replay validate --set <replay-set.json> [--task <id>] [--json]
     an instance is valid when its held-back tests fail at the baseline and pass at the accepted commit, and the full
     check passes there; runs in scratch copies with the project's checkTiers, no model call
@@ -187,9 +193,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
     --per-task gives each task's minutes in each stage and its person wait instead
   clean [--archive] [--yes] [--json]    list merged run branches and finished run worktrees; --yes removes
-    them; task branches and run records and logs are always kept. --archive also takes a DONE or CLOSED task's
+    them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
     worktree kept only for its own commits, changes or an unfinished journal, and a no-run Archon worktree: it saves a
     bundle and a diff in .hornbook/archive/<date>/ before removing the worktree, and leaves its branch
+  clean --records --older-than <days> [--yes] [--json]
+    list each run of a DONE or CLOSED task whose passed, blocked or interrupted verdict is that old, with its size;
+    --yes packs each into .hornbook/records-archive/<run-id>.tar.gz with a line in index.jsonl, then removes its
+    Archon artifacts, Archon log and launch log; tar -xzf restores them
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -206,7 +216,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]  keep build and groom places full;
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
     the lane rechecks of --land included;
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
@@ -215,6 +225,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
     release or hb change; docs/guide/pump-continuous.md
+    --total N starts, claims and hands off nothing while N places are taken by the project's runs and launches,
+    whoever started them; not with --land; docs/guide/pump-total.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
@@ -540,17 +552,18 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   deliverables: 'hb deliverables protect <file> --task <id> --as host:name | hb deliverables list [--task <id>] [--json]',
+  store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
+  'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
-  clean: 'hb clean [--archive] [--yes] [--json]',
+  clean: 'hb clean [--archive] [--yes] [--json] | hb clean --records --older-than <days> [--yes] [--json]',
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
@@ -596,6 +609,7 @@ const EXAMPLE = {
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   deliverables: 'hb deliverables protect ~/Downloads/home-mockup.png --task APP-3 --as claude:coordinator',
+  store: 'hb store put renders/intro/attempt-03.mp4 (prints sha256:<hex>), then hb store get sha256:<hex> attempt-03.mp4 in any worktree',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
   'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json, then hb bench-replay run --set ../replay/replay-set.json --work ../replay/work --batch 1, then hb bench-replay report --work ../replay/work',
   report: 'hb report --since 2026-11-10',
@@ -645,11 +659,11 @@ try {
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, park: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
-    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
+    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
-    limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
+    limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
@@ -660,7 +674,7 @@ try {
   // Other commands, including run, still take a run ID after --resume.
   const benchCommand = (argv.includes('bench') || argv.includes('bench-replay'))
     && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
-  if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
+  if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
   if (benchCommand && argv.includes('bench-replay')) options.arms = { type: 'string' };
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
@@ -669,11 +683,15 @@ try {
   if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
   if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
   const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
   if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
   const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
   if (handoffOption && (positionals[0] !== 'pump' || !opts.continuous)) throw new Error(`unknown option '--${handoffOption}'`);
+  if ((opts.records || opts['older-than'] !== undefined) && (positionals[0] !== 'clean' || !opts.records || opts.archive || !/^[1-9]\d*$/.test(opts['older-than'] ?? ''))) {
+    throw new Error('usage: hb clean --records --older-than <days> [--yes] [--json], <days> a positive whole number, without --archive');
+  }
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -1028,6 +1046,8 @@ const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.ar
 // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
 const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
+// An inspected adjudication a receipt already names (DH-1632): a set-aside receipt cannot be confirmed again by --digest.
+const adjudicatedLine = (a) => `already recorded in ${a.receipt}${a.counted ? '' : `; a later reject or reopen set it aside, so a new --digest is refused as stale: groom ${a.task} again with hb run hornbook-groom --task ${a.task} --as <coordinator>`}`;
 // Each declared deliverable hb could not keep, with its recovery (DH-1635); it never changes the exit code.
 const deliverablesNote = (r) => {
   if (r.deliverables?.status !== 'incomplete') return;
@@ -1280,7 +1300,7 @@ const commands = {
     let recovery;
     try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
     catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
-    const r = doctor(project);
+    const r = doctor(project, { records: true });
     if (recovery) r.warnings.push(recovery);
     if (opts.json) show(r);
     else printDoctor(r);
@@ -1333,6 +1353,20 @@ const commands = {
       else for (const i of items) console.log([i.kind, i.path ?? '-', i.sha256 ?? '-', i.task, ...(i.kind === 'output' ? [i.run, i.status] : [])].join(' '));
     } else throw new Error(`usage: ${HELP.deliverables}`);
   },
+  // The artifact store (DH-1648); file and dest paths are read from the folder hb runs in.
+  store() {
+    const [sub, ...rest] = args;
+    if (sub === 'put' && rest.length === 1) console.log(`sha256:${storePut(project, rest[0])}`);
+    else if (sub === 'get' && rest.length === 2) storeGet(project, rest[0], rest[1]);
+    else if (sub === 'verify') {
+      const results = storeVerify(project, rest);
+      for (const r of results) {
+        if (r.ok) console.log(`ok ${r.hash}`);
+        else console.error(`hb: damaged ${r.hash}: its content hashes to ${r.actual}`);
+      }
+      if (results.some((r) => !r.ok)) process.exitCode = 1;
+    } else throw new Error(`usage: ${HELP.store}`);
+  },
   bench() {
     const result = bench(project, {
       dataset: opts.dataset, datasetFile: opts['dataset-file'], instances: opts.instances, sample: opts.sample,
@@ -1361,7 +1395,7 @@ const commands = {
       const r = gradeAttempt(project, { set: opts.set, task: opts.task, worktree: opts.worktree });
       return opts.json ? show(r) : console.log(gradeText(r));
     }
-    const { out, ...set } = selectReplaySet(project, { classes: opts.classes, limit: opts.limit, seed: opts.seed, out: opts.out });
+    const { out, ...set } = selectReplaySet(project, { classes: opts.classes, limit: opts.limit, seed: opts.seed, source: opts.source, out: opts.out });
     if (opts.json) show(set); else console.log(replaySetText({ ...set, out }));
   },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
@@ -1385,6 +1419,14 @@ const commands = {
     else process.stdout.write(renderReport(data));
   },
   clean() {
+    if (opts.records) {
+      if (opts.yes && process.env.HB_READONLY) throw new Error('hb clean --records --yes cannot run inside a workflow run (HB_READONLY is set)');
+      const o = { olderThan: Number(opts['older-than']) };
+      const r = opts.yes ? archiveRecords(project, o) : recordsPlan(project, o);
+      if (opts.json) show(publicRuns(r)); else console.log(formatRecords(r));
+      if (r.failed?.length) process.exitCode = 1;
+      return;
+    }
     // Phase lines go to stderr; per-item remove lines only under --json, as plain --yes prints each item on stdout.
     const progress = (s, item) => { if (!item || opts.json) process.stderr.write(`${s}\n`); };
     const r = opts.yes ? cleanRemove(project, { archive: opts.archive, progress, print: opts.json ? undefined : (s) => console.log(s) })
@@ -1510,7 +1552,8 @@ const commands = {
       if (!/^\d+$/.test(opts[flag]) || Number(opts[flag]) < least) throw new Error(`--${flag} needs a whole number${least ? ` of at least ${least}` : ''}, not "${opts[flag]}"`);
       return Number(opts[flag]);
     };
-    const limits = { builds: count('builds', 0), grooms: count('grooms', 0), cycles: count('cycles', 1), once: opts.once };
+    const limits = { builds: count('builds', 0), grooms: count('grooms', 0), total: count('total', 1), cycles: count('cycles', 1), once: opts.once };
+    if (limits.total !== undefined && opts.land) throw new Error("--total cannot go with --land: a lane's rechecks start runs the pump does not count");
     for (const flag of ['cycles', 'once']) if (opts.continuous && opts[flag] !== undefined) throw new Error(`--continuous cannot go with --${flag}: a continuous pump has no cycle limit`);
     // DH-1725: --lane sets the landing batch size for this pump, over pump.lane in hornbook.json.
     const lane = opts.lane === undefined ? undefined : /^\d+$/.test(opts.lane) ? Number(opts.lane) : NaN;
@@ -1524,7 +1567,7 @@ const commands = {
       // The chain's first pump carries its own agent session; a successor carries the one it was given (DH-1606).
       const own = opts['carry-session'] === undefined && agentSession();
       const carried = opts['carry-session'] !== undefined ? parseSession(opts['carry-session']) : own?.pid || own?.pseudo ? own : null;
-      await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true, lane,
+      await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, profile: opts.profile, land: opts.land === true, lane,
         carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
     }
     else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane });
@@ -1660,7 +1703,13 @@ const commands = {
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery, timing: checkTiming }));
     if (checkTiming) checkTiming.record = performance.now() - recordStart;
     if (r.operatorStop) return showOperatorStop(r);
-    const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify, undefined, undefined, { timing: checkTiming })) : null;
+    // DH-1820: the page is built from every known home's list, as an ordinary check builds it, never from the run's own
+    // home alone; the bound reader's verify still stops the write when the run's recorded evidence changed.
+    const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, undefined, undefined, recovery.verify, undefined, undefined, { timing: checkTiming })) : null;
+    const costLine = (c) => {
+      if (c?.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
+      else if (c?.error) console.error(`cost record not updated: ${c.error}`);
+    };
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
@@ -1678,6 +1727,7 @@ const commands = {
         : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
           : r.recorded?.refused ? `Fix the recording refusal and retry: ${check}`
           : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
+            : r.proposal && r.adjudicated ? `Nothing to confirm: ${adjudicatedLine(r.adjudicated)}`
             : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
       const summary = { run: r.run, status: r.status, verdict: r.verdict, ...recordNotes(r), problems: r.problems, failedChecks: r.failedChecks, baselineFailures: r.baselineFailures, gates: r.gates,
@@ -1691,6 +1741,7 @@ const commands = {
         taskRecord: r.taskRecord ?? null,
         deliverables: r.deliverables ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
+        ...(r.adjudicated && { adjudicated: r.adjudicated }),
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
@@ -1700,13 +1751,13 @@ const commands = {
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
       const caps = capsLine(r.workflow, r.limits?.stepCaps);
       if (caps) console.error(caps);
-      if (r.readOnly) return console.error(STORED_VERDICT(r.run));
+      // A recovery check updates the page even when it shows a stored verdict, so it says how that went.
+      if (r.readOnly) { costLine(recoveryCosts); return console.error(STORED_VERDICT(r.run)); }
       if (r.verdict !== 'running' && r.tokens && !r.stepBoundary) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
         const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { timing: checkTiming }));
-        if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
-        else if (c.error) console.error(`cost record not updated: ${c.error}`);
+        costLine(c);
       }
       timed('retire', () => retire(r));
       if (r.recorded?.refused || delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
@@ -1752,14 +1803,13 @@ const commands = {
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = recoveryCosts ?? timed('costRecord', () => updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { timing: checkTiming }));
-      if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
-      else if (c.error) console.error(`cost record not updated: ${c.error}`);
+      costLine(c);
     };
     if (r.proposal) {
       // stdout carries exactly the proposal bytes that were hashed; everything else goes to stderr.
       console.error(JSON.stringify(summary, null, 2));
       process.stdout.write(r.proposal.bytes);
-      console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\nnothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`);
+      console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\n${r.adjudicated ? adjudicatedLine(r.adjudicated) : `nothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`}`);
       if (r.proposal.by) console.error(proposalRouteLine(r.proposal.by));
       suggestionsTo((line) => console.error(line));
       costs();
@@ -1769,7 +1819,7 @@ const commands = {
     taskRecordFailure(r);
     deliverablesNote(r);
     if (stopNotice(r)) console.error(stopNotice(r));
-    if (r.readOnly) { console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
+    if (r.readOnly) { costLine(recoveryCosts); console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();

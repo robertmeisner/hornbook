@@ -126,7 +126,7 @@ function linkIds(ctx, text, known) {
 }
 
 function evidenceLine(ctx, e, known) {
-  return `<li><span class="when">${ctx.text(e?.date)}</span> <span class="who">${ctx.text(e?.actor)}</span> ${linkIds(ctx, e?.text, known)}</li>`;
+  return `<li><span class="when">${ctx.text(e?.date)}</span> <span class="who">${ctx.text(e?.actor)}</span> ${linkIds(ctx, shownText(e), known)}</li>`;
 }
 
 // Before → after as recorded text: for each pair, the newest evidence line that states it; nothing is computed.
@@ -193,10 +193,13 @@ function linePairs(text) {
 // follows (the opened card holds the full line). shortcut: a sentence ends at . ! or ? before a space, so 'e.g. ' cuts early.
 const DAY = /^\d{4}-\d{2}-\d{2}/;
 const dayOf = (line) => String(line?.date ?? '').match(DAY)?.[0];
+// DH-1832: a line's shown text leaves out a leading day equal to its recorded day ('2026-12-10 ' or '2026-12-10: '), so the
+// day shows once; the recorded text is unchanged.
+const shownText = (line) => (typeof line?.text === 'string' && dayOf(line) ? line.text.replace(new RegExp(`^${dayOf(line)}:? `), '') : line?.text);
 function rowLatest(evidence) {
   const line = evidence.at(-1);
   if (!line) return '<span class="none">No evidence recorded</span>';
-  const text = String(line.text ?? '').trim();
+  const text = String(shownText(line) ?? '').trim();
   const day = dayOf(line) ? `<span class="opt-when">${dayOf(line)}</span> ` : '';
   const pairs = linePairs(text);
   if (pairs.length) return day + pairs.map((pair) => `<span class="opt-pair">${esc(pair)}</span>`).join(' ');
@@ -248,16 +251,24 @@ function logSection(ctx, log, known) {
     const card = `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
 <dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
 ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
-    rows.get(groupOf(e)).push(`<details class="opt-row"><summary><strong class="opt-short">${title}</strong> ${decision} <span class="opt-pairs">${rowLatest(evidence)}</span> <span class="opt-next">${rowCheck(e, halfLifeDays)}</span></summary>${card}</details>`);
+    // DH-1832: the group heading names the decision, so only an Overdue or Other row shows its chip.
+    const group = groupOf(e);
+    const chipped = group === GROUPS[0] || group === GROUPS[4] ? `${decision} ` : '';
+    rows.get(group).push(`<details class="opt-row">${row('summary', `<strong class="opt-short">${title}</strong>`, `${chipped}<span class="opt-next">${rowCheck(e, halfLifeDays)}</span>`, `<span class="imp-why opt-pairs">${rowLatest(evidence)}</span>`)}${card}</details>`);
   }
   const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${logFold(list)}`).join('');
   return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
-// One item of a card: a bold one-line title, a short explanation and its links on the right.
+// DH-1832: every entry's one row (a log row's summary, a card item, a retrospective proposal in ui-retro.mjs): its title,
+// its links or next check on the right, then its muted detail line.
+const row = (tag, titleHtml, refHtml, detailHtml) => `<${tag} class="imp-row">${titleHtml}${refHtml ? `<span class="imp-ref">${refHtml}</span>` : ''}${detailHtml}</${tag}>`;
+// One item of a card: a bold title, its links on the right and a short explanation.
 // A null explanation leaves its line out, for a lesson whose cut text is the summary of its fold.
-const item = (titleHtml, whyHtml, refHtml, more = '') => `<li class="imp-item"><div><strong class="imp-title">${titleHtml}</strong>${whyHtml === null ? '' : `<p class="imp-why">${whyHtml}</p>`}${more}</div><span class="imp-ref">${refHtml}</span></li>`;
+const item = (titleHtml, whyHtml, refHtml, more = '') => row('li', `<strong class="imp-title">${titleHtml}</strong>`, refHtml, `${whyHtml === null ? '' : `<p class="imp-why">${whyHtml}</p>`}${more}`);
 const runHref = (ctx, id) => `/p/${ctx.key}/improvements/run/${encodeURIComponent(id)}`;
+// DH-1832: a run's link reads its workflow, with its id as the title; a run whose journal rows name none keeps its id.
+const runLink = (ctx, r, cls) => `<a${cls ? ` class="${cls}"` : ''} href="${runHref(ctx, r.id)}" title="${ctx.text(r.id)}">${ctx.text(r.workflow ?? r.id)}</a>`;
 
 function suggestionsCard(ctx, j, runs) {
   if (j.problem) return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems([j.problem])}</section>`;
@@ -267,12 +278,12 @@ function suggestionsCard(ctx, j, runs) {
   const failures = failed.length ? `<details class="imp-failures muted"><summary>${failed.length} ${failed.length === 1 ? 'run' : 'runs'} could not be read</summary><ul>${failed.map((r) => `<li>${esc(`run ${r.id}: ${r.problems.join('; ')}`)}</li>`).join('')}</ul></details>` : '';
   const shown = runs.flatMap((r) => r.suggestions.map((s) => ({ s, r }))).slice(0, MAX_ITEMS);
   const items = shown.map(({ s, r }) => {
-    const run = `<a class="${r.task ? 'run-ref' : 'task-link'}" href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`;
+    const run = runLink(ctx, r, r.task ? 'run-ref' : 'task-link');
     return item(ctx.text(s.change), ctx.text(s.evidence), r.task ? `${ctx.link(r.task)}${run}` : run);
   }).join('');
   // Every other run that left something keeps a link to its page, retrospective-only runs included, in one closed counted fold (DH-1492).
   const linked = new Set(shown.map((x) => x.r.id));
-  const others = runs.filter((r) => r.left && !linked.has(r.id)).map((r) => `<a href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`);
+  const others = runs.filter((r) => r.left && !linked.has(r.id)).map((r) => runLink(ctx, r));
   return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<details class="imp-failures muted"><summary>${others.length} other ${others.length === 1 ? 'run' : 'runs'}</summary><p>${others.join(', ')}</p></details>` : ''}</section>`;
 }
 
@@ -325,18 +336,17 @@ function lessonsCard(project, ctx, list) {
   return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more}</section>`;
 }
 
-// DH-1476: rows and card items keep to their lines, cut with '…': a row's title and its latest evidence (DH-1729), an item's title, a suggestion's
-// evidence (the first card) one line each, a reference link 12 characters; the full text is on the card, task or run page.
-// An item's links sit beside its title only, so the text under it takes the card's width; on a phone a row's next check
-// moves up beside its decision and the latest evidence takes the last line, left out when there is none (the card says so), and an
-// item's links take its last line.
+// DH-1832: every entry is one .imp-row grid: its title wraps to at most two lines, ending with '…' (DH-1476 cut it to one),
+// its links or next check sit on the right and its detail line under it takes the full width; a suggestion's evidence and a
+// row's latest evidence keep to one line, cut with '…', the full text on the card or run page. On a phone the right-hand
+// part moves under the title and a row's latest evidence is left out when there is none (the card says so).
 const IMPROVEMENTS_STYLE = `
 .imp-summary{margin:0 0 4px;font-size:15px}.imp-summary strong{font-size:18px}
 .imp-failures{margin:4px 0;font-size:13px}.imp-failures>summary{cursor:pointer}.imp-failures ul{margin:4px 0 0;padding-left:18px}
 .imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:4px 0 0;font-size:12px;overflow-wrap:anywhere}
 .opt-group{margin:14px 0 4px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.opt-row{border-bottom:1px solid var(--line)}.opt-row>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:5px 4px;cursor:pointer}
-.opt-short{flex:1 1 280px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-pairs{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-next{white-space:nowrap}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
+.opt-row{border-bottom:1px solid var(--line)}.opt-row>.imp-row{padding:5px 4px;cursor:pointer}
+.opt-short,.imp-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.opt-pairs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-next{white-space:nowrap}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
 .opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:13px}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--line)}.opt-row>.opt-entry{margin:10px 0 14px}
 .opt-entry{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
@@ -349,12 +359,12 @@ const IMPROVEMENTS_STYLE = `
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .imp-items{list-style:none;margin:0;padding:0}
-.imp-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:7px 0;border-bottom:1px solid var(--line)}.imp-item:last-child{border-bottom:0}
-.imp-item>div{display:contents}.imp-item>div>:not(.imp-title){grid-column:1/-1}.imp-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
+.imp-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:baseline}.imp-row>.imp-ref{grid-column:2;grid-row:1}.imp-row>:not(.imp-ref):not(:first-child){grid-column:1/-1}
+.imp-items>.imp-row{padding:7px 0;border-bottom:1px solid var(--line)}.imp-items>.imp-row:last-child{border-bottom:0}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
 .imp-cards>:first-child .imp-why{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.imp-ref{grid-column:2;grid-row:1;display:flex;align-items:baseline;gap:8px;white-space:nowrap}.imp-ref>a{max-width:12ch;overflow:hidden;text-overflow:ellipsis}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
+.imp-ref{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
 @media (max-width:900px){.imp-cards{grid-template-columns:1fr}}
-@media (max-width:600px){.opt-row>summary{gap:4px 8px;padding:5px 0}.opt-next{order:1}.opt-pairs{order:2}.opt-pairs:has(>.none){display:none}.imp-item{grid-template-columns:minmax(0,1fr)}.imp-ref{grid-column:1;grid-row:auto}}
+@media (max-width:600px){.opt-row>.imp-row{padding:5px 0}.opt-pairs:has(>.none){display:none}.imp-row{grid-template-columns:minmax(0,1fr)}.imp-row>.imp-ref{grid-column:1;grid-row:auto}}
 `;
 
 // One read of everything the view and the run detail share.

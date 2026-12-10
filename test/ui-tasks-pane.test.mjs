@@ -3,9 +3,10 @@
 // sections shrink to one muted line. The pane is rendered in-process from a fake pinned `show` read.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import { needsText } from '../src/ui-backlog.mjs';
 import { criterionLine } from '../src/ui-components.mjs';
-import { TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
+import { PANE_SCRIPT, TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
 
 const WAITING = { id: 'DH-5', outcome: 'PO approval', result: 'Pane title', waitsOn: 'human:robert' };
 const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890', needsYou: [WAITING], agentQueue: [] };
@@ -257,6 +258,226 @@ test('long criterion: the lead is about 120 characters and never cuts inside an 
   assert.ok(shown.length <= 2 + 125, `the checkbox and at most about 120 characters show: ${shown.length} ${shown}`);
   assert.ok(!shown.includes('`'), `no stray backtick from a cut code span: ${shown}`);
   assert.equal(itemFolds(li).length, 1, 'the rest folds behind Show all');
+});
+
+// DH-1698: the Tasks page's inline script (PANE_SCRIPT), run under node:vm against a stub document parsed from the
+// rendered body, with a stub fetch over rendered pages, a stub history and a stub location. The stub answers only
+// single-class selectors, as the script uses; `fire` bubbles a click from its target to the document.
+// An attribute's value as a browser reads it.
+const unescape = (v) => v.replace(/&(amp|quot|lt|gt|#39);/g, (_, n) => ({ amp: '&', quot: '"', lt: '<', gt: '>', '#39': "'" })[n]);
+const VOID = new Set(['meta', 'br', 'hr', 'img', 'input', 'link', 'wbr']);
+const detach = (x) => { if (x.parent) { x.parent.children.splice(x.parent.children.indexOf(x), 1); x.parent = null; } };
+function parse(html, paneTop) {
+  const element = (tag, attrs, parent) => {
+    const classes = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
+    const listeners = {};
+    const only = (sel) => { assert.match(sel, /^\.[\w-]+$/, `the stub answers single-class selectors, not ${sel}`); return sel.slice(1); };
+    const e = {
+      tag, attrs, parent, children: [], listeners, scrollLeft: 0, scrolled: 0,
+      classList: { contains: (c) => classes.has(c), toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); return on; } },
+      getAttribute: (n) => (n in attrs ? attrs[n] : null),
+      setAttribute: (n, v) => { attrs[n] = String(v); },
+      removeAttribute: (n) => { delete attrs[n]; },
+      addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); },
+      closest: (sel) => { const c = only(sel); for (let x = e; x; x = x.parent) if (x.classList.contains(c)) return x; return null; },
+      querySelectorAll: (sel) => { const c = only(sel), out = []; const walk = (x) => { for (const k of x.children) { if (k.classList.contains(c)) out.push(k); walk(k); } }; walk(e); return out; },
+      querySelector: (sel) => e.querySelectorAll(sel)[0] ?? null,
+      get parentNode() { return e.parent; },
+      // A node put elsewhere leaves its old parent first, as in a browser.
+      replaceWith: (...nodes) => { const box = e.parent; nodes.forEach(detach); box.children.splice(box.children.indexOf(e), 1, ...nodes); nodes.forEach((x) => { x.parent = box; }); e.parent = null; },
+      insertBefore: (node, ref) => { detach(node); e.children.splice(e.children.indexOf(ref), 0, node); node.parent = e; return node; },
+      replaceChildren: (...nodes) => { nodes.forEach(detach); for (const x of e.children) x.parent = null; e.children = nodes; nodes.forEach((x) => { x.parent = e; }); },
+      importNode: (node) => node,
+      getBoundingClientRect: () => ({ top: paneTop }),
+      scrollIntoView: () => { e.scrolled += 1; },
+    };
+    parent?.children.push(e);
+    return e;
+  };
+  const root = element('#document', {}, null);
+  const stack = [root];
+  for (const [, close, tag, rest] of html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*)>/g)) {
+    if (close) { const i = stack.map((x) => x.tag).lastIndexOf(tag); if (i > 0) stack.length = i; continue; }
+    const attrs = Object.fromEntries([...rest.matchAll(/([\w:-]+)(?:="([^"]*)")?/g)].map((m) => [m[1], unescape(m[2] ?? '')]));
+    const e = element(tag, attrs, stack.at(-1));
+    if (!VOID.has(tag) && !rest.endsWith('/')) stack.push(e);
+  }
+  return root;
+}
+
+function fire(target, type, props = {}) {
+  let prevented = false;
+  const ev = { type, target, button: 0, ctrlKey: false, shiftKey: false, metaKey: false, altKey: false, ...props, get defaultPrevented() { return prevented; }, preventDefault() { prevented = true; } };
+  for (let x = target; x; x = x.parent) for (const fn of x.listeners[type] ?? []) fn(ev);
+  return prevented;
+}
+
+const PAGE_TASKS = [{ id: 'DH-5', title: 'Pane title', stage: 'IMPLEMENTING' }, { id: 'DH-6', title: 'Other', stage: 'READY' }, { id: 'DH-7', title: 'Third', stage: 'READY' }];
+const pageRead = (args) => (args[0] === 'list' ? { tasks: PAGE_TASKS } : args[0] === 'show' ? showOf({ id: args[1], meta: { title: `Title of ${args[1]}` } }) : args[0] === 'findings' ? { advice: [] } : { history: [] });
+// The board page with `id` open, as the route renders it, its script last.
+const boardPage = (id) => `${tasksBoard(project, { read: pageRead, selected: id, ctx: { now: 0 }, dates: () => new Map(), href: (over) => tasksHref('shop', { task: id, ...over }) })}<script id="tasks-pane">${PANE_SCRIPT}</script>`;
+// The list page with `id` open, from the route itself.
+const listPage = (id) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(`task=${id}&layout=list`), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
+
+// The page at `address` with its script run; `pages` answers fetch by address and `fail` makes fetch reject.
+function live(body, address, pages, { paneTop = 10, fail = false, status = 200 } = {}) {
+  const scripts = [...body.matchAll(/<script id="tasks-pane">([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 1, 'one inline script');
+  const doc = parse(body, paneTop);
+  const [pathname, search = ''] = address.split('?');
+  const calls = { fetched: [], pushed: [], assigned: [] };
+  const win = {
+    document: doc, listeners: {},
+    location: { pathname, search: search && `?${search}`, assign: (url) => calls.assigned.push(url) },
+    history: { pushState: (state, title, url) => { calls.pushed.push(url); [win.location.pathname, win.location.search] = [url.split('?')[0], url.includes('?') ? `?${url.split('?')[1]}` : '']; } },
+    DOMParser: class { parseFromString(html) { return parse(html, paneTop); } },
+    fetch: async (url) => { calls.fetched.push(url); if (fail) throw new TypeError('fetch failed'); return { ok: status < 400, status, text: async () => pages[url] }; },
+    addEventListener: (type, fn) => { win.listeners[type] = fn; },
+  };
+  vm.runInNewContext(scripts[0][1], win);
+  // A task's link on the board's cards or the list's rows.
+  const cardLink = (id) => (doc.querySelector('.stage-board') ?? doc.querySelector('.task-list')).querySelectorAll('.task-link').find((a) => a.getAttribute('href').includes(`task=${id}`));
+  const paneTitle = () => doc.querySelector('.pane-title').getAttribute('title');
+  const marked = () => [...doc.querySelectorAll('.stage-card'), ...doc.querySelectorAll('.task-row')].filter((li) => li.classList.contains('selected')).map((li) => li.querySelector('.task-link').getAttribute('href'));
+  return { doc, win, calls, cardLink, paneTitle, marked };
+}
+// Lets the script's fetch and its awaits settle.
+const settle = () => new Promise(setImmediate);
+
+test('DH-1698 click: a plain click on a board card swaps only the pane and pushes its address; the board and its scroll stay', async () => {
+  const to = tasksHref('shop', { task: 'DH-6' });
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: boardPage('DH-6') });
+  const { doc, calls } = page;
+  const board = doc.querySelector('.stage-board'), scroll = doc.querySelector('.stage-scroll'), pane = doc.querySelector('.task-pane');
+  scroll.scrollLeft = 140;
+  assert.equal(page.paneTitle(), 'DH-5 Title of DH-5');
+  assert.equal(fire(page.cardLink('DH-6'), 'click'), true, 'the click is taken over, not followed');
+  await settle();
+  assert.deepEqual(calls.fetched, [to], 'the task address is fetched');
+  assert.notEqual(doc.querySelector('.task-pane'), pane, 'the pane element is replaced');
+  assert.equal(page.paneTitle(), 'DH-6 Title of DH-6', 'by the fetched task pane');
+  assert.deepEqual(calls.pushed, [to], 'pushState with the task address');
+  assert.equal(doc.querySelector('.stage-board'), board, 'the board element is the same');
+  assert.equal(doc.querySelector('.stage-scroll'), scroll, 'its scroll box is the same');
+  assert.equal(scroll.scrollLeft, 140, 'and keeps its scroll position');
+  assert.deepEqual(page.marked(), [to], 'the fetched task card is the one marked current');
+  assert.deepEqual(calls.assigned, [], 'no navigation');
+  assert.equal(doc.querySelector('.task-pane').scrolled, 0, 'a pane in view is not scrolled to');
+});
+
+test('DH-1698 back: popstate restores the pane of the previous address; Forward the next', async () => {
+  const at5 = tasksHref('shop', { task: 'DH-5' }), at6 = tasksHref('shop', { task: 'DH-6' });
+  const page = live(boardPage('DH-5'), at5, { [at5]: boardPage('DH-5'), [at6]: boardPage('DH-6') });
+  const { win, calls, doc } = page;
+  const board = doc.querySelector('.stage-board');
+  fire(page.cardLink('DH-6'), 'click');
+  await settle();
+  [win.location.pathname, win.location.search] = at5.split(/(?=\?)/);
+  win.listeners.popstate({});
+  await settle();
+  assert.equal(page.paneTitle(), 'DH-5 Title of DH-5', 'Back restores DH-5');
+  assert.deepEqual(page.marked(), [at5], 'and its card mark');
+  [win.location.pathname, win.location.search] = at6.split(/(?=\?)/);
+  win.listeners.popstate({});
+  await settle();
+  assert.equal(page.paneTitle(), 'DH-6 Title of DH-6', 'Forward restores DH-6');
+  assert.deepEqual(calls.fetched, [at6, at5, at6]);
+  assert.deepEqual(calls.pushed, [at6], 'popstate pushes nothing');
+  assert.equal(doc.querySelector('.stage-board'), board, 'the board stays');
+  win.listeners.popstate({});
+  await settle();
+  assert.equal(calls.fetched.length, 3, 'a popstate for the shown address (a hash change) fetches nothing');
+});
+
+test('DH-1698 ordinary link: Ctrl, Shift, Meta and middle clicks and a failed or refused fetch navigate as a link does', async () => {
+  const to = tasksHref('shop', { task: 'DH-6' });
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: boardPage('DH-6') });
+  for (const props of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { button: 1 }]) {
+    assert.equal(fire(page.cardLink('DH-6'), 'click', props), false, `${JSON.stringify(props)}: the browser follows the link`);
+  }
+  await settle();
+  assert.deepEqual(page.calls.fetched, [], 'no modified click fetches');
+  for (const opts of [{ fail: true }, { status: 500 }]) {
+    const broken = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: boardPage('DH-6') }, opts);
+    fire(broken.cardLink('DH-6'), 'click');
+    await settle();
+    assert.deepEqual(broken.calls.assigned, [to], `${JSON.stringify(opts)}: the address is opened as a link`);
+    assert.deepEqual(broken.calls.pushed, [], `${JSON.stringify(opts)}: nothing pushed`);
+    assert.equal(broken.paneTitle(), 'DH-5 Title of DH-5', `${JSON.stringify(opts)}: the pane is unchanged`);
+  }
+  // A fetched page that is neither a pane nor the board (an error page) is opened as a link too.
+  const odd = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: '<h1>Not found</h1>' });
+  fire(odd.cardLink('DH-6'), 'click');
+  await settle();
+  assert.deepEqual(odd.calls.assigned, [to], 'nothing to swap: an ordinary navigation');
+  assert.equal(odd.paneTitle(), 'DH-5 Title of DH-5', 'the pane is unchanged');
+});
+
+test('DH-1698 bare board: the first click on a board with no task open wraps the board in place beside the pane; Back to the board removes the pane', async () => {
+  const bare = tasksHref('shop', {}), to = tasksHref('shop', { task: 'DH-6' });
+  const page = live(boardPage(null), bare, { [to]: boardPage('DH-6'), [bare]: boardPage(null) });
+  const { doc, win, calls } = page;
+  assert.equal(doc.querySelector('.task-pane'), null, 'the board opens with no pane');
+  const board = doc.querySelector('.stage-board'), scroll = doc.querySelector('.stage-scroll'), box = scroll.parentNode;
+  const nodes = [...box.children];
+  scroll.scrollLeft = 140;
+  assert.equal(fire(page.cardLink('DH-6'), 'click'), true, 'the click is taken over, not followed');
+  await settle();
+  assert.deepEqual(calls.fetched, [to]);
+  assert.deepEqual(calls.assigned, [], 'no navigation');
+  assert.deepEqual(calls.pushed, [to], 'pushState with the task address');
+  assert.equal(page.paneTitle(), 'DH-6 Title of DH-6', 'the fetched pane is shown');
+  const view = doc.querySelector('.tasks-view');
+  assert.ok(view.classList.contains('on-board') && view.parentNode === box, 'the board sits in the tasks view where it was');
+  assert.equal(doc.querySelector('.task-pane').parentNode, view, 'with the pane beside it');
+  assert.equal(doc.querySelector('.stage-board'), board, 'the board element is the same');
+  assert.equal(doc.querySelector('.stage-scroll'), scroll, 'its scroll box is the same');
+  assert.equal(scroll.parentNode, view.querySelector('.board-col'), 'inside the board column');
+  assert.equal(doc.querySelectorAll('.stage-scroll').length, 1, 'and the fetched board is not added');
+  assert.equal(scroll.scrollLeft, 140, 'its scroll position is kept');
+  assert.deepEqual(page.marked(), [to], 'the opened task card is marked current');
+  [win.location.pathname, win.location.search] = [bare, ''];
+  win.listeners.popstate({});
+  await settle();
+  assert.equal(doc.querySelector('.task-pane'), null, 'Back to the board removes the pane');
+  assert.equal(doc.querySelector('.tasks-view'), null, 'and the tasks view');
+  assert.deepEqual([...box.children], nodes, 'the board nodes are back where they were');
+  assert.equal(scroll.scrollLeft, 140, 'with the scroll position kept');
+  assert.deepEqual(page.marked(), [], 'and no card marked');
+  assert.deepEqual(calls.assigned, [], 'without navigation');
+});
+
+// DH-1749: the route's bare board under the switch and Find bar, with the results of `?find=title` above the board.
+test('DH-1749 bare board: the first click wraps the board and the Find results beside the pane, and the Find bar stays above them', async () => {
+  const to = tasksHref('shop', { task: 'DH-6' });
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('find=title'), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
+  const page = live(body, '/p/shop/tasks?find=title', { [to]: boardPage('DH-6') });
+  const bar = page.doc.querySelector('.tasks-bar'), results = page.doc.querySelector('.find-results'), box = bar.parentNode;
+  assert.ok(results, 'the page lists the Find results');
+  fire(page.cardLink('DH-6'), 'click');
+  await settle();
+  assert.deepEqual(page.calls.assigned, [], 'no navigation');
+  assert.equal(page.paneTitle(), 'DH-6 Title of DH-6');
+  const view = page.doc.querySelector('.tasks-view');
+  assert.equal(bar.parentNode, box, 'the bar stays where it was');
+  assert.equal(box.children.indexOf(view), box.children.indexOf(bar) + 1, 'the tasks view follows it');
+  assert.equal(results.parentNode, view.querySelector('.board-col'), 'the results sit above the board in its column');
+  assert.ok(bar.querySelector('.task-find'), 'the Find form stays in the bar');
+});
+
+test('DH-1698 list: the route carries the script; a row click swaps the pane and the layout switch, and a pane above the window is scrolled to', async () => {
+  const to = tasksHref('shop', { task: 'DH-6', list: true });
+  const page = live(await listPage('DH-5'), to.replace('DH-6', 'DH-5'), { [to]: await listPage('DH-6') }, { paneTop: -300 });
+  const switchHrefs = () => page.doc.querySelector('.layout-switch').children.map((a) => a.getAttribute('href'));
+  assert.ok(switchHrefs().every((h) => h.includes('task=DH-5')), 'the switch keeps DH-5 first');
+  const list = page.doc.querySelector('.task-list');
+  fire(page.cardLink('DH-6'), 'click');
+  await settle();
+  assert.equal(page.paneTitle(), 'DH-6 Title of DH-6');
+  assert.deepEqual(page.calls.pushed, [to]);
+  assert.ok(switchHrefs().every((h) => h.includes('task=DH-6')), 'the switch now keeps DH-6');
+  assert.equal(page.doc.querySelector('.task-list'), list, 'the list stays');
+  assert.equal(page.doc.querySelector('.task-pane').scrolled, 1, 'the pane above the window is brought into view');
 });
 
 // DH-1686: a pane whose history read still runs shows the sliding bar, a clock from the read's start and a countdown,

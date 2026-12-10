@@ -1,5 +1,7 @@
 # Hornbook guide: getting started
 
+This page shows how to install Hornbook in a new project or in one that already has code.
+
 ## Getting started
 
 You need:
@@ -166,7 +168,9 @@ Use `hb init --local-remote --as <host>:<name>` instead of `hb init` when the re
 
 RTK is a pinned tool: `hb apply` and `hb sync` install it before they write the Codex hook, so a normal run never prints the code's skip line `RTK tool not installed; Codex hook not added (run hb tools)`; that line covers a release without the RTK tool. In the test copy `.codex/hooks.json` held the RTK hook after `hb apply`, and git did not list that file. `hb doctor` showed `installed=true` and warned that the user's Claude hook on PATH runs `rtk 0.48.0` while the pinned version is `1.1.0`. Deleting the pinned RTK from the store and running `hb sync` downloaded it again and wrote no skip line.
 
-Pi is an optional pinned tool: the shared profile pins the Pi CLI (earendil-works/pi 1.8.0, each archive checked against the release's `SHA256SUMS`) but ships it off, so a project downloads nothing until it opts in. To turn it on, add `"pi": { "enabled": true }` under `components` in your `hornbook.json`; `hb apply`, `hb sync` and `hb tools` then install it in the tool store like Archon and RTK, with no global install. The Unix archives unpack into a `pi/` folder, so the executable is `pi/pi` there and `pi.exe` on Windows; the installer refuses an archive entry that would land outside the tool's folder. hb does not put this Pi on the PATH, and `hb doctor` shows its row apart from the Pi adapter Archon bundles for its Pi provider.
+Pi is an optional pinned tool: the shared profile pins the Pi CLI (earendil-works/pi 1.9.0, each archive checked against the release's `SHA256SUMS`) but ships it off, so a project downloads nothing until it opts in. To turn it on, add `"pi": { "enabled": true }` under `components` in your `hornbook.json`; `hb apply`, `hb sync` and `hb tools` then install it in the tool store like Archon and RTK, with no global install. The Unix archives unpack into a `pi/` folder, so the executable is `pi/pi` there and `pi.exe` on Windows; the installer refuses an archive entry that would land outside the tool's folder. hb does not put this Pi on the PATH, and `hb doctor` shows its row apart from the Pi adapter Archon bundles for its Pi provider.
+
+When setting up a project, `hb init` warns if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. Check who can access its push destinations before `hb apply` or ledger setup, including when you run `hb apply` directly. To keep the ledger and task branches off a public `origin`, set up [a private workflow remote](#a-private-workflow-remote) before `hb apply`; then `hb init` names each remote's role instead.
 
 ### Projects that use Git LFS
 
@@ -294,6 +298,8 @@ The `origin:` line says whether origin is the local remote `hb init --local-remo
 The `step boundary` row reports whether the installed release, Linux host and dedicated Codex profile can run a protected code recheck. A maintainer selects it explicitly on a fresh recheck. Ordinary launches and console starts use their usual provider access. [Protected code rechecks](runs.md#protected-code-rechecks)
 
 On a profiled release `hb doctor` also prints a `Provider profiles (release <id>): <ids>` line, the first id being the default, then one line per account route with `ready`, `unavailable` or `unknown` and its recorded quota reset or `reset unknown`; when the release or its roster fails verification it prints `Provider profiles: unavailable (<reason>)` and runs no probe. The checks are bounded local reads that never sign in or start a run. A release without profiles prints neither.
+
+`hb doctor` also prints a `run records` line and one `archon.db` line per engine home, with the disk the project's run records use; [run records](run-records.md) explains them.
 
 Run `hb doctor` after the push. The header lines in the test copy:
 

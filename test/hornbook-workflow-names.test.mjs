@@ -21,8 +21,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
 const older = Object.keys(WORKFLOW_RENAMES);
 const current = Object.values(WORKFLOW_RENAMES);
-// The shipped built-ins: the renamed ones and those that never had a pre-cutover name (DH-1360, DH-1458).
-const shipped = [...current, 'hornbook-conflict', 'hornbook-retro'];
+// The shipped built-ins: the renamed ones and those that never had a pre-cutover name (DH-1360, DH-1458, DH-1677).
+const shipped = [...current, 'hornbook-conflict', 'hornbook-maintain', 'hornbook-retro'];
 const [oldAdjudicate, oldGroom, , , , oldTask] = older;
 const gates = { [oldTask]: ['provenance', 'final-gate'], [oldGroom]: ['done', 'previous-final'] };
 

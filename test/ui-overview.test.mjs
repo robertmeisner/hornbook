@@ -185,7 +185,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   const paused = listed('approve', { id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, message: 'Backlog task DH-2 (version x): Task 2' });
   const p2 = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs: [...runs, paused] }) });
   const withPaused = await read(p2.url, '/p/shop/overview');
-  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
+  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span></a><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
   assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '1 Dec 11:04', '8m 00s']);
   assert.match(first[2], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');
@@ -304,12 +304,55 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   assert.match(rows(landed)[0][4], /title="the run journal records no build run of this task"/, 'the Started dash says why');
 });
 
+// DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
+test('Done, last 24 hours lists the failed attempts under the finished tasks: task, title, workflow, step, start and one-line reason, counted apart', async () => {
+  const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const LONG = `implement did not finish: ${'the suite kept failing on a shared lock '.repeat(5)}\nsecond line of the reason`;
+  const dir = box('failed').root;
+  const b = box('failed-journal');
+  const iso = (offset) => new Date(T0 + offset).toISOString();
+  const run = (n, task, verdict, ago, extra = {}) => ({ run: runId(n), task, verdict, startedAt: iso(-ago - 10 * MIN), completedAt: iso(-ago), at: iso(-ago), ...extra });
+  writeJournal(dir, b, [
+    run(1, 'DH-1', 'blocked', 60 * MIN, { recordExtra: { problems: ['gate verdict-gate is failed', 'checks failed'], nodes: { implement: 'completed', 'verdict-gate': 'failed' } } }),
+    run(2, 'DH-1', 'passed', 30 * MIN),
+    run(3, 'DH-2', 'failed', 2 * 60 * MIN, { workflow: 'hornbook-groom', recordExtra: { problems: [LONG], nodes: { draft: 'failed' } } }),
+    run(4, 'DH-3', 'interrupted', 3 * 60 * MIN, { recordExtra: { problems: [] }, files: { 'implement-stop.json': { coordinatorItems: ['coordinator: approve the new path'] } } }),
+    run(5, 'DH-3', 'blocked', 4 * 60 * MIN, { recordExtra: { problems: [] } }),
+    run(6, 'DH-1', 'blocked', DAY + MIN, { recordExtra: { problems: ['too old'] } }),
+  ]);
+  const done = [{ id: 'DH-1', outcome: 'accepted', at: iso(-10 * MIN) }];
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir };
+  const read = async () => ({ tasks: ['DH-1', 'DH-2', 'DH-3'].map((id) => ({ id, title: `Title ${id}` })) });
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
+  const landed = section(body, 'ov-done');
+  assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><span class="badge ov-failed-badge">4 failed<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
+  assert.deepEqual(rows(landed).map((r) => text(r[0])), ['DH-1'], 'the finished task keeps its own row');
+  const at = landed.indexOf('<h3>Failed attempts</h3>');
+  assert.ok(at > landed.indexOf('<tr><td>'), 'the failed attempts come under the finished tasks');
+  const failed = [...landed.matchAll(/<tr class="ov-failed">((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
+  assert.equal(failed.length, 4, 'every failed row carries the ov-failed class; the passed run and the run older than 24 hours are left out');
+  assert.deepEqual(head(landed.slice(at)), ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason']);
+  const [blocked, groom, stopped, bare] = failed;
+  assert.deepEqual([blocked[0], blocked[1], blocked[3], blocked[5]].map(text), ['DH-1', 'Title DH-1', 'verdict-gate', 'gate verdict-gate is failed'], 'a blocked build: task, title, the step where it stopped and its first problem');
+  assert.ok(blocked[2].includes(`href="/p/shop/workflows/run/${runId(1)}"`) && blocked[2].includes('chip v-blocked'), 'the workflow links the run and names how it ended');
+  assert.equal(timeOf(blocked[4]).datetime, iso(-70 * MIN), 'Started is the run start');
+  assert.equal(text(groom[2]).startsWith('hornbook-groom'), true);
+  const fold = /^<details><summary>([^<]*)<\/summary><div class="ov-reason-full">([\s\S]*)<\/div><\/details>$/.exec(groom[5]);
+  assert.ok(fold, 'a long reason folds behind its first line');
+  assert.ok(fold[1].length <= 121 && fold[1].endsWith('…') && !fold[1].includes('second line'), 'the summary is one short line');
+  assert.equal(fold[2], LONG, 'opening it shows the reason in full');
+  assert.equal(text(stopped[5]), 'coordinator: approve the new path', 'with no problem recorded, the pending coordinator item is the reason');
+  assert.equal(text(stopped[3]), '—', 'a record with no failed step shows a dash');
+  assert.equal(text(bare[5]), 'no reason recorded');
+  assert.match(OVERVIEW_VIEW.style, /tr\.ov-failed>td:first-child\{[^}]*var\(--trouble\)/, 'a failed row is marked in the trouble colour of the light and dark palettes');
+});
+
 // ---- DH-1438: the trend, in the Quality and cost section opened by ?quality=1 (DH-1603), from an injected metrics reader---------------------------------------------------
 
 // With the page clock T0 on 2026-12-01, the three weekly reads are those of the Metrics view (TREND in test/ui-metrics.test.mjs).
 const WEEKLY = [['--since', '2026-11-25', '--until', '2026-12-02'], ['--since', '2026-11-11', '--until', '2026-11-18'], ['--since', '2026-10-28', '--until', '2026-11-04']];
 const COHORT = 'hornbook-task.review=claude/claude-opus-5-5 high';
-const TITLE = 'claude/claude-opus-5-5 · effort high';
+const TITLE = 'Builds · claude-opus-5-5 high';
 const HOUR = 3600000;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // A report with one window per week ({ lead, pass }; null: the cohort has no row that week).
@@ -469,7 +512,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
     needsYou: [{ id: 'DH-1', outcome: 'Acceptance' }, { id: 'DH-2', outcome: 'PO approval' }],
     done: [{ id: 'DH-3' }, { id: 'DH-4' }, { id: 'DH-5' }], runs: [run], metrics: headlineReader(0.75, 4.2),
   });
-  const body = await shop.render();
+  const body = await shop.render(true);
   assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
   assert.match(body, /<section class="ov-panel ov-done" id="done">/, 'the done figure links the list on this page');
   const open = await settleView(() => shop.render(false, [], 'quality=1'));
@@ -523,9 +566,9 @@ test('with ?quality=1, while the 7-day report or the weekly reads are pending, t
 test('when Archon\'s run list cannot be read, Running and Paused show the unknown placeholder, not 0', async () => {
   const shop = inProcess('shop');
   const runCells = (body) => summaryOf(body)[0].slice(2, 4);
-  assert.deepEqual(runCells(await shop.render()), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
+  assert.deepEqual(runCells(await shop.render(true)), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
   const ctx = { now: T0, ownRuns: async () => ({ error: 'archon: connection refused' }) };
-  const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['p', 'shop', 'overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   const missing = '<span class="gap">missing</span>';
   assert.deepEqual(runCells(body), [['/p/shop/workflows', missing], ['/p/shop/workflows', missing]], 'the unknown placeholder the rate and cost use, never 0');
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');

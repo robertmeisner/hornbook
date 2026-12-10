@@ -55,7 +55,7 @@ export function recordOf(model, decision) {
     `version: ${decision.taskVersion ?? 'none recorded'}`,
     // A task delivered outside the workflows says so, with who recorded it under which authority and its evidence.
     ...(verify.type === 'direct' ? [
-      `direct: ${fields({ receipt: verify.file, route: 'delivered outside the workflows', range: `${verify.range.base}..${verify.range.head}`, integration: verify.integration, by: verify.actor.id, channel: verify.channel })}`,
+      `direct: ${fields({ receipt: verify.file, route: 'delivered outside the workflows', range: `${verify.range.base}..${verify.range.head}`, integration: verify.integration, repository: verify.repository && `${verify.repository.path} (${verify.repository.url})`, by: verify.actor.id, channel: verify.channel })}`,
       `review: ${fields({ receipt: verify.review.receipt, reviewer: verify.review.reviewer })}`,
       ...list(`checks on ${verify.checksCommit}`, verify.checks.map(fields)),
     ] : [

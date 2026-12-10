@@ -4,14 +4,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { testRoot } from './test-root.mjs';
+import { fixturesFolder, prepareTestRoot, testRoot } from './test-root.mjs';
 import { isolatedEnv } from './run-suite.mjs';
 
 export { testRoot };
 
-const root = testRoot(process.env, os.homedir());
+// The backlog fixture cache stays on disk when the scratch root is in memory; it is named before HB_TEST_TMP names the root.
+process.env.HB_TEST_FIXTURES ||= fixturesFolder(process.env, os.homedir());
+const root = prepareTestRoot(process.env, os.homedir());
 process.env.HB_TEST_TMP = root;
-fs.mkdirSync(root, { recursive: true });
 // process.argv[1] is the test file under node --test; it is undefined under node -e, where 'eval' names the folder.
 const entry = process.argv[1] ?? 'eval';
 export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(entry, path.extname(entry))}-`));

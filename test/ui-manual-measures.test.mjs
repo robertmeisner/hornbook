@@ -17,7 +17,7 @@ const PAGES = {
   metrics: ['The model cohort', 'The headline tiles', 'The six-week trend and release ticks', 'The build-time chart', 'The measure tables'],
   improvements: ['The optimisation log', 'Suggestions from runs', 'Lessons on tasks'],
   connections: ['The links diagram'],
-  setup: ['Release and builder', 'Providers and accounts', 'Components', 'Models', 'Settings', 'Roles and delegations'],
+  setup: ['How your work runs', 'Accounts and keys', 'Models', 'Run profiles', 'Release and builder', 'Components', 'Settings', 'Roles and delegations'],
 };
 const READING = "Reading any workflow's graph and describing your steps";
 const sentence = /[A-Za-z][^.]*\.(\s|$)/;
@@ -77,7 +77,7 @@ test('Workflows, a run, Metrics, Improvements, the Links layout and Setup link t
     ['/p/shop/improvements', '<h1>Improvements</h1>', 'improvements#improvements',
       [['<h2>Optimisation log</h2>', 'improvements#the-optimisation-log'], ['<h2>Suggestions from runs</h2>', 'improvements#suggestions-from-runs'], ['<h2>Lessons on tasks</h2>', 'improvements#lessons-on-tasks']], []],
     ['/p/shop/tasks?links=1', '<h1>Tasks</h1>', 'connections#the-links-diagram', [], []],
-    ['/p/shop/setup', '<h1>Setup</h1>', 'setup#setup', [['release', 'Release and builder'], ['accounts', 'Providers and accounts'], ['components', 'Components'], ['models', 'Models'], ['settings', 'Settings'], ['roles', 'Roles and delegations']]
+    ['/p/shop/setup', '<h1>Setup</h1>', 'setup#setup', [['work', 'How your work runs'], ['accounts', 'Accounts and keys'], ['models', 'Models'], ['profiles', 'Run profiles'], ['release', 'Release and builder'], ['components', 'Components'], ['settings', 'Settings'], ['roles', 'Roles and delegations']]
       .map(([id, title]) => [`<h2 id="${id}-title">${title}</h2>`, `setup#${title.toLowerCase().replaceAll(' ', '-')}`]), []],
   ];
   const manual = new Map();

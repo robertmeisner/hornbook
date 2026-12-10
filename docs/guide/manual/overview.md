@@ -1,6 +1,6 @@
 # Overview
 
-The Overview is the page's landing view: what waits on a person, a summary of each project, what runs now, what was done in the last 24 hours and, when you ask, quality and cost. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. Needs you leads it, so the first decision is on the first screen even on a phone. Below it one table summarises the projects, a row each with aligned columns: Waiting on you, Running, Paused and Done, last 24 h, each value a link to the view behind it (Tasks, Workflows, or the Done list on the page); Running counts runs running, pending or queued, Paused the paused ones, and a value that cannot be read, such as the runs when Archon's run list is unavailable, shows missing, never 0. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Overview is the page's landing view: what waits on a person, a summary of each project, what runs now, what was done in the last 24 hours and, when you ask, quality and cost. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. Needs you leads it, so the first decision is on the first screen even on a phone. On All projects one table below it summarises the projects, a row each with aligned columns: Waiting on you, Running, Paused and Done, last 24 h, each value a link to the view behind it (Tasks, Workflows, or the Done list on the page); Running counts runs running, pending or queued, Paused the paused ones, and a value that cannot be read, such as the runs when Archon's run list is unavailable, shows missing, never 0. On a project's own page a row counts its tasks at each open stage, IDEA to ACCEPTANCE, in place of the table, each count a link to its Tasks board. These numbers are drawn in the link colour, and the top bar's need you and running counters link the Needs you and Running now panels. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## Needs you
 
@@ -42,9 +42,13 @@ Open the task to see its stage and history, or open the Archon console from the 
 
 The tasks accepted in the last 24 hours, with their id and title; the badge counts them. The first 8 show and the rest fold behind Show N more.
 
+Under them, marked in the trouble colour, come the failed attempts of the same 24 hours: each run that ended without success, with its task, title, workflow (linked to its run), the step where it stopped, when it started and the reason in one line. The reason is the first problem the run recorded, else the first coordinator item its implement stop left, else "no reason recorded"; a long reason opens in full on a click. The heading counts them apart, as `2 failed`, and a task that failed and later passed shows in both lists.
+
 ### The rule
 
 A task counts when it is DONE and its latest owner decision is an acceptance recorded in the 24 hours before the page's report was read. A rejected or older task is not listed.
+
+A failed attempt is a run of any workflow that ended failed, blocked or interrupted in the 24 hours before the page was read; a passed run or an older one is not listed.
 
 ### How to use it
 

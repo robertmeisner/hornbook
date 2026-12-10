@@ -15,6 +15,7 @@ import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
 import { roundResults } from './ui-round-results.mjs';
+import { nowNext } from './ui-run-now.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
 import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderStepPanel, renderTimeBlock } from './ui-flow.mjs';
@@ -70,7 +71,7 @@ export function recordedRow(row, journal, readRecord) {
 // DH-1426: a workflow's usual wall time and cost: the medians over its newest passed runs (at most LIMITS.measured each,
 // so a page reads a bounded number of run records; a blocked or failed run stops early or late), each figure from at least
 // 3 runs that recorded it. A cost of zero is no figure (recordedRow), as Archon records an unmetered step as zero.
-const median = (values) => {
+export const median = (values) => {
   const v = values.filter((x) => typeof x === 'number').sort((a, b) => a - b);
   const m = v.length >> 1;
   return v.length < 3 ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
@@ -191,7 +192,7 @@ export async function drawRun(live, run, cache) {
 
 // ---- the step graph: the definition, the recorded run's facts and the console's events ----
 
-const objectMeta = (run) => { const m = run?.metadata; if (isObject(m)) return m; try { const p = JSON.parse(m); return isObject(p) ? p : {}; } catch { return {}; } };
+export const objectMeta = (run) => { const m = run?.metadata; if (isObject(m)) return m; try { const p = JSON.parse(m); return isObject(p) ? p : {}; } catch { return {}; } };
 const unknown = (x) => (isObject(x) && x.source === 'unavailable' ? undefined : x?.value ?? x);
 
 function skipWhy(d) {
@@ -625,7 +626,7 @@ const roundChips = (project, row, summary) => (row?.artifacts && summary
   ? roundResults(path.resolve(project.dir, row.artifacts), summary.graph.nodes.map((n) => n.round).filter((n) => n !== null)) : new Map());
 
 // The shipped workflows as a person names them; any other workflow keeps its own name.
-const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'hornbook-recheck': 'Recheck', 'hornbook-adjudicate': 'Adjudication', 'hornbook-integrate': 'Landing', 'hornbook-selftest': 'Self-test' };
+export const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'hornbook-recheck': 'Recheck', 'hornbook-adjudicate': 'Adjudication', 'hornbook-integrate': 'Landing', 'hornbook-selftest': 'Self-test' };
 
 // One line on what the run is for and where it stands (DH-1316): the verdict, then from a read step graph its round, the
 // steps done and the step that failed, waits or runs. With no graph read, the noun, task and verdict alone. The failed
@@ -717,6 +718,7 @@ async function runView(project, ctx, id, q, query) {
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 <h1>${esc(heading)}${status ? ` ${badge(word(status))}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
 ${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, status, summary, row, heading })}
+${ACTIVE.has(status) ? nowNext({ id, status, workflow, drawn, summary, journal, readRecord, ctx }) : ''}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
 ${notes(live)}${runTop(runPanel(project, { title, row: row ?? { run: id, workflow: workflow, verdict: status }, summary }), card, graph)}

@@ -4,8 +4,8 @@
 // model cohort (provider, model, class and thinking effort) and never pooled across cohorts; the current window sits beside
 // the previous one. The three cross-cohort comparisons (`hb metrics --view ...`, DH-1176) are separate, labelled addresses.
 // A missing measure is named as missing with its coverage, never shown as zero. DH-1258: a page whose read is pending
-// answers at once with a notice that refreshes itself. DH-1474: a request answers from the kept reads of the report, the
-// model comparison and the three trend reports. DH-1571: nothing is read at page start or on a timer; each request
+// answers at once with a notice; DH-1748: the notice is a marked part the page script fills in place, with no reload.
+// DH-1474: a request answers from the kept reads of the report, the model comparison and the three trend reports. DH-1571: nothing is read at page start or on a timer; each request
 // queues the reads it needs, one at a time per page, and a kept read 10 minutes old is served and read again.
 // A measure table shows at most five rows, with a link to the address that shows the whole table. DH-1264: the page opens
 // with a dashboard of one model cohort (six headline tiles (DH-1747: Spend added, ahead of the pickers), a Period selector, a build-time line chart, a step-time bar
@@ -20,6 +20,7 @@ import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { chip, details, escapeHtml as esc, howLink, problems, table } from './ui-components.mjs';
 import { waitingFor } from './ui-shell.mjs';
+import { NOUN } from './ui-workflows.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
@@ -55,6 +56,9 @@ function pump(queue) {
     else { queue.busy = true; job.run().finally(() => { queue.busy = false; pump(queue); }); }
   }
 }
+// DH-1748: per project, how long its newest good read took, from the read's start to its end on the process clock (a
+// read settles outside any request, so the request clock cannot time it). Kept in memory only, for this hb ui process.
+const took = new WeakMap();
 // A read that never rejects: `done` is set when it settles; `at` is the request clock of the request that asked for it.
 function begin(project, read, args, signal, at) {
   const entry = { done: false, at };
@@ -64,8 +68,11 @@ function begin(project, read, args, signal, at) {
     const queue = queues.get(key) ?? queues.set(key, { busy: false, jobs: [] }).get(key);
     queue.jobs.push({
       signal,
-      run: () => Promise.resolve().then(() => read(project, args, signal))
-        .then((value) => { entry.value = value; }, (error) => { entry.error = error ?? new Error('unreadable'); }).finally(end),
+      run: () => {
+        const start = Date.now();
+        return Promise.resolve().then(() => read(project, args, signal))
+          .then((value) => { entry.value = value; took.set(project, Date.now() - start); }, (error) => { entry.error = error ?? new Error('unreadable'); }).finally(end);
+      },
       drop: () => { entry.error = new Error('the page stopped'); entry.forget?.(); end(); },
     });
     pump(queue);
@@ -182,9 +189,16 @@ function cohortLabel(key, entry) {
   if (key === 'unknown') return { title: 'Unknown setup', note: 'Runs whose release no longer records the model setup. Kept apart; it is not a total.' };
   if (key === 'mixed') return { title: 'Mixed setups', note: 'Tasks built under more than one model setup. Kept apart; it is not a total.' };
   const steps = (entry?.steps ?? []).map((s) => `<li><code>${esc(entry.workflow ?? '')}.${esc(s.step)}</code> ${esc(s.provider)}/${esc(s.model)} ${chip(s.class)} ${chip(`effort ${s.effort ?? 'unset'}`)}</li>`).join('');
-  const setups = [...new Set((entry?.steps ?? []).map((s) => `${s.provider}/${s.model} · effort ${s.effort ?? 'unset'}`))];
-  return { title: setups.join(' + ') || key, key, steps };
+  // DH-1851: the work it ran (the Workflows view's noun, plural) and each distinct setup once; the hover lists every step.
+  const setups = [...new Set((entry?.steps ?? []).map((s) => (s.effort ? `${s.model} ${s.effort}` : s.model)))];
+  const work = entry?.workflow ? (NOUN[entry.workflow] ? `${NOUN[entry.workflow]}s` : entry.workflow) : null;
+  const hover = (entry?.steps ?? []).map((s) => `${entry.workflow ?? ''}.${s.step} ${s.provider}/${s.model} effort ${s.effort ?? 'unset'}`).join('\n');
+  return { title: setups.length ? [work, setups.join(' + ')].filter(Boolean).join(' · ') : key, hover, key, steps };
 }
+// The hover attribute of a cohort's name: its steps' setups, none for a group with no steps.
+const hoverOf = (label) => (label.hover ? ` title="${esc(label.hover)}"` : '');
+// A cohort's name with its hover.
+const nameOf = (key, entry) => { const label = cohortLabel(key, entry); return `<span${hoverOf(label)}>${esc(label.title)}</span>`; };
 
 const COLUMNS = '<colgroup><col style="width:26%"><col style="width:13%"><col style="width:22%"><col style="width:22%"><col style="width:17%"></colgroup>';
 
@@ -211,7 +225,7 @@ function cohortSection(report, project, key, full, group) {
     }).join('');
     return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>${more}`;
   }).join('');
-  return `<section class="cohort" data-cohort="${esc(key)}"><h2>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
+  return `<section class="cohort" data-cohort="${esc(key)}"><h2${hoverOf(label)}>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
 }
 
 const sourcesLine = (coverage) => {
@@ -234,8 +248,8 @@ function defaultView(project, report, params, only, dashboard = () => '', asked 
   const shown = SPECIAL.includes(asked) && keys.includes(asked) ? asked : dashCohort(p, asked);
   const change = p.cohortChange ?? {};
   const list = (items) => (items?.length ? items.map((k) => `<code>${esc(k)}</code>`).join(', ') : 'none');
-  const title = shown ? cohortLabel(shown, p.cohorts?.find((c) => c.key === shown)).title : null;
-  return `${dashboard(p)}<h2 class="all-measures">Measures</h2>${howLink(project.key, 'metrics', 'the-measure-tables')}<details class="measures-fold"><summary>${title ? `Measure tables for ${esc(title)}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
+  const title = shown ? nameOf(shown, p.cohorts?.find((c) => c.key === shown)) : null;
+  return `${dashboard(p)}<h2 class="all-measures">Measures</h2>${howLink(project.key, 'metrics', 'the-measure-tables')}<details class="measures-fold"><summary>${title ? `Measure tables for ${title}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
 <p class="stable">Cohorts only in the current period: ${list(change.onlyCurrent)}. Only in the previous period: ${list(change.onlyPrevious)}.</p>
 ${sourcesLine(p.coverage)}
 ${shown ? cohortSection(report, p, shown, full) : '<p class="empty">No cohort ran in this period.</p>'}</details>
@@ -304,10 +318,10 @@ ${sourcesLine(p.coverage)}`;
 function ladderView(project, id, query, read, signal, now) {
   const view = VIEWS[id];
   const when = periodOf(query, now);
-  const head = (body) => `<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${body}`;
+  const head = (body, pending = false) => live(`<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${part('metrics-report', pending, body)}`);
   if (when.problems.length) return head(problems(when.problems));
   const first = cached(project, read, when.args, signal, now);
-  if (!first.done) return head(computing('report', first, now));
+  if (!first.done) return head(computing('report', first, now, project), true);
   const base = outcome(first);
   if (base.problem) return head(problems([base.problem]));
   const options = choices(base.value.projects?.[0]);
@@ -330,11 +344,13 @@ function ladderView(project, id, query, read, signal, now) {
   const entry = cached(project, read, args, signal, now);
   const named = `${view.what(sel)}${sel.model ? ` for ${sel.model}` : ''}${sel.class ? ` in class ${sel.class}` : ''}`;
   const banner = `<p class="cross-banner"><strong>Cross-cohort comparison.</strong> ${esc(named)}. The columns are different model setups, set side by side on purpose. It is observational: cost or time alone says nothing about quality.</p>`;
-  if (!entry.done) return head(`${banner}${pickers}${computing('report', entry, now)}`);
+  // The view read is a part of its own inside the report's, so an open pickers fold stays open while it fills in.
+  const result = (body, pending = false) => head(`${banner}${pickers}${part('metrics-view', pending, body)}`);
+  if (!entry.done) return result(computing('report', entry, now, project), true);
   const got = outcome(entry);
-  if (got.problem) return head(`${banner}${pickers}${problems([got.problem])}`);
+  if (got.problem) return result(problems([got.problem]));
   const p = got.value.projects?.[0];
-  return head(`${banner}${pickers}${p && Array.isArray(p.columns) ? ladderTable(p) : problems(['the report names no project or columns'])}`);
+  return result(p && Array.isArray(p.columns) ? ladderTable(p) : problems(['the report names no project or columns']));
 }
 
 // ---- the dashboard (DH-1264) ----------------------------------------------------------------------------------------
@@ -406,11 +422,11 @@ const TILES = [
 
 // how: the manual link for an anchor; the tiles and their trend have no heading, so one line above them links both.
 function tiles(p, key, trend, how) {
-  return `<p class="dash-how">Headline tiles${how('the-headline-tiles')}<span class="sep" aria-hidden="true">·</span>Six-week trend and release ticks${how('the-six-week-trend-and-release-ticks')}</p><div class="dash-tiles">${TILES.map((t) => {
+  return part('metrics-trend', trend.pending, `<p class="dash-how">Headline tiles${how('the-headline-tiles')}<span class="sep" aria-hidden="true">·</span>Six-week trend and release ticks${how('the-six-week-trend-and-release-ticks')}</p><div class="dash-tiles">${TILES.map((t) => {
     const stat = t.get(p.current, key);
     const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
     return `<div class="tile">${t.question ? `<span class="tile-question">${esc(t.question)}</span>` : ''}<span class="tile-label">${esc(t.label)}</span><span class="tile-value">${shown(stat?.value, t.format)}</span><span class="meta">${esc(note)}</span>${t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : ''}${trend.read ? trendLine(t, trend, key) : ''}</div>`;
-  }).join('')}</div>${trend.note}`;
+  }).join('')}</div>${trend.note}`);
 }
 
 // A series as path segments; a day without a value breaks the line.
@@ -431,12 +447,13 @@ function trendReads(project, read, now, signal) {
 
 // The six weeks, oldest first, each `{ since, window }` with a null window while its read is pending or failed; the
 // releases of the settled reads, each once, as ticks on their weeks; and one note naming each pending or failed read.
-function weeks(reads) {
-  const list = [], releases = new Map(), pending = [], failed = [];
+// `wait(names, since)` is the waiting place of the pending reads, `since` the earliest start among them; none without it.
+function weeks(reads, wait = () => '') {
+  const list = [], releases = new Map(), pending = [], failed = [], starts = [];
   for (const { end, entry } of [...reads].reverse()) {
     const name = `${dayLabel(utcDate(end - 2 * WEEK_MS))} to ${dayLabel(utcDate(end - DAY_MS))}`;
     let p = null;
-    if (!entry.done) pending.push(name);
+    if (!entry.done) { pending.push(name); starts.push(entry.at); }
     else {
       const got = outcome(entry);
       if (got.problem) failed.push(`<p class="trend-note"><span class="gap">missing</span> The trend for the weeks ${esc(name)}: ${esc(got.problem)}</p>`);
@@ -449,7 +466,7 @@ function weeks(reads) {
   const marks = [...releases.values()].map((r) => ({ r, at: Date.parse(r.at) })).sort((a, b) => a.at - b.at)
     .map(({ r, at }) => ({ r, at, week: weekOf(at) })).filter((m) => m.week >= 0);
   const names = pending.length > 1 ? `${pending.slice(0, -1).join(', ')} and ${pending.at(-1)}` : pending[0];
-  const waiting = pending.length ? `${REFRESH}<p class="trend-note">The trend is being read for the weeks ${esc(names)}; this page refreshes itself.</p>` : '';
+  const waiting = pending.length ? wait(names, Math.min(...starts)) : '';
   return { list, marks, read: list.some((w) => w.window), note: waiting + failed.join(''), pending: pending.length > 0, failed: failed.join('') };
 }
 
@@ -568,14 +585,6 @@ function barChart(p, key, how = '') {
   return panel('bars', 'Median wall time per workflow step', `${question}${longest}<ol class="bar-chart" aria-label="Median wall time per workflow step">${bars}</ol>`, how);
 }
 
-// A cohort's name in two short lines: its models, then each setup's provider and effort (one pair per setup, joined by
-// " + "); a cohort with no steps is its key over "no model recorded".
-function cohortLines(entry, key) {
-  const setups = [...new Map((entry?.steps ?? []).map((s) => [`${s.provider}/${s.model}/${s.effort}`, s])).values()];
-  if (!setups.length) return [key, 'no model recorded'];
-  return [setups.map((s) => s.model).join(' + '), setups.map((s) => `${s.provider} · effort ${s.effort ?? 'unset'}`).join(' + ')];
-}
-
 const BARS = 8;
 const runsText = (runs) => (runs === null ? 'no run count' : `${runs} run${runs === 1 ? '' : 's'}`);
 // One bar per cohort that ran, each its own run count, for the BARS busiest; the rest are named with their run counts in
@@ -583,28 +592,44 @@ const runsText = (runs) => (runs === null ? 'no run count' : `${runs} run${runs 
 function cohortChart(p, how = '') {
   const ran = ranCohorts(p);
   const entryOf = (key) => p.cohorts?.find((c) => c.key === key);
-  const name = (key) => cohortLabel(key, entryOf(key)).title;
+  const name = (key) => nameOf(key, entryOf(key));
   const drawn = ran.slice(0, BARS), rest = ran.slice(BARS);
   const max = Math.max(1, ...drawn.map((c) => c.runs ?? 0));
   const bars = drawn.map((c) => {
-    const [model, setup] = cohortLines(entryOf(c.key), c.key);
-    return `<li><span class="cohort-model">${esc(model)}</span><span class="cohort-setup muted">${esc(setup)}</span>${barRow('cohort-bar', (c.runs ?? 0) / max, c.runs === null ? 'missing' : esc(c.runs))}</li>`;
+    const label = cohortLabel(c.key, entryOf(c.key));
+    return `<li><span class="cohort-model"${hoverOf(label)}>${esc(label.title)}</span>${barRow('cohort-bar', (c.runs ?? 0) / max, c.runs === null ? 'missing' : esc(c.runs))}</li>`;
   }).join('');
   const top = ran[0];
-  const line = known(top?.runs) ? `<p class="finding">Most runs: ${esc(name(top.key))} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
-  const fold = rest.length ? `<details class="cohort-fold"><summary>${rest.length} more cohorts</summary><ul class="cohort-rest">${rest.map((c) => `<li>${esc(name(c.key))} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul></details>` : '';
+  const line = known(top?.runs) ? `<p class="finding">Most runs: ${name(top.key)} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
+  const fold = rest.length ? `<details class="cohort-fold"><summary>${rest.length} more cohorts</summary><ul class="cohort-rest">${rest.map((c) => `<li>${name(c.key)} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul></details>` : '';
   return panel('cohorts', 'Which cohort did the work?', `${line}<ol class="cohort-chart" aria-label="Runs per cohort">${bars}</ol>${fold}`, how);
 }
 
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
 const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
+// The Overview's pending Metrics places still reload the page (DH-1748 leaves them as they are).
 const REFRESH = '<meta http-equiv="refresh" content="5">';
+// DH-1748: the usual time of a read, from the project's newest good read in this process; none before one finished.
+const usual = (project) => (took.has(project) ? ` (usually about ${Math.max(1, Math.round(took.get(project) / 60000))} min)` : '');
 // DH-1686: a read still running shows the sliding bar, a clock from its start (`at`, the clock of the request that asked
-// for it) and the countdown to the refresh.
-const computing = (what, entry, now) => `${REFRESH}${waitingFor(`The ${what} is being computed`, { since: entry.at, now })}`;
-function comparison(entry, now) {
-  const block = (body) => `<section class="dash-panel compare"><h3>Model comparison</h3>${body}</section>`;
-  if (!entry.done) return block(computing('comparison', entry, now));
+// for it) and the countdown to the page script's next look; DH-1748 adds the usual time.
+const computing = (what, entry, now, project) => waitingFor(`The ${what} is being computed${usual(project)}`, { since: entry.at, now });
+// DH-1748: a part of the page the script below fills in; `data-pending` while its read runs. The id stays when it is done.
+const part = (id, pending, body) => `<div id="${id}"${pending ? ' data-pending' : ''}>${body}</div>`;
+// Every 5 seconds while a part is pending, the script fetches this address and swaps each pending part for the part of the
+// same id in the answer, so the rest of the page (an open fold, the scroll) stays; it stops when none is pending. The clock
+// script counts every countdown from the page's load, so a new countdown is moved on by the time since then.
+const LIVE = `(function(){var start=Date.now();
+function pending(){return document.querySelectorAll('[data-pending]')}
+function look(){fetch(location.href,{headers:{accept:'text/html'}}).then(function(r){return r.ok?r.text():null}).then(function(text){if(!text)return;
+var d=new DOMParser().parseFromString(text,'text/html'),old=pending();for(var i=0;i<old.length;i++){var n=old[i].id&&d.getElementById(old[i].id);if(!n)continue;
+var c=n.querySelectorAll('time.countdown');for(var j=0;j<c.length;j++)c[j].setAttribute('datetime','PT'+(Math.round((Date.now()-start)/1000)+5)+'S');
+old[i].replaceWith(document.importNode(n,true))}},function(){}).then(function(){if(pending().length)setTimeout(look,5000)})}
+if(pending().length)setTimeout(look,5000);})();`;
+const live = (page) => (page.includes(' data-pending>') ? `${page}<script id="metrics-live">${LIVE}</script>` : page);
+function comparison(project, entry, now) {
+  const block = (body, pending = false) => part('metrics-compare', pending, `<section class="dash-panel compare"><h3>Model comparison</h3>${body}</section>`);
+  if (!entry.done) return block(computing('comparison', entry, now, project), true);
   const got = outcome(entry);
   const columns = got.value?.projects?.[0]?.columns;
   if (got.problem || !Array.isArray(columns) || !columns.length) return block(`<p class="empty"><span class="gap">missing</span> ${esc(got.problem ?? 'the provider view holds no columns for this period')}</p>`);
@@ -630,36 +655,37 @@ function dashboard(project, p, when, asked, compare, trend, picker) {
   const key = dashCohort(p, asked);
   if (!key) return `${picker}<p class="empty">No model cohort ran in this period</p>${compare}`;
   // The cohort shown is named; the other real cohorts the address can pick, and the raw key, wait behind a closed toggle.
-  const link = (c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`;
+  const link = (c) => { const label = cohortLabel(c.key, c); return `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}${hoverOf(label)}>${esc(label.title)}</a>`; };
   const others = ranCohorts(p).filter((c) => c.key !== key).map((c) => p.cohorts?.find((e) => e.key === c.key) ?? { key: c.key });
   const keyLine = `<p class="cohort-key"><code>${esc(key)}</code></p>`;
   const more = others.length
     ? `<details class="cohort-more"><summary>Other cohorts (${others.length})</summary><div class="cohort-links">${others.map(link).join('')}</div>${keyLine}</details>`
     : `<details class="cohort-more"><summary>Cohort key</summary>${keyLine}</details>`;
   const how = (anchor) => howLink(project.key, 'metrics', anchor);
-  return `${tiles(p, key, weeks(trend), how)}${picker}<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div><div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
+  return `${tiles(p, key, trend, how)}${picker}<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div><div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
 }
 
 async function metricsPage(project, query, read, signal, now) {
   const when = periodOf(query, now);
   const picker = periodPicker(project.key, when);
   // The Period picker sits in the head unless the dashboard draws it after its tiles.
-  const head = (body, withPicker = true) => `<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
+  const head = (body, withPicker = true, pending = false) => live(`<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
 <p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period and over six weeks.</p>
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it, one report at a time, and kept; a request that finds a kept report ${esc(STALE_MS / 60000)} minutes old or more gets it at once and has it read again.</p>`)}
-${tabs(project.key, when.params, '')}${withPicker ? picker : ''}${problems(when.notes)}${body}`;
+${tabs(project.key, when.params, '')}${problems(when.notes)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
   // DH-1571: the request demands its reads, the report first, then the comparison and the trend; each is kept.
   const entry = cached(project, read, when.args, signal, now);
   const compare = only ? null : cached(project, read, [...COMPARE, ...when.args], signal, now);
   const trend = only ? null : trendReads(project, read, now, signal);
-  if (!entry.done) return head(computing('report', entry, now));
+  if (!entry.done) return head(computing('report', entry, now, project), true, true);
   const got = outcome(entry);
   if (got.problem) return head(problems([got.problem]));
   let drawn = false;
-  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(compare, now), trend, picker); };
+  const wait = (names, since) => waitingFor(`The trend is being read for the weeks ${esc(names)}${usual(project)}`, { since, now, cls: 'trend-note' });
+  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(project, compare, now), weeks(trend, wait), picker); };
   const body = defaultView(project, got.value, when.params, only, board, query.get('cohort'));
   return head(body, !drawn);
 }
@@ -755,7 +781,6 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .finding .better,.trend-finding .better{color:var(--ok);font-weight:650}
 .finding .worse,.trend-finding .worse{color:var(--bad);font-weight:650}
 .cohort-chart .cohort-model{font-size:14px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
-.cohort-chart .cohort-setup{font-size:12px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .cohort-fold summary{cursor:pointer;font-size:13px;color:var(--muted)}
 .cohort-rest{margin:6px 0 0;padding:0 0 0 18px;font-size:13px}
 table.metrics.compare{min-width:0;table-layout:auto}

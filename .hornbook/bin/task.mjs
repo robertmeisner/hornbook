@@ -670,7 +670,7 @@ const linkText = (d) => [
   ...(d.closed ? [`closed as ${d.closed.kind}${d.closed.duplicateOf ? ` of ${d.closed.duplicateOf}` : ''} by ${d.closed.by} at ${d.closed.at}: ${d.closed.reason} (it was ${d.closed.from}; reopen: hb task reopen ${d.id} --channel "<words>" --as <po>)`] : []),
   ...(d.children.length ? [`parent of ${d.children.map((c) => `${c.id} ${c.stage}`).join(', ')}; its stage follows its children`] : []),
   ...(d.parent ? [`child of ${d.parent}`] : []),
-  ...(d.route === 'direct' ? [`delivered directly, outside the workflows: ${d.direct.receipt}; range ${d.direct.range.base}..${d.direct.range.head}; implementers ${d.direct.implementers.join(', ')}; review ${d.direct.review}; checks on ${d.direct.checksCommit}: ${d.direct.checks.map((c) => `${c.name} (${c.command}) exit ${c.exitCode}`).join(', ')}; files: ${d.direct.files.join(', ') || 'none'}`] : []),
+  ...(d.route === 'direct' ? [`delivered directly, outside the workflows: ${d.direct.receipt}${d.direct.repository ? ` in ${d.direct.repository.path} (${d.direct.integration})` : ''}; range ${d.direct.range.base}..${d.direct.range.head}; implementers ${d.direct.implementers.join(', ')}; review ${d.direct.review}; checks on ${d.direct.checksCommit}: ${d.direct.checks.map((c) => `${c.name} (${c.command}) exit ${c.exitCode}`).join(', ')}; files: ${d.direct.files.join(', ') || 'none'}`] : []),
 ].map((l) => `${l}\n`).join('');
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.direct ? ' (direct)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
@@ -3345,11 +3345,14 @@ const commands = {
   // approving review of that head on the ledger by someone other than the actor and its implementers, and passed checks
   // on that head or on an integration commit that contains it. One ledger write records them all, marked direct, and
   // each task goes to ACCEPTANCE for its owner. The tasks of unfinished runs come only from hb, in-process (call.live).
+  // With --repo and --branch, one task whose every path lies outside this repository is recorded with commits of that
+  // sibling checkout: each commit check reads it and its freshly fetched origin/<branch> instead of this repository (DH-1817).
   direct(opts) {
     const actor = makeActor(opts, call.env);
-    const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
+    const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] [--repo <sibling checkout> --branch <branch>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
     if ((opts.range === undefined) === (opts.from === undefined) || (opts.range !== undefined ? opts._.length !== 1 : opts._.length > 0 || opts.implementer !== undefined)
-      || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined) throw new Error(usage);
+      || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined
+      || ((opts.repo !== undefined || opts.branch !== undefined) && (opts.range === undefined || !String(opts.repo ?? '').trim() || !String(opts.branch ?? '').trim()))) throw new Error(usage);
     const none = checksNoneDeclaration();
     if (none) throw refuse(checksNoneRefusal(none));
     if (opts.range !== undefined && !opts.implementer) throw refuse(`${opts._[0]}: no implementer named; give --implementer <actor>[,<actor>], whoever built the change`);
@@ -3371,8 +3374,22 @@ const commands = {
     }
     const failed = checks.filter((c) => c.exitCode !== 0);
     if (failed.length) throw refuse(`checks ${failed.map((c) => `${c.name} (exit ${c.exitCode})`).join(', ')} did not pass; direct records passed checks only`);
-    const sha = (rev) => git(call.project, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { allowFail: true }).out || null;
-    const ancestor = (a, b) => git(call.project, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
+    const root = fs.realpathSync(call.project);
+    let repo = call.project, repository = null;
+    if (opts.repo !== undefined) {
+      const dir = path.resolve(call.cwd, opts.repo);
+      if (!fs.existsSync(dir) || !git(dir, ['rev-parse', '--is-inside-work-tree'], { allowFail: true }).ok) throw refuse(`${opts.repo} is not a git checkout; --repo names the sibling checkout that holds the change`);
+      if (!outsideRepository(root, dir)) throw refuse(`${opts.repo} lies inside this repository; --repo names a sibling checkout outside it`);
+      repo = dir;
+      // The origin URL as configured, without a user or password: a token there must not reach the ledger.
+      const url = git(dir, ['config', '--get', 'remote.origin.url'], { allowFail: true }).out;
+      let shown = url;
+      try { const u = new URL(url); if (u.username || u.password) { u.username = ''; u.password = ''; shown = u.href; } } catch { /* a path or scp-style address has no password */ }
+      repository = { path: opts.repo, url: shown };
+    }
+    const where = repository ? ` of ${repository.path}` : '';
+    const sha = (rev) => git(repo, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { allowFail: true }).out || null;
+    const ancestor = (a, b) => git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
     const fetched = new Set();
     const res = write(opts, actor, (model) => {
       const problems = [], changes = [];
@@ -3399,27 +3416,29 @@ const commands = {
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
         const implementers = new Set([...named, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-        const integration = liveBranch(model.hb, t.meta.integration) || defaultBranch(model);
+        // DH-1723's classification: a sibling record is for a task whose every path lies outside this repository.
+        if (repository && !(t.meta.paths?.length && t.meta.paths.every((p) => outsideRepository(root, p)))) { no(`it is not external: --repo records only a task whose every path lies outside this repository, and ${t.meta.paths?.length ? 'its paths do not' : 'it names no paths'}`); continue; }
+        const integration = repository ? opts.branch : liveBranch(model.hb, t.meta.integration) || defaultBranch(model);
         if (!fetched.has(integration)) {
-          const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
-          if (!f.ok) throw new Error(fetchFailure(integration, f.err));
+          const f = lockRetry(() => git(repo, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
+          if (!f.ok) throw new Error(fetchFailure(`${integration}${where}`, f.err));
           // The stage check below reads the ref listing, so it is listed again to see the tip the admission checks see.
-          staleRefs(call.project);
+          if (!repository) staleRefs(call.project);
           fetched.add(integration);
         }
-        const tip = refs(call.project).get(`refs/remotes/origin/${integration}`) ?? `refs/remotes/origin/${integration}`;
+        const tip = (repository ? sha(`refs/remotes/origin/${integration}`) : refs(call.project).get(`refs/remotes/origin/${integration}`)) ?? `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
         for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined, d.settled)) no(gap);
-        if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in this repository`); continue; }
-        if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}, its integration branch`);
+        if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in ${repository ? repository.path : 'this repository'}`); continue; }
+        if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}${where}, ${repository ? 'the branch --branch names' : 'its integration branch'}`);
         if (base === head || !ancestor(base, head)) no(`its range ${base.slice(0, 12)}..${head.slice(0, 12)} is empty, or its base is not an ancestor of its head`);
         // The review covers exactly this range, as the normal gate's review covers the batch from its baseline.
         const review = valid.filter((r) => approves(r) && r.base === base && r.head === head && r.actor.id !== actor.id && !implementers.has(r.actor.id)).at(-1);
         if (!review) no(`no approving review of ${base.slice(0, 12)}..${head.slice(0, 12)} on the ledger by anyone but ${actor.id} and its implementers (${[...implementers].join(', ')}); the reviewer records one with: hb task record ${id} review --file <file holding {"base": "${base}", "head": "${head}", "verdict": "approve", "findings": []}> --as <reviewer>`);
-        if (!checked || !(checked === head || (ancestor(head, checked) && ancestor(checked, tip)))) no(`the checks ran on ${ran.commit}, which is neither its head nor a commit on origin/${integration} that contains it`);
+        if (!checked || !(checked === head || (ancestor(head, checked) && ancestor(checked, tip)))) no(`the checks ran on ${ran.commit}, which is neither its head nor a commit on origin/${integration}${where} that contains it`);
         if (problems.some((p) => p.startsWith(`${id}: `))) continue;
-        const files = git(call.project, ['diff', '--name-only', base, head]).out.split('\n').filter(Boolean);
-        changes.push(newReceipt('direct', id, { route: 'direct', taskVersion: t.version, integrated: head, integration, range: { base, head }, files, implementers: named,
+        const files = git(repo, ['diff', '--name-only', base, head]).out.split('\n').filter(Boolean);
+        changes.push(newReceipt('direct', id, { route: 'direct', taskVersion: t.version, integrated: head, integration, ...(repository && { repository }), range: { base, head }, files, implementers: named,
           review: { receipt: review.file, reviewer: review.actor.id }, checks, checksCommit: checked, channel: String(opts.channel).trim(), ...ownerInForce(model, t) }, actor, role));
       }
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
@@ -4092,7 +4111,11 @@ const commands = {
     if (only !== undefined && only !== '*') task(model, only);
     const { mismatches } = callerGroups(model);
     const differing = new Set(mismatches.map((m) => m.actor));
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }) })))
+    // An adjudication row names its run; a one-task read also says whether it still counts (a reject or reopen sets it
+    // aside), computed for that task alone so an unfiltered read keeps its cost (DH-811).
+    const counted = only && only !== '*' ? new Set(countedReceipts(model, only).valid.map((r) => r.file)) : null;
+    const adjudication = (r) => r.type === 'adjudication' && { run: r.run ?? null, ...(counted && { counted: counted.has(r.file) }) };
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...adjudication(r) })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
     print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');

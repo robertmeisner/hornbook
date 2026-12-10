@@ -19,6 +19,7 @@ import path from 'node:path';
 import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { chip, details, escapeHtml as esc, howLink, problems, table } from './ui-components.mjs';
+import { waitingFor } from './ui-shell.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
@@ -305,7 +306,7 @@ function ladderView(project, id, query, read, signal, now) {
   const head = (body) => `<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
   const first = cached(project, read, when.args, signal, now);
-  if (!first.done) return head(PENDING);
+  if (!first.done) return head(computing('report', first, now));
   const base = outcome(first);
   if (base.problem) return head(problems([base.problem]));
   const options = choices(base.value.projects?.[0]);
@@ -328,7 +329,7 @@ function ladderView(project, id, query, read, signal, now) {
   const entry = cached(project, read, args, signal, now);
   const named = `${view.what(sel)}${sel.model ? ` for ${sel.model}` : ''}${sel.class ? ` in class ${sel.class}` : ''}`;
   const banner = `<p class="cross-banner"><strong>Cross-cohort comparison.</strong> ${esc(named)}. The columns are different model setups, set side by side on purpose. It is observational: cost or time alone says nothing about quality.</p>`;
-  if (!entry.done) return head(`${banner}${pickers}${PENDING}`);
+  if (!entry.done) return head(`${banner}${pickers}${computing('report', entry, now)}`);
   const got = outcome(entry);
   if (got.problem) return head(`${banner}${pickers}${problems([got.problem])}`);
   const p = got.value.projects?.[0];
@@ -597,10 +598,12 @@ function cohortChart(p, how = '') {
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
 const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
 const REFRESH = '<meta http-equiv="refresh" content="5">';
-const PENDING = `${REFRESH}<p class="empty">The report is being computed; this page refreshes itself.</p>`;
-function comparison(entry) {
+// DH-1686: a read still running shows the sliding bar, a clock from its start (`at`, the clock of the request that asked
+// for it) and the countdown to the refresh.
+const computing = (what, entry, now) => `${REFRESH}${waitingFor(`The ${what} is being computed`, { since: entry.at, now })}`;
+function comparison(entry, now) {
   const block = (body) => `<section class="dash-panel compare"><h3>Model comparison</h3>${body}</section>`;
-  if (!entry.done) return block(`${REFRESH}<p class="empty">The comparison is being computed; this page refreshes itself.</p>`);
+  if (!entry.done) return block(computing('comparison', entry, now));
   const got = outcome(entry);
   const columns = got.value?.projects?.[0]?.columns;
   if (got.problem || !Array.isArray(columns) || !columns.length) return block(`<p class="empty"><span class="gap">missing</span> ${esc(got.problem ?? 'the provider view holds no columns for this period')}</p>`);
@@ -651,11 +654,11 @@ ${tabs(project.key, when.params, '')}${withPicker ? picker : ''}${problems(when.
   const entry = cached(project, read, when.args, signal, now);
   const compare = only ? null : cached(project, read, [...COMPARE, ...when.args], signal, now);
   const trend = only ? null : trendReads(project, read, now, signal);
-  if (!entry.done) return head(PENDING);
+  if (!entry.done) return head(computing('report', entry, now));
   const got = outcome(entry);
   if (got.problem) return head(problems([got.problem]));
   let drawn = false;
-  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(compare), trend, picker); };
+  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(compare, now), trend, picker); };
   const body = defaultView(project, got.value, when.params, only, board, query.get('cohort'));
   return head(body, !drawn);
 }

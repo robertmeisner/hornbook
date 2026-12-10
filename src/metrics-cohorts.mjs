@@ -17,7 +17,7 @@ export const VIEWS = ['effort-ladder', 'class-ladder', 'provider'];
 const BUILD = 'hornbook-task';
 const label = (value) => (typeof value === 'string' && value.trim() ? value : null);
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
-const stepOf = (node) => node.replace(/-r\d+$/, '').replace(/-fresh$/, '');
+export const stepOf = (node) => node.replace(/-r\d+$/, '').replace(/-fresh$/, '');
 
 // What each catalogue measure observes: a run, a step of a run, a task (its ledger history), a reviewer step's receipts
 // (each in the cohort of its own run), or no model work at all.

@@ -75,7 +75,7 @@
       "rationale": "The harness uses its persona files in the review steps of its workflows, so tasks and changes get structured, independent reviews.",
       "effect": "Without it the review steps have no persona files to apply, so reviews are less structured and more defects reach acceptance.",
       "kind": "plugin",
-      "source": { "type": "git", "repo": "google/elephant-goldfish-model", "constraint": "0.1.1" },
+      "source": { "type": "git", "repo": "google/elephant-goldfish-model", "constraint": "0.2.0" },
       "include": [".claude-plugin/plugin.json", ".claude-plugin/agents", "LICENSE", "agents", "docs/claude.md", "docs/harnesses.md", "resources", "skills"]
     },
     "core": {

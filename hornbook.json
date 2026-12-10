@@ -68,6 +68,11 @@
   "pump": {
     "release": true
   },
+  "deliveryRetro": {
+    "everyHours": 24,
+    "everyAccepted": null,
+    "everyLanded": null
+  },
   "release": {
     "checks": {
       "release-sensitive": "npm test -- test/backlog.test.mjs test/legacy-names.test.mjs test/rule-contexts.test.mjs test/probe.test.mjs test/dh-787-cli-first-run.test.mjs test/dh-787-doctor-first-run.test.mjs test/dh-787-required-fields.test.mjs test/dh-787-setup-messages.test.mjs"

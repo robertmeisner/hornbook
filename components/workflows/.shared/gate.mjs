@@ -9,7 +9,9 @@ import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSett
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
+import { PROSE, wordMergeFile } from './wordmerge.mjs';
 import writes from './test-writes.cjs';
+import { LEAK_GUARD, leakOwners } from './leak-owners.mjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
@@ -1132,11 +1134,27 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   fs.mkdirSync(own, { recursive: true });
   const evidence = [];
   const failures = [];
+  // Unknown leak-guard items: run nowhere, yet they count among their check's items when recovery is decided.
+  const unblamed = [];
+  const logs = new Map();
+  const logOf = (check) => { if (!logs.has(check.name)) { try { logs.set(check.name, fs.readFileSync(check.log, 'utf8')); } catch { logs.set(check.name, null); } } return logs.get(check.name); };
   for (const check of results.filter((x) => x.exitCode !== 0)) {
     const list = check.timedOut || check.exitCode === null ? null : testResults(check.testResults);
-    const ids = list?.filter((x) => x.status === 'failed') ?? [];
-    if (!ids.length) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
-    for (const x of ids) failures.push({ check, id: x.id });
+    let ids = list?.filter((x) => x.status === 'failed').map((x) => x.id) ?? [];
+    // DH-1810: a failed leak guard is no test to run; it is replaced by the test files its hooks name, as hb lane check does.
+    if (ids.includes(LEAK_GUARD)) {
+      const blame = leakOwners(logOf(check), process.cwd(), list);
+      ids = [...new Set(ids.flatMap((id) => id === LEAK_GUARD ? blame.owners : [id]))].filter((id) => !blame.rejected.has(id));
+      if (!blame.complete) {
+        const item = { check: check.name, id: LEAK_GUARD, classification: 'unknown', baseline: null, isolated: null,
+          reason: blame.descendant ? 'an after-suite descendant leak names no test, so leak attribution is impossible; the guard is not run at the baseline or alone'
+            : 'leak attribution is incomplete: a guard hook names no listed test file inside the checkout; the guard is not run at the baseline or alone',
+          guidance: 'Read the leak guard\'s failure in the full check log: it keeps this check failed until the test that left the process is found and fixed.' };
+        evidence.push(item); unblamed.push(item);
+      }
+    }
+    if (!ids.length && !unblamed.some((x) => x.check === check.name)) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
+    for (const id of ids) failures.push({ check, id });
   }
   failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   // The fingerprint of each failure, the record once, and the claim baseline the touch evidence and a new entry are judged against.
@@ -1144,8 +1162,6 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   try { provenance = readJson(path.join(root, 'provenance.json')); } catch {}
   const claim = provenance.claimBaseline ?? null;
   const project = failures.length ? projectCheckout() : null;
-  const logs = new Map();
-  const logOf = (check) => { if (!logs.has(check.name)) { try { logs.set(check.name, fs.readFileSync(check.log, 'utf8')); } catch { logs.set(check.name, null); } } return logs.get(check.name); };
   for (const x of failures) x.fingerprint = fingerprintOf(x.check.name, x.id, failureLine(logOf(x.check), x.id));
   let entries = [];
   if (project && failures.some((x) => x.fingerprint)) { try { entries = readRecord(project, (why) => console.log(`fingerprint record unreadable, classifying as before: ${why}`)); } catch (e) { console.log(`fingerprint record unreadable, classifying as before: ${oneLine(e.message)}`); } }
@@ -1162,7 +1178,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   const asked = rerun.slice(0, 20).filter((x) => !outsideCheckout(x.id));
   const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
-  const items = [];
+  const items = [...unblamed];
   const now = new Date().toISOString();
   const written = [];
   for (const x of failures) {
@@ -3247,11 +3263,14 @@ const CONFLICT_FILE = 'conflict.json';
 const CONFLICT_HANDOFF = 'conflict-handoff.json';
 const CONFLICT_FIRST = 'conflict-first.json';
 const CONFLICT_REPAIR = 'conflict-check-repair.json';
+const CONFLICT_BUILD = 'conflict-build.json';
 const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
 
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
 // conflicted in conflict.json, with the files the integration side renamed or copied a conflicted file's lines into as
-// `carried` (DH-1494) and the files the task branch changed since the merge base as `taskChanged` (DH-1508). stdout is exactly `clean` or `conflict`, which the resolve step's `when:` compares.
+// `carried` (DH-1494) and the files the task branch changed since the merge base as `taskChanged` (DH-1508). Conflicted
+// Markdown and YAML files it merged word by word, as the lane does, are staged and listed as `wordMerged` (DH-1785).
+// stdout is exactly `clean` (no conflicted file is left) or `conflict`, which the resolve step's `when:` compares.
 async function conflictPrepare(outDir, message) {
   if (!outDir) die('usage: conflict-prepare <run artifacts folder> <message>');
   const task = fullMessage(message).trim().split(/\s+/)[0];
@@ -3277,12 +3296,16 @@ async function conflictPrepare(outDir, message) {
     git('merge', '--abort');
     die(`merging ${ref} failed with no conflicted file: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
   }
-  const state = conflicted.length ? 'conflict' : 'clean';
+  // DH-1785: the documentation files the lane would word-merge are merged word by word first, as the lane does; a file
+  // with no block left is staged, and the agent runs only when a conflicted file is left.
+  const wordMerged = conflicted.filter((f) => PROSE.test(f) && wordMergeFile(process.cwd(), f).left === 0 && git('add', '--', f).status === 0);
+  const state = conflicted.length > wordMerged.length ? 'conflict' : 'clean';
   const base = conflicted.length ? gitOut('merge-base', head, theirs) : null;
   const carried = base ? carriedFiles(base, theirs, conflicted) : [];
   const taskChanged = base ? (gitOut('diff', '--name-only', '--no-renames', base, head) ?? '').split('\n').filter(Boolean).sort() : [];
-  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted, carried, taskChanged });
-  console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}` : 'no conflict'}`);
+  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted, wordMerged, carried, taskChanged });
+  const merged = wordMerged.length ? `; merged word by word: ${wordMerged.join(', ')}` : '';
+  console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}${merged}` : 'no conflict'}`);
   console.log(state);
 }
 
@@ -3316,6 +3339,8 @@ const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); retur
 // conflict-first.json records the outcome. The plain call (the final gate) then exits 0 after `merged`, repeats the
 // hand-off after a refusal, or judges the repaired merge, naming the first failure as `earlier`. With no conflict-first.json
 // (an older workflow copy calls it alone) it is the whole gate as before.
+// DH-1789: a repaired merge that fails a check again with an exit code in time stays committed, and conflict-build.json
+// names both failures for the build that fixes it; every other refusal still hands off with nothing committed.
 async function conflictFinish(outDir, flag) {
   if (!outDir || (flag !== undefined && flag !== '--first')) die('usage: conflict-finish <run artifacts folder> [--first]');
   const first = flag === '--first';
@@ -3400,6 +3425,15 @@ async function conflictFinish(outDir, flag) {
     console.error(`${failed.reason}; the merge stays in progress for one repair step`);
     process.stdout.write('repair\n');
     return;
+  }
+  if (failed?.repairable && earlier) {
+    const merge = gitOut('rev-parse', 'HEAD');
+    writeJson(path.join(outDir, CONFLICT_BUILD), {
+      reason: failed.reason, check: failed.check, output: failed.output, ...(failed.tests && { tests: failed.tests }), earlier,
+      task: c.task, head: c.head, theirs: c.theirs, merge,
+      next: `build: hb run hornbook-task --task ${c.task} --as <claimant> fixes the failing check on the merge, and its review reads the merge`,
+    });
+    return console.log(`${failed.reason}; the repaired merge ${merge} of ${c.ref} into hb/task/${c.task} is committed for a build (${CONFLICT_BUILD})`);
   }
   if (failed) refuse(failed.reason, failed.check && { check: failed.check, output: failed.output });
   const merge = gitOut('rev-parse', 'HEAD');

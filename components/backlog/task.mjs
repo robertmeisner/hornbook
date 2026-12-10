@@ -13,7 +13,7 @@ import { plainTextFindings } from './lib/plain-text.mjs';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, repairDue, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
@@ -25,7 +25,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { blobPath, readEvidence, sha256 as bytesDigest } from './lib/evidence.mjs';
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from './lib/goals.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
-import { assertStoreSeparate, lockName, manifestName, prospectiveRealpath, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile, within } from './lib/names.mjs';
+import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
@@ -142,6 +142,8 @@ function wrap(model, commit, opts, memo = new Map()) {
   model.commit = commit;
   model.now = now;
   model.route = call.route;
+  // The project's real root: the claim check classifies a task's paths as inside or outside it (DH-1723).
+  model.root = fs.realpathSync(call.project);
   model.refs = refs(call.project, call.route);
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key) : cache());
@@ -236,18 +238,6 @@ function checkOwnershipPath(project, value) {
       if (fs.lstatSync(current).isSymbolicLink()) throw new Error(`path-ownership cannot resolve symlink or junction: ${value}`);
     } catch (e) { if (e.code === 'ENOENT') break; throw e; }
   }
-}
-
-// A claimed path is outside the repository when it is outside as text and through its links (DH-1121): it names no
-// repository file, so it is left out of the comparison. Neither the root, below it, nor a folder holding it is outside.
-function outsideRepository(root, value) {
-  const outside = (p) => !within(p, root) && !within(root, p);
-  // A wildcard entry stands for the folder holding its first wildcard segment, so only the part before it is classified.
-  const parts = value.split(process.platform === 'win32' ? /[\\/]/ : '/'), cut = parts.findIndex((part) => /[*?\[\]]/.test(part));
-  if (cut >= 0) value = parts.slice(0, cut).join('/');
-  if (!outside(path.resolve(root, value))) return false;
-  // Unnormalised on purpose: each link is followed before the '..' after it. An unresolvable path stays checked.
-  try { return outside(prospectiveRealpath(path.isAbsolute(value) ? value : `${root}${path.sep}${value}`)); } catch { return false; }
 }
 
 const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
@@ -1108,6 +1098,8 @@ function nextAction(model, t, d) {
     if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
+  // A reviewed fast-lane task waits on the coordinator's diff attestation while its command would not refuse (DH-1812).
+  if (d.stage === 'VERIFY' && d.fastLane?.next) return `attest: inspect the diff and attest it with ${d.fastLane.next}`;
   if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
@@ -2748,7 +2740,15 @@ const commands = {
       const { t, valid, selection, d, base, result } = inspect(model);
       const roles = [...(model.receipts.get('*') ?? []), ...valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may attest the diff');
-      if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
+      if (opts.attest !== 'eligible') throw refuse('attestation must be eligible and match the inspected diff digest');
+      if (opts.digest !== result.digest) {
+        // DH-1792: say what the wrong value is; the text output opens with the two 40-character commits.
+        const given = typeof opts.digest === 'string' ? opts.digest : '';
+        const want = `--digest needs the 64-character digest printed after "digest" by hb task fast-lane-diff ${id}`;
+        if (given && (given === base || given === d.reviewedHead)) throw refuse(`the given digest is the diff's ${given === base ? 'base' : 'head'} commit, not its digest; ${want}`);
+        if (!/^[0-9a-f]{64}$/.test(given)) throw refuse(`the given digest is not 64 hexadecimal characters (it has ${given.length}); ${want}`);
+        throw refuse(`the given digest is not the digest of the inspected diff, which may have changed; inspect it again with hb task fast-lane-diff ${id} and attest with its 64-character digest`);
+      }
       const reason = typeof opts.reason === 'string' ? opts.reason.trim() : '';
       if (result.supportOver && !reason) throw refuse(`${result.supportOver}; attest the overage with --reason "<why>"`);
       return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base, head: d.reviewedHead, digest: result.digest, attestation: 'eligible', ...(reason && { reason }) }, actor, 'coordinator')] };

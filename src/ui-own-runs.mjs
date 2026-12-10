@@ -19,11 +19,11 @@ export const LIST_MS = 30000;
 const CHILD_MS = LIST_MS + 15000;
 const CHILD = path.join(builderRoot, 'src/ui-runs-child.mjs');
 
-// One project's run list read in a child hb (src/ui-runs-child.mjs), so no listing step (saved-listing parse, run marks,
-// saving) runs on the page server's thread. The child writes { listed } or { error } to a file; one alive after `ms` is
-// ended with its process tree and the read fails, so a hung child never keeps its project in flight. A test names in
-// `ready` the file its stand-in writes once started, so the bound cannot run out while the stand-in is still starting.
-export function listInChild(dir, { script = CHILD, ms = CHILD_MS, ready = '', homes = [] } = {}) {
+// One answer read in a child hb (`script`, given `input` and an `out` file), so no read step runs on the page server's
+// thread. The child writes { [key] } or { error } to the file; one alive after `ms` is ended with its process tree and the
+// read fails, so a hung child never keeps its read in flight. `what` names the read in its errors. A test names in `ready`
+// the file its stand-in writes once started, so the bound cannot run out while the stand-in is still starting.
+export function answerInChild(script, input, { ms, ready = '', key, what }) {
   return new Promise((resolve, reject) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ui-runs-'));
     const out = path.join(tmp, 'answer.json');
@@ -36,19 +36,48 @@ export function listInChild(dir, { script = CHILD, ms = CHILD_MS, ready = '', ho
       let answer = null;
       try { answer = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* the child wrote no answer */ }
       fs.rmSync(tmp, { recursive: true, force: true });
-      if (answer && Object.hasOwn(answer, 'listed')) resolve(answer.listed);
-      else if (late) reject(new Error(`Archon's run list gave no answer within ${ms / 1000} seconds; its reader was ended`));
-      else reject(failure ?? new Error(answer?.error ?? "Archon's run list reader ended without an answer"));
+      if (answer && Object.hasOwn(answer, key)) resolve(answer[key]);
+      else if (late) reject(new Error(`${what} gave no answer within ${ms / 1000} seconds; its reader was ended`));
+      else reject(failure ?? new Error(answer?.error ?? `${what} reader ended without an answer`));
     };
     let child;
     try {
-      child = spawn(process.execPath, [script, JSON.stringify({ dir, homes, limit: 1000, timeout: LIST_MS, out })], { ...startEnv(process.env), stdio: 'ignore', detached: DETACHED, windowsHide: true });
+      child = spawn(process.execPath, [script, JSON.stringify({ ...input, out })], { ...startEnv(process.env), stdio: 'ignore', detached: DETACHED, windowsHide: true });
     } catch (e) { done(e); return; }
     child.on('error', done);
     child.on('close', () => done());
     // The answer waits for close, so a killed child is reaped before the read fails.
     cancel = whenReady(ready, () => { timer = setTimeout(() => { late = true; endTree(child, { graceMs: 0 }); }, ms); });
   });
+}
+
+// One project's run list read in a child hb (src/ui-runs-child.mjs), so no listing step (saved-listing parse, run marks,
+// saving) runs on the page server's thread.
+export const listInChild = (dir, { script = CHILD, ms = CHILD_MS, ready = '', homes = [] } = {}) =>
+  answerInChild(script, { dir, homes, limit: 1000, timeout: LIST_MS }, { ms, ready, key: 'listed', what: "Archon's run list" });
+
+// Answers kept by key: `start()` runs while no answer is kept, its answer is kept for `reuseMs` after it came, so a load past
+// the bound (`timeoutMs`) gets `late` and the late answer serves the next load. A read still in flight `timeoutMs` after it
+// started answers `late` at once (DH-1579). A failed read ({ error }) is never kept.
+export function keptAnswers({ now, timeoutMs, reuseMs, late }) {
+  const kept = new Map();
+  return (key, start) => {
+    let entry = kept.get(key);
+    if (!entry || (entry.at !== null && now() - entry.at >= reuseMs)) {
+      const fresh = { at: null, started: now() };
+      fresh.value = new Promise((resolve) => { resolve(start()); }).catch((e) => ({ error: String(e?.message ?? e) }))
+        .then((value) => {
+          if (value.error) { if (kept.get(key) === fresh) kept.delete(key); } else fresh.at = now();
+          return value;
+        });
+      kept.set(key, (entry = fresh));
+    }
+    const error = { error: late };
+    if (entry.at === null && now() - entry.started >= timeoutMs) return Promise.resolve(error);
+    let timer;
+    const wait = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, error); });
+    return Promise.race([entry.value, wait]).finally(() => clearTimeout(timer));
+  };
 }
 const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infinity);
 
@@ -66,27 +95,11 @@ function inProgress(listed, dir, { launched }) {
 // `childScript`, `childMs` and `childReady` name the default list's child, its bound and its ready file, for tests.
 // `list(dir, homes)` is given the homes the project's run journal names.
 export function ownRunsReader({ childScript = CHILD, childMs = CHILD_MS, childReady = '', list = (dir, homes) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
-  const kept = new Map();
-  return (project) => {
-    const { dir } = project;
-    let entry = kept.get(dir);
-    if (!entry || (entry.at !== null && now() - entry.at >= reuseMs)) {
-      const fresh = { at: null, started: now() };
-      const journal = readJournal(dir);
-      fresh.value = new Promise((resolve) => { resolve(list(dir, [...journal.homes])); }).then((listed) => ({ runs: inProgress(listed, dir, journal) }))
-        .catch((e) => ({ error: String(e?.message ?? e) }))
-        .then((value) => {
-          if (value.error) { if (kept.get(dir) === fresh) kept.delete(dir); } else fresh.at = now();
-          return value;
-        });
-      kept.set(dir, (entry = fresh));
-    }
-    const error = { error: `Archon's run list gave no answer within ${timeoutMs / 1000} seconds` };
-    if (entry.at === null && now() - entry.started >= timeoutMs) return Promise.resolve(error);
-    let timer;
-    const late = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, error); });
-    return Promise.race([entry.value, late]).finally(() => clearTimeout(timer));
-  };
+  const read = keptAnswers({ now, timeoutMs, reuseMs, late: `Archon's run list gave no answer within ${timeoutMs / 1000} seconds` });
+  return ({ dir }) => read(dir, () => {
+    const journal = readJournal(dir);
+    return Promise.resolve(list(dir, [...journal.homes])).then((listed) => ({ runs: inProgress(listed, dir, journal) }));
+  });
 }
 
 // DH-1259: the top bar's running counter over `projects` (the page's project, or every named one on All projects,

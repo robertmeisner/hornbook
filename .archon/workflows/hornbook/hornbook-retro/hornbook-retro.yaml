@@ -1,20 +1,20 @@
 name: hornbook-retro
-# hb:about Writes a delivery retrospective of the last seven days against the seven before them: what was delivered, what was not and why, and the time and money spent, with a list of proposals. The coordinator starts it by hand with hb run hornbook-retro; it needs no task. It produces evidence.json, retro-report.md and proposals.json in the run's artifacts, and changes no file, task or remote.
+# hb:about Looks back over the last seven days of delivery against the seven before, so people see what went well, what did not and what to change. It covers what was and was not delivered and why, and the time and money spent, with proposals. Started by hand with hb run hornbook-retro and no task; it writes evidence.json, retro-report.md and proposals.json in the run's artifacts and changes nothing else.
 description: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.
 provider: codex
 model: gpt-6.2-sol
 effort: high
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.415 86b59bd602eb0f067e1aaf159584706d4d594c5e8033d5e3aaab1a5e4ff071fd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.418 db58a2682da0e892e099054cfcffc0b5b8cfc5f11faa344ca0b65c8b7160ac05
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro "$ARGUMENTS"
 
   - id: evidence
-    # hb:about Reads the run journal and the ledger through hb runs report, hb metrics and hb task list and writes evidence.json with the counts of this period and the one before.
+    # hb:about Collects the numbers for this period and the one before from the run history and the backlog. It uses hb runs report, hb metrics and hb task list and writes evidence.json.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -22,7 +22,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs gather "$ARTIFACTS_DIR" --end "$(date -u +%F)" --days 7
 
   - id: report
-    # hb:about A fresh model reads evidence.json and writes the retrospective and its proposals; it edits nothing.
+    # hb:about An AI model reads the numbers and writes the retrospective with its proposals; it edits nothing. It reads evidence.json.
     # hb:lane Report
     provider: claude
     model: "sonnet"
@@ -70,7 +70,7 @@ nodes:
       - bug: a defect in hb itself. "title" names it; "rootCause" names the file and line in the hb source and how it fails; "reproduction" gives the smallest steps that show it; "evidence" lists the runs and files that show it happening; "release" is the hb release it was seen on, from the evidence or a run's provenance.json. Propose a bug only when you found its root cause in the hb source; otherwise propose a task to find it.
 
   - id: save-report
-    # hb:about Writes the report step's output as retro-report.md and proposals.json in the run's artifacts.
+    # hb:about Saves the retrospective and its proposals with the run's records. Writes retro-report.md and proposals.json in the run's artifacts.
     # hb:lane Report
     depends_on: [report]
     bash: |
@@ -79,13 +79,13 @@ nodes:
       printf '%s' "$p" | node .archon/workflows/hornbook/.shared/retro-evidence.mjs save "$ARTIFACTS_DIR"
 
   - id: final-gate # hb:gate
-    # hb:about Runs even after a failure: checks the harness files, an unchanged backlog/, a report with its three headings, proposals with every field their kind needs, and a clean worktree.
+    # hb:about A last safety check that runs even after a failure, so nothing is left in a bad state. Checks harness files, unchanged backlog/, the report's three headings, complete proposals and a clean worktree.
     # hb:lane Gates
     depends_on: [save-report]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.415 86b59bd602eb0f067e1aaf159584706d4d594c5e8033d5e3aaab1a5e4ff071fd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.418 db58a2682da0e892e099054cfcffc0b5b8cfc5f11faa344ca0b65c8b7160ac05
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

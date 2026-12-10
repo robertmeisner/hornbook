@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.415.
+Applies to builder 0.12.418.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -144,7 +144,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): This page describes the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
 - [`guide/ui-pipeline.md`](guide/ui-pipeline.md): This page describes the Pipeline view at `/p/<project>/pipeline`: tasks per stage and where work piles up, the open lane's tasks on one track, and the reviewed tasks waiting at VERIFY, ready or in conflict groups.
 - [`guide/ui-manual.md`](guide/ui-manual.md): This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
-- [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change. Records (Decisions, Documents, Setup and Improvements) use none of them.
+- [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change. Records (Decisions, Documents, Setup and Improvements) use none of them, except Setup's waiting place below.
 - [`guide/monitor.md`](guide/monitor.md): Several chats can work on one project. Each one needs to learn what happened while it was closed, without taking those updates away from the other chats. The project event feed keeps what happened, and every chat reads it from a bookmark of its own.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)
@@ -202,6 +202,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
       - [A checkout that replaces a registered clone](guide/customising.md#a-checkout-that-replaces-a-registered-clone)
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
     - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+    - [Checking a domain harness before tagging](guide/customising.md#checking-a-domain-harness-before-tagging)
       - [Codex hooks from a plugin](guide/customising.md#codex-hooks-from-a-plugin)
     - [Where each setting comes from](guide/customising.md#where-each-setting-comes-from)
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness)
@@ -211,6 +212,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [When to use Git LFS or plain Git](guide/media-storage.md#when-to-use-git-lfs-or-plain-git)
   - [Restoring only the media a check needs](guide/media-storage.md#restoring-only-the-media-a-check-needs)
   - [Keeping evidence citable](guide/media-storage.md#keeping-evidence-citable)
+  - [Sparse run worktrees](guide/media-storage.md#sparse-run-worktrees)
 - [`guide/models.md`](guide/models.md): This page covers spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Spend limits](guide/models.md#spend-limits)
   - [Context compaction in steps](guide/models.md#context-compaction-in-steps)

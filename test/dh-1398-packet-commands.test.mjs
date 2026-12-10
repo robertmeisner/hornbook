@@ -134,6 +134,22 @@ test('a test file that never ends fails at the limit with timedOut, and the work
   assert.equal(worktrees(f.project).length, 1);
 });
 
+// DH-1811: the packet's commands never see the coordinator's provider keys.
+test('a criterion command run by the real runner finds no provider key the parent environment holds', async () => {
+  const probe = "import { test } from 'node:test'; import assert from 'node:assert/strict';\n"
+    + "test('no keys', () => { assert.deepEqual(['DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY'].filter((k) => k in process.env), []); });\n";
+  const f = fixture(criteria('node --test test/keys.test.mjs'), { files: { 'test/keys.test.mjs': probe } });
+  delete f.deps.acceptanceRunner;
+  const saved = { DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY };
+  Object.assign(process.env, { DEEPSEEK_API_KEY: 'fixture-deepseek', ANTHROPIC_API_KEY: 'fixture-anthropic' });
+  try {
+    const [keys] = await resultsOf(f);
+    assert.equal(keys.status, 'pass', keys.output);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
 test('the release singleTest command runs for one test file, and npm test is not run', async () => {
   const f = fixture(criteria('npm test -- test/x.test.mjs', 'npm test'), { singleTest: ['npm', 'test', '--', '{test}'] });
   const [single, suite] = await resultsOf(f);

@@ -21,14 +21,11 @@ import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../compo
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { composedLines, wordMergeFile } from './wordmerge.mjs';
+import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
-// Word-level merging is for prose only: a word merge of code can compile and still be wrong.
-// shortcut: the file kinds are fixed (Markdown and YAML); make them a project setting when a project needs others.
-const PROSE = /\.(md|ya?ml)$/i;
 
 const home = (project) => statePath(project, 'integration/lane');
 const stateFile = (project) => path.join(home(project), 'current.json');
@@ -397,10 +394,10 @@ export async function laneRecheck(project, { actor, profile, start = (s) => star
   return { ok: !failed.length, lane: lane.id, started: owed.map((s) => s.task), skipped, results, failed, lines };
 }
 
-// The release's afterFix tier from check-tiers.json, as [name, command] pairs; none when it names none or is unreadable.
-function afterFixOf(project, release) {
+// A tier of the release's check-tiers.json (afterFix, quick), as [name, command] pairs; none when it names none or is unreadable.
+function tierOf(project, release, tier) {
   try {
-    const map = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {})?.afterFix;
+    const map = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {})?.[tier];
     return map && typeof map === 'object' ? Object.entries(map).filter(([, c]) => typeof c === 'string' && c.trim()) : [];
   } catch { return []; }
 }
@@ -409,15 +406,15 @@ function afterFixOf(project, release) {
 // one ends with the one-minute load it ran under (DH-1452).
 export const checkLine = (name, r, tier) => {
   const exit = r.suiteExitCode ?? r.exitCode, load = exit !== 0 && atLoad(r.loadAverage);
-  return `${tier === 'afterFix' ? 'changed tier ' : ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
+  return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
 };
 
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
 // integration run does. A failed check that listed
-// failed test files reruns each alone before the lane fails (DH-1000). The release's afterFix commands (the tests of the
-// changed files, from the lane's first merge base) run first; when one still fails, the whole suite does not run and its
-// records are the lane result (DH-1357).
+// failed test files reruns each alone before the lane fails (DH-1000). The release's quick commands run first (DH-1819),
+// then its afterFix commands (the tests of the changed files, from the lane's first merge base); when one still fails,
+// the later tiers do not run and its record is the lane result (DH-1357).
 export function laneCheck(project) {
   return locked(project, () => attempted(project, load(project), (lane) => {
     const lines = [];
@@ -456,7 +453,7 @@ export function laneCheck(project) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false;
+      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -470,7 +467,7 @@ export function laneCheck(project) {
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
         // Each passed check's accepted results list, by tier and name, for the coverage line only (DH-1622).
-        const lists = { afterFix: new Map(), full: new Map() };
+        const lists = { quick: new Map(), afterFix: new Map(), full: new Map() };
         // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
         // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
         // made leaves the name match below to decide. It runs in the check's settle, under the slot the suite held (DH-1666).
@@ -525,7 +522,12 @@ export function laneCheck(project) {
         const changed = [];
         // One slot from the first check command through the last (DH-1797); none is taken when the setup failed.
         if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env });
-        for (const [name, command] of failure === null ? afterFixOf(project, release) : []) {
+        // DH-1819: a quick command is printed only when it passes; one equal to its full command is that check, not run twice.
+        for (const [name, command] of failure === null ? tierOf(project, release, 'quick').filter(([n, c]) => c !== checks[n]) : []) {
+          const r = check(name, command, 'quick');
+          if (failure !== null) { records.push(r); quickFailed = true; break; }
+        }
+        for (const [name, command] of failure === null ? tierOf(project, release, 'afterFix') : []) {
           changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: steps[0].base }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
@@ -556,6 +558,7 @@ export function laneCheck(project) {
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
+      if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
       if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
       // The suspects: the first merge that fails the file run alone (none when it fails at the base), else the tasks whose
       // own merged patch touches a file the failing output names.

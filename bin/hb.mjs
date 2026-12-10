@@ -78,6 +78,7 @@ import { exists, run, userHome } from '../src/util.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade, upgradeExitCode } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
+import { validateDomain } from '../src/domain-validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
@@ -116,6 +117,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
+  validate --domain <folder>            check a domain harness folder before tagging: its tracked *.test.mjs files, a
+    build in a scratch project that extends it and the release check of that build; writes nothing in the folder
   install <release-dir> [--no-activate] add a release to the project
   activate <release-id> [--force]       make an installed release active
   rollback [--to <release-id>]          return to the previous release
@@ -301,10 +304,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     report past runs by UTC day and workflow
   replay [--limit <n>] [--release <id>] [--json]
     re-derive the newest recorded runs' verdicts under a release's gates; exit 1 when one differs; read only
-  ablate list [--json] | ablate plan --out <dir> [--json] | ablate report --full <work> --variants <dir> [--json]
-    what each AGENTS.md ## section and hb-* skill is worth: list them with their size, write one variant per item
-    with it absent (--out outside the project, new or empty), and compare replay cards of the full set and each variant
-    (pass rate, review rounds, wall time, cost; overall and per kind of work); read only, no model call
+  ablate list [--json] | ablate plan --out <dir> [--json] | ablate report --full <work> --variants <dir> [--arm <name>] [--json]
+    what each AGENTS.md ## section, hb-* skill and skill named by ablate.skills in hornbook.json is worth: list them
+    with their size, write one variant per item with it absent (--out outside the project, new or empty), and compare
+    one arm's replay cards (--arm, default harness) of the full set and each variant (pass rate, review rounds, wall
+    time, cost; overall and per kind of work); cards of different graders are not compared; read only, no model call
   metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods, or the periods either side of a named change, per model cohort and never pooled;
     --view sets cohorts side by side on purpose (cross-cohort comparison)
@@ -510,7 +514,7 @@ const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   replay: 'hb replay [--limit <n>] [--release <id>] [--json]',
-  ablate: 'hb ablate list [--json] | hb ablate plan --out <dir> [--json] | hb ablate report --full <work> --variants <dir> [--json]',
+  ablate: 'hb ablate list [--json] | hb ablate plan --out <dir> [--json] | hb ablate report --full <work> --variants <dir> [--arm <name>] [--json]',
   profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
   metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
@@ -565,7 +569,7 @@ const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
   replay: 'hb replay --release <candidate-release-id> --json',
-  ablate: 'hb ablate list, then hb ablate plan --out ../ablation, replay the tasks once per variant, then hb ablate report --full ../replay/work --variants ../ablation',
+  ablate: 'hb ablate list, then hb ablate plan --out ../ablation, replay the tasks once per variant, then hb ablate report --full ../replay/work --variants ../ablation [--arm <name>] (own skills via ablate.skills in hornbook.json; cards of different graders are not compared)',
   profile: 'hb profile APP-3; hb profile --since 2026-11-01 --json',
   metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
@@ -576,7 +580,7 @@ const EXAMPLE = {
   release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout with its own hb, or a downstream project, on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
   diff: 'hb diff <release-a> <release-b> (release ids under {state}/releases, or release directory paths)',
-  validate: 'hb validate {state}/build/<release-id>',
+  validate: 'hb validate {state}/build/<release-id>, or hb validate --domain ../2d-game before tagging a domain harness',
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
   rollback: 'hb rollback',
@@ -639,12 +643,12 @@ try {
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
-    limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
+    limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
     into: { type: 'string' }, component: { type: 'string', multiple: true }, key: { type: 'string', multiple: true }, policy: { type: 'boolean' },
-    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, arm: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -659,6 +663,7 @@ try {
   if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
   const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
   if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
   const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
@@ -674,6 +679,7 @@ const project = path.resolve(namedProjects.at(-1) ?? '.');
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help', 'trust'].includes(cmd);
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
+if (!opts.help && cmd === 'validate' && opts.domain && args.length !== 1) { console.error('hb: usage: hb validate --domain <folder>'); process.exit(2); }
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
 if (!opts.help && cmd === 'deliver' && opts.batch === true && (args.length < 2 || opts.digest !== undefined)) {
   console.error(`hb: hb deliver --batch needs two or more task ids${opts.digest !== undefined ? ' and takes no --digest (confirm a weighing with hb deliver <task> --digest)' : ''}; usage: hb deliver --batch <task> <task>... --as host:name`);
@@ -1137,7 +1143,7 @@ const commands = {
       const r = writeVariants(project, opts.out);
       return opts.json ? show(r) : console.log(ablationPlanText(r));
     }
-    const r = ablationReport({ full: opts.full, variants: opts.variants });
+    const r = ablationReport({ full: opts.full, variants: opts.variants, arm: opts.arm });
     return opts.json ? show(r) : console.log(ablationText(r));
   },
   init: () => {
@@ -1235,7 +1241,7 @@ const commands = {
     else printDiff(result);
   },
   async validate() {
-    const r = await validateRelease(path.resolve(args[0]));
+    const r = opts.domain ? await validateDomain(args[0]) : await validateRelease(path.resolve(args[0]));
     show(r);
     if (!r.ok) process.exitCode = 1;
   },

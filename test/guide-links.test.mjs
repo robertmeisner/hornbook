@@ -85,6 +85,7 @@ test('the guide is its index and the topic files: guideText reads them, one Appl
   assert.ok(TOPIC_FILES.length > 30, `only ${TOPIC_FILES.length} topic files`);
   assert.doesNotThrow(() => guideText());
   const text = index();
+  assert.deepEqual(TOPIC_FILES.filter((f) => !text.includes(`](guide/${f})`)), [], 'the index links every topic file');
   assert.equal(text.split('\n').filter((l) => l.startsWith('Applies to builder')).length, 1);
   for (const file of ['guide.md', ...TOPIC_FILES.map((f) => `guide/${f}`)]) {
     assert.ok(read(path.join(DOCS, file)).split('\n').length <= 601, `${file} is over 600 lines`);

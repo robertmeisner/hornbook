@@ -8,7 +8,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectIo, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -1651,11 +1651,12 @@ test('pump start result: the deferral line followed by the delivery-lock "next:"
 // up DH-5 joins too), check and land pass. DH-1365: `conflicts` is the pump's read of the closed lanes, `verify` the tasks
 // at VERIFY and `runs` the runs it starts with. DH-1384: `stages` overrides a task's stage (VERIFY by default), and a
 // recheck run's check answers a passed proposal on code with no finding unless `proposals` gives its fields.
-function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [], stages = {}, proposals = {}, builds = 0, build, claims = [] } = {}) {
-  const p = fake({ runs, brief: { settings: { pumpConfirm: { value: true, source: 'default' } }, claims: claims.map(([task, id]) => ({ task, actor: { id } })) } });
+function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [], stages = {}, proposals = {}, builds = 0, build, claims = [], recorded, repairBuild } = {}) {
+  const p = fake({ runs, recorded, brief: { settings: { pumpConfirm: { value: true, source: 'default' } }, claims: claims.map(([task, id]) => ({ task, actor: { id } })) } });
   const heads = { 'DH-1': 'h1', 'DH-5': 'h5' };
   Object.assign(p.io, {
     ...(conflicts && { conflicts: () => { p.calls.push('conflicts'); return conflicts(); } }),
+    ...(repairBuild && { repairBuild }),
     status: (id) => ({ stage: stages[id] ?? 'VERIFY', condition: null, reviewedHead: heads[id] }),
     check(id) {
       p.calls.push(`check ${id}`);
@@ -1807,6 +1808,40 @@ test('repaired for a build: a completed hornbook-conflict run whose check result
   assert.equal(other.rechecks().length, 0);
   const named = other.p.needs().filter((l) => l.includes('hb run hornbook-task --task DH-5'));
   assert.equal(named.length, 1, other.p.lines.join('\n'));
+});
+
+test('repaired for a build, recorded first: a repair its supervisor recorded is built from its verdict line, not rechecked', async () => {
+  // The verdict line hb run's supervisor wrote, read by the real projectIo; the run's artifacts hold conflict-build.json.
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'pump-repair-build-'));
+  try {
+    const artifacts = path.join(dir, 'artifacts');
+    fs.mkdirSync(artifacts);
+    fs.mkdirSync(statePath(dir, ''), { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ verdict: 'passed' }));
+    fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), JSON.stringify({ reason: 'check changed failed', check: { name: 'changed' } }));
+    const io = projectIo(dir, ACTOR);
+    assert.equal(io.repairBuild('repair-1'), undefined, 'no verdict line yet');
+    fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${JSON.stringify({ run: 'repair-1', workflow: 'hornbook-conflict', verdict: 'passed', artifacts })}\n`);
+    assert.deepEqual(io.repairBuild('repair-1'), { check: 'changed' });
+
+    const { p, cycle, rechecks } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], recorded: { 'repair-1': 'passed' }, builds: 1, claims: [['DH-5', ACTOR]], repairBuild: (id) => io.repairBuild(id) });
+    await cycle();
+    await cycle();
+    await cycle();
+    assert.equal(p.calls.includes('check repair-1'), false, 'the recorded run is not checked again');
+    assert.deepEqual(p.calls.filter((c) => c === 'start hornbook-task DH-5'), ['start hornbook-task DH-5'], p.lines.join('\n'));
+    assert.equal(rechecks().length, 0, p.lines.join('\n'));
+    assert.equal(p.lines.filter((l) => l.includes('DH-5') && l.includes('changed') && l.includes('new-run-')).length, 1, p.lines.join('\n'));
+
+    // A delivered repair without conflict-build.json keeps its code recheck.
+    fs.rmSync(path.join(artifacts, 'conflict-build.json'));
+    assert.equal(io.repairBuild('repair-1'), null);
+    const clean = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], recorded: { 'repair-1': 'passed' }, builds: 1, claims: [['DH-5', ACTOR]], repairBuild: (id) => io.repairBuild(id) });
+    await clean.cycle();
+    await clean.cycle();
+    assert.equal(clean.rechecks().length, 1, clean.p.lines.join('\n'));
+    assert.equal(clean.p.calls.filter((c) => c.startsWith('start hornbook-task')).length, 0, clean.p.lines.join('\n'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {

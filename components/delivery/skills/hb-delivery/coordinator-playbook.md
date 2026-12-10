@@ -233,6 +233,7 @@ The coordinator keeps the project's optimisation log on the backlog ledger, with
 - When an entry becomes a binding rule, move the rule into the project's instruction file or a backlog task, and archive the entry with that reason.
 - A measurement that needs a paid run beyond the accepted work is asked of the owner first, with its cost.
 - Private memory holds pointers to entries, not their evidence.
+- `hb pump` runs `hb optimise review` once a day and after each landing, and prints its counts; the coordinator acts on each `NEEDS COORDINATOR` line it prints.
 
 The log only records. It never changes a rule, workflow or setting by itself.
 

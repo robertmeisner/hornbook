@@ -12,15 +12,24 @@ A duplicate splits the evidence and the decisions across two ids, and two open t
 - `hb brief` gives the next action and the tasks most worth taking; `hb task groom` applies the health rules to every task (see [Backlog health](#backlog-health)).
 - Search the ledger's text with `git -C backlog grep -n "<words>" -- tasks`, or with `backlog search` on the scratch board ([scratch board](board.md)).
 - If an open task has the same outcome or the same files, add your context to it with `hb task lesson <text> --task <id>` instead of filing another; if the new work depends on it, name it in `dependencies`. A lesson is a dated note, never new scope: a task before READY takes it at its next groom, and work that a READY or later task does not cover goes through the PO's `hb task scope-change <id> --reason ... --regrill`. A declined or paused task is still where its decision is recorded, so do not recreate it.
+- A REFINING task that must wait for something the ledger cannot name, such as work in another project or an owner's "not yet", gets a groom hold (`hb task groom-hold <id> --reason "<why>" --as <coordinator or PO>`, cleared with `--clear`) instead of a pause, so automatic grooms skip it and nobody has to resume it.
 - A workflow step that meets such an overlap proposes the merge or closure in its output and writes nothing: the coordinator or the PO writes the backlog.
 
 ## Create a task
 
 ```bash
-hb task new "Rate-limit the export endpoint" --priority high --as claude:me
+hb task new "Exports stay fast for every client" --priority high --as claude:me
 ```
 
 `new` assigns the id, title, `status: IDEA`, `created_date` and `ordinal`, copies the ledger's configured integration target into `baseline` and `integration`, leaves the other fields empty, and writes the full form: every section from Description to Implementation Notes with a one-line hint and the marker lines to type between. `--description "<text>"` fills Description. `--source-task <id>` copies that task's baseline and integration when the project needs a different pair; a field naming the retired legacy branch is copied as the ledger's integration target. `--po`, `--owner`, `--coordinator` and `--implementer` set those four role fields at creation, for a person creating a task as themselves; without them `new` takes the role defaults the person recorded (`hb task role-default`). An agent leaves them out: it never writes a person's name into a role (the role rule in the hb-delivery skill).
+
+Write the task for the people who read the backlog first, then for the agents who build it, by three rules:
+
+- **Plain title:** the title says in plain words what a person gains, not the code it touches: `Exports stay fast for every client`, not `Rate-limit the export endpoint`.
+- **Plain opening:** the Description's first paragraph is two to four plain sentences a newcomer understands, saying what changes, for whom, and what is in and out. Technical detail, file paths and code come after a blank line.
+- **Outcome first:** each acceptance criterion states the outcome a person can see, then the check that proves it: `A client over the limit is told when it may retry. Check: ...`.
+
+`hb task save` prints one `note: <id>:` line when the title or the opening holds backticked code, a file path or a function call, and still saves the task. A grill reports a breach of the three rules as a should finding, never a blocker.
 
 Then set the other fields in the task file:
 
@@ -77,7 +86,7 @@ This file parses, reads back whole and round-trips: feeding the parsed front mat
 ```markdown
 ---
 id: APP-1
-title: Rate-limit the export endpoint
+title: Exports stay fast for every client
 status: READY
 created_date: '2026-01-05 09:00'
 labels:
@@ -104,7 +113,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-The export endpoint answers every request without a limit, so one client can slow it down for everyone. This task adds a per-key rate limit and a clear error above it, so existing clients keep working. It is one small service change, checked by the project's tests.
+The export endpoint answers every request without a limit, so one client can slow it down for everyone. This task adds a per-key rate limit and a clear error above it, so existing clients keep working. It is one small service change, checked by the project's tests. Authentication, billing and the export format stay as they are.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Scope
@@ -125,10 +134,10 @@ The export endpoint answers every request without a limit, so one client can slo
 ## Acceptance Criteria
 
 <!-- AC:BEGIN -->
-- [ ] #1 The export endpoint allows at most 60 requests a minute for one API key and returns HTTP 429 above it.
-- [ ] #2 The 429 response says when the client may retry.
-- [ ] #3 The existing export tests pass unchanged.
-- [ ] #4 The limit is read from configuration and defaults to 60 when it is absent.
+- [ ] #1 One client can no longer slow exports down for everyone: a key that sends more than 60 export requests in a minute gets HTTP 429 for the rest of that minute. Check: the limit case in `node --test test/export.test.mjs` fails before the change and passes after.
+- [ ] #2 A client over the limit is told when it may retry. Check: the retry-hint case in `node --test test/export.test.mjs` fails before the change and passes after.
+- [ ] #3 Clients within the limit see no change. Check: the existing export cases in `node --test test/export.test.mjs` pass before and after.
+- [ ] #4 An operator can change the limit, and it is 60 when nobody sets it. Check: the configuration case in `node --test test/export.test.mjs` fails before the change and passes after.
 <!-- AC:END -->
 
 ## Definition of Done

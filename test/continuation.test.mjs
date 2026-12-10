@@ -89,6 +89,35 @@ test('a later stop of the same claim after an interpreted stop continues by its 
   assert.deepEqual([resumed.action, resumed.run], ['resume', second]);
 });
 
+test('a resumed stop that failed the commits gate with every item answered offers the claimant a fresh run', () => {
+  const f = fixture();
+  f.write('artifacts/implement-diagnostic.json', { blocked: true, coordinatorItems: questions, implementLeft: true });
+  const continuation = f.select();
+  assert.equal(continuation.action, 'fresh', continuation.reason);
+  assert.equal(continuation.nextAction, 'hb run hornbook-task --task APP-1 --as codex:builder');
+  const step = nextStep({ id: 'APP-1', stage: 'REVIEW', actor: claim.actor.id, claimant: claim.actor.id, roles: new Set(['claimant']), continuation });
+  assert.ok(step.lines.includes('hb run hornbook-task --task APP-1 --as codex:builder'), step.lines.join('\n'));
+  assert.equal(step.lines.some((line) => /hb run --resume/.test(line)), false);
+});
+
+test('a later stop of the same claim after a commits-gate stop sent to a fresh run continues by its own answers', () => {
+  const f = fixture(), second = '00000000-0000-4000-8000-000000000002';
+  const secondArtifacts = path.join(f.project, 'second');
+  fs.cpSync(f.artifacts, secondArtifacts, { recursive: true });
+  f.write('artifacts/implement-diagnostic.json', { blocked: true, coordinatorItems: questions, implementLeft: true });
+  fs.writeFileSync(path.join(secondArtifacts, 'run-record.json'), JSON.stringify({ ...f.record, run: second }));
+  fs.writeFileSync(path.join(secondArtifacts, 'provenance.json'), JSON.stringify({ ...f.provenance, run: second }));
+  f.rows.push({ run: second, workflow: 'hornbook-task', deliveryLaunch: f.proof }, { run: second, workflow: 'hornbook-task', artifacts: secondArtifacts });
+  f.journal();
+  const pending = f.select();
+  assert.equal(pending.action, 'blocked');
+  assert.doesNotMatch(pending.reason, /more than one stopped source/);
+  assert.match(pending.reason, /unanswered coordinator items/);
+  f.input.decisions.push(...questions.map((question) => ({ taskVersion: version, run: second, question, done: 'Done again.' })));
+  const resumed = f.select();
+  assert.deepEqual([resumed.action, resumed.run], ['resume', second]);
+});
+
 test('an answer for another run, item or version cannot answer the stop; notes cannot answer it', () => {
   for (const patch of [{ run: 'other-run' }, { question: `${questions[0]} ` }, { taskVersion: 'old-version' }]) {
     const f = fixture();

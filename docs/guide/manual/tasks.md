@@ -6,7 +6,7 @@ The Tasks view shows every task of the project on a board of [stage](glossary.md
 
 ### What it shows
 
-Every task as a compact card in the column of its stage: first Needs you and With agents, then IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. A card shows the task's id, title and age, and who [claimed](glossary.md#claim) it or its condition, such as PAUSED. Each column shows 8 cards and folds the rest; Done shows its newest 8 and links to all of them. On a narrow screen one column shows at a time, with a button per stage.
+Every task as a compact card in the column of its stage: first Needs you and With agents, then IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. A card shows the task's id, title and age, and who [claimed](glossary.md#claim) it or its condition, such as PAUSED. Each column shows 8 cards and folds the rest; Done shows its newest 8 and links to all of them. On a narrow screen one column shows at a time, with a button per stage. Until the page's first report answers, one loading line stands in for Needs you and With agents and the page reloads itself.
 
 ### The rule
 
@@ -20,7 +20,7 @@ Read the board left to right to see where work piles up, and start with Needs yo
 
 ### What it shows
 
-One task in full: its id and title, its stage and condition, a row of facts (priority, owner, claimant, parent, children, dependencies and what it waits on), the Copy link and Links actions, and the sections below. A section with nothing in it is named on one muted line instead.
+One task in full: its id and its whole title, never cut, its stage and condition, a row of facts (priority, owner, claimant, parent, children, dependencies and what it waits on), the Copy link and Links actions, and the sections below. A parent lists each of its children as a link with its stage, and one line under the facts says that its stage follows its children: it shows the earliest stage among them. Workflow runs, at the end of the page, lists every run that worked on the task, from the run journal and from the History's receipts, each run once and newest first, with its verdict and its date, such as 9 Dec 2026, 04:10 (UTC). A section with nothing in it is named on one muted line instead.
 
 ### The rule
 
@@ -62,7 +62,7 @@ Answer a material question in the chat with the coordinator, who records your an
 
 ### What it shows
 
-The numbered criteria the delivered change must meet, each with its checked or open mark. The first five show; the rest fold behind Show N more criteria. A criterion longer than 200 characters shows its first sentence, or else its first 120 characters, never stopping inside a code span, and folds the full text behind Show all, so five folded criteria fit one phone screen.
+The numbered criteria the delivered change must meet, each with its checked or open mark. A met criterion keeps its tick and reads as plainly as an open one. The first five show; the rest fold behind Show N more criteria (Show 1 more criterion for one). A criterion longer than 200 characters shows its first sentence, or else its first 120 characters, never stopping inside a code span, and folds the full text behind Show all, so five folded criteria fit one phone screen.
 
 ### The rule
 
@@ -90,7 +90,7 @@ An open finding says why a task is not moving. The coordinator repairs or decide
 
 ### What it shows
 
-The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items. An item longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all.
+The should and nit findings of the task's grills and its code reviews, which are advice and stop nothing. Code-review advice shows under its own heading. Each list shows its first three items; the rest fold behind Show N more advice items. An item longer than 200 characters shows its first sentence, or else its first 200 characters, and folds the full text behind Show all. A grill's should finding leaves this list once a later groom round's reviewer, shown it for recheck, names it resolved; it never keeps a round open and never enters the round-0 `synthesis.json`.
 
 ### The rule
 

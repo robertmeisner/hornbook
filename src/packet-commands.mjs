@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkExecution, keptHostSetup, lfsEnv, setupOf } from './integrate.mjs';
+import { checkExecution, keptHostSetup, runGitEnv, setupOf } from './integrate.mjs';
 import { git, markTempOwner, run } from './util.mjs';
 
 export const LIMIT = 5;
@@ -30,6 +30,31 @@ function parseSpan(command, singleTest) {
   }
   if (singleTest && tokens.length === singleTest.length && singleTest.every((x, i) => (x === '{test}' ? testFile(tokens[i]) : x === tokens[i]))) return { command, argv: tokens };
   return { command, reason: NOT_ALLOWED };
+}
+
+// DH-1716: the named test files with a bare name (no `/`) replaced by the one path `integrated` tracks with that exact last
+// segment; a bare name with no, several or no readable match goes to `unresolved` and out of `files`. Files stay once each.
+export function resolveTestFiles(project, names, integrated) {
+  let paths; // read once, on the first bare name; null when the commit is missing or the listing fails
+  const tracked = () => {
+    if (paths !== undefined) return paths;
+    const found = /^[0-9a-f]{40,64}$/.test(integrated ?? '') && git(project, 'cat-file', '-e', `${integrated}^{commit}`).ok;
+    const r = found ? git(project, 'ls-tree', '-r', '--name-only', '-z', integrated) : null;
+    return (paths = r?.ok ? r.stdout.split('\0').filter(Boolean) : null);
+  };
+  const files = [];
+  const unresolved = [];
+  const add = (file) => { if (!files.includes(file)) files.push(file); };
+  for (const name of names) {
+    if (name.includes('/')) { add(name); continue; }
+    if (unresolved.some((u) => u.name === name)) continue;
+    const all = tracked();
+    const matches = all ? all.filter((p) => p.split('/').at(-1) === name).sort() : [];
+    if (!all) unresolved.push({ name, reason: 'the integrated commit is not in the local repository', matches: [] });
+    else if (matches.length === 1) add(matches[0]);
+    else unresolved.push({ name, reason: matches.length ? 'several tracked files have this name' : 'no tracked file has this name', matches });
+  }
+  return { files, unresolved };
 }
 
 const tail = (text) => {
@@ -60,7 +85,7 @@ export function packetResults(project, { criteria, release, integrated, singleTe
   const skip = (reason) => due.forEach((e) => { e.reason = reason; });
   // The command runs as a top-level test run, not as a child of a test runner this process may be under.
   const { NODE_TEST_CONTEXT: _, ...base } = process.env;
-  const env = { ...base, ...(release ? lfsEnv(project, release) : {}) };
+  const env = release ? runGitEnv(project, release, base) : base;
   let setup = null;
   try { setup = release ? setupOf(project, release) : null; } catch { setup = false; }
   if (!due.length) { /* nothing to run */ } else if (setup !== null) skip('the release configures a check setup, which the packet run does not run');

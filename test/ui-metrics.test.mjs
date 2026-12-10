@@ -395,6 +395,7 @@ function dashReport() {
       row('runs.count', OPUS, 5), row('runs.count', SONNET, 3), row('runs.count', 'none', 9),
       row('quality.first_pass_builds', OPUS, 0.64), row('quality.first_pass_builds', OPUS, 0.1, { dimensions: { release: 'r' } }), row('quality.first_pass_builds', SONNET, null),
       row('quality.review_rounds', OPUS, 1.1), row('quality.review_rounds', OPUS, 3, { dimensions: { release: 'r' } }),
+      row('task.usd', OPUS, 35.5), row('task.usd', OPUS, 30, { dimensions: { node: 'implement' } }),
       row('timing.suite.ms', OPUS, 999000, { dimensions: { tier: 'full', check: 'test' } }), row('timing.suite.ms', 'none', 450000, { dimensions: { tier: 'full', check: 'test' } }),
       stepRow(OPUS, 120000, { workflow: 'hornbook-task', node: 'review' }), stepRow(OPUS, 600000, { workflow: 'hornbook-task', node: 'implement' }),
       stepRow(OPUS, 30000, { workflow: 'hornbook-task', node: 'fix' }), stepRow(OPUS, 9e6, { workflow: 'hornbook-groom', node: 'draft' }),
@@ -434,18 +435,20 @@ async function settled(url) {
   throw new Error(`${url} is still being computed`);
 }
 
-test('dashboard tiles: five labelled tiles of the busiest cohort, each its report row in the stated format, a null as missing', async (t) => {
+test('dashboard tiles: six labelled tiles of the busiest cohort, each its report row in the stated format, a null as missing', async (t) => {
   await withPage(t, dashReader(), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     const top = dash(body);
     assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort">How this works<\/a><a [^>]*class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the cohort with the most runs is named');
     const labels = [...top.matchAll(/<span class="tile-label">([^<]+)<\/span>/g)].map((m) => m[1]);
-    assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Suite time']);
+    // DH-1747: the Spend tile joins the five, before Suite time.
+    assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
     const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span><span class="meta">/)[1];
     assert.equal(value('Median lead time'), '2.5 h');
     assert.equal(value('First-pass build rate'), '64 %', 'the whole-cohort row, not the release row');
     assert.equal(value('Median review rounds'), '1.1');
     assert.equal(value('Cost per task'), '$7.10');
+    assert.equal(value('Spend'), '$35.50', "the cohort's whole task.usd row, not a node row");
     assert.equal(value('Suite time'), '7.5 min', "the project's full-suite row, not the cohort's build-side one");
     assert.match(tile(top, 'Suite time'), /the project&#39;s full-suite time/);
 
@@ -749,8 +752,9 @@ test('dashboard questions: three tiles ask their question above the figure and c
       return top.slice(top.lastIndexOf('<div class="tile">', end), top.indexOf('</div>', end)).split('<figure class="trend"')[0];
     };
     for (const [label, question, finding] of [
-      ['First-pass build rate', 'Do more pass first time?', /25 %[^<]*now[^<]*50 %[^<]*before[^<]*\blower\b/],
-      ['Median lead time', 'Are builds faster?', /2\.5 h[^<]*now[^<]*2\.5 h[^<]*before[^<]*\bsame\b/],
+      // DH-1747: a lower pass rate is worse; the same lead time is neither better nor worse.
+      ['First-pass build rate', 'Do more pass first time?', /25 %[^<]*now[^<]*50 %[^<]*before[^<]*\blower, <span class="worse">worse<\/span>/],
+      ['Median lead time', 'Are builds faster?', /2\.5 h[^<]*now[^<]*2\.5 h[^<]*before[^<]*\bsame$/],
       ['Cost per task', 'Are they cheaper?', /missing[\s\S]*\$5\.00/],
     ]) {
       const tileHtml = box(label);
@@ -906,11 +910,13 @@ test('trend direction and releases: the first-to-last change in one word with it
   await withPage(t, trendReader(weeks, { releases }), async ({ at }) => {
     const top = dash((await trended(at('/p/shop/metrics'))).body);
     const finding = (label) => trendOf(tile(top, label)).finding;
-    assert.match(finding('Median lead time'), /\blower \(-25 %\)/, 'four hours to three is 25 % lower');
+    // DH-1747: each caption keeps its direction word and says whether it is better or worse for that tile.
+    assert.match(finding('Median lead time'), /\blower \(-25 %\), <span class="better">better<\/span>/, 'four hours to three is 25 % lower, and better');
     assert.match(finding('Median lead time'), /4 of 6 weeks/);
-    assert.match(finding('First-pass build rate'), /\bhigher \(\+25 %\)/, '0.4 to 0.5 is 25 % higher');
-    assert.match(finding('Median review rounds'), /\bsame \(0 %\)/);
-    assert.match(finding('Cost per task'), /\bhigher \(from zero\)/, 'a first value of zero gives no percent');
+    assert.match(finding('First-pass build rate'), /\bhigher \(\+25 %\), <span class="better">better<\/span>/, '0.4 to 0.5 is 25 % higher, and better');
+    assert.match(finding('Median review rounds'), /\bsame \(0 %\),/);
+    assert.ok(!/better|worse/.test(finding('Median review rounds')), 'the same is neither better nor worse');
+    assert.match(finding('Cost per task'), /\bhigher \(from zero\), <span class="worse">worse<\/span>/, 'a first value of zero gives no percent; a higher cost is worse');
     assert.ok(!/%/.test(finding('Cost per task')), `no percent from zero: ${finding('Cost per task')}`);
     assert.match(finding('Suite time'), /\bsame\b/, 'zero to zero is the same');
     assert.ok(!/%/.test(finding('Suite time')), 'and has no percent');

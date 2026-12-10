@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import test from 'node:test';
 import { makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
-import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { age } from '../src/ui-backlog.mjs';
 import { BOARD_STYLE, boardView } from '../src/ui-board.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
@@ -53,7 +53,8 @@ test('GET /p/<key>/tasks shows the stage columns in order, each task in its stag
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(now) } }));
-  const url = await pageUrl(out);
+  // DH-1578: Needs you comes from the start report, which Tasks does not wait for.
+  const url = await readyUrl(out);
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
   const cols = columns(body);
   assert.deepEqual(cols.map((c) => c.stage), ORDER, 'one column per stage, Needs you first');

@@ -257,7 +257,7 @@ test('shipped guidance names explicit weekly updates and no automatic polling', 
   const doc = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
   for (const file of ['docs/agent-guide.md', 'components/delivery/skills/hb-delivery/coordinator-playbook.md']) {
     const text = doc(file);
-    for (const pattern of [/At least once a week/, /hb outdated/, /builder and base/, /release notes/, /tracked normal task/, /active runs drain/, /changelog/, /Implementation Notes/]) assert.match(text, pattern, file);
+    for (const pattern of [/At least once a week/, /hb outdated/, /builder and base/, /release notes/, /tracked normal task/, /activate right after it lands, with runs in flight/, /changelog/, /Implementation Notes/]) assert.match(text, pattern, file);
   }
   for (const file of ['bin/hb.mjs', 'src/doctor.mjs']) assert.doesNotMatch(doc(file), /maybeRefresh|doctorOutdated/);
 });

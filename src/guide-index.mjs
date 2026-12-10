@@ -1,0 +1,78 @@
+// DH-1783: the "## Topics" list of docs/guide.md is built from the topic pages (docs/guide/*.md) at every source release build
+// (prepareSource), so a task that adds or changes a page edits only that page and never a hand-kept list.
+import path from 'node:path';
+
+const INTRO = 'The guide is this index and the topic pages under `guide/`. This list is generated from the pages when a release is built: each entry gives a page\'s opening summary and links every section heading on it, so a change updates its own page and never this list.';
+const HEADING = /^(#{1,6}) +(.+?) *#* *$/;
+const FENCE = /^\s*```/;
+const ENTRY = /^- \[[^\]]*\]\(guide\/([^)#\s]+\.md)\)/;
+
+// Each line with whether it lies outside a code fence (a fence line itself counts as inside).
+function outside(lines) {
+  let fence = false;
+  return lines.map((line) => {
+    if (FENCE.test(line)) { fence = !fence; return false; }
+    return !fence;
+  });
+}
+
+// GitHub's heading anchor: lowercase, punctuation dropped, spaces to hyphens.
+const slug = (title) => title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
+
+// A link target of a page, rewritten to resolve from docs/, where guide.md sits.
+function fromDocs(target, page) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('/')) return target;
+  if (target.startsWith('#')) return `guide/${page}${target}`;
+  const at = target.indexOf('#');
+  const rel = at < 0 ? target : target.slice(0, at);
+  return path.posix.normalize(`guide/${rel}`) + (at < 0 ? '' : target.slice(at));
+}
+
+// The page's first paragraph after its title line and before its first heading, as one line ('' when there is none).
+export function pageSummary(text) {
+  const lines = text.split(/\r?\n/);
+  let i = HEADING.test(lines[0] ?? '') ? 1 : 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  const out = [];
+  for (; i < lines.length && lines[i].trim() && !HEADING.test(lines[i]) && !FENCE.test(lines[i]); i++) out.push(lines[i].trim());
+  return out.join(' ');
+}
+
+// One page's entry: the page link with its summary, then a link to each heading after the title, nested by level.
+function entry(page, text) {
+  const summary = pageSummary(text).replace(/\]\(([^)\s]+)\)/g, (all, target) => `](${fromDocs(target, page)})`);
+  const out = [`- [\`guide/${page}\`](guide/${page})${summary ? `: ${summary}` : ''}`];
+  const lines = text.split(/\r?\n/);
+  const seen = new Map();
+  let first = true;
+  outside(lines).forEach((ok, i) => {
+    const m = ok && HEADING.exec(lines[i]);
+    if (!m) return;
+    const base = slug(m[2]);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    if (first) { first = false; return; } // the title line
+    out.push(`${'  '.repeat(Math.max(1, m[1].length - 1))}- [${m[2]}](guide/${page}#${n ? `${base}-${n}` : base})`);
+  });
+  return out;
+}
+
+// The guide with the body of its "## Topics" section rebuilt from `topics` (page name to text, as readGuideSources returns
+// them). Pages keep the order of the section's own page entry lines; a page with none follows by file name; a page no longer
+// in `topics` is dropped. Text before and after the section is kept byte for byte; a guide with no such section is returned as it is.
+export function guideIndex(guide, topics) {
+  const lines = guide.split('\n');
+  const ok = outside(lines);
+  const start = lines.findIndex((line, i) => ok[i] && /^## Topics\s*$/.test(line));
+  if (start < 0) return guide;
+  let end = lines.findIndex((line, i) => i > start && ok[i] && /^#{1,2} /.test(line));
+  if (end < 0) end = lines.length;
+  const order = [];
+  for (const line of lines.slice(start + 1, end)) {
+    const page = ENTRY.exec(line)?.[1];
+    if (page && Object.hasOwn(topics, page) && !order.includes(page)) order.push(page);
+  }
+  order.push(...Object.keys(topics).filter((page) => !order.includes(page)).sort());
+  const body = ['', INTRO, '', ...order.flatMap((page) => entry(page, topics[page])), ''];
+  return [...lines.slice(0, start + 1), ...body, ...lines.slice(end)].join('\n');
+}

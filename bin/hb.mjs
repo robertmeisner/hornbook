@@ -57,6 +57,7 @@ import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
+import { extractIntoRoute } from '../src/extract-into.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
@@ -102,6 +103,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   init [--local-remote] [--as <host:name>]  write the project's manifest, hornbook.json
   extract <folder>                      print the route that moves this project's own part of hornbook.json into a
     new domain harness folder that the project then extends; read only
+  extract --into <folder> [--component <id>]... [--key <name>]... [--policy]
+    print the route that moves only the selected local components, whole keys and policy.append lines into the
+    domain folder the project already extends by git:<folder>@<range>; read only
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
@@ -155,13 +159,17 @@ const USAGE = `hb <command> [--project dir] [--help]
   bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json]
     solved (the held-back tests pass on the attempt) and regressed (its full check fails where the baseline's passes);
     the worktree is left as it is
-  bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>]
-    [--resume] [--approved <text>] [--json]
+  bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>]
+    [--batch <k>] [--resume] [--approved <text>] [--json]
     attempt each instance from its baseline with the harness (hb run on PATH) and one Claude Code session, on one
-    model and effort; grade both and write <work>/cards/<task>-<arm>.json; more than 2 instances need --approved
+    model and effort; grade both and write <work>/cards/<task>-<arm>.json; more than 4 attempts need --approved;
+    --arms names 2 to 4 arms {name, kind harness|direct, overlay}: an overlay folder (files/ and variant.json's removed)
+    goes in after hb apply or as one commit on the baseline and may not change the installed harness surface;
+    harness-kind arms run first; all arms share the model and effort
   bench-replay report --work <dir> [--json]
-    compare the two arms' cards per model and effort, overall, per size class and per kind of work; writes
-    <work>/report.md and <work>/scorecard.json and changes no card; no model call
+    compare each arm's cards with the reference arm's (the first --arms arm; direct without --arms) per model and
+    effort, overall, per size class and per kind of work; writes <work>/report.md and <work>/scorecard.json and
+    changes no card; no model call
     docs/guide/bench-replay.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
@@ -190,7 +198,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]  keep build and groom places full;
-    --profile picks the allowed provider profile of every fresh run this pump starts (default: the first);
+    --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
+    the lane rechecks of --land included;
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
     check and land, waiting for the suite; it never accepts a task;
@@ -268,10 +277,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     start a one-task lane whose merge subject ends with <text>, only where the
     manifest at its start sets no integration.mergeMessageSuffix; a set value
     wins. The lane takes no other task and refresh refuses it: hb lane drop
-  lane recheck --as host:name
+  lane recheck --as host:name [--profile <id>]
     start hb run hornbook-recheck --head <merge> for every lane merge that has no
     recheck on the ledger, at most 4 at once, while hb lane check runs; waits and
-    reports each task. It takes no lane lock, writes no lane state, records no recheck
+    reports each task. It takes no lane lock, writes no lane state, records no recheck;
+    --profile starts each run on that provider profile (default: as hb run does)
   lane split [<task>...]
     rebuild a lane that was not pushed without the named tasks, or with the
     first half of its tasks; a task whose merge conflicts is left out by prep
@@ -499,7 +509,7 @@ const HELP = {
   profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
   metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
-  extract: 'hb extract <folder>',
+  extract: 'hb extract <folder> | hb extract --into <folder> [--component <id>]... [--key <name>]... [--policy]',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as <host:name>]',
@@ -516,14 +526,14 @@ const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
+  'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--archive] [--yes] [--json]',
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
-  lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
+  lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
@@ -553,7 +563,7 @@ const EXAMPLE = {
   profile: 'hb profile APP-3; hb profile --since 2026-11-01 --json',
   metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
-  extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
+  extract: 'hb extract ../acme-harness (prints the steps; run them from the project root); hb extract --into ../acme-harness --component review-skill --key checks --policy',
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
@@ -626,6 +636,7 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
+    into: { type: 'string' }, component: { type: 'string', multiple: true }, key: { type: 'string', multiple: true }, policy: { type: 'boolean' },
     max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
@@ -633,6 +644,7 @@ try {
   const benchCommand = (argv.includes('bench') || argv.includes('bench-replay'))
     && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
+  if (benchCommand && argv.includes('bench-replay')) options.arms = { type: 'string' };
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
@@ -640,6 +652,8 @@ try {
   if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
+  if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
   const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
   if (handoffOption && (positionals[0] !== 'pump' || !opts.continuous)) throw new Error(`unknown option '--${handoffOption}'`);
 } catch (err) {
@@ -1147,8 +1161,11 @@ const commands = {
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
   },
   extract() {
-    if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.extract}`), { exitCode: 2 });
-    const r = extractRoute(project, args[0], process.cwd());
+    const into = opts.into !== undefined;
+    if (into ? args.length : args.length !== 1 || opts.component || opts.key || opts.policy) throw Object.assign(new Error(`usage: ${HELP.extract}`), { exitCode: 2 });
+    const r = into
+      ? extractIntoRoute(project, opts.into, { components: opts.component, keys: opts.key, policy: opts.policy }, process.cwd())
+      : extractRoute(project, args[0], process.cwd());
     if (r.causes) { for (const cause of r.causes) toStderr(`hb: ${cause}`); process.exitCode = 1; return; }
     console.log(r.text);
   },
@@ -1293,7 +1310,7 @@ const commands = {
     }
     if (args[0] === 'run') {
       const r = replayRun(project, {
-        set: opts.set, work: opts.work, model: opts.model, effort: opts.effort, batch: opts.batch, resume: opts.resume, approved: opts.approved, print: toStderr,
+        set: opts.set, work: opts.work, arms: opts.arms, model: opts.model, effort: opts.effort, batch: opts.batch, resume: opts.resume, approved: opts.approved, print: toStderr,
       });
       return opts.json ? show(r) : console.log(replayRunText(r));
     }
@@ -1433,7 +1450,7 @@ const commands = {
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     }
     if (host) await host.revalidate();
-    const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
+    const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR, profile: opts.profile }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
       : sub === 'split' ? laneSplit(project, tasks) : sub === 'refresh' ? laneRefresh(project) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     // The JSON keeps the lines, so hb pump --land can show what a lane command said.
     if (opts.json) show(r); else for (const line of r.lines) console.log(line);
@@ -1908,7 +1925,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
-    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd)) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
+    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd) && !(cmd === 'lane' && args[0] === 'recheck')) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
     if (opts.lane !== undefined && cmd !== 'pump') throw new Error('--lane applies only to hb pump --land');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');

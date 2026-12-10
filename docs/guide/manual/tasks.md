@@ -6,7 +6,7 @@ The Tasks view shows every task of the project on a board of [stage](glossary.md
 
 ### What it shows
 
-Every task as a compact card in the column of its stage: first Needs you and With agents, then IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. A card shows the task's id, title and age, and who [claimed](glossary.md#claim) it or its condition, such as PAUSED. Each column shows 8 cards and folds the rest; Done shows its newest 8 and links to all of them. On a narrow screen one column shows at a time, with a button per stage. Until the page's first report answers, one loading line stands in for Needs you and With agents and the page reloads itself.
+Every task as a compact card in the column of its stage: first Needs you and With agents, then IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. A card shows the task's id, title and age, and who [claimed](glossary.md#claim) it or its condition, such as PAUSED. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a counting clock; Needs you cards flash a brief highlight. Each column shows 8 cards and folds the rest; Done shows its newest 8 and links to all of them. On a narrow screen one column shows at a time, with a button per stage. Until the page's first report answers, one loading line stands in for Needs you and With agents and the page reloads itself.
 
 ### The rule
 

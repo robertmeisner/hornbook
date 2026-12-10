@@ -70,7 +70,7 @@ const BLOCK_END = '# <<< hornbook';
 // The folder of a project's own surfaces that holds `rel`, or undefined; the state folder is the one the project uses.
 const ownRoots = (project) => {
   const state = stateName(project).replace('.', '\\.');
-  const own = new RegExp(`^(\\.claude/skills/[^/]+|\\.agents/skills/[^/]+|\\.archon/workflows/(?:hornbook|harness)|${state}/bin|${state}/rules/[^/]+)/`);
+  const own = new RegExp(`^(\\.claude/skills/[^/]+|\\.agents/skills/[^/]+|\\.archon/workflows/(?:hornbook|harness)|${state}/bin|${state}/rules/[^/]+|${state}/codex-hooks/[^/]+)/`);
   return (rel) => rel.match(own)?.[1];
 };
 
@@ -127,6 +127,7 @@ function desiredFiles(release, dir, project, { reuse = true } = {}) {
   add(layout.installed, layout.release);
   add(`${state}/bin`, 'bin');
   add(`${state}/rules`, 'rules');
+  add(`${state}/codex-hooks`, 'codex-hooks');
   // The release's licence manifest, owned so verify reports it missing or modified. Releases built before it have none.
   if (exists(path.join(dir, LICENCE_MANIFEST))) files.set(`${state}/${LICENCE_MANIFEST}`, path.join(dir, LICENCE_MANIFEST));
   for (const [name, s] of Object.entries(release.skills)) {
@@ -208,23 +209,51 @@ function stripBlock(text) {
     (_, name, body) => body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, ''));
 }
 
-function applyCodexHook(project, command, skipped) {
+// One handler merged into .codex/hooks.json under its event; hb never writes a tracked file (the caller names its skip)
+// or one it cannot read.
+function addCodexHook(project, { event, matcher, handler }, skipped, trackedSkip) {
   const file = path.join(project, '.codex/hooks.json');
   const rel = '.codex/hooks.json';
   if (git(project, 'ls-files', '--error-unmatch', rel).ok) {
-    skipped.push(SKIP_HOOK_TRACKED);
+    if (!skipped.includes(trackedSkip)) skipped.push(trackedSkip);
     return null;
   }
   const existed = exists(file);
   let data;
-  try { data = readJson(file, { hooks: {} }); } catch { skipped.push(SKIP_HOOK_JSON); return null; }
+  try { data = readJson(file, { hooks: {} }); } catch { if (!skipped.includes(SKIP_HOOK_JSON)) skipped.push(SKIP_HOOK_JSON); return null; }
   data.hooks ??= {};
-  data.hooks.PreToolUse ??= [];
-  const hook = { matcher: 'Bash', hooks: [{ type: 'command', command }] };
-  if (!JSON.stringify(data.hooks.PreToolUse).includes(JSON.stringify(command))) data.hooks.PreToolUse.push(hook);
+  data.hooks[event] ??= [];
+  const hook = { ...(matcher !== undefined && { matcher }), hooks: [handler] };
+  if (!JSON.stringify(data.hooks[event]).includes(JSON.stringify(handler.command))) data.hooks[event].push(hook);
   writeJson(file, data);
   setGitExclude(project, rel, true);
-  return { file: rel, kind: 'codex-hook', command, created: !existed };
+  return { file: rel, created: !existed };
+}
+
+function applyCodexHook(project, command, skipped) {
+  const hook = addCodexHook(project, { event: 'PreToolUse', matcher: 'Bash', handler: { type: 'command', command } }, skipped, SKIP_HOOK_TRACKED);
+  return hook && { file: hook.file, kind: 'codex-hook', command, created: hook.created };
+}
+
+// DH-1618: the handlers a release's plugins add to .codex/hooks.json, each command with ${HB_HOOK_ROOT} set to the
+// absolute forward-slash path of the component's installed folder (Codex may run a hook from a subfolder).
+const COMPONENT_HOOK = 'codex-component-hook';
+const HOOK_KINDS = new Set(['codex-hook', COMPONENT_HOOK]);
+function componentHooks(project, release, dir) {
+  return Object.entries(release.codexHooks ?? {}).flatMap(([component, name]) => {
+    const root = path.join(stateDir(project), 'codex-hooks', component).replaceAll('\\', '/');
+    return Object.entries(readJson(path.join(dir, 'codex-hooks', component, name)).hooks).flatMap(([event, groups]) => groups.flatMap((g) =>
+      g.hooks.map((h) => ({ component, event, matcher: g.matcher, handler: { ...h, command: h.command.replaceAll('${HB_HOOK_ROOT}', root) } }))));
+  });
+}
+
+// The events hb writes to in .codex/hooks.json: the RTK hook's, the recorded component handlers' and the release's.
+function hookEvents(project, release, dir) {
+  const events = new Set(['PreToolUse', ...readLocal(project).entries.filter((e) => e.kind === COMPONENT_HOOK).map((e) => e.event)]);
+  try {
+    if (release?.codexHooks) for (const h of componentHooks(project, release, dir ?? releasePath(project, release.id))) events.add(h.event);
+  } catch { /* an unreadable release adds no event */ }
+  return [...events];
 }
 
 // The hook holds an absolute tool path, so it must not reach a commit.
@@ -252,7 +281,7 @@ function setGitExclude(project, rel, present) {
 function revertEntries(project, entries, warnings, skipHook = false) {
   for (const e of entries) {
     const file = path.join(project, e.file);
-    if (skipHook && e.kind === 'codex-hook') continue;
+    if (skipHook && HOOK_KINDS.has(e.kind)) continue;
     if (!exists(file) || git(project, 'ls-files', '--error-unmatch', e.file).ok) continue;
     if (e.kind === 'toml-block') {
       const rest = stripBlock(fs.readFileSync(file, 'utf8'));
@@ -260,12 +289,13 @@ function revertEntries(project, entries, warnings, skipHook = false) {
       if (rest.trim() || !e.created) fs.writeFileSync(file, rest);
       else fs.rmSync(file);
       setGitExclude(project, e.file, false);
-    } else if (e.kind === 'codex-hook') {
+    } else if (HOOK_KINDS.has(e.kind)) {
       if (hookInvalid(project)) { warnings.push(e.file); continue; }
+      const event = e.kind === 'codex-hook' ? 'PreToolUse' : e.event;
       const data = readJson(file);
-      const list = (data.hooks?.PreToolUse ?? []).filter((h) => !h.hooks?.some((x) => x.command === e.command));
-      if (data.hooks?.PreToolUse) data.hooks.PreToolUse = list;
-      if (!list.length) delete data.hooks?.PreToolUse;
+      const list = (data.hooks?.[event] ?? []).filter((h) => !h.hooks?.some((x) => x.command === e.command));
+      if (data.hooks?.[event]) data.hooks[event] = list;
+      if (!list.length) delete data.hooks?.[event];
       if (e.created && !Object.keys(data.hooks ?? {}).length && Object.keys(data).length <= 1) fs.rmSync(file);
       else writeJson(file, data);
       setGitExclude(project, e.file, false);
@@ -284,17 +314,20 @@ export function trackedCodexHook(project) {
   } catch { return { present: false }; }
 }
 
-function hookInvalid(project) {
+// Whether .codex/hooks.json cannot be read, or an event list hb writes to has the wrong shape.
+function hookInvalid(project, events = hookEvents(project)) {
   const file = path.join(project, '.codex/hooks.json');
   if (!exists(file)) return false;
   try {
     const data = readJson(file);
     const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
-    const list = data?.hooks?.PreToolUse;
     if (!object(data) || (data.hooks !== undefined && !object(data.hooks))) return true;
-    if (list === undefined) return false;
-    return !Array.isArray(list) || list.some((entry) => !object(entry) ||
-      (entry.hooks !== undefined && (!Array.isArray(entry.hooks) || entry.hooks.some((hook) => !object(hook)))));
+    return events.some((event) => {
+      const list = Object.hasOwn(data.hooks ?? {}, event) ? data.hooks[event] : undefined;
+      if (list === undefined) return false;
+      return !Array.isArray(list) || list.some((entry) => !object(entry) ||
+        (entry.hooks !== undefined && (!Array.isArray(entry.hooks) || entry.hooks.some((hook) => !object(hook)))));
+    });
   } catch { return true; }
 }
 
@@ -306,8 +339,9 @@ const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
 const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
 const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
 const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
+const SKIP_COMPONENT_HOOK_TRACKED = '.codex/hooks.json is tracked; component Codex hooks not added';
 export const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
-const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE]);
+const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE, SKIP_COMPONENT_HOOK_TRACKED]);
 
 // One plain action per skip above; a skip recorded by another release has none and is printed alone.
 const SKIP_ADVICE = new Map([
@@ -315,6 +349,7 @@ const SKIP_ADVICE = new Map([
   [SKIP_CONFIG_TRACKED, 'Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.'],
   [SKIP_HOOK_TRACKED, 'Untrack .codex/hooks.json and run hb sync, or add the RTK hook to it yourself.'],
   [SKIP_HOOK_JSON, 'Repair .codex/hooks.json, then run hb sync.'],
+  [SKIP_COMPONENT_HOOK_TRACKED, 'Untrack .codex/hooks.json and run hb sync, or add the component hooks to it yourself.'],
   [SKIP_HOOK_SHAPE, 'Repair .codex/hooks.json, then run hb sync.'],
   [RTK_SKIP, 'Run hb tools, then hb sync.'],
 ]);
@@ -329,7 +364,8 @@ export function liveSkips(project, release, local = readLocal(project)) {
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) live.add(SKIP_CONFIG_TRACKED);
   // A tracked file that already holds the RTK entry has nothing left to report.
   if (trackedCodexHook(project)?.present === false) live.add(SKIP_HOOK_TRACKED);
-  if (hookInvalid(project)) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
+  if (git(project, 'ls-files', '--error-unmatch', '.codex/hooks.json').ok) live.add(SKIP_COMPONENT_HOOK_TRACKED);
+  if (hookInvalid(project, hookEvents(project, release))) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
   const rtk = pinnedRtk(release);
   return (local.skipped ?? []).filter((skip) => {
     if (skip === RTK_SKIP) return Boolean(rtk) && (!toolInstalled('rtk', rtk) || !local.entries.some((e) => e.kind === 'codex-hook'));
@@ -337,21 +373,29 @@ export function liveSkips(project, release, local = readLocal(project)) {
   });
 }
 
-function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
+function applyLocal(project, release, dir, skipHook = hookInvalid(project, hookEvents(project, release, dir))) {
   const recorded = readLocal(project).entries;
   revertEntries(project, recorded, [], skipHook);
   const skipped = skipHook ? [SKIP_HOOK_SHAPE] : [];
   // A hook left in an unreadable file stays recorded so a later sync can still remove it.
-  const entries = skipHook ? recorded.filter((e) => e.kind === 'codex-hook') : [];
+  const entries = skipHook ? recorded.filter((e) => HOOK_KINDS.has(e.kind)) : [];
   if (release.agents.includes('codex')) {
     const policy = fs.readFileSync(path.join(dir, 'policy.md'), 'utf8');
     const cfg = applyCodexConfig(project, policy, skipped);
     if (cfg) entries.push(cfg);
     const rtk = pinnedRtk(release);
+    // Every entry of one apply shares `created`, so the last one reverted removes a file hb made.
+    const created = !exists(path.join(project, '.codex/hooks.json'));
     if (skipHook) { /* preserve malformed user file */ } else if (rtk && toolInstalled('rtk', rtk)) {
       const hook = applyCodexHook(project, `"${toolPath('rtk', rtk).replaceAll('\\', '/')}" hook codex`, skipped);
       if (hook) entries.push(hook);
     } else if (rtk) skipped.push(RTK_SKIP);
+    if (!skipHook) {
+      for (const h of componentHooks(project, release, dir)) {
+        const hook = addCodexHook(project, h, skipped, SKIP_COMPONENT_HOOK_TRACKED);
+        if (hook) entries.push({ file: hook.file, kind: COMPONENT_HOOK, component: h.component, event: h.event, matcher: h.matcher, command: h.handler.command, created });
+      }
+    }
   }
 
   setGitExclude(project, localExclude(project), true);
@@ -536,7 +580,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   if (conflicts.length) throw new Error(`activation refused, nothing written:\n  ${conflicts.join('\n  ')}`);
 
   const active = readActive(project);
-  const skipHook = hookInvalid(project);
+  const skipHook = hookInvalid(project, hookEvents(project, release, dir));
   const writes = { ...(prior?.files ?? {}) };
   for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = [...new Set([...[writes[rel] ?? []].flat(), hashFile(src)])];
   writeJson(pendingFile(project), { ...prior, target: id, from: active.release, action, files: writes });

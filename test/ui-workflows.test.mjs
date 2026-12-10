@@ -12,8 +12,12 @@ import { openUi } from '../src/ui.mjs';
 import { statePath } from '../src/names.mjs';
 import { LIMITS, WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { duration } from '../src/ui-flow.mjs';
+import { startRunsListing } from '../src/archon.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import {
-  EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
+  EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
 } from './ui-workflow-helpers.mjs';
 
 
@@ -612,6 +616,27 @@ test('no console running: the runs in progress from the run list come first with
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
 
+// DH-1693: a project whose runs ran under an Archon home of its own. With two fixture homes, each with its own run list
+// (archon-homes-fixture.mjs), and a journal whose launch row names the second, the Workflows page lists the runs in
+// progress of both homes like any other runs, and the second home's run keeps its task from the launch row.
+test('another Archon home: the runs in progress of a home the journal names are listed like any other', async (t) => {
+  const pin = '0.17.1-homes';
+  const s = await start(t, { pin, up: false, extra: { runList: (dir, homes) => startRunsListing(dir, { homes, timeout: 60000 }).wait() } });
+  placeStandIn(toolPath('archon', { version: pin, bin: { [PLATFORM]: 'archon' } }));
+  setEnv(t, 'NODE_OPTIONS', homesShim(path.join(s.b.root, 'stand-in')));
+  const other = path.join(s.b.root, 'own-base', 'hornbook-engines', pin);
+  const listed = (o) => ({ ...runObject({ codebase: { id: 'cb1' }, origin: s.checkout, ...o }), current_step_name: 'implement' });
+  homeRuns(path.join(process.env.ARCHON_HOME, 'hornbook-engines', pin), [listed({ id: ID(1), status: 'running', startedAt: 0 })]);
+  homeRuns(other, [listed({ id: ID(2), status: 'running', startedAt: MIN, message: 'no task named' }), listed({ id: ID(3), status: 'completed', startedAt: 2 * MIN })]);
+  writeJournal(s.dir, s.b, [{ run: ID(2), task: 'DH-1', archonHome: other }]);
+  const body = await page(s.url, '/p/shop/workflows');
+  assert.deepEqual([...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]), [ID(2), ID(1)], 'both homes\' runs in progress, newest first');
+  const row = body.slice(body.indexOf(`data-run="${ID(2)}"`)).split('</tr>')[0];
+  assert.match(row, /<span class="chip v-running">Running<\/span>/);
+  assert.match(row, /DH-1/, 'the task its launch row names');
+  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
+});
+
 for (const [name, opts, reads] of [
   ['a 0.14.0 pin', { pin: '0.14.0', version: '0.14.0' }, 0],
   ['no pin', { pin: null, version: '0.14.0' }, 0],
@@ -1005,6 +1030,21 @@ test('filter form and bad input: a GET task box carrying the other filters; inva
   }
 });
 
+// DH-1733: runs recorded before the workflow rename carry the old name; the filter counts them under the current one.
+test('renamed workflows: one chip per workflow under its current name, listing runs of both names, each row keeping its own name', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, [
+    { run: ID(560), task: 'DH-1', workflow: 'hornbook-groom', verdict: 'passed', at: iso(20 * MIN), cost: 1, usd: 1 },
+    { run: ID(561), task: 'DH-1', workflow: 'harness-groom', verdict: 'passed', at: iso(10 * MIN), cost: 1, usd: 1 },
+  ]);
+  const chipTexts = (body) => [...body.split('<div class="fchips" role="group" aria-label="Workflow">')[1].split('</div>')[0].matchAll(/<a class="fchip"[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
+  assert.deepEqual(chipTexts(await page(s.url, '/p/shop/workflows')), ['All', 'hornbook-groom'], 'one chip under the current name, none for the old one');
+  const chosen = await page(s.url, '/p/shop/workflows?workflow=hornbook-groom');
+  assert.deepEqual(runIds(chosen), [ID(560), ID(561)], 'choosing the chip lists the runs of both names');
+  const row = chosen.slice(chosen.indexOf(`<tr data-run="${ID(561)}"`)).split('</tr>')[0];
+  assert.match(row, /<a class="run-link"[^>]*>harness-groom<\/a>/, 'the old run still names harness-groom on its row');
+});
+
 // ---- DH-1472: one line per run, the Round / step column only with a run in progress, and today's strip ----
 
 const headers = (html) => [...html.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]);
@@ -1151,8 +1191,8 @@ test('available workflows', async (t) => {
   assert.match(section, /<h2>Available workflows<\/h2>/);
   const head = section.slice(section.indexOf('<thead>')).split('</thead>')[0];
   assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost']);
-  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Shipped', String(GROOM_IDS.length), 'not measured yet']);
-  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'Project', '1', 'not measured yet']);
+  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Hornbook', String(GROOM_IDS.length), 'not measured yet']);
+  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'This project', '1', 'not measured yet']);
   assert.ok(body.indexOf('<table class="runs"') < 0 || body.indexOf('<table class="runs"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
@@ -1173,7 +1213,7 @@ test('definition page', async (t) => {
   const s = await start(t, { up: false });
   catalogueProject(s.dir);
   const body = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
-  assert.match(body, /<h1>hornbook-groom <span class="badge">Shipped<\/span><\/h1>/);
+  assert.match(body, /<h1>hornbook-groom <span class="badge">Hornbook<\/span><\/h1>/);
   // DH-1688: one column of step cards, a round step once, the round steps framed under their cycle.
   assert.deepEqual(planIds(body), ['load', 'implement', 'review-a', 'review-b', 'fix', 'refine-check'], 'one card per step, in the order they run');
   assert.ok(!body.includes('class="flow-chart"') && !body.includes('class="flow-mode'), 'no lane chart and no Time view');
@@ -1210,6 +1250,49 @@ test('descriptions on three pages', async (t) => {
   const tidy = await page(s.url, '/p/shop/workflows/def/tidy');
   assert.match(aboutLine(tidy) ?? '', /^<span class="muted">no description<\/span>/, 'a workflow with none says so');
   assert.match(stepAbout(tidy, 'sweep'), /<span class="muted">no description<\/span>/);
+});
+
+// DH-1692: a project's own workflows in every layout Archon runs: in its own folder (Cori's diary-acceptance, described by
+// its `description:` key), at the root, in a pack, and from the project's own workflows component inside Hornbook's pack.
+const DIARY_YAML = `name: diary-acceptance
+description: Independent assessment of one integrated Diary task.
+nodes:
+  - id: input
+    bash: |
+      true
+  - id: verifier
+    depends_on: [input]
+    prompt: |
+      verify
+`;
+function ownWorkflowsProject(dir) {
+  catalogueProject(dir);
+  const root = path.join(dir, '.archon', 'workflows');
+  for (const [rel, text] of [['diary-acceptance/diary-acceptance.yaml', DIARY_YAML], ['nightly.yaml', TIDY_YAML.replace('tidy', 'nightly')], ['hornbook/diary-review/diary-review.yaml', TIDY_YAML.replace('tidy', 'diary-review')]]) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  }
+  // The active release's lock names the project's own workflows component beside the shipped one.
+  fs.writeFileSync(statePath(dir, 'releases', 'rel-1', 'harness.lock.json'), JSON.stringify({ components: {
+    workflows: { kind: 'workflows', source: { type: 'local', path: 'components/workflows' } },
+    'diary-workflows': { kind: 'workflows', source: { type: 'local', path: 'harness/workflows' } },
+  } }));
+}
+
+test('project workflows', async (t) => {
+  const s = await start(t, { up: false });
+  ownWorkflowsProject(s.dir);
+  const list = await page(s.url, '/p/shop/workflows');
+  const row = (name) => catalogueRow(list, name);
+  assert.deepEqual(row('diary-acceptance'), ['<a class="wf-link" href="/p/shop/workflows/def/diary-acceptance">diary-acceptance</a>', 'Independent assessment of one integrated Diary task.', 'This project', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
+  assert.equal(row('nightly')[2], 'This project', 'a workflow at the root');
+  assert.equal(row('tidy')[2], 'This project', 'a workflow in a pack of its own');
+  assert.equal(row('diary-review')[2], 'This project', 'a workflow from the project\'s own workflows component');
+  assert.equal(row('hornbook-groom')[2], 'Hornbook', 'a workflow Hornbook ships');
+  const def = await page(s.url, '/p/shop/workflows/def/diary-acceptance');
+  assert.match(def, /<h1>diary-acceptance <span class="badge">This project<\/span><\/h1>/);
+  assert.match(def, /Read from <code>\.archon\/workflows\/diary-acceptance\/diary-acceptance\.yaml<\/code>/);
+  assert.deepEqual(planIds(def), ['input', 'verifier'], 'every step has its card, in the order they run');
 });
 
 test('measured', async (t) => {

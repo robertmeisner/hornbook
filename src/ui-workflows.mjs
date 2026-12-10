@@ -32,7 +32,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], launches: new Map(), launched: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -41,6 +41,8 @@ export function readJournal(dir) {
     if (invalid) { out.unreadable++; continue; }
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
+    // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
+    if (typeof row.archonHome === 'string' && row.archonHome) out.homes.add(row.archonHome);
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
     else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
   }
@@ -492,16 +494,17 @@ ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.
 // its workflow, its verdict), so only the shown page's run records are read. An invalid value is ignored.
 export const VERDICTS = ['passed', 'blocked', 'failed', 'paused', 'interrupted', 'retired', 'running', 'queued', 'pending'];
 const FILTERS = ['task', 'workflow', 'verdict'];
-const journalWorkflows = (journal) => [...new Set([...journal.verdicts, ...journal.launches.values()].map((r) => r.workflow).filter((w) => typeof w === 'string' && w))].sort();
+const journalWorkflows = (journal) => [...new Set([...journal.verdicts, ...journal.launches.values()].map((r) => r.workflow).filter((w) => typeof w === 'string' && w).map(currentWorkflow))].sort();
 function listQuery(query, workflows) {
   const get = (k) => String(query?.get(k) ?? '').trim();
   const task = get('task');
   return {
     page: /^[1-9]\d{0,8}$/.test(get('page')) ? Number(get('page')) : 1, task: task.length <= 64 && TASK.test(task) ? task : null,
-    workflow: workflows.includes(get('workflow')) ? get('workflow') : null, verdict: VERDICTS.includes(get('verdict')) ? get('verdict') : null,
+    workflow: workflows.includes(currentWorkflow(get('workflow'))) ? currentWorkflow(get('workflow')) : null, verdict: VERDICTS.includes(get('verdict')) ? get('verdict') : null,
   };
 }
-const matches = (f, row) => FILTERS.every((k) => !f[k] || row[k] === f[k]);
+// DH-1733: a run recorded under a workflow's old name counts under its current name; its row keeps the old one.
+const matches = (f, row) => FILTERS.every((k) => !f[k] || (k === 'workflow' ? currentWorkflow(row[k]) : row[k]) === f[k]);
 function listHref(project, f, page) {
   const q = new URLSearchParams([...FILTERS.filter((k) => f[k]).map((k) => [k, f[k]]), ...(page ? [['page', String(page)]] : [])]).toString();
   return esc(`/p/${encodeURIComponent(project.key)}/workflows${q ? `?${q}` : ''}`);
@@ -556,11 +559,13 @@ function pager(project, list, total) {
   return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
 }
 
+// DH-1692: where a workflow comes from, as a person says it.
+const SOURCE = { shipped: 'Hornbook', project: 'This project' };
 const defHref = (project, name) => `/p/${encodeURIComponent(project.key)}/workflows/def/${encodeURIComponent(name)}`;
-// DH-1426: every installed workflow, shipped and the project's own, with no task or run needed.
+// DH-1426: every installed workflow, Hornbook's and the project's own, with no task or run needed.
 function catalogue(project, defs, figures) {
   const row = (d) => `<tr data-workflow="${esc(d.name)}"><td><a class="wf-link" href="${defHref(project, d.name)}">${esc(d.name)}</a></td>
-<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${word(d.source)}</td>
+<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${SOURCE[d.source]}</td>
 <td class="num">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td>${esc(usualText(figures.get(d.name)))}</td></tr>`;
   const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
     : '<p class="empty">No workflows are installed in this project.</p>';
@@ -598,7 +603,7 @@ function definitionView(project, ctx, name) {
   if (!found) return null;
   const figures = usualFigures(readJournal(project.dir), runRecordReader(project.dir), [name], ctx).get(name);
   const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(name)}</p>
-<h1>${esc(name)} ${badge(word(found.source))}</h1>`;
+<h1>${esc(name)} ${badge(SOURCE[found.source])}</h1>`;
   if (!found.definition) return `${head}<p class="unavailable">Workflow definition is unavailable: ${esc(found.error)}.</p>`;
   const byId = new Map(found.definition.nodes.map((n) => [n.id, n]));
   const graph = buildGraph({ definition: found.definition, events: [], run: null, record: null, now: ctx.now });

@@ -19,6 +19,8 @@ import { openUi } from '../src/ui.mjs';
 import { listArgs } from '../src/ui-backlog.mjs';
 import { ledgerTip, readProject, splitWaiting } from '../src/ui-project.mjs';
 import { pageReader, runScript } from '../src/ui-reads.mjs';
+import { shell } from '../src/ui-shell.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -132,7 +134,7 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   // DH-1396: the console link opens in a new tab and says so; the Backlog board link stays in this tab.
   const consoleTag = /<a [^>]*href="\/p\/shop\/open\/console"[^>]*>/.exec(foot)?.[0] ?? '';
   assert.ok(consoleTag.includes('target="_blank"') && consoleTag.includes('rel="noopener noreferrer"'), consoleTag);
-  assert.match(consoleTag, /aria-label="[^"]*\(opens in a new tab\)"/, consoleTag);
+  assert.ok(!consoleTag.includes('aria-label'), `the visible text names the link, the new tab included (DH-1737): ${consoleTag}`);
   const boardTag = /<a [^>]*href="\/p\/shop\/open\/board"[^>]*>/.exec(foot)?.[0] ?? '';
   assert.ok(boardTag && !boardTag.includes('target='), `the Backlog board link opens in this tab: ${boardTag}`);
   assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
@@ -292,7 +294,7 @@ test('the shell carries its Light, Dark and Green palettes, visible focus and si
   assert.match(css, /:root\[data-theme=green\]\{[^}]*--bg:#ffffff;[^}]*--accent:#00463c;[^}]*--brand:#e6f5c8;--band:#00463c;/, 'Green on a light system is the deep green with its band');
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\[data-theme=green\]\{[^}]*--bg:#0b1714;[^}]*--accent:#2bb39a;[^}]*--brand:#c9ec9a;/, 'Green on a dark system is the bright green on green-black');
   assert.match(css, /:root\[data-theme=green\] \.sidebar\{background:var\(--band\)/, 'only Green paints the sidebar band');
-  assert.match(body, /<div class="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" aria-pressed="false">Light<\/button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark<\/button><button type="button" data-theme-choice="green" aria-pressed="false">Green<\/button><\/div>/, 'the served page offers exactly Light, Dark and Green');
+  assert.match(body, /<div class="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="auto" aria-pressed="false">Auto<\/button><button type="button" data-theme-choice="light" aria-pressed="false">Light<\/button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark<\/button><button type="button" data-theme-choice="green" aria-pressed="false">Green<\/button><\/div>/, 'the served page offers exactly Auto, Light, Dark and Green');
   assert.match(css, /\.brand\{[^}]*color:var\(--brand\)/, 'the brand word takes the brand colour');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
   assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr[;}]/, 'a narrow window lays the shell out as one column');
@@ -542,7 +544,7 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const url = await pageUrl(out);
   const landing = await readPage(url);
   assert.ok(!/unavailable/i.test(/<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(landing)?.[1] ?? ''), 'the footer names nothing unavailable');
-  assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer" aria-label="Archon console (opens in a new tab)"'), 'the console link is the open route, opened in a new tab');
+  assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer">'), 'the console link is the open route, opened in a new tab');
   assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
   assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the healthy project is served');
@@ -937,7 +939,24 @@ test('the sidebar nav follows the mockup order with Tasks current, no Board or B
   assert.equal(await run, 0);
 });
 
-test('the sidebar brand reads Hornbook with the embedded logo, and the labelled Project switcher names each project, with All projects only with several', async (t) => {
+// DH-1737: the shell is called in-process; no server is started.
+test('with one project the switcher lists All projects first, selected only on /overview, and the console and board links say what they start and where they open', () => {
+  const p = { key: 'shop', name: 'shop', menu: [] };
+  const page = (view, all) => shell([p], p, view, '', { views: REGISTERED, pagePort: 1, running: 0, all });
+  const options = (html) => [.../<select id="project-switcher"[^>]*>([\s\S]*?)<\/select>/.exec(html)[1].matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)].map((m) => [m[3], m[1], Boolean(m[2])]);
+  assert.deepEqual(options(page('overview', true)), [['All projects', '/overview', true], ['shop', '/p/shop/overview', false]], 'on /overview All projects is first and selected');
+  assert.deepEqual(options(page('tasks', false)), [['All projects', '/overview', false], ['shop', '/p/shop/tasks', true]], 'on /p/shop/tasks the project is selected');
+  const html = page('tasks', false);
+  const visible = (href) => [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].find((m) => m[1] === href)?.[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() ?? '';
+  const cons = visible('/p/shop/open/console');
+  assert.match(cons, /^Archon console\b/, cons);
+  assert.ok(cons.includes('Starts') && cons.includes('new tab'), `the console link says it starts the console and opens a new tab: ${cons}`);
+  const board = visible('/p/shop/open/board');
+  assert.match(board, /^Backlog board\b/, board);
+  assert.ok(board.includes('Starts') && board.includes('this tab'), `the board link says it starts the board and opens in this tab: ${board}`);
+});
+
+test('the sidebar brand reads Hornbook with the embedded logo, and the labelled Project switcher names All projects and each project', async (t) => {
   const box = boxFor('brand');
   const a = install(shopFixture(), { name: 'shop' });
   const b = install(labFixture(), { name: 'lab' });
@@ -947,12 +966,12 @@ test('the sidebar brand reads Hornbook with the embedded logo, and the labelled 
   const one = await readPage(await pageUrl(out1));
   assert.match(one, /<span class="brand"><img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>Hornbook<\/span>/, 'the brand reads Hornbook beside its embedded logo');
   assert.ok(!/<img[\s>]/i.test(withoutBrand(one)) && !/\ssrc=/i.test(withoutBrand(one)), 'the logo is no outside asset and no other image is shown');
-  // DH-1271: one project has the mockup's labelled dropdown too, with its name only and no All projects.
+  // DH-1271: one project has the mockup's labelled dropdown too, with its name only; DH-1737: All projects leads it.
   assert.equal((one.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project gives one switcher');
   assert.match(one, /<label class="project-switcher"><span>Project<\/span><select id="project-switcher"/, 'the switcher sits in a label reading Project');
   const single = section(one, /<select id="project-switcher"[^>]*>([\s\S]*?)<\/select>/, 'a switcher');
-  assert.deepEqual([...single.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]), ['shop'], 'one option, the project name only');
-  assert.ok(!one.includes('All projects') && !one.includes('(rel-1)') && !one.includes('project-note'), 'no All projects, no release and no chip');
+  assert.deepEqual([...single.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1]), ['All projects', 'shop'], 'All projects, then the project name only');
+  assert.ok(!one.includes('(rel-1)') && !one.includes('project-note'), 'no release and no chip');
   signals1.emit('SIGINT');
   assert.equal(await run1, 0);
   const out2 = output();

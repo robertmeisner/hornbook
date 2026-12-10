@@ -415,7 +415,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
     needsYou: [{ id: 'DH-1', outcome: 'Acceptance' }, { id: 'DH-2', outcome: 'PO approval' }],
     done: [{ id: 'DH-3' }, { id: 'DH-4' }, { id: 'DH-5' }], runs: [run], metrics: headlineReader(0.75, 4.2),
   });
-  const body = await shop.render();
+  const body = await shop.render(true);
   assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
   assert.match(body, /<section class="ov-panel ov-done" id="done">/, 'the done figure links the list on this page');
   const open = await settleView(() => shop.render(false, [], 'quality=1'));
@@ -469,9 +469,9 @@ test('with ?quality=1, while the 7-day report or the weekly reads are pending, t
 test('when Archon\'s run list cannot be read, Running and Paused show the unknown placeholder, not 0', async () => {
   const shop = inProcess('shop');
   const runCells = (body) => summaryOf(body)[0].slice(2, 4);
-  assert.deepEqual(runCells(await shop.render()), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
+  assert.deepEqual(runCells(await shop.render(true)), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
   const ctx = { now: T0, ownRuns: async () => ({ error: 'archon: connection refused' }) };
-  const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['p', 'shop', 'overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   const missing = '<span class="gap">missing</span>';
   assert.deepEqual(runCells(body), [['/p/shop/workflows', missing], ['/p/shop/workflows', missing]], 'the unknown placeholder the rate and cost use, never 0');
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');

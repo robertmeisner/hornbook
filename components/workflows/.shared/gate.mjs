@@ -1081,16 +1081,17 @@ function touchContext(base) {
   return { diff: diff === null ? null : new Set(diff.split('\n').filter(Boolean)), files };
 }
 
-// true when the identity's file or a module its relative imports reach is in the diff, false when the walk finished under the
-// caps and nothing is, null when the identity is no repository file, the base is unusable or a cap was reached.
-// shortcut: a text read of import, export-from and require literals; a dynamic or computed specifier is not followed, which only
-// keeps a failure labelled `regression`, never `flaky`.
+// true when the identity's file or a module its relative imports reach is in the diff, or one of those files names a diff path in
+// a whole string literal (DH-1796), as written from the repository root or relative to its own folder; false when the walk
+// finished under the caps and nothing is; null when the identity is no repository file, the base is unusable or a cap was reached.
+// shortcut: a text read of literals; a dynamic or computed specifier is not followed and a path built from segments, a template
+// with `${` or a literal holding a quote or backslash is not seen, so such a failure keeps the `flaky` label; read the code when it matters.
 function touchedBy(id, { diff, files }) {
   if (!diff || !files || typeof id !== 'string' || id.includes('\\') || id.includes('\0') || path.posix.isAbsolute(id)) return null;
   const start = path.posix.normalize(id);
   if (start === '.' || start === '..' || start.startsWith('../') || !files.has(start)) return null;
   const seen = new Set([start]), queue = [start];
-  let specifiers = 0, capped = false;
+  let specifiers = 0, capped = false, named = false;
   for (let read = 0; queue.length; read++) {
     if (read >= CLOSURE_FILES) { capped = true; break; }
     const current = queue.shift();
@@ -1098,6 +1099,11 @@ function touchedBy(id, { diff, files }) {
     let text;
     try { text = fs.readFileSync(current, 'utf8'); } catch { return null; }
     const found = [...text.matchAll(/\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"])([^'"\n]+)\1/g), ...text.matchAll(/\bimport\s*(['"])([^'"\n]+)\1/g), ...text.matchAll(/\brequire\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g)].map((m) => m[2]);
+    // Every quote starts a candidate (a lookahead), so an apostrophe in prose never hides a path literal later on its line.
+    for (const [, , value] of text.matchAll(/(?=(['"`])([^'"`\n\\]+)\1)/g)) {
+      if (value.includes('${') || value.startsWith('/')) continue;
+      if (diff.has(path.posix.normalize(value)) || diff.has(path.posix.join(path.posix.dirname(current), value))) named = true;
+    }
     specifiers += found.length;
     if (specifiers > CLOSURE_SPECIFIERS) { capped = true; break; }
     for (const spec of found) {
@@ -1108,7 +1114,7 @@ function touchedBy(id, { diff, files }) {
       if (!seen.has(member)) { seen.add(member); queue.push(member); }
     }
   }
-  if ([...seen].some((x) => diff.has(x))) return true;
+  if (named || [...seen].some((x) => diff.has(x))) return true;
   return capped ? null : false;
 }
 
@@ -1116,7 +1122,7 @@ function touchedBy(id, { diff, files }) {
 // step's own folder under the run, so a later step or fix round never overwrites the evidence a recovered record names.
 // A check whose every named failing test passed at the claim baseline and passes alone counts as passed (DH-1240): the record
 // keeps the suite's exit in suiteExitCode and the tests in loadSensitive. A failure whose fingerprint the project's record holds
-// (DH-1245) is `known` when the change touches neither the test nor its imports: it runs nowhere, and it counts like a suite-only one.
+// (DH-1245) is `known` when the change touches neither the test, its imports nor a file they name: it runs nowhere, and it counts like a suite-only one.
 async function classify(root, tiers, results, seconds, env, baselineFor, { folder = 'required-check', owesSuite = false } = {}) {
   const dir = path.resolve(root, 'classification');
   const own = path.join(dir, folder);
@@ -1200,7 +1206,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
       baseline: 'Failed at the claim baseline too: this change did not cause it. Do not repair it unless the task covers it; when it keeps the checks failing, report it as a coordinator: item that names the test.',
       'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is. When every failing test of a check passes alone, the check counts as passed and the test is recorded under loadSensitive.',
       regression: 'Passed at the claim baseline and fails when run alone: caused by this change. Repair it first.',
-      flaky: 'Passed at the claim baseline and fails when run alone, but this change does not touch the test or the modules it imports. Do not repair it. Report a coordinator: item that names the test and asks for a retry, which runs the checks again.',
+      flaky: 'Passed at the claim baseline and fails when run alone, but this change does not touch the test, the modules it imports or a file they name. Do not repair it. Report a coordinator: item that names the test and asks for a retry, which runs the checks again.',
       unknown: 'Inspect logs and restore missing or ambiguous evidence.',
     }[item.classification];
     evidence.push(item);

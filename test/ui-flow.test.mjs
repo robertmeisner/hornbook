@@ -74,7 +74,7 @@ test('bookkeeping in place', () => {
     assert.match(mark, /data-lane="Gates"/, `${id} sits in the Gates lane`);
     assert.match(mark, new RegExp(`data-level="${level}"`), `${id} sits at its level ${level}`);
     assert.ok(!mark.includes('class="name"'), `${id}'s mark shows no name`);
-    assert.match(mark, /class="s-icon i-completed"/, `${id}'s mark shows its state by its sign`);
+    assert.match(mark, /class="sign-icon sign-done"/, `${id}'s mark shows its state by its sign`);
     assert.match(mark, new RegExp(`title="${id}, done`), `${id}'s hover text names it and its state in words (DH-1794)`);
     const at = phone.match(new RegExp(`<li class="fl-level[^"]*" data-level="${level}">((?:(?!</li>)[\\s\\S])*)</li>`))?.[1] ?? '';
     assert.ok(at.includes(`data-phone="${id}"`), `${id} is an item at level ${level} of the phone list`);
@@ -148,8 +148,8 @@ test('rounds', () => {
   const html = renderFlow(cycle(), 'run', { chips });
   const bands = [...html.matchAll(/<div class="band pos w" data-round="(\d+)"[^>]*><span class="band-label">([\s\S]*?)<\/span><\/div>/g)];
   assert.deepEqual(bands.map((m) => m[1]), ['1', '2'], 'a band for each round that ran, none for round 3');
-  assert.match(bands[0][2], /^Round 1 <span class="chip round-chip v-blocked">1 blocker<\/span>$/);
-  assert.match(bands[1][2], /^Round 2 <span class="chip round-chip v-passed">approved<\/span>$/);
+  assert.match(bands[0][2], /^Round 1 <span class="sign sign-failed"><span class="sign-icon" aria-hidden="true">✕<\/span>1 blocker<\/span>$/);
+  assert.match(bands[1][2], /^Round 2 <span class="sign sign-done"><span class="sign-icon" aria-hidden="true">✓<\/span>approved<\/span>$/);
   const brackets = [...html.matchAll(/<div class="cycle pos w" data-cycle="[^"]*"[^>]*>([^<]*)<\/div>/g)].map((m) => m[1]);
   assert.deepEqual(brackets, ['refine-cycle · limit 3 · settled in round 2'], 'one bracket naming the cycle, its limit and the round it settled in');
   const skipped = [...html.matchAll(/<p class="muted round-skip" data-round="(\d+)">([^<]*)<\/p>/g)];
@@ -305,7 +305,7 @@ test('states in words', () => {
   assert.match(mark, /title="tidy, not yet/, 'a bookkeeping mark carries its word in its hover text');
   assert.ok(!text(mark).includes('not yet'), 'and shows only its sign');
   assert.match(text(phoneOf('tidy')), /\bnot yet\b/, 'its phone item says its word');
-  assert.match(html, /<span class="s-icon i-running" title="running now">/, "an icon's hover text is its word");
+  assert.match(html, /<span class="sign-icon sign-running" title="running now">/, "an icon's hover text is its word");
 });
 
 // Settled in round 2 (round 3 not needed), two steps side by side in each round.
@@ -361,7 +361,7 @@ test('phone', () => {
   assert.ok(pair && pair[2].includes('data-phone="risk-r1"') && pair[1].includes('fl-bracket'), 'the two parallel steps sit under one bracket');
   assert.equal(levels.filter((m) => m[1].includes('fl-bracket')).length, 1, 'only that level is bracketed');
   assert.ok(!list.includes('fl-gates'), 'a run counts no gates line');
-  assert.match(list, /class="fl-step st-completed fl-quiet" data-phone="provenance"/, 'a bookkeeping step is a small item of its own (DH-1793)');
+  assert.match(list, /class="fl-step sign-done fl-quiet" data-phone="provenance"/, 'a bookkeeping step is a small item of its own (DH-1793)');
   assert.match(FLOW_STYLE, /(^|[}\n])\.flow-list\{display:none/, 'the list is hidden on a wide screen');
   const phone = FLOW_STYLE.slice(FLOW_STYLE.indexOf('@media (max-width:760px){'));
   assert.ok(phone.length > 30, 'a phone rule');

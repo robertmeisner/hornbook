@@ -9,7 +9,7 @@
 // of the board, from the kept `list --all` read and the Workflows run states.
 import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, readCreated, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, chip, criterionLine, dateTime, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
+import { badge, byStage, chip, criterionLine, dateTime, details, escapeHtml as esc, howLink, markdown, sign, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { findTasks } from './ui-find.mjs';
 import { historyCard, historyRuns } from './ui-history.mjs';
@@ -188,7 +188,7 @@ function runsCard(project, taskId, history, ctx) {
   const known = new Set(rows.map((r) => r.run));
   const all = [...rows, ...historyRuns(history).filter((r) => !known.has(r.run))]
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-  const line = (r) => `<li><a class="run-link" href="${runHref(project, r.run)}">${esc(`${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)}</a> ${esc(r.workflow ?? '')}${r.verdict ? ` <span class="verdict v-${esc(r.verdict)}">${esc(r.verdict)}</span>` : ''} ${dateTime(r.at)}</li>`;
+  const line = (r) => `<li><a class="run-link" href="${runHref(project, r.run)}">${esc(`${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)}</a> ${esc(r.workflow ?? '')}${r.verdict ? ` ${sign(r.verdict)}` : ''} ${dateTime(r.at)}</li>`;
   const list = all.length ? all.map(line).join('') : '<li class="empty">No recorded runs for this task.</li>';
   return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }

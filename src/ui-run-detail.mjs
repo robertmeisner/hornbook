@@ -578,7 +578,7 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .sources{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}.sources li{padding:2px 8px;border-radius:7px;background:var(--panel-2)}.sources li.unavailable{margin:0}
 .search{display:flex;gap:8px;margin:0 0 8px}.search input{flex:1;max-width:420px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
 .search button{padding:6px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;cursor:pointer}
-.log{list-style:none;margin:0;padding:0;font-size:13px}.log .e{display:grid;grid-template-columns:70px 160px 1fr;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
+.log{list-style:none;margin:0;padding:0;font-size:13px}.log .e{display:grid;grid-template-columns:70px 160px minmax(0,1fr);gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
 .log time{color:var(--muted);font-variant-numeric:tabular-nums}.e-step{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
 .e-body p{margin:0}.msg{white-space:pre-wrap}.thought{white-space:pre-wrap;color:var(--muted);font-style:italic}
 .e-body pre,.viewer pre{margin:6px 0 0;padding:8px 10px;background:var(--panel-2);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:480px;overflow:auto}
@@ -589,5 +589,5 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .md{max-width:860px;line-height:1.55}.md code{padding:1px 5px;border-radius:5px;background:var(--panel-2);font-size:12.5px}
 tr.missing td{color:var(--warn)}
 .log-fold>summary,.artifacts-fold>summary{cursor:pointer;font-weight:650;font-size:14px;margin:0 0 8px}
-@media (max-width:760px){.log .e{grid-template-columns:auto 1fr}.log .e-body{grid-column:1/-1}.run-detail{overflow-x:auto}.run-detail table{min-width:640px}.run-detail td,.run-detail th{overflow-wrap:normal}}
+@media (max-width:760px){.log .e{grid-template-columns:auto minmax(0,1fr)}.log .e-body{grid-column:1/-1}.run-detail{overflow-x:auto}.run-detail table{min-width:640px}.run-detail td,.run-detail th{overflow-wrap:normal}}
 `;

@@ -19,7 +19,7 @@ const ARGS_WIDTH = 400;
 const LINUX = process.platform === 'linux';
 
 // Where dumps go: HB_TEST_STALL_DIR, else stall-dumps under the test root (test/run-suite.mjs names the folder for a run that has results).
-export const stallFolder = (env, home) => (env.HB_TEST_STALL_DIR ? path.resolve(env.HB_TEST_STALL_DIR) : path.join(testRoot(env, home), 'stall-dumps'));
+export const stallFolder = (env, home, facts) => (env.HB_TEST_STALL_DIR ? path.resolve(env.HB_TEST_STALL_DIR) : path.join(testRoot(env, home, facts), 'stall-dumps'));
 
 // A recursive listing of dir, level by level: size, modification time and path, nothing below a .git folder, at most max entries.
 export function listFolder(dir, max = MAX_ENTRIES) {

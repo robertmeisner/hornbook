@@ -8,6 +8,7 @@ import { providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
+import { memoryTmpDecision, memoryTmpFacts, memoryTmpLine } from './run-memory-tmp.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
 import { checkSetupLine, lastCheckSetup } from './lfs-setup.mjs';
@@ -31,6 +32,7 @@ export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
+import { recordLines, runRecords } from './run-records.mjs';
 import { loadManifest } from './manifest.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
@@ -738,7 +740,8 @@ export function loadWarning({ load15, cores, running }) {
   return `load: the 15-minute load average is ${Math.round(load15 * 10) / 10} on ${cores} cores while ${n} run${n === 1 ? ' is' : 's are'} running or paused; a check that fails or times out now may have failed from load rather than from a defect`;
 }
 
-export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date() } = {}) {
+// `records` (DH-1650) adds the disk the run records use; hb doctor sets it, hb apply leaves it off and pays no walk.
+export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date(), records = false } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins } = external;
   // The relocation command's parts: the active release's Archon binary, its engine home and the provider that home holds.
   const { relocation = () => {
@@ -762,6 +765,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.localRemote = localRemoteStatus(project);
   const { available, reason, providers } = protectedAdmission(project, env);
   report.stepBoundary = { available, ...(reason && { reason }), providers };
+  // DH-1731: whether runs here get a temp folder in memory, its free space or the reason they do not.
+  report.memoryTmp = memoryTmpDecision(external.memoryTmp ?? memoryTmpFacts(project, env));
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.
   report.probes = probeStatus(project);
   report.probeReminder = probeReminder(project, { now });
@@ -827,6 +832,10 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const cli = probe.cli?.();
   if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
+  if (records) {
+    try { report.records = (external.records ?? (() => runRecords(project, { env, now })))(); }
+    catch (e) { report.records = { unavailable: e.message.split('\n')[0].trim() }; }
+  }
   // Local provider files only, read-only: the remaining subscription quota and its reset, and the 80%/95% warnings.
   try {
     const { rows } = readQuota({ env, now: now().getTime() });
@@ -1011,6 +1020,7 @@ export function printDoctor(r) {
   if (r.hb) console.log(originLine(r.hb));
   if (r.platform) console.log(`platform ${r.platform.platform}; supported ${r.platform.supported.join(', ') || 'any'}`);
   if (r.stepBoundary) console.log(boundaryLine(r.stepBoundary));
+  if (r.memoryTmp) console.log(memoryTmpLine(r.memoryTmp));
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
   // The same rows hb brief prints, after the spend line; a hand-built report may carry none.
   if (r.quota) {
@@ -1018,6 +1028,7 @@ export function printDoctor(r) {
     else for (const row of r.quota.rows ?? []) console.log(`quota ${quotaLine(row)}`);
   }
   for (const line of profileLines(r.profiles)) console.log(line);
+  if (r.records) for (const line of recordLines(r.records)) console.log(line);
   for (const [service, last] of Object.entries(r.probes ?? {})) {
     console.log(last ? `probe ${service} ${last.time} ${last.version ?? 'unknown'} ${last.result}` : `probe ${service} never`);
   }

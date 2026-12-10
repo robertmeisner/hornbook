@@ -51,6 +51,31 @@ test('dense time', () => {
   assert.deepEqual(ids(html, 'data-node').sort(), every.slice().sort(), 'the Flow bar stays the one flow-bar per step');
 });
 
+// DH-1795: a running run, implement at 41 s and every later step not started: the waiting steps follow in flow order
+// and implement leaves them room.
+test('dense time waiting', () => {
+  const before = new Set(['provenance']);
+  const running = { nodes: graph.nodes.map((n) => (before.has(n.id) ? { ...n, durationMs: 1000 }
+    : n.id === 'implement' ? { ...n, state: 'running', durationMs: 41_000 } : { ...n, state: 'pending', durationMs: null })) };
+  const html = renderFlow(running, 'run');
+  const time = html.slice(html.indexOf('<div class="time-chart"'));
+  assert.ok(html.includes('<div class="time-chart"'), 'the run offers Time');
+  const track = pxOf(time.match(/class="time-chart" style="([^"]*)"/)[1], 'track');
+  const box = new Map([...time.matchAll(/class="time-bar [^"]*" data-time-node="([^"]+)"[^>]*style="([^"]*)"/g)]
+    .map((m) => [m[1], { x: Number(m[2].match(/--tx:([\d.]+)%/)[1]), w: Number(m[2].match(/--tw:([\d.]+)%/)[1]) }]));
+  assert.equal(box.size, drawn.length, 'one Time bar per drawn step');
+  const links = [...time.matchAll(/data-time-from="([^"]+)" data-time-to="([^"]+)"/g)].map((m) => [m[1], m[2]]);
+  assert.ok(links.length >= drawn.length, `a line for each wait (${links.length})`);
+  for (const [a, b] of links) {
+    const end = box.get(a).x + box.get(a).w;
+    assert.ok(box.get(b).x >= end - 0.02, `${b} starts at ${box.get(b).x}%, after ${a} ends at ${end}%`);
+  }
+  const after = box.get('implement-continue').x + box.get('implement-continue').w;
+  assert.ok(box.get('review-r1').x >= after - 0.02, `review-r1 starts at ${box.get('review-r1').x}%, after implement-continue ends at ${after}%`);
+  const wide = (box.get('implement').w * track) / 100;
+  assert.ok(wide <= 480.5, `implement's bar is ${wide} px, at most half the 960 px box`);
+});
+
 // The owner's 2026-12-05 browser look at 30ad38b85: overlapping cycle captions at 1440 px, and at 390 px a missing
 // final-gate and a hidden Time unavailable line.
 const boxOf = (s) => [Number(s.match(/--fx:([\d.]+)%/)[1]), Number(s.match(/--fw:([\d.]+)%/)[1])];

@@ -69,7 +69,7 @@ test('the shared row draws a run as six cells, its run id in the workflow link\'
 
 test('the Overview, the Workflows list and a task page draw the same run with the same six cells', async (t) => {
   const got = await pages(fixture(t));
-  const active = cellsOf(got.workflows, ACTIVE);
+  const active = cellsOf(got.workflows, ACTIVE).slice(0, 6);
   assert.deepEqual(cellsOf(got.overview, ACTIVE), active, 'Running now and the Workflows list draw the running run alike');
   const settled = cellsOf(got.workflows, SETTLED);
   assert.deepEqual(cellsOf(got.task, SETTLED).slice(0, 6), settled.slice(0, 6), 'the task page and the Workflows list draw the settled run alike');

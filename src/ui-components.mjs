@@ -69,11 +69,12 @@ export function dateText(iso) {
 }
 // A <time> element showing dateText.
 export const dateTime = (iso) => (iso ? `<time datetime="${esc(iso)}">${esc(dateText(iso))}</time>` : '');
-// How long before `nowMs` the ISO time was ("5 min ago", "3 h ago", "2 d ago"), the full time in the title.
-export function ago(iso, nowMs) {
+// How long before `nowMs` the ISO time was ("5 min ago", "3 h ago", "2 d ago"); DH-1766: the title gives the exact time
+// as `9 Dec 2026, 04:10 UTC`, after `what` (such as `Started`) when given.
+export function ago(iso, nowMs, what = '') {
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return dash(iso ? `unreadable time ${iso}` : 'no time recorded');
   const min = Math.max(0, Math.floor((nowMs - at) / 60000));
   const text = min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`;
-  return `<time datetime="${esc(iso)}" title="${esc(iso)}">${text}</time>`;
+  return `<time datetime="${esc(iso)}" title="${esc(`${what ? `${what} ` : ''}${dateText(iso)} UTC`)}">${text}</time>`;
 }

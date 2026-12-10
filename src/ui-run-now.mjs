@@ -4,9 +4,8 @@
 import { decisionWaitOf } from './archon.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { currentWorkflow } from './names.mjs';
-import { escapeHtml as esc } from './ui-components.mjs';
+import { ago, dash, escapeHtml as esc } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
-import { ago, dash } from './ui-run-detail.mjs';
 import { LIMITS, median, objectMeta } from './ui-workflows.mjs';
 
 const ROUND = /^(.*)-r(\d+)$/;

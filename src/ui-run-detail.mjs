@@ -10,23 +10,13 @@ import { archonBase } from './archon-home.mjs';
 import { isInsideDir } from './evidence.mjs';
 import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, normalizeArchonStep, readArchonLog, readClaudeStep, resolveStepBinding } from './metrics-tools.mjs';
 import { checkoutOf } from './report.mjs';
-import { chip, escapeHtml as esc, howLink, table } from './ui-components.mjs';
+import { ago, chip, dash, escapeHtml as esc, howLink, table } from './ui-components.mjs';
 import { bareFileName } from './util.mjs';
 
 export const DETAIL_LIMITS = { entries: 2000, text: 20000, files: 2000, fileBytes: 4 << 20, depth: 64 };
 const object = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const label = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
 const stampOf = (v) => { const ms = typeof v === 'number' ? v : Date.parse(v); return Number.isFinite(ms) ? ms : null; };
-// DH-1322: an empty value is a dash with its reason on hover, and a time is relative with the full time on hover.
-// shortcut: local to the Workflows and run pages until DH-1319's shared helpers land in ui-components.mjs, then use those.
-export const dash = (reason) => `<span class="dash" title="${esc(reason)}">—</span>`;
-export function ago(at, nowMs) {
-  const ms = Date.parse(at);
-  if (!Number.isFinite(ms)) return dash('no time recorded');
-  const min = Math.max(0, Math.floor((nowMs - ms) / 60000));
-  const text = min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`;
-  return `<span class="ago" title="${new Date(ms).toISOString()}">${text}</span>`;
-}
 
 // ---- the run's recorded sources ----
 

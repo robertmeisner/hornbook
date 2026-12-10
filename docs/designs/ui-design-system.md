@@ -116,6 +116,10 @@ image file is used.
 - **Selected or current** items use `--accent-soft` behind `--accent` text.
 - **Done and running** use `--done` on `--done-bg`; **waiting** uses `--warn` on `--warn-bg`; **trouble** uses
   `--trouble-text` on `--trouble-bg`, or a `--trouble` mark. A state that blocks work also says so in words.
+- **Run and step states** (DH-1765) are one shared sign, its icon followed by the run's own word (`✕ Blocked`), drawn
+  the same in every view: done ✓ (passed, completed), running ◌ (its icon pulses), paused ⏸ (paused, or a step waiting for an answer), failed ✕ (failed, blocked), stopped ■ (interrupted, retired, stopped, cancelled), skipped ⊘ and not yet ○ (pending, queued, or any other name). Done and running sit on the done colours, paused on the waiting colours,
+  failed on the trouble colours, and stopped, skipped and not yet are muted; the icon and word tell done from running.
+  A step's mark and bar take the same class and icon, so a waiting step never looks like a running one.
 
 ## Data
 

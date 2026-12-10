@@ -10,7 +10,7 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, bar, chip, escapeHtml as esc, howLink, newTab, stableLink, table } from './ui-components.mjs';
+import { bar, escapeHtml as esc, howLink, newTab, sign, signOf, stableLink, table } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
@@ -18,7 +18,7 @@ import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
-import { FLOW_STYLE, LIVE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderStepPanel, renderTimeBlock } from './ui-flow.mjs';
+import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100, measured: 9 };
@@ -330,8 +330,8 @@ function notes(live) {
 }
 
 const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}" ${newTab(text)}>${text}</a>` : '');
-// DH-1684: a running run's status carries the pulsing dot; any other status stays still.
-const verdictChip = (status) => (status === 'running' ? `<span class="chip v-running">${LIVE}Running</span>` : status ? chip(word(status), `chip v-${status}`) : dash('no verdict recorded yet'));
+// DH-1765: a run's status as the shared sign (a running one's icon pulses, DH-1684).
+const verdictChip = (status) => (status ? sign(status) : dash('no verdict recorded yet'));
 // DH-1684: a clock that counts up each second from `ms` (src/ui-shell.mjs ticks it), showing `text` until the page's script runs.
 const ticking = (ms, text) => `<time class="ticking" datetime="${new Date(ms).toISOString()}">${esc(text)}</time>`;
 // A run in progress whose time counts: Archon has a start for it and it is not paused.
@@ -431,7 +431,7 @@ function runPanel(project, { title, row, summary }) {
   const unreached = nodes.filter((n) => n.state === 'pending');
   const bars = nodes.filter((n) => n.state !== 'skipped' && n.state !== 'pending').map((n) => {
     const width = most > 0 && n.durationMs !== null ? (100 * n.durationMs) / most : 0;
-    return `<li data-step="${esc(n.id)}"><span class="t-name">${esc(n.id)}</span>${bar(width, `st-${n.state}`)}<span class="t-time">${n.durationMs === null ? dash('the step reported no duration') : esc(duration(n.durationMs))}</span></li>`;
+    return `<li data-step="${esc(n.id)}"><span class="t-name">${stateIcon(n.state)}${esc(n.id)}</span>${bar(width, `sign-${signOf(n.state)}`)}<span class="t-time">${n.durationMs === null ? dash('the step reported no duration') : esc(duration(n.durationMs))}</span></li>`;
   }).join('');
   const names = (cls, list, text) => (list.length ? `<details class="${cls}"><summary>${list.length} ${text}</summary><ul>${list.map((n) => `<li>${esc(n.id)}</li>`).join('')}</ul></details>` : '');
   const fold = `${names('t-skipped', skipped, 'skipped')}${names('t-unreached', unreached, 'not reached')}`;
@@ -616,7 +616,7 @@ function definitionView(project, ctx, name) {
   if (!found) return null;
   const figures = usualFigures(readJournal(project.dir), runRecordReader(project.dir), [name], ctx).get(name);
   const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(name)}</p>
-<h1>${esc(name)} ${badge(SOURCE[found.source])}</h1>`;
+<h1>${esc(name)}</h1><p class="wf-source">Source: ${SOURCE[found.source]}</p>`;
   if (!found.definition) return `${head}<p class="unavailable">Workflow definition is unavailable: ${esc(found.error)}.</p>`;
   const byId = new Map(found.definition.nodes.map((n) => [n.id, n]));
   const graph = buildGraph({ definition: found.definition, events: [], run: null, record: null, now: ctx.now });
@@ -739,7 +739,7 @@ async function runView(project, ctx, id, q, query) {
   const status = first?.verdict ?? found?.status ?? inProgress?.status;
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
-<h1>${esc(heading)}${status ? ` ${status === 'running' ? `<span class="badge">${LIVE}Running</span>` : badge(word(status))}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
+<h1>${esc(heading)}${status ? ` ${sign(status)}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
 ${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, status, summary, row, heading, usual })}
 ${ACTIVE.has(status) ? nowNext({ id, status, workflow, drawn, summary, journal, readRecord, ctx }) : ''}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
@@ -774,7 +774,7 @@ export function taskRuns(project, taskId, ctx) {
     if (row.task === taskId) rows.push(row);
   }
   const key = encodeURIComponent(project.key);
-  const list = rows.length ? rows.map((r) => `<li>${runLink(project, r.run, `${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)} ${esc(r.workflow ?? '')} <span class="verdict v-${esc(r.verdict)}">${esc(r.verdict)}</span> ${esc(r.at ?? '')}</li>`).join('')
+  const list = rows.length ? rows.map((r) => `<li>${runLink(project, r.run, `${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)} ${esc(r.workflow ?? '')} ${sign(r.verdict)} ${esc(r.at ?? '')}</li>`).join('')
     : '<li class="empty">No recorded runs for this task.</li>';
   return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${key}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
@@ -799,9 +799,6 @@ details.run-id{margin-top:2px;color:var(--muted);font-size:12px}details.run-id>s
 details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--accent);font-weight:600;margin-bottom:8px}
 .ago,.dash{cursor:help}.dash{color:var(--muted)}
 .chip{display:inline-block;padding:1px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted);white-space:nowrap}
-.v-passed,.v-completed{background:var(--ok-bg);color:var(--ok)}.v-running,.v-pending,.v-queued{background:var(--accent-soft);color:var(--accent)}
-.v-blocked,.v-failed{background:var(--bad-bg);color:var(--bad)}.v-paused,.v-interrupted{background:var(--warn-bg);color:var(--warn)}
-.verdict{font-weight:650}
 .run-panel{flex:1 1 260px;max-width:380px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .run-panel h2{margin:0 0 10px;font-size:20px}.run-panel h3{margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line);font-size:15px}
 .panel-facts{display:grid;gap:4px;margin:0;font-size:14px}.panel-facts div{display:grid;grid-template-columns:110px 1fr}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
@@ -809,7 +806,7 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .timings li{display:grid;grid-template-columns:1fr auto;gap:0 10px}.t-name{grid-column:1/-1}.t-time{color:var(--muted);font-size:12px}
 :is(.t-skipped,.t-unreached){margin:8px 0 0;font-size:13px}:is(.t-skipped,.t-unreached) summary{cursor:pointer;color:var(--muted)}:is(.t-skipped,.t-unreached) ul{margin:4px 0 0;padding-left:18px;overflow-wrap:anywhere}
 .bar{height:8px;border-radius:999px;background:var(--panel-2);overflow:hidden;align-self:center}.bar .fill{display:block;height:100%;border-radius:999px;background:var(--accent)}
-.bar .fill.st-completed{background:#60a5fa}.bar .fill.st-failed{background:#ef4444}
+.timings .fill{background:var(--sign)}
 .graph-section{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .graph-section h2{margin:0 0 12px;font-size:17px}
 .run-summary{margin:0 0 8px;font-size:16px;font-weight:600}
@@ -820,7 +817,6 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .run-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:0 0 6px;font-size:13px;color:var(--muted)}
 .run-bar{display:block;flex:0 1 8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}.run-bar>span{display:block;height:100%;background:var(--accent)}
 .run-usual.over .run-bar>span{background:var(--warn)}.run-over{font-weight:600;color:var(--warn)}
-:is(.chip,.badge) .live-dot{margin-right:5px;vertical-align:1px}
 .outcome-facts dt{color:var(--muted);font-weight:650}.outcome-facts dd{margin:0;overflow-wrap:anywhere}.outcome-facts p{margin:0}
 @media (max-width:760px){.outcome-facts div{grid-template-columns:minmax(0,1fr)}}
 details.wf-fold{margin:0 0 4px;color:var(--muted);font-size:13px}details.wf-fold>summary{cursor:pointer}details.wf-fold .wf-about{margin:6px 0;color:var(--text)}

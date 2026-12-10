@@ -25,8 +25,10 @@ process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const shop = () => snapshot('ui-wf-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
 const NOW = T0 + 12 * MIN;
 const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
-// DH-1684: the shared pulsing dot a running run's status carries.
-const DOT = '<span class="live-dot" aria-hidden="true"></span>';
+// DH-1765: a run's status as the shared sign; a running one's icon pulses (DH-1684).
+const ICONS = { done: '✓', running: '◌', paused: '⏸', failed: '✕', stopped: '■', skipped: '⊘', 'not-yet': '○' };
+const SIGN = (key, word) => `<span class="sign sign-${key}"><span class="sign-icon" aria-hidden="true">${ICONS[key]}</span>${word}</span>`;
+const RUNNING = SIGN('running', 'Running');
 
 // A project, its stub console and a started page. `pin` and `version` choose the engine and what /api/health answers.
 async function start(t, { pin = '0.17.1', version = '0.17.1', stub: spec = {}, extra = {}, up = true } = {}) {
@@ -75,10 +77,10 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.match(row(ID(1)), /hornbook-task[\s\S]*started <span class="ago" title="2026-12-01T10:00:00\.000Z">12 min ago<\/span>/);
   assert.ok(row(ID(1)).includes(`<td><time class="ticking" datetime="${iso(0)}">12m 00s</time></td>`), 'elapsed time is read from the start and the page clock, and counts on');
   assert.match(row(ID(1)), /<td>Round 2 · review-r2<\/td>/, 'the row names its round and current step');
-  assert.ok(row(ID(1)).includes(`class="chip v-running">${DOT}Running<`));
+  assert.ok(row(ID(1)).includes(RUNNING));
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
   assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="Run ${ID(1)} · Archon status: running">hornbook-task<`), 'the Workflow cell links the run page, its id and status on hover');
-  assert.match(body, /class="flow-bar pos w st-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
+  assert.match(body, /class="flow-bar pos w sign-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
   assert.match(body, /Workflows<\/a>/, 'the sidebar links the view');
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
   assert.match(s.stub.requests.find((r) => r.path === '/api/dashboard/runs').query, /codebaseId=cb1&limit=100/, 'the list is project-scoped and bounded');
@@ -100,15 +102,15 @@ test('settled: recorded rows match the journal and records, name unknown cost, a
   const order = [ID(3), ID(2), ID(1), ID(4)].map((id) => body.indexOf(`data-run="${id}"`));
   assert.ok(order.every((n) => n > 0) && order.every((n, i) => i === 0 || n > order[i - 1]), 'rows run newest first');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
-  assert.match(row(ID(1)), /passed/);
+  assert.match(row(ID(1)), /Passed/);
   assert.match(row(ID(1)), /25m 00s/);
   assert.match(row(ID(1)), /\$2\.50/);
   assert.match(row(ID(1)), /<td class="when">settled <span class="ago" title="2026-12-01T10:30:00\.000Z">just now<\/span><\/td>/, 'the When cell keeps the settled time, relative, with the full time on hover');
   assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
-  assert.match(row(ID(2)), /blocked/);
+  assert.match(row(ID(2)), /Blocked/);
   assert.match(row(ID(2)), /1m 00s/);
   assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/, 'a recorded zero is not a measured cost');
-  assert.match(row(ID(3)), /paused/);
+  assert.match(row(ID(3)), /Paused/);
   assert.match(row(ID(3)), /<td><span class="dash" title="no run record \(missing\)">—<\/span><\/td>/, 'a missing record is named in the Elapsed cell, not filled in');
   assert.match(row(ID(3)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/);
   assert.match(row(ID(4)), /hornbook-groom/);
@@ -135,9 +137,9 @@ test('runs table: one row per active run and journal row, with the mockup column
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'active rows first by start, then journal rows newest first');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
   const cells = (id) => [...row(id).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
-  assert.ok(row(ID(51)).includes(`class="chip v-running">${DOT}Running<`));
-  assert.match(row(ID(52)), /class="chip v-paused">Paused</);
-  assert.match(row(ID(53)), /class="chip v-blocked">Blocked</);
+  assert.ok(row(ID(51)).includes(RUNNING));
+  assert.ok(row(ID(52)).includes(SIGN('paused', 'Paused')));
+  assert.ok(row(ID(53)).includes(SIGN('failed', 'Blocked')));
   assert.deepEqual(cells(ID(53)).slice(6), ['1,500', '$0.5000'], 'a record\'s input plus output and its cost');
   assert.deepEqual(cells(ID(54)).slice(6), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
   assert.ok(!/Settled<|Hornbook verdict<|Reported USD|Archon status</.test(head), 'the old columns are gone');
@@ -150,11 +152,11 @@ test('live signs: a running run shows a pulsing dot beside Running and a countin
   writeJournal(s.dir, s.b, [{ run: ID(51), task: 'DH-1' }, { run: ID(54), task: 'DH-1', verdict: 'passed', at: iso(3 * MIN), startedAt: iso(0), completedAt: iso(MIN), usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
-  assert.ok(row(ID(51)).includes(`<span class="chip v-running">${DOT}Running</span>`), 'the running status carries the pulsing dot');
+  assert.ok(row(ID(51)).includes(RUNNING), 'the running status carries the pulsing running sign');
   assert.ok(row(ID(51)).includes(`<time class="ticking" datetime="${iso(2 * MIN)}">10m 00s</time>`), 'its elapsed time is a clock counting from its start');
   assert.ok(body.includes("querySelectorAll('time.ticking')"), 'the page carries the script that ticks the clock');
-  assert.ok(row(ID(54)).includes('<span class="chip v-passed">Passed</span>'), 'the passed run keeps its plain status');
-  assert.ok(!row(ID(54)).includes('live-dot') && !row(ID(54)).includes('ticking'), 'a passed run has no dot and no counting clock');
+  assert.ok(row(ID(54)).includes(SIGN('done', 'Passed')), 'the passed run keeps its plain status');
+  assert.ok(!row(ID(54)).includes('sign-running') && !row(ID(54)).includes('ticking'), 'a passed run has no pulsing sign and no counting clock');
 });
 
 test('run page: no list of other runs, a panel with its facts and proportional step timing bars', async (t) => {
@@ -172,7 +174,7 @@ test('run page: no list of other runs, a panel with its facts and proportional s
   assert.ok(!body.includes('<tr data-run=') && !body.includes('class="runs-section"'), 'no list of the 26 other runs');
   assert.ok(body.includes('<p class="crumb"><a href="/p/shop/workflows">Workflows</a>'), 'the breadcrumb link to Workflows stays');
   const panel = body.slice(body.indexOf('<aside class="run-panel"')).split('</aside>')[0];
-  for (const [k, v] of [['Workflow', 'hornbook-task'], ['Current step', 'review-r2'], ['Elapsed', `<time class="ticking" datetime="${iso(0)}">12m 00s</time>`], ['Verdict', `<span class="chip v-running">${DOT}Running</span>`]]) {
+  for (const [k, v] of [['Workflow', 'hornbook-task'], ['Current step', 'review-r2'], ['Elapsed', `<time class="ticking" datetime="${iso(0)}">12m 00s</time>`], ['Verdict', RUNNING]]) {
     assert.ok(panel.includes(`<dt>${k}</dt><dd>${v}</dd>`), `the panel names ${k}`);
   }
   const width = (node) => Number(panel.match(new RegExp(`data-step="${node}"[\\s\\S]*?style="width:([\\d.]+)%"`))[1]);
@@ -182,7 +184,7 @@ test('run page: no list of other runs, a panel with its facts and proportional s
   assert.equal(width('provenance'), 0.4);
   const old = await page(s.url, `/p/shop/workflows/run/${ID(95)}`);
   assert.ok(!old.includes('<tr data-run=') && !old.includes('class="runs-section"'), 'a run outside the newest 25 has no runs table either');
-  assert.ok(old.includes('<dt>Verdict</dt><dd><span class="chip v-passed">Passed</span></dd>'), 'its panel still names its verdict');
+  assert.ok(old.includes(`<dt>Verdict</dt><dd>${SIGN('done', 'Passed')}</dd>`), 'its panel still names its verdict');
   assert.equal((await get(`${s.url}p/shop/workflows/run/${ID(99)}`)).status, 404, 'an unknown run still answers 404');
 });
 
@@ -261,7 +263,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   for (const [before, after] of [['provenance', 'draft-r1'], ['draft-r1', 'grill-risk-r1'], ['grill-risk-r1', 'synthesis-r1'], ['synthesis-r1', 'draft-r2']]) {
     assert.ok(levelOf(chart, before) < levelOf(chart, after), `${before}'s column precedes ${after}'s, which depends on it`);
   }
-  for (const [node, icon] of [['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(barOf(chart, node), new RegExp(`class="s-icon i-${icon}"`), `${node} has its status icon`);
+  for (const [node, icon] of [['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(barOf(chart, node), new RegExp(`class="sign-icon sign-${icon}"`), `${node} has its status icon`);
   assert.match(barOf(chart, 'synthesis-r1'), /data-state="skipped"/);
   // A bar is one line: duration, cost and the skip cause are on hover (its title), not in its text.
   for (const node of ['synthesis-r1', 'grill-structure-r2']) assert.match(hover(barOf(chart, node)), /^duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
@@ -270,7 +272,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.match(barOf(chart, 'provenance'), /<span class="gate" title="gate"><svg class="shield"/, 'a step the record lists as a gate has the shield icon');
   assert.ok(!/class="shield"/.test(barOf(chart, 'draft-r1')), 'a plain step has no shield');
   assert.match(body, /\.flow-scroll\{overflow-x:auto/, 'the served stylesheet scrolls a wide chart sideways');
-  assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-failed hot"/, 'the failing step is highlighted');
+  assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w sign-failed hot"/, 'the failing step is highlighted');
   assert.match(hover(barOf(chart, 'synthesis-r3')), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
   const grill = barOf(chart, 'grill-structure-r2');
   assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
@@ -282,7 +284,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.ok(card.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2" target="_blank" rel="noopener noreferrer"`), 'the card links its transcript in Archon, in a new tab');
   assert.match(hover(barOf(chart, 'provenance')), /cost not recorded/, 'an unknown cost reads not recorded on hover');
   const wait = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
-  assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w st-waiting hot"/);
+  assert.match(barOf(wait, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w sign-paused hot"/);
   assert.match(wait, /waiting for an answer/);
 });
 
@@ -408,7 +410,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   const graph = list.slice(list.indexOf('<section class="graph-section">'));
   assert.deepEqual(drawnIds(graph).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'the list page draws every step');
   assert.deepEqual(markIds(graph), [['prep', 'completed'], ['check', 'pending'], ['publish', 'pending']], 'the quiet script steps as marks');
-  assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w st-running"/, 'and the running one as a bar');
+  assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w sign-running"/, 'and the running one as a bar');
   assert.ok(barOf(graph, 'tidy').includes(`console/r/${ID(71)}?node=tidy`), 'linked to its transcript');
   assert.ok(!graph.includes('Show all steps'));
 });
@@ -477,7 +479,7 @@ test('skipped round: a round whose steps were skipped but for its completed chec
 
 // DH-1275, DH-1424: each round's band label carries the round's result chip, read from the run's recorded artifacts folder.
 const roundHead = (body, n) => { const at = body.indexOf(`<div class="band pos w" data-round="${n}"`); return at < 0 ? '' : body.slice(at).split('</div>')[0]; };
-const roundChip = (body, n) => roundHead(body, n).match(/class="chip round-chip[^"]*">([^<]*)</)?.[1] ?? null;
+const roundChip = (body, n) => roundHead(body, n).match(/<span class="sign sign-[a-z-]+"><span class="sign-icon" aria-hidden="true">[^<]*<\/span>([^<]*)</)?.[1] ?? null;
 const settledBuild = (s, n) => s.add(runObject({ id: ID(n), status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: NODE_IDS }), eventsFor({
   provenance: { state: 'completed' }, implement: { state: 'completed' }, verify: { state: 'completed' },
   ...Object.fromEntries([1, 2, 3].flatMap((r) => [[`review-r${r}`, { state: 'completed', kind: 'agent' }], [`fix-r${r}`, { state: 'completed', kind: 'agent' }]])), 'final-gate': { state: 'completed' },
@@ -496,9 +498,9 @@ test('round chips: a build run\'s reviews and a groom run\'s syntheses give 1 bl
   ]);
   const build = await page(s.url, `/p/shop/workflows/run/${ID(81)}`);
   assert.deepEqual([1, 2, 3].map((n) => roundChip(build, n)), ['1 blocker', 'approved', null], 'build rounds: 1 blocker, approved, and no chip without a file');
-  assert.ok(!roundHead(build, 3).includes('round-chip'));
-  assert.match(roundHead(build, 1), /class="chip round-chip v-blocked">1 blocker</);
-  assert.match(roundHead(build, 2), /class="chip round-chip v-passed">approved</);
+  assert.ok(!roundHead(build, 3).includes('class="sign '));
+  assert.ok(roundHead(build, 1).includes(SIGN('failed', '1 blocker')));
+  assert.ok(roundHead(build, 2).includes(SIGN('done', 'approved')));
   assert.ok(!build.includes('Secret-Finding-Text'), 'only counts are shown, never a finding\'s text');
   const groom = await page(s.url, `/p/shop/workflows/run/${ID(82)}`);
   assert.deepEqual([1, 2, 3].map((n) => roundChip(groom, n)), ['2 blockers', 'approved', null], 'groom rounds: 2 blockers, approved, none');
@@ -517,7 +519,7 @@ test('round chips: an invalid, oversize or linked file is not readable, and a ru
   assert.deepEqual([1, 2, 3].map((n) => roundChip(bad, n)), ['not readable', 'not readable', 'not readable'], 'bad JSON, a file over 1 MiB and a symlink are each not readable');
   const none = await page(s.url, `/p/shop/workflows/run/${ID(84)}`);
   assert.deepEqual(bandRounds(none), [1, 2, 3], 'its rounds are drawn');
-  assert.ok(!none.includes('round-chip'), 'a run whose journal row names no artifacts folder shows no chip');
+  assert.ok([1, 2, 3].every((n) => roundChip(none, n) === null), 'a run whose journal row names no artifacts folder shows no chip');
 });
 
 test('two checkouts: only runs proved to be this checkout\'s are drawn, an ambiguous one is omitted and named', async (t) => {
@@ -627,7 +629,7 @@ test('no console running: the runs in progress from the run list come first with
   assert.deepEqual([...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]), [ID(2), ID(1), ID(9)], 'the two runs in progress first, newest first, then the recorded run');
   const row = (n) => body.slice(body.indexOf(`data-run="${ID(n)}"`)).split('</tr>')[0];
   for (const [n, step] of [[1, 'implement'], [2, 'grill-risk']]) {
-    assert.ok(row(n).includes(`<span class="chip v-running">${DOT}Running</span>`), `run ${n} has a running mark`);
+    assert.ok(row(n).includes(RUNNING), `run ${n} has a running mark`);
     assert.match(row(n), new RegExp(`<td>${step}</td>`), `run ${n} shows the step the list names`);
   }
   assert.ok(!body.includes('live runs are not shown'), 'no "live runs are not shown" line');
@@ -651,7 +653,7 @@ test('another Archon home: the runs in progress of a home the journal names are 
   const body = await page(s.url, '/p/shop/workflows');
   assert.deepEqual([...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]), [ID(2), ID(1)], 'both homes\' runs in progress, newest first');
   const row = body.slice(body.indexOf(`data-run="${ID(2)}"`)).split('</tr>')[0];
-  assert.ok(row.includes(`<span class="chip v-running">${DOT}Running</span>`));
+  assert.ok(row.includes(RUNNING));
   assert.match(row, /DH-1/, 'the task its launch row names');
   assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
 });
@@ -907,13 +909,13 @@ test('glance: plain status words, empty token, duration and cost cells as dashes
     // DH-1473: the run page holds no runs table; its own verdict is a plain word in its heading.
     if (where === 'run page') {
       assert.ok(!body.includes('<tr data-run='), 'run page: no runs table');
-      assert.match(body, /<h1>hornbook-task <span class="badge[^"]*">Passed<\/span><\/h1>/, 'run page: the status is a plain word');
+      assert.ok(body.includes(`<h1>hornbook-task ${SIGN('done', 'Passed')}</h1>`), 'run page: the status is the shared sign');
       continue;
     }
     const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
     const cells = (id) => [...row(id).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
-    assert.ok(row(ID(1)).includes(`class="chip v-running">${DOT}Running<`), `${where}: the status is a plain word`);
-    assert.match(row(ID(2)), /class="chip v-passed">Passed</);
+    assert.ok(row(ID(1)).includes(RUNNING), `${where}: the status is a plain word`);
+    assert.ok(row(ID(2)).includes(SIGN('done', 'Passed')));
     assert.match(cells(ID(2))[6], dash, `${where}: an empty token cell is a dash with its reason`);
     assert.match(cells(ID(2))[7], dash, `${where}: an empty cost cell is a dash with its reason`);
     assert.match(cells(ID(3))[5], dash, `${where}: an empty duration cell is a dash with its reason`);
@@ -1232,7 +1234,7 @@ test('definition page', async (t) => {
   const s = await start(t, { up: false });
   catalogueProject(s.dir);
   const body = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
-  assert.match(body, /<h1>hornbook-groom <span class="badge">Hornbook<\/span><\/h1>/);
+  assert.match(body, /<h1>hornbook-groom<\/h1><p class="wf-source">Source: Hornbook<\/p>/);
   // DH-1688: one column of step cards, a round step once, the round steps framed under their cycle.
   assert.deepEqual(planIds(body), ['load', 'implement', 'review-a', 'review-b', 'fix', 'refine-check'], 'one card per step, in the order they run');
   assert.ok(!body.includes('class="flow-chart"') && !body.includes('class="flow-mode'), 'no lane chart and no Time view');
@@ -1309,7 +1311,7 @@ test('project workflows', async (t) => {
   assert.equal(row('diary-review')[2], 'This project', 'a workflow from the project\'s own workflows component');
   assert.equal(row('hornbook-groom')[2], 'Hornbook', 'a workflow Hornbook ships');
   const def = await page(s.url, '/p/shop/workflows/def/diary-acceptance');
-  assert.match(def, /<h1>diary-acceptance <span class="badge">This project<\/span><\/h1>/);
+  assert.match(def, /<h1>diary-acceptance<\/h1><p class="wf-source">Source: This project<\/p>/);
   assert.match(def, /Read from <code>\.archon\/workflows\/diary-acceptance\/diary-acceptance\.yaml<\/code>/);
   assert.deepEqual(planIds(def), ['input', 'verifier'], 'every step has its card, in the order they run');
 });

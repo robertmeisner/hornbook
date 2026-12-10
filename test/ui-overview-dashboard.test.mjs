@@ -70,7 +70,7 @@ test('a paused run is counted apart: Running 1 and Paused 1, and Running now sti
   const body = await render([shop()], { runs: { shop: [run('run-1', 'running'), run('run-2', 'paused')] } });
   const [row] = summary(body).rows;
   assert.deepEqual(row.map(text).slice(1, 4), ['2', '1', '1'], 'Running 1 and Paused 1');
-  assert.match(body, /<span class="chip v-paused">Paused<\/span>/, 'the paused row keeps its chip');
+  assert.ok(body.includes('<span class="sign sign-paused"><span class="sign-icon" aria-hidden="true">⏸</span>Paused</span>'), 'the paused row keeps its paused sign');
 });
 
 // DH-1737: a project's own Overview counts its tasks per open stage, each count linking Tasks, in place of the summary.

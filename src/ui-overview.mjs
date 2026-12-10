@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
-import { MONTHS, STAGES, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
+import { MONTHS, STAGES, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -75,7 +75,7 @@ function elapsedCell(r, now) {
 }
 // A running build's step follows the shared pulsing dot (DH-1682); a paused one has none.
 const LIVE = '<span class="live-dot" aria-hidden="true"></span>';
-const runRows = (p, listed, titles, now) => listed.map((r) => `<tr${keyOf('run', p.key, r.run)}><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td>${titleCell(titles, r.task)}<td>${workflowLink(p, r.run, r.workflow)}${r.verdict === 'paused' ? ` ${chip('Paused', 'chip v-paused')}` : ''}</td><td class="ov-step">${r.verdict === 'paused' ? '' : LIVE}${esc(r.step)}</td>${startedCell(r.started, 'Archon names no start time')}${elapsedCell(r, now)}</tr>`);
+const runRows = (p, listed, titles, now) => listed.map((r) => `<tr${keyOf('run', p.key, r.run)}><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td>${titleCell(titles, r.task)}<td>${workflowLink(p, r.run, r.workflow)}${r.verdict === 'paused' ? ` ${sign('paused')}` : ''}</td><td class="ov-step">${r.verdict === 'paused' ? '' : LIVE}${esc(r.step)}</td>${startedCell(r.started, 'Archon names no start time')}${elapsedCell(r, now)}</tr>`);
 
 // The page's kept task list (the Backlog's start read): its tasks, or the error of a failed read. All projects reads it
 // only when a task needs a title; a project's page always, for its stage row (DH-1737).
@@ -163,7 +163,7 @@ function reasonCell(reason) {
   return `<td class="ov-reason"><details><summary>${esc(cut)}…</summary><div class="ov-reason-full">${esc(text)}</div></details></td>`;
 }
 
-const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${keyOf('failed', p.key, a.run)}><td>${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${chip(a.verdict.charAt(0).toUpperCase() + a.verdict.slice(1), `chip v-${a.verdict}`)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
+const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${keyOf('failed', p.key, a.run)}><td>${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true"></span>';

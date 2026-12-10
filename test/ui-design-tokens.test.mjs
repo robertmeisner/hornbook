@@ -1,12 +1,14 @@
-// DH-1328, DH-1569: the hb ui design system. The document docs/designs/ui-design-system.md and the shell's base style
-// carry one token set in four palettes: the neutral Light and Dark (with no choice, picked by the system setting) and
+// DH-1328, DH-1569, DH-1859: the hb ui design system. The document docs/designs/ui-design-system.md and the shell's base
+// style carry one token set in four palettes: Chromatic Motion's Light and Dark (with no choice, picked by the system setting) and
 // Green in its light and dark variants (picked by the system setting); the colour pairs meet WCAG AA in each, and the
 // style fetches no font or asset (DH-1017). The style is read in-process from the page `shell` renders, with no view
 // styles added.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { CREDITS, SCENES } from '../src/ui-photos.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
 
 const DOC = new URL('../docs/designs/ui-design-system.md', import.meta.url);
 const project = { key: 'p', name: 'P' };
@@ -65,11 +67,19 @@ test('the design document has a section for each part of the system and a token 
   assert.match(doc, /^\| Token \| Light \| Dark \| Green \| Green dark \|/m, 'the token table has a column per palette');
 });
 
-test('Light and Dark are the neutral grey and blue palette, Green the green one, and each is distinct', () => {
-  assert.equal(light['--bg'], '#f5f6f8', 'the Light ground is the neutral grey');
-  assert.equal(light['--accent'], '#2563eb', 'the Light accent is blue');
-  assert.equal(dark['--bg'], '#0d1117', 'the Dark ground is the neutral near-black');
-  assert.equal(dark['--accent'], '#82b1ff', 'the Dark accent is light blue');
+test('Light and Dark are Chromatic Motion, Green the green one, and each is distinct', () => {
+  assert.equal(light['--bg'], '#f6f2fb', 'the Light ground is the lilac dawn');
+  assert.equal(light['--accent'], '#6b2bd9', 'the Light accent is violet');
+  assert.equal(dark['--bg'], '#07060e', 'the Dark ground is the ink night');
+  assert.equal(dark['--accent'], '#c6aaff', 'the Dark accent is lavender');
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) {
+    assert.match(set['--glass'] ?? '', /^rgba\(/, `${name} glass is translucent`);
+    assert.match(set['--chroma'] ?? '', /^linear-gradient\(100deg,/, `${name} has the chroma gradient`);
+  }
+  for (const [name, set] of [['Green', green], ['Green dark', greenDark]]) {
+    assert.ok(HEX.test(set['--glass'] ?? ''), `${name} glass is opaque`);
+    for (const k of ['--aura-opacity', '--streak-opacity', '--grain-opacity', '--photo-opacity']) assert.equal(set[k], '0', `${name} turns ${k} off`);
+  }
   assert.equal(green['--accent'], '#00463c', 'Green on a light system uses the deep green');
   assert.equal(green['--band'], '#00463c', 'and the deep-green sidebar band');
   assert.equal(green['--trouble'], '#d9452f', 'and the coral trouble mark');
@@ -84,8 +94,8 @@ test('Light and Dark are the neutral grey and blue palette, Green the green one,
   assert.ok(!('--band' in light) && !('--band' in dark), 'the band tokens belong to Green alone');
 });
 
-test('the neutral sidebar is the panel and only Green paints the band', () => {
-  assert.match(style, /\n\.sidebar\{[^}]*background:var\(--panel\);border-right:1px solid var\(--line\)/, 'the sidebar takes the panel ground and line');
+test('the Chromatic sidebar is glass and only Green paints the band', () => {
+  assert.match(style, /\n\.sidebar\{[^}]*background:var\(--glass\);border-right:1px solid var\(--glass-line\)/, 'the sidebar takes the glass ground and line');
   assert.ok(!/\n\.sidebar\{[^}]*--band/.test(style), 'the base sidebar rule names no band token');
   assert.match(style, /\n:root\[data-theme=green\] \.sidebar\{background:var\(--band\);color:var\(--band-text\);color-scheme:dark;--text:var\(--band-text\);[^}]*--line:var\(--band-line\)\}/,
     'under Green the sidebar takes the band ground, text and lines');
@@ -130,4 +140,34 @@ test('the shell style has type, spacing, radius and elevation tokens, the shared
   assert.match(style, /\n\.empty-state\{/, 'the shared .empty-state class is defined');
   assert.match(style, /\n\.is-loading\{/, 'the shared .is-loading class is defined');
   for (const banned of ['@font-face', 'url(', 'http']) assert.ok(!style.includes(banned), `the style has no ${banned}`);
+});
+
+test('Chromatic Motion moves gently, by the clock and by scrolling, and stops for reduced motion', () => {
+  // The backdrop drifts by the clock from --drift-at, which the head script sets, so a reload keeps its place.
+  assert.match(style, /\n\.aura\{[^}]*animation:hb-drift var\(--drift\)/, 'the colour fields drift');
+  assert.match(page, /<div class="backdrop" data-scene="[a-z]+" aria-hidden="true">/, 'the page carries the backdrop with its scene');
+  // Scroll motion lives only inside the no-preference and scroll-timeline guards.
+  const guard = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
+  const at = style.indexOf(guard);
+  assert.ok(at > 0, 'the scroll-driven rules are guarded');
+  const outside = style.slice(0, at) + style.slice(style.indexOf('}}', style.indexOf('hb-reveal linear both', at)) + 2);
+  assert.ok(!/animation-timeline:/.test(outside), 'no scroll timeline outside the guard');
+  for (const name of ['hb-grow', 'hb-photo', 'hb-split', 'hb-hue', 'hb-reveal']) assert.ok(style.slice(at).includes(name), `the guard runs ${name}`);
+  // Under reduced motion every time-based animation stops.
+  const reduce = /@media \(prefers-reduced-motion: reduce\)\{([^{]*)\{animation:none\}/.exec(style)?.[1] ?? '';
+  for (const part of ['.is-loading', '.live-dot', '.waiting-bar', '.aura', '.streaks']) assert.ok(reduce.split(',').includes(part), `reduced motion stops ${part}`);
+});
+
+// DH-1859: every view carries the backdrop and, behind its title, its family's photo in both grades; the families are the
+// ones credits.json names, so a view's label is in its scene's family (All projects is the Setup family's).
+test("every view carries the backdrop and its family's title photo", () => {
+  const family = new Map(CREDITS.files.map((f) => [f.file.slice(0, f.file.lastIndexOf('-')), f.family]));
+  const pages = [...REGISTERED.filter((v) => v.label).map((v) => [v.id, v.label, false]), ['overview', 'All projects', true]];
+  for (const [id, label, all] of pages) {
+    const html = shell([project], project, id, '', { views: REGISTERED, pagePort: 1, running: 0, all });
+    const scene = SCENES[all ? 'all' : id];
+    assert.ok(family.get(scene)?.includes(label), `${label}: its scene ${scene} serves the family ${family.get(scene)}`);
+    assert.ok(html.includes(`<div class="backdrop" data-scene="${scene}" aria-hidden="true">`), `${label}: the backdrop of its scene`);
+    for (const mode of ['dark', 'light']) assert.ok(html.includes(`<img class="photo-${mode}" src="/hb-ui/photo/${scene}-${mode}.webp"`), `${label}: the ${mode} photo`);
+  }
 });

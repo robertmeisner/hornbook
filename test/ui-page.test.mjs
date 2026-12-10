@@ -282,15 +282,15 @@ test('the shell carries its Light, Dark and Green palettes, visible focus and si
   const url = await pageUrl(out);
   const body = await readPage(url);
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  // DH-1569: Light and Dark are the neutral palette (grey ground, blue links, navy or brass brand word); with no choice
-  // the page follows the system setting with them. Green is the DH-1328 green design system, light or dark by the system.
+  // DH-1859: Light and Dark are Chromatic Motion (a lilac dawn with violet links, an ink night with lavender links, a
+  // plum or rose brand word); with no choice the page follows the system setting with them. Green is the DH-1328 green design system, light or dark by the system.
   // DH-1381: the theme switch sets `data-theme` on the root.
-  assert.match(css, /:root\{color-scheme:light dark;[^}]*--bg:#f5f6f8;--panel:#fff;[^}]*--line:#e5e7eb;--text:#111827;[^}]*--accent:#2563eb;/, 'the base palette is neutral Light and follows the system setting');
-  assert.match(css, /:root\[data-theme=light\]\{color-scheme:light;[^}]*--bg:#f5f6f8;--panel:#fff;[^}]*--text:#111827;[^}]*--accent:#2563eb;/, 'Light keeps the neutral light tokens against a dark system');
-  assert.match(css, /:root\[data-theme=dark\]\{color-scheme:dark;[^}]*--bg:#0d1117[^}]*--text:#eef1f5[^}]*--accent:#82b1ff;/, 'Dark sets the neutral dark tokens');
-  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--bg:#0d1117[^}]*--text:#eef1f5/, 'with no choice a dark system gets the same neutral dark tokens');
-  assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#1b2a41[;}]/, 'the light brand colour is ink navy');
-  assert.match(css, /:root\[data-theme=dark\]\{[^}]*--brand:#b08d57[;}]/, 'Dark takes brass');
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--bg:#f6f2fb;--panel:#ffffff;[^}]*--line:#e4daf1;--text:#1a1430;[^}]*--accent:#6b2bd9;/, 'the base palette is Chromatic Light and follows the system setting');
+  assert.match(css, /:root\[data-theme=light\]\{color-scheme:light;[^}]*--bg:#f6f2fb;--panel:#ffffff;[^}]*--text:#1a1430;[^}]*--accent:#6b2bd9;/, 'Light keeps the Chromatic light tokens against a dark system');
+  assert.match(css, /:root\[data-theme=dark\]\{color-scheme:dark;[^}]*--bg:#07060e[^}]*--text:#f4f1ff[^}]*--accent:#c6aaff;/, 'Dark sets the Chromatic dark tokens');
+  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--bg:#07060e[^}]*--text:#f4f1ff/, 'with no choice a dark system gets the same Chromatic dark tokens');
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#3a1670[;}]/, 'the light brand colour is plum');
+  assert.match(css, /:root\[data-theme=dark\]\{[^}]*--brand:#ffc2e6[;}]/, 'Dark takes rose');
   assert.match(css, /:root\[data-theme=green\]\{[^}]*--bg:#ffffff;[^}]*--accent:#00463c;[^}]*--brand:#e6f5c8;--band:#00463c;/, 'Green on a light system is the deep green with its band');
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\[data-theme=green\]\{[^}]*--bg:#0b1714;[^}]*--accent:#2bb39a;[^}]*--brand:#c9ec9a;/, 'Green on a dark system is the bright green on green-black');
   assert.match(css, /:root\[data-theme=green\] \.sidebar\{background:var\(--band\)/, 'only Green paints the sidebar band');
@@ -324,7 +324,8 @@ test('the Tasks, task, Links and Help pages stay one self-contained document wit
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
     assert.ok(!/<script[^>]*\ssrc=/i.test(body), `${view}: no script file`);
-    assert.ok(!/<img[\s>]/i.test(withoutBrand(body)), `${view}: no image beside the embedded brand logo`);
+    // DH-1859: beside the embedded brand logo the only images are the view's photo in its two grades, served by hb ui.
+    for (const [, src] of withoutBrand(body).matchAll(/<img\b[^>]*\ssrc="([^"]*)"/g)) assert.match(src, /^\/hb-ui\/photo\/[a-z]+-(?:dark|light)\.webp$/, `${view}: a local photo: ${src}`);
     assert.ok(!/url\(\s*["']?https?:/i.test(body), `${view}: no url() naming http`);
     assert.ok(!/\ssrc=["']?https?:/i.test(body), `${view}: no src naming http`);
     // DH-1314: the sidebar shows the embedded logo beside Hornbook, and the same image is the page icon.
@@ -965,7 +966,9 @@ test('the sidebar brand reads Hornbook with the embedded logo, and the labelled 
   const run1 = startUi(t, [a], optionsFor(box, out1, { signals: signals1 }));
   const one = await readPage(await pageUrl(out1));
   assert.match(one, /<span class="brand"><img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>Hornbook<\/span>/, 'the brand reads Hornbook beside its embedded logo');
-  assert.ok(!/<img[\s>]/i.test(withoutBrand(one)) && !/\ssrc=/i.test(withoutBrand(one)), 'the logo is no outside asset and no other image is shown');
+  // DH-1859: beside the logo the only images are the view's own photo, in its two grades, from hb ui itself.
+  const srcs = [...withoutBrand(one).matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(srcs.every((s) => /^\/hb-ui\/photo\/[a-z]+-(?:dark|light)\.webp$/.test(s)), `the logo is no outside asset and every other image is a local photo: ${srcs}`);
   // DH-1271: one project has the mockup's labelled dropdown too, with its name only; DH-1737: All projects leads it.
   assert.equal((one.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project gives one switcher');
   assert.match(one, /<label class="project-switcher"><span>Project<\/span><select id="project-switcher"/, 'the switcher sits in a label reading Project');

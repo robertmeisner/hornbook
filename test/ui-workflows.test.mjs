@@ -1024,11 +1024,11 @@ test('filter form and bad input: a GET task box carrying the other filters; inva
   assert.ok(!unfiltered.includes('Clear filters') && !unfiltered.includes('type="hidden"'), 'nothing to clear and no hidden input with no filter');
   const plain = runIds(await page(s.url, '/p/shop/workflows'));
   assert.deepEqual(plain, spec.map((r) => r.run));
-  for (const q of ['page=abc', 'page=0', 'page=-2', 'task=%3Cscript%3Ealert(1)%3C%2Fscript%3E', 'verdict=nonsense', 'workflow=%22%3E%3Cb%3Ex']) {
+  for (const q of ['page=zqxjv7bad', 'page=0', 'page=-2', 'task=%3Cscript%3Ealert(1)%3C%2Fscript%3E', 'verdict=nonsense', 'workflow=%22%3E%3Cb%3Ex']) {
     const bad = await page(s.url, `/p/shop/workflows?${q}`);
     assert.deepEqual(runIds(bad), plain, `${q}: page 1 unfiltered`);
     assert.match(bad, /Runs 1–6 of 6\./, `${q}: no filter is on`);
-    assert.ok(!/alert\(1\)|<b>x|nonsense|abc/.test(bad), `${q}: the invalid value is not echoed`);
+    assert.ok(!/alert\(1\)|<b>x|nonsense|zqxjv7bad/.test(bad), `${q}: the invalid value is not echoed`);
     assert.match(bad, /<input type="text" name="task" value=""/);
   }
 });

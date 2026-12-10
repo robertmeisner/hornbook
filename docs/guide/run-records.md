@@ -19,7 +19,7 @@ A part that cannot be read, such as a missing `runs.jsonl` or an artifacts folde
 ## The archon.db lines
 
 ```
-archon.db /home/me/.archon 3.0 GB, shared by every project of this home
+archon.db ~/.archon 3.0 GB, shared by every project of this home
 ```
 
 One line per engine home that holds an `archon.db`, with its `-wal` and `-shm` files counted in. Every project that home serves shares the database, so its size is never added to the project's own run records.

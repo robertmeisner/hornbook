@@ -24,6 +24,16 @@ export function byStage(tasks) {
 export const repeatsBacklog = (p, projects) => Boolean(p.backlog) && projects.find((q) => !q.error && q.backlog === p.backlog) !== p;
 export const badge = (text) => `<span class="badge">${esc(text)}</span>`;
 export const chip = (text, cls = 'stage-tag') => `<span class="${esc(cls)}">${esc(text)}</span>`;
+// DH-1765: one sign for every run verdict and step state: seven states, each with its class (`sign-<state>`, coloured by
+// the shared base style) and icon; a run's or step's own name picks its state, an unknown name shows as not yet.
+export const SIGNS = { done: '✓', running: '◌', paused: '⏸', failed: '✕', stopped: '■', skipped: '⊘', 'not-yet': '○' };
+const SIGN_OF = { passed: 'done', completed: 'done', running: 'running', paused: 'paused', waiting: 'paused', failed: 'failed', blocked: 'failed',
+  interrupted: 'stopped', retired: 'stopped', stopped: 'stopped', cancelled: 'stopped', skipped: 'skipped', pending: 'not-yet', queued: 'not-yet' };
+export const signOf = (state) => (Object.hasOwn(SIGN_OF, state) ? SIGN_OF[state] : 'not-yet');
+// The icon alone, as a step's mark; `title` is its hover word.
+export const signIcon = (state, title) => `<span class="sign-icon sign-${signOf(state)}" title="${esc(title)}">${SIGNS[signOf(state)]}</span>`;
+// The icon and the run's own word (`blocked` reads `Blocked`); `text` replaces the word.
+export const sign = (state, text = String(state).charAt(0).toUpperCase() + String(state).slice(1)) => `<span class="sign sign-${signOf(state)}"><span class="sign-icon" aria-hidden="true">${SIGNS[signOf(state)]}</span>${esc(text)}</span>`;
 // DH-1479: a task's stage as a chip; its dot takes the stage colour the shell sets for `data-stage`.
 export const stageChip = (stage) => `<span class="stage-chip" data-stage="${esc(stage)}">${esc(stage)}</span>`;
 export const card = ({ head = '', title = '', titleHtml = esc(title), tail = '', cls = 'card' }) => `<li class="${esc(cls)}">${head}<span class="task-title">${titleHtml}</span>${tail}</li>`;

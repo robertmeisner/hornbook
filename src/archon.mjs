@@ -34,7 +34,7 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
-import { archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
+import { archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
@@ -493,7 +493,10 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
   const plan = done.archon ? planProviderRegistration({ home, version, configured }) : { add: [] };
   if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
-  if (done.archon) fs.mkdirSync(home, { recursive: true });
+  if (done.archon) {
+    fs.mkdirSync(home, { recursive: true });
+    keepRunRecords(home, version);
+  }
   for (const provider of plan.add) {
     exec(done.archon, ['provider', 'add', provider], { env: archonEnv(release), cwd: project });
     onProvider(provider);

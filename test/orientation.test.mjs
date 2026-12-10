@@ -97,7 +97,7 @@ test('an unoriented session: a read gets the notice, a write refuses; hb start s
   assert.deepEqual(markOriented(s, { project: '/p', hb: '1.0.0 (aaa)', release: 'p-1.0.1', actor: 'claude:coord', env }), { before: null, error: null });
   assert.deepEqual([check(true).lines, check(false).lines, check(false).refuse], [[], [], undefined]);
   assert.match(check(false, 'p-1.0.1', '1.1.0 (bbb)').lines[0], /\(hb changed from 1\.0\.0 \(aaa\)\)/);
-  assert.match(check(false, 'p-1.0.2').lines[0], /Run hb start --as claude:coord first/);
+  assert.match(check(false, 'p-1.0.2').lines[0], /Run hb start --as <host>:<name> first/);
   // No off switch: HB_ORIENTATION means nothing.
   assert.equal(orientation({ project: '/p', release: 'p-1.0.2', hb: 'x', reads: false, env: { ...env, HB_ORIENTATION: 'off' }, session: s }).refuse, true);
 });

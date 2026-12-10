@@ -81,3 +81,50 @@ test('each value point under Why a team uses it ends with its source and date, a
     if (!/^hb /.test(m[1])) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `${m[1]} exists`);
   }
 });
+
+// DH-1536 rework: at 1440x900 the note, the logo and the 740-px hero filled the first screen and pushed the promise, the
+// value points and the How it works picture one and two screens down, so the README leads with them and the hero follows.
+test('the promise, the value points and a short How it works picture come before the hero and the For AI agents note', () => {
+  const at = (needle) => { const i = README.indexOf(needle); assert.ok(i >= 0, `README.md holds ${needle}`); return i; };
+  const points = /^## Why a team uses it\n\n(?:[-*] .*\n)+/m.exec(README);
+  assert.ok(points, 'README.md lists the value points under `## Why a team uses it`');
+  const lead = Math.max(at('Hornbook lets a team'), at('docs/assets/readme-how-it-works.svg'), points.index + points[0].length);
+  for (const later of ['docs/assets/hero.png', '> [!NOTE]']) assert.ok(at(later) > lead, `${later} comes after the promise, the value points and the How it works picture`);
+  const height = Number(/<svg\b[^>]*\bheight="(\d+)"/.exec(read('docs/assets/readme-how-it-works.svg'))?.[1]);
+  assert.ok(height <= 130, `the How it works picture is ${height} px tall; at most 130 keeps it on the first screen with the value points`);
+});
+
+// DH-1652: on a phone GitHub fits a 740 px picture into a column of about 341 px, so the README offers a narrow drawing
+// of each picture there, and the wide drawing on a wider window.
+const PICTURES = ['readme-how-it-works', 'readme-before-after', 'readme-hb-ui'];
+
+test('each narrow picture keeps every text size at 11 px or more in a 341 px column', () => {
+  for (const name of PICTURES) {
+    const svg = read(`docs/assets/${name}-narrow.svg`);
+    const width = Number(/<svg\b[^>]*\bwidth="(\d+(?:\.\d+)?)"/.exec(svg)?.[1]);
+    assert.ok(width > 0, `${name}-narrow.svg declares its width`);
+    const style = /<style>([\s\S]*?)<\/style>/.exec(svg)?.[1] ?? '';
+    const sizes = [...style.matchAll(/\bfont(?:-size)?:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
+    assert.ok(sizes.length >= 2, `${name}-narrow.svg declares its text sizes in its style`);
+    for (const size of sizes) {
+      const shown = size * Math.min(1, 341 / width);
+      assert.ok(shown >= 11, `${name}-narrow.svg: ${size} px text shows at ${shown.toFixed(1)} px`);
+    }
+    assert.ok(!/<(?:text|tspan)\b[^>]*\b(?:font-size|style)=/.test(svg), `${name}-narrow.svg sets no text size outside its style`);
+  }
+});
+
+test('the README shows each picture as a <picture> with the narrow drawing for a window up to 700 px', () => {
+  const pictures = [...README.matchAll(/<picture>([\s\S]*?)<\/picture>/g)].map((m) => m[1]);
+  for (const name of PICTURES) {
+    const picture = pictures.find((inner) => inner.includes(`docs/assets/${name}-narrow.svg`));
+    assert.ok(picture, `README.md has a <picture> naming ${name}-narrow.svg`);
+    const source = /<source\b[^>]*>/.exec(picture)?.[0] ?? '';
+    assert.ok(source.includes('media="(max-width: 700px)"') && source.includes(`srcset="docs/assets/${name}-narrow.svg"`), `${name}: ${source}`);
+    const img = /<img\b[^>]*>/.exec(picture)?.[0] ?? '';
+    assert.ok(img.includes(`src="docs/assets/${name}.svg"`), `${name}: the <img> names the wide file: ${img}`);
+    const alt = /\balt="([^"]*)"/.exec(img)?.[1] ?? '';
+    assert.ok(alt.length >= 40, `${name}: alt text of ${alt.length} characters`);
+    assert.ok(fs.existsSync(path.join(ROOT, `docs/assets/${name}-narrow.svg`)), `${name}-narrow.svg exists`);
+  }
+});

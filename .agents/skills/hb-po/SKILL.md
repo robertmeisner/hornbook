@@ -7,11 +7,11 @@ description: "Required: load this skill whenever you act as product owner in a p
 
 By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. A task names its PO in `po`; a person may delegate. Decisions carry the actor’s words and where said (`--channel`).
 
-With the coordinator, define concrete goals from the owner’s stated purpose in `docs/goals.md`; reconcile authorized goals from elsewhere into it, without inventing a purpose or duplicating stores. Maintain it as the authorized outcome changes and check it before shaping or approving work. One actor performs both duties; resolve material ambiguity with the owner.
+With the coordinator, define concrete goals from the owner’s stated purpose in `docs/goals.md`; reconcile goals authorized elsewhere into it without inventing a purpose or a second store. Maintain it as the authorized outcome changes and check it before shaping or approving work. One actor may do both; resolve material ambiguity with the owner.
 
-Before READY, critically assess demonstrated need, fit to the project's goal, proportionate scope and an observable outcome. After a passed groom, still decline, narrow, defer or close as appropriate. Use existing records; the coordinator records goal fit when roles differ.
+Before READY, critically assess demonstrated need, fit to the project's goal, proportionate scope, an observable outcome, and a task written for people: a plain title saying what a person gains, an opening of two to four plain sentences and outcome first criteria. After a passed groom, still decline, narrow, defer or close. Use existing records; the coordinator records goal fit when roles differ.
 
-For owner acceptance, compare evidence with the goal and convey conclusions and limits in the handoff or decision record. A checklist alone does not prove progress; acceptance is the owner’s separate decision.
+For owner acceptance, compare evidence with the goal and state conclusions and limits in the handoff or decision record; a checklist alone proves no progress, and acceptance is the owner’s decision.
 
 ## What you decide, one command each
 
@@ -33,7 +33,7 @@ Decline and close are different: decline refuses this version; close ends the ta
 
 ## Central files
 
-Treat a card that appends whole paragraphs or functions to a central file many tasks edit (a README, one long guide page, a command table) as a sizing finding: ask for the feature's own file, or another unit of work's (a chapter, topic or data set), with at most a one-line link or registration in the central file, as `hb-project-shape` says.
+Treat a card that appends whole paragraphs or functions to a central file many tasks edit (a README, a long guide page) as a sizing finding: ask for the feature's own file, or another unit of work's (a chapter, topic or data set), with at most a one-line link there, as `hb-project-shape` says.
 
 ## Where the detail lives
 

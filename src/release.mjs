@@ -1,4 +1,5 @@
-// hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout.
+// hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout
+// run with its own hb or in a downstream project (DH-1710).
 // Five steps, each reported as { step, status, detail }: preflight (writes nothing), the locked activating upgrade, the
 // project's release.checks, one commit, one push. A failure before the commit puts the previous release back; after the
 // commit nothing is undone, and the report names the commands that finish it. After the push (DH-989) the project's
@@ -15,7 +16,7 @@ import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath, rollback } from './project.mjs';
 import { listRuns } from './pump.mjs';
-import { ownCheckout, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
+import { ownCheckout, restoreReleaseFiles, saveReleaseFiles, sourceCheckout, sourceVersionRecords } from './source-release.mjs';
 import { goalReviewRefusal, readGoals, upgrade } from './upgrade.mjs';
 import { git, readJson, run } from './util.mjs';
 
@@ -90,7 +91,7 @@ function versionOnly(project) {
 function preflight(project, { actor, bump, acceptReleaseCommands, io }) {
   if (!actor) throw new Error('--as <host>:<name> is required: an actor that integration.allow names');
   if (!['patch', 'minor', 'major'].includes(bump)) throw new Error(`--bump must be patch, minor or major, not "${bump}"`);
-  if (!ownCheckout(project)) throw new Error('hb release works only in a Hornbook source checkout, run with that checkout\'s own hb; a downstream project updates with hb upgrade');
+  if (sourceCheckout(project) && !ownCheckout(project)) throw new Error('hb release works only in a Hornbook source checkout, run with that checkout\'s own hb; a downstream project updates with hb upgrade');
   if (git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true') throw new Error('this folder is not a Git work tree');
   const manifest = loadManifest(project, { offline: true });
   const previous = readActive(project).release;
@@ -120,17 +121,18 @@ function preflight(project, { actor, bump, acceptReleaseCommands, io }) {
   if (stray.length) throw new Error(`${stray.length} path${stray.length === 1 ? ' is' : 's are'} changed or untracked and ${stray.length === 1 ? 'is' : 'are'} neither a release.include path nor a version-only edit of ${manifestName(project)}: ${stray.slice(0, 10).join(', ')}${stray.length > 10 ? ', ...' : ''}; commit, stash or remove ${stray.length === 1 ? 'it' : 'them'} first`);
   const refusal = bump !== 'patch' && goalReviewRefusal(bump, io.goals(project));
   if (refusal) throw new Error(refusal);
-  return { branch, head: tip, previous, include, ...commands, limit: checkLimitSeconds(manifest),
+  return { branch, head: tip, previous, include, own: ownCheckout(project), ...commands, limit: checkLimitSeconds(manifest),
     detail: `${branch} equals origin (${tip.slice(0, 12)}), integration.allow names ${actor}, no integration or lane is open, ${previous} is active${recorded ? '' : ` but records no release commands, so the manifest's were not compared`}` };
 }
 
 // Stages the upgrade's own setup paths and the release records, then makes the one commit. Past the commit nothing here throws.
-function commit(project, result, include) {
+// A downstream project's package files and guide are its own, never a release record.
+function commit(project, result, include, own) {
   for (const command of result.setup?.commands ?? applySetup(project).commands) {
     const r = run(command, [], { cwd: project, shell: true, allowFail: true });
     if (!r.ok) throw new Error(`${command}: ${tail(r.stderr, 5) || `exited ${r.status}`}`);
   }
-  const records = [manifestName(project), lockName(project), 'package.json', 'package-lock.json', 'docs/guide.md'];
+  const records = [manifestName(project), lockName(project), ...(own ? sourceVersionRecords : [])];
   const add = [...changedPaths(project).keys()].filter((f) => records.includes(f) || include.some((dir) => under(f, dir)));
   const staged = add.length ? git(project, 'add', '-A', '--', ...add.map((f) => `:(literal)${f}`)) : { ok: true };
   if (!staged.ok) throw new Error(`git add: ${tail(staged.stderr, 5)}`);
@@ -155,8 +157,8 @@ function finishing(project, { branch, head, id, sha }) {
   return `commit ${sha.slice(0, 12)} stays on ${branch} and ${id} stays active. To finish:\n  ${moved ? `git fetch origin\n  git merge origin/${branch}\n  ` : ''}git push origin ${branch}`;
 }
 
-// The claimed tasks, from the ledger's brief; the live runs are read as hb pump reads them.
-const claimedTasks = (project) => [...new Set((taskScript(project, ['brief', '--json']).claims ?? []).map((c) => c.task))];
+// The claims of the ledger's brief, each with its task and whether that task is paused; the live runs are read as hb pump reads them.
+const briefClaims = (project) => taskScript(project, ['brief', '--json']).claims ?? [];
 const refreshTask = (project, id, actor) => taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 });
 
 // Each release.after command, in order, with the release facts in its environment. The first that fails stops the list.
@@ -198,14 +200,16 @@ function unpublished(runs, id, recorded, now) {
 // its own branch when it is recorded, and a refresh pushed meanwhile can make that publish a non-fast-forward). One line for
 // each task; nothing here fails the release, which is pushed.
 async function refreshClaimed(project, { x, actor, step }) {
-  let tasks, runs = [], recorded = new Set();
+  let tasks, runs = [], recorded = new Set(), paused = new Set();
   try {
     tasks = await x.claims(project);
-    if (tasks.length) { runs = await x.runs(project); recorded = await x.recorded(project); }
+    if (tasks.length) { runs = await x.runs(project); recorded = await x.recorded(project); paused = new Set(await x.paused(project)); }
   } catch (e) {
     return step('refresh', 'skipped', `the claimed tasks or the runs could not be read (${String(e.message).split('\n')[0].slice(0, 300)}); no task branch was refreshed. Run hb task refresh <id> --as ${actor} for each claimed task with no live run`);
   }
   for (const id of tasks) {
+    // A person paused it to keep its branch, run and claim as they are (DH-1639).
+    if (paused.has(id)) { step('refresh', 'skipped', `${id}: it is paused, so its branch was left as it is; after it is resumed, run hb task refresh ${id} --as ${actor}`); continue; }
     if (runs.some((r) => r.live && r.task === id) || unpublished(runs, id, recorded, x.now())) { step('refresh', 'skipped', `${id}: a run is live, so its branch was not refreshed; when the run ends, run hb task refresh ${id} --as ${actor}`); continue; }
     try {
       const r = await x.refresh(project, id, actor);
@@ -222,30 +226,36 @@ async function refreshClaimed(project, { x, actor, step }) {
 // A release that stopped before the push ran none of this; it says what is still to be run by hand after the push. Silent
 // when nothing is configured and no task is claimed, so a project that uses neither sees no new line.
 async function stoppedBefore(project, { x, p, actor, env, step }) {
-  let tasks = null;
+  let tasks = null, paused = [], unread = '';
   try { tasks = await x.claims(project); } catch { /* unread: said below, as if some were claimed */ }
   if (!p.after.length && tasks?.length === 0) return;
+  // A paused task keeps its branch as it is (DH-1639), so it is named on its own line and never on the refresh list.
+  if (tasks?.length) try { paused = await x.paused(project); } catch (e) { unread = `\nthe paused tasks could not be read (${String(e.message).split('\n')[0].slice(0, 300)}); leave every paused task as it is until it is resumed`; tasks = null; }
+  const refresh = tasks?.filter((id) => !paused.includes(id));
   const facts = Object.entries(env).map(([k, v]) => `${k}=${v}`).join(' ');
-  step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${tasks?.length ? `: ${tasks.join(', ')}` : ''}`);
+  step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${refresh?.length ? `: ${refresh.join(', ')}` : ''}${tasks?.filter((id) => paused.includes(id)).map((id) => `\n${id}: it is paused, so its branch was left as it is; after it is resumed, run hb task refresh ${id} --as ${actor}`).join('') ?? ''}${unread}`);
 }
 
 // acceptReleaseCommands runs the manifest's release commands when they differ from the active release's record (the
 // --accept-release-commands flag); without it such a difference refuses in the preflight.
 // io: { integration(project), goals(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }),
-// command(command, { cwd, seconds, env }), claims(project), runs(project), recorded(project), now(), refresh(project, id, actor) } stand in for the
-// ledger read, the goal questions and reviews (hb task goals show --json), the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids, the
-// project's runs, the run ids with a recorded verdict, the clock in ms and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
-// skipped (--no-push, a live run), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
+// command(command, { cwd, seconds, env }), claims(project), paused(project), runs(project), recorded(project), now(), refresh(project, id, actor) } stand in for the
+// ledger read, the goal questions and reviews (hb task goals show --json), the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids,
+// the paused ones among them, the project's runs, the run ids with a recorded verdict, the clock in ms and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
+// skipped (--no-push, a live run, a paused task), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
 // outcome (pushed, no-op, ineligible, ...), refused or conflict, and none of those fails the release.
 export async function release(project, { actor, bump = 'patch', push = true, acceptReleaseCommands = false, io = {} } = {}) {
-  const x = { integration: ledgerIntegration, goals: readGoals, upgrade, rollback, check: runCheck, command: runCheck, claims: claimedTasks, runs: listRuns, recorded: recordedRuns, now: Date.now, refresh: refreshTask, ...io };
+  let brief; // the brief is read once for the claimed ids and the paused ones among them
+  const claims = (q) => (brief ??= briefClaims(q));
+  const x = { integration: ledgerIntegration, goals: readGoals, upgrade, rollback, check: runCheck, command: runCheck,
+    claims: (q) => [...new Set(claims(q).map((c) => c.task))], paused: (q) => claims(q).filter((c) => c.paused).map((c) => c.task), runs: listRuns, recorded: recordedRuns, now: Date.now, refresh: refreshTask, ...io };
   const steps = [];
   const step = (name, status, detail = '') => steps.push({ step: name, status, detail });
   let p;
   try { p = preflight(project, { actor, bump, acceptReleaseCommands, io: x }); } catch (e) { step('preflight', 'failed', e.message); return steps; }
   step('preflight', 'ok', p.detail);
   // The tracked tree must equal the pre-call tree after a failure: the records the upgrade rewrites, and the two state files an activation and its rollback rewrite.
-  const saved = saveReleaseFiles(project, true);
+  const saved = saveReleaseFiles(project, p.own);
   for (const rel of ['active.json', 'ledger.json'].map((f) => stateRel(project, f))) saved[rel] = fs.existsSync(path.join(project, rel)) ? fs.readFileSync(path.join(project, rel)) : null;
 
   // The failed step, then the previous release back, then the saved files. The files are restored only after a successful
@@ -280,7 +290,7 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   step('checks', 'ok', timings.join(', ') || 'none set in release.checks');
 
   let made;
-  try { made = commit(project, result, p.include); } catch (e) { git(project, 'reset', '-q'); abandon('commit', e.message); return steps; }
+  try { made = commit(project, result, p.include, p.own); } catch (e) { git(project, 'reset', '-q'); abandon('commit', e.message); return steps; }
   step('commit', 'ok', `${made.sha.slice(0, 12)} Activate ${result.release}${made.left.length ? `; changed but not staged: ${made.left.join(', ')}` : ''}`);
 
   const where = { branch: p.branch, head: p.head, id: result.release, sha: made.sha };

@@ -3207,6 +3207,8 @@ function integrateCandidate(message) {
 // pushes, writes the backlog or judges authority; hb run publishes the passed run's head as it does a build's.
 const CONFLICT_FILE = 'conflict.json';
 const CONFLICT_HANDOFF = 'conflict-handoff.json';
+const CONFLICT_FIRST = 'conflict-first.json';
+const CONFLICT_REPAIR = 'conflict-check-repair.json';
 const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
 
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
@@ -3271,10 +3273,34 @@ const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); retur
 // the task (DH-1508), leaves a merged tree whose release files do not match the release origin/<integration> holds
 // (DH-1364) or fails the project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and
 // committing nothing; otherwise the merge is committed with parents [task head, integration head].
-async function conflictFinish(outDir) {
-  if (!outDir) die('usage: conflict-finish <run artifacts folder>');
+// DH-1776: with --first (the check step) a resolver's merge that fails only a check, not timed out, is kept in progress
+// for one repair step: stdout is exactly `merged` or `repair`, which the repair step's `when:` compares, and
+// conflict-first.json records the outcome. The plain call (the final gate) then exits 0 after `merged`, repeats the
+// hand-off after a refusal, or judges the repaired merge, naming the first failure as `earlier`. With no conflict-first.json
+// (an older workflow copy calls it alone) it is the whole gate as before.
+async function conflictFinish(outDir, flag) {
+  if (!outDir || (flag !== undefined && flag !== '--first')) die('usage: conflict-finish <run artifacts folder> [--first]');
+  const first = flag === '--first';
+  if (first) console.log = console.error;
   let c;
   try { c = readJson(path.join(outDir, CONFLICT_FILE)); } catch { die(`${CONFLICT_FILE} is missing: the prepare step did not run`); }
+  const firstFile = path.join(outDir, CONFLICT_FIRST);
+  let earlier = null;
+  if (!first && fs.existsSync(firstFile)) {
+    const prior = readJson(firstFile);
+    if (prior.outcome === 'merged') {
+      if (gitOut('rev-parse', 'HEAD') !== prior.commit) die(`HEAD is not the merge ${prior.commit} the check step committed`);
+      return console.log(`merged ${c.ref} into hb/task/${c.task}: ${prior.commit}, committed and checked by the check step`);
+    }
+    if (prior.outcome === 'refused') {
+      let reason;
+      try { reason = readJson(path.join(outDir, CONFLICT_HANDOFF)).reason; } catch { /* named below */ }
+      die(`coordinator: ${reason ?? `the check step refused the merge and ${CONFLICT_HANDOFF} cannot be read`}`);
+    }
+    if (prior.outcome !== 'repair') die(`${CONFLICT_FIRST} records an unknown outcome ${JSON.stringify(prior.outcome)}`);
+    try { const r = readJson(path.join(outDir, CONFLICT_REPAIR)); earlier = { reason: r.reason, check: r.check, output: r.output, ...(r.tests && { tests: r.tests }) }; }
+    catch { die(`${CONFLICT_REPAIR} is missing: the check step's failure cannot be named`); }
+  }
   let resolvedTree = null;
   const carried = c.carried ?? [];
   const taskChanged = c.taskChanged ?? [];
@@ -3287,9 +3313,11 @@ async function conflictFinish(outDir) {
     writeJson(path.join(outDir, CONFLICT_HANDOFF), {
       reason, task: c.task, head: c.head, theirs: c.theirs, integration: c.integration, ref: c.ref, conflicted: c.conflicted, carried, taskChanged, resolvedTree,
       ...failedCheck,
+      ...(earlier && { earlier }),
       ...(diff?.status === 0 && { resolution: 'conflict-resolution.diff' }),
       next: `coordinator: merge ${c.ref} into hb/task/${c.task} by hand or change the task; nothing was committed`,
     });
+    if (first) writeJson(firstFile, { outcome: 'refused' });
     die(`coordinator: ${reason}`);
   };
   if (gitOut('rev-parse', 'HEAD') !== c.head) die(`HEAD is not the task head ${c.head} the prepare step merged into`);
@@ -3320,13 +3348,34 @@ async function conflictFinish(outDir) {
   if (problem) refuse(`the merged tree fails the release check: ${problem}`);
   console.log(`merged tree holds harness ${release}`);
   const failed = await conflictChecks(outDir, c);
+  if (failed?.repairable && first && c.state === 'conflict') {
+    // The merge goes back in progress with the resolution staged; the repair step edits it and the final gate commits it.
+    git('reset', '-q', '--soft', c.head);
+    fs.writeFileSync(gitOut('rev-parse', '--git-path', 'MERGE_HEAD'), `${c.theirs}\n`);
+    fs.writeFileSync(gitOut('rev-parse', '--git-path', 'MERGE_MSG'), `${subject}\n`);
+    const log = `conflict-first-${failed.check.log}`;
+    fs.renameSync(path.join(outDir, failed.check.log), path.join(outDir, log));
+    writeJson(path.join(outDir, CONFLICT_REPAIR), {
+      reason: failed.reason.replace(failed.check.log, log), check: { ...failed.check, log }, output: failed.output, ...(failed.tests && { tests: failed.tests }),
+    });
+    writeJson(firstFile, { outcome: 'repair' });
+    console.error(`${failed.reason}; the merge stays in progress for one repair step`);
+    process.stdout.write('repair\n');
+    return;
+  }
   if (failed) refuse(failed.reason, failed.check && { check: failed.check, output: failed.output });
-  console.log(`merged ${c.ref} into hb/task/${c.task}: ${gitOut('rev-parse', 'HEAD')}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+  const merge = gitOut('rev-parse', 'HEAD');
+  console.log(`merged ${c.ref} into hb/task/${c.task}: ${merge}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+  if (first) {
+    writeJson(firstFile, { outcome: 'merged', commit: merge });
+    process.stdout.write('merged\n');
+  }
 }
 
 // The project's checks on the committed merge: the afterFix tier when the contract has one, else the quick tier (or the
 // single checks list). The changed tier runs what changed since the integration head. Returns null, or the refusal
-// `reason` with, for a failed check, its `check` (name, command, log file name) and the last 40 lines of its `output`.
+// `reason` with, for a failed check, its `check` (name, command, log file name), the last 40 lines of its `output`, its
+// failing test files as `tests` when its results name them, and `repairable` when it ended with an exit code in time.
 async function conflictChecks(outDir, c) {
   if (notApplicable(outDir, 'conflict-finish')) return null;
   const tiers = tierConfig();
@@ -3384,6 +3433,7 @@ async function conflictChecks(outDir, c) {
         failed = {
           reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`,
           check: { name, command, log: path.basename(log) }, output: text.trimEnd().split('\n').slice(-40).join('\n'),
+          repairable: res.status !== null && !res.timedOut, ...(ids?.length && { tests: ids }),
         };
         break;
       }

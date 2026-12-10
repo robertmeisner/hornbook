@@ -9,8 +9,9 @@ const at = (minutesAgo) => new Date(NOW - minutesAgo * 60000).toISOString();
 const ACTOR = 'claude:coordinator';
 
 // One project's facts as plain values: `open` and `closed` answer the open lane's and the closed lanes' conflicts per read.
-function pumpFake({ open = () => [], closed = () => [], verify = [], roles = {}, land = false }) {
-  const runs = [], calls = [], lines = [];
+// `runs` are the runs live at the start and `total` the pump's --total, so a test can hold every place for a cycle.
+function pumpFake({ open = () => [], closed = () => [], verify = [], roles = {}, land = false, runs = [], total }) {
+  const calls = [], lines = [];
   let n = 0;
   const io = {
     runs: () => runs.map((r) => ({ ...r })),
@@ -40,11 +41,11 @@ function pumpFake({ open = () => [], closed = () => [], verify = [], roles = {},
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = async () => {
-    const result = await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, land, io, memo, now: NOW, say: (line) => lines.push(line) });
+    const result = await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, total, land, io, memo, now: NOW, say: (line) => lines.push(line) });
     await result.landing;
   };
   const repairs = (task) => calls.filter((c) => c === `start hornbook-conflict ${task}`);
-  return { calls, lines, cycle, repairs };
+  return { calls, lines, cycle, repairs, runs };
 }
 
 test('open lane: a conflict with origin itself is repaired at once, an unmarked one waits for the landing', async () => {
@@ -81,4 +82,15 @@ test('another coordinator\'s task: its closed-lane conflict starts no repair and
   assert.equal(p.repairs('DH-13').length, 0, p.lines.join('\n'));
   const named = p.lines.filter((l) => l.includes('DH-13') && l.includes('claude:other') && l.includes('human:other'));
   assert.equal(named.length, 1, p.lines.join('\n'));
+});
+
+test('--total: a repair met by a full project is started in a later cycle once a place is free, and only once', async () => {
+  const build = { id: 'other', workflow: 'hornbook-task', task: 'DH-99', status: 'running', live: true, stale: false, started: NOW, ended: NOW };
+  const p = pumpFake({ total: 1, runs: [build], verify: ['DH-11'], closed: () => [{ task: 'DH-11', at: at(20) }] });
+  await p.cycle();
+  assert.equal(p.repairs('DH-11').length, 0, p.lines.join('\n'));
+  p.runs.splice(p.runs.indexOf(build), 1);
+  await p.cycle();
+  await p.cycle();
+  assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
 });

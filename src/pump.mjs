@@ -893,7 +893,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (busy(task) || memo.tried.has(key) || !mine(task, 'its conflict repair')) continue;
       once(key);
       const result = await started('conflict repair', CONFLICT_RUN, task);
-      if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+      if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
     }
   }
 
@@ -923,7 +923,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!mine(task, 'its build after the conflict repair') || live('hornbook-task').length >= builds || held(task, 'build') || heldRoutes('hornbook-task').length) return;
     once(key);
     const result = await started(`build (${failing})`, 'hornbook-task', task, undefined, undefined, true);
-    if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+    if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
     else if (result !== true) need(key, `the build of ${task} did not start (${failing}): ${String(startError ?? 'no work').slice(0, 300)}; start it with ${next}`);
   }
 
@@ -934,7 +934,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!rc || rc.started < r.ended) {
       if (busy(task) || !mine(task, 'its recheck') || !once(key)) return;
       const result = await started('code recheck', 'hornbook-recheck', task);
-      if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+      if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
       return;
     }
     if (rc.status === 'failed') return need(`repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task} --subject code`);

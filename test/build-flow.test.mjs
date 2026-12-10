@@ -325,17 +325,19 @@ test('the commits gate does not count a checkpoint as the finished work of a bra
   assert.match(passed.stdout, /holds 1 commit\(s\) of its own/);
 });
 
-// A run of DH-1 with one commit of work, stopped by its implement step on the given coordinator items. The check
-// records each run in `ran` and passes only while the file `needed` exists; while `hang` exists it says so in
-// `hang.started` and does not end for a minute.
-function stoppedRun(name, items) {
+// A run of DH-1 with one commit of work (none with `work: false`), stopped by its implement step on the given
+// coordinator items. The check records each run in `ran` and passes only while the file `needed` exists; while `hang`
+// exists it says so in `hang.started` and does not end for a minute.
+function stoppedRun(name, items, { work = true } = {}) {
   const r = mkRepo(name);
   const onLedger = withLedger(r);
   const base = r.git('rev-parse', 'HEAD');
   r.git('update-ref', 'refs/remotes/origin/main', base);
-  r.write('src.txt', 'work');
-  r.git('add', 'src.txt');
-  r.git(...ID, 'commit', '-qm', 'work');
+  if (work) {
+    r.write('src.txt', 'work');
+    r.git('add', 'src.txt');
+    r.git(...ID, 'commit', '-qm', 'work');
+  }
   fs.writeFileSync(path.join(r.out, 'provenance.json'), JSON.stringify({ run: 'run-1', baseline: base, criteriaSnapshot: PINNED }));
   const ran = path.join(r.out, 'checks-ran');
   const needed = path.join(r.out, 'needed');
@@ -391,6 +393,7 @@ test('resume after a coordinator stop: a new line in the notes does not answer; 
   const open = result(2);
   assert.equal(open.status, 1);
   assert.match(open.stderr, /the resumed run did not pass, so the stop is still open: run: checks gate/);
+  assert.doesNotMatch(open.stderr, /hb run --adopt/);
   assert.deepEqual([verdict().blocked, verdict().coordinatorItems, runs()], [true, [item], 1]);
   assert.equal(result(2).status, 1);
   assert.equal(runs(), 1);
@@ -401,6 +404,18 @@ test('resume after a coordinator stop: a new line in the notes does not answer; 
   assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
   assert.deepEqual([verdict().ok, verdict().blocked, verdict().checks, runs()], [true, false, 'passed', 2]);
   assert.equal(result(3).status, 0);
+});
+
+test('resume after a coordinator stop: a stop with no commits whose items are all answered names a fresh run, never --resume or --adopt', () => {
+  const item = 'coordinator: wait for a quiet queue';
+  const { onLedger, result, answer, runs, verdict } = stoppedRun('no-commits', [item], { work: false });
+  onLedger('Split decision: one task.', { interpretations: [answer(item)] });
+  const left = result(1);
+  assert.equal(left.status, 1);
+  assert.match(left.stderr, /the resumed run did not pass, so the stop is still open: run: commits gate/);
+  assert.match(left.stderr, /hb run hornbook-task --task DH-1 --as <claimant>/);
+  assert.doesNotMatch(left.stderr, /hb run --adopt/);
+  assert.deepEqual([verdict().implementLeft, verdict().blocked, runs()], [true, true, 0]);
 });
 
 test('resume after a coordinator stop: the PO\'s recorded answer counts for its own item of this run only', () => {

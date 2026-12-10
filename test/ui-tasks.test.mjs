@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, readAt, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
 import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
 import { LIMITS } from '../src/ui-workflows.mjs';
@@ -83,7 +83,8 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   const signals = new EventEmitter();
   // DH-1567: the pane waits for its history read without a bound here, so a busy machine cannot show a loading line.
   const run = startUi(t, [shop, calm], optionsFor(box, out, { signals, extra: { limits: { ...LIMITS, paneWaitMs: 60000 } } }));
-  const url = await pageUrl(out);
+  // DH-1578: Tasks answers before the start report does; the waiting reasons below come from that report.
+  const url = await readyUrl(out);
   const at = (route) => readAt(new URL(route, url).toString());
 
   // ?layout=list lists every task in its stage group.

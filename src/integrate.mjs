@@ -19,6 +19,7 @@ import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, shared
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
+import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -164,6 +165,11 @@ export function mergeSuffix(project, commit) {
   if (!shown.ok) return { ok: true, suffix: '' };
   let value;
   try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }
+  return checkMergeSuffix(value);
+}
+
+// The rules of integration.mergeMessageSuffix for a value from any source: absent, null or empty means none.
+export function checkMergeSuffix(value) {
   if (value === undefined || value === null || value === '') return { ok: true, suffix: '' };
   const bad = (reason) => ({ ok: false, reason });
   if (typeof value !== 'string') return bad('integration.mergeMessageSuffix is not a string');
@@ -220,6 +226,17 @@ export const setupOf = (project, release) => {
 // Git LFS leaves pointer files in their worktrees; {} for any other release, which keeps an inherited GIT_LFS_SKIP_SMUDGE.
 export const lfsEnv = (project, release) => {
   try { return readJson(sharedWorkflowFile(releasePath(project, release), 'lfs.json'), {})?.runs === 'pointers' ? { GIT_LFS_SKIP_SMUDGE: '1' } : {}; } catch { return {}; }
+};
+// The environment of a run's Archon process and of host checks and their worktrees: `base` with the release's lfs
+// variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
+// A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
+// the base or a Git config the project reads already sets is kept, and no Git config file is written.
+export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
+  const lfs = lfsEnv(project, release);
+  const env = { ...withLongPaths(base, platform), ...lfs };
+  if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
+  if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
+  return withConfigEntry(env, 'checkout.workers', '0');
 };
 export const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
@@ -419,8 +436,9 @@ const hook = (point, cwd) => {
 
 // A host-verified source run can supply checks only for the reviewed tree and the same execution contract. A completed
 // final gate proves a full-tier pass either by the key-and-log chain of a result it reused, or by the bare key it printed
-// for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks.
-export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
+// for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks. Under a pinned checkSetup every
+// record must carry one identical successful proof of that setup whose retained log still hashes to it (DH-1576).
+export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, checkSetup = null, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } }, digest = (file) => { try { return sha256(fs.readFileSync(file)); } catch { return null; } } }) {
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
@@ -430,7 +448,13 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   const fresh = !chain && lines.some((line) => line === `checks key ${key}`);
   if (!fresh && !chain) return null;
   if (!record.checks.every((c, i) => c.name === list[i][0] && c.wholeSuiteOwed !== true && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === chain && (!fresh || c.step === 'final-gate') && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
-  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
+  const proof = record.checks[0].setup;
+  if (checkSetup && (!proof || JSON.stringify(proof.command) !== JSON.stringify(checkSetup) || proof.exitCode !== 0 || proof.timedOut !== false
+    || typeof proof.log !== 'string' || typeof proof.outputSha256 !== 'string' || !record.checks.every((c) => JSON.stringify(c.setup) === JSON.stringify(proof))
+    || digest(proof.log) !== proof.outputSha256)) return null;
+  // Named sourceSetup, not setup, so keptPass and keptSetup never take it for a host setup record.
+  const sourceSetup = checkSetup ? { sourceSetup: { command: proof.command, outputSha256: proof.outputSha256, log: proof.log } } : {};
+  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key, ...sourceSetup }));
 }
 
 // The `node` that runs the workflow gate and the project's checks. Under Node that is this runtime; under Bun (a compiled
@@ -474,8 +498,6 @@ export const hostCheckRecord = (fields) => ({
 // host checks. The review, task and release pins below hold a fast-lane task to the same evidence.
 function sourceChecks(project, j, candidate) {
   try {
-    // Source-run records have no retained host setup proof; run fresh when one is required.
-    if (j.checkSetup) return null;
     const release = releasePath(project, j.release);
     const shared = sharedWorkflowFile(release, '');
     const tiersFile = path.join(shared, 'check-tiers.json');
@@ -495,7 +517,8 @@ function sourceChecks(project, j, candidate) {
       if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
       const execution = checkExecution(project, j.release);
       if (!execution) return null;
-      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution });
+      // Under checkSetup only records carrying the run's intact successful setup proof are reused (DH-1576).
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution, checkSetup: j.checkSetup ?? null });
     }
   } catch { /* No trusted matching evidence: run the candidate checks. */ }
   return null;
@@ -644,7 +667,7 @@ function hostChecks(project, at, candidate) {
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);
-  const env = { ...process.env, ...lfsEnv(project, j.release) };
+  const env = runGitEnv(project, j.release);
   const wt = path.join(markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-'))), 'wt');
   const added = run('git', ['worktree', 'add', '-q', '--detach', wt, candidate], { cwd: project, allowFail: true, env });
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);

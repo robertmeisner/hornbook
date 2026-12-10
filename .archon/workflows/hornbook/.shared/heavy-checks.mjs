@@ -274,8 +274,12 @@ function create(file, slot, me) {
 // when no live earlier waiter is left. Builders before this rule write no record and still take any free slot.
 const ARRIVAL = /^wait-(\d+)-\d+-[0-9a-f]+\.json$/;
 
+// The cause of DH-1755: the wall clock can repeat a millisecond or step back between two arrivals (a loaded host's clock is
+// corrected in steps), and a tie fell to the random suffix, so a later waiter could sort ahead. Each arrival is therefore
+// placed after every recorded one.
 function arrive(dir, me) {
-  const at = Date.now();
+  let at = Date.now();
+  for (const name of fs.readdirSync(dir)) { const match = ARRIVAL.exec(name); if (match) at = Math.max(at, Number(match[1]) + 1); }
   const file = path.join(dir, `wait-${at}-${me.pid}-${randomBytes(6).toString('hex')}.json`);
   writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at });
   return file;

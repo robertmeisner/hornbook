@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkExecution, keptHostSetup, lfsEnv, setupOf } from './integrate.mjs';
+import { checkExecution, keptHostSetup, runGitEnv, setupOf } from './integrate.mjs';
 import { git, markTempOwner, run } from './util.mjs';
 
 export const LIMIT = 5;
@@ -60,7 +60,7 @@ export function packetResults(project, { criteria, release, integrated, singleTe
   const skip = (reason) => due.forEach((e) => { e.reason = reason; });
   // The command runs as a top-level test run, not as a child of a test runner this process may be under.
   const { NODE_TEST_CONTEXT: _, ...base } = process.env;
-  const env = { ...base, ...(release ? lfsEnv(project, release) : {}) };
+  const env = release ? runGitEnv(project, release, base) : base;
   let setup = null;
   try { setup = release ? setupOf(project, release) : null; } catch { setup = false; }
   if (!due.length) { /* nothing to run */ } else if (setup !== null) skip('the release configures a check setup, which the packet run does not run');

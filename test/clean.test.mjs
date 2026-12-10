@@ -470,7 +470,7 @@ describe('hb clean lists what is safe to remove', () => {
   test('(i) an incomplete or unscoped Archon run list stops hb clean', () => {
     const f = mergedFixture();
     const before = state(f);
-    for (const [list, reason] of [[{ runs: [], total: 2, scopeFallback: false }, 'Archon returned 0 of 2 runs'], [{ runs: [], total: 0, scopeFallback: true }, 'Archon could not limit the run list to this project']]) {
+    for (const [list, reason] of [[{ runs: [], total: 2, scopeFallback: false }, 'Archon returned 0 of 2 runs'], [{ runs: [], total: 2, scopeFallback: true }, "Archon listed every project's runs and returned 0 of 2 runs"]]) {
       fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify(list));
       const r = hb(f, ['--yes']);
       assert.equal(r.status, 1);
@@ -716,20 +716,24 @@ describe('hb clean --yes removes exactly what it listed', () => {
     assert.ok(fs.existsSync(b.f.wt('W0')) && branchNames(b.f.project).has('hb/hornbook-task-2000'));
     assert.deepEqual(records(a.f), recA);
     assert.deepEqual(records(b.f), recB);
-    // The code passes no force flag: the expected-commit lease of the origin delete is the only one. Its only file
-    // writes are origin's hb/backlog lock and its release.
+    // The code passes one force flag, only to remove a worktree --archive has saved first (DH-1540); otherwise the
+    // expected-commit lease of the origin delete is the only one. Its only file writes are origin's hb/backlog lock, its
+    // release and an archive's diff, which never overwrites.
     const src = fs.readFileSync(path.join(ROOT, 'src/clean.mjs'), 'utf8');
-    for (const bad of ["'--force'", "'-f'", "'-D'", "'gc'", "'prune'", 'isolation', 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
-    // DH-1499: its only deletions are a removed temp worktree's owner record and its emptied folder, never recursive;
-    // DH-1533: the one recursive removal is sweepLaneCheckTemps's, of a gone lane check's hb-lane-check-* folder.
-    assert.deepEqual(src.match(/fs\.rm\w*\([^\n]*?\)(?=[;)])/g), ['fs.rmSync(dir, { recursive: true, force: true })', "fs.rmSync(path.join(folder, 'owner.json'), { force: true })", 'fs.rmdirSync(folder)']);
+    for (const bad of ["'-f'", "'-D'", "'gc'", "'prune'", 'isolation', 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
+    assert.deepEqual(src.split('\n').filter((l) => l.includes("'--force'")).map((l) => l.trim()), ["const r = git(project, 'worktree', 'remove', '--force', item.path);"]);
+    // DH-1499: its only deletions are a removed temp worktree's owner record and its emptied folder, never recursive,
+    // and an archive's temporary index (DH-1540); DH-1533: the one recursive removal is sweepLaneCheckTemps's, of a gone
+    // lane check's hb-lane-check-* folder.
+    assert.deepEqual(src.match(/fs\.rm\w*\([^\n]*?\)(?=[;)])/g), ['fs.rmSync(dir, { recursive: true, force: true })', 'fs.rmSync(index, { force: true })', "fs.rmSync(path.join(folder, 'owner.json'), { force: true })", 'fs.rmdirSync(folder)']);
     const sweep = src.slice(src.indexOf('export function sweepLaneCheckTemps('), src.indexOf('\n}\n', src.indexOf('export function sweepLaneCheckTemps(')));
     assert.match(sweep, /fs\.rmSync\(dir, \{ recursive: true, force: true \}\)/);
     assert.equal(src.match(/--force-with-lease/g).length, 1);
     const writes = src.split('\n').filter((l) => /fs\.(?:writeFileSync|unlinkSync)/.test(l));
-    assert.equal(writes.length, 2, writes.join('\n'));
+    assert.equal(writes.length, 3, writes.join('\n'));
     assert.match(writes[0], /fs\.writeFileSync\(lock/);
     assert.match(writes[1], /fs\.unlinkSync\(lock\)/);
+    assert.match(writes[2], /fs\.writeFileSync\(diff, d\.stdout, \{ flag: 'wx' \}\)/);
   });
 
   test('(e) an item that moved or changed checkout after the listing is reported failed and kept', () => {

@@ -578,6 +578,19 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
         once(`idle:${n.id}`);
       }
     }
+    // A claim of the pump's actor that owes only repair evidence for accepted findings gets its repair build, once per
+    // pump, within the build limit and only when no build of it started since its last adjudication (DH-1705). A repair
+    // build that ended keeps the last-build line below, the existing failure handling.
+    if (n.stage === 'REVIEW' && n.action?.startsWith('repair:') && holders.get(n.id) === actor) {
+      const build = last('hornbook-task', n.id), weighed = last('hornbook-adjudicate', n.id);
+      if ((!build || weighed?.started > build.started) && live('hornbook-task').length < builds && mine(n.id, 'its repair build')
+        && !held(n.id, 'build') && !heldRoutes('hornbook-task').length && once(`repair:${n.id}`)) {
+        const result = await started('repair build', 'hornbook-task', n.id);
+        if (result === true) continue;
+        // A paced, deferred or waiting start is tried again in a later cycle; a refused one has said its line.
+        if (result !== false) { memo.tried.delete(`repair:${n.id}`); continue; }
+      }
+    }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
     if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)
@@ -590,7 +603,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
       if (result === WAITING) memo.tried.delete(`idle:${n.id}`);
       if (result !== false) continue;
     }
-    const build = n.stage === 'IMPLEMENTING' ? last('hornbook-task', n.id) : null;
+    const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
     if (build && await retryClassified(n, build)) continue;
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }

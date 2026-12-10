@@ -281,7 +281,8 @@ test("each contender applies its own effective setting: a second slot does not w
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a', { HB_HEAVY_CHECKS: '1' }));
   try {
     await waitFor(() => fs.existsSync(path.join(a.repo, 'a.log')), 'the first check to start');
-    const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b', { HB_HEAVY_CHECKS: '2' }));
+    // Limit 3: a long check leaves the top slot for short checks (DH-1667), so slot 2 is the one it may take.
+    const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b', { HB_HEAVY_CHECKS: '3' }));
     try {
       const [ra, rb] = await Promise.all([ga.done, gb.done]);
       assert.equal(ra.status, 0, ra.stderr);
@@ -1475,13 +1476,18 @@ test('the runner takes a slot unless it is named admitted, names its test proces
   assert.deepEqual(probed(probe).map((r) => [r.admitted, r.custody]), [['1', true]]);
 });
 
+// The slot folder below an hb home, and what the records of the slots held while a command runs say about `short`
+// (DH-1667): the gate holds one slot at a time, so a check sees its own record.
+const SLOT_FOLDER = path.relative('/home', lockDirectory({ HB_HOME: '/home' }));
+const slotShort = `(() => { const fs = require('fs'), path = require('path'), dir = path.join(process.env.HB_HOME ?? '', ${JSON.stringify(SLOT_FOLDER)}); try { return fs.readdirSync(dir).filter((n) => /^slot-\\d+\\.lock$/.test(n)).map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')).short ?? null); } catch { return []; } })()`;
+
 // One repository for the gate-path cases: the quick and full tiers and a single-test command that passes at the claim
-// baseline and fails at the head. Every command appends its slot environment to one log.
+// baseline and fails at the head. Every command appends its slot environment and its slot's `short` to one log.
 function tierProject(name) {
   const p = gateProject(name);
   const log = path.join(p.dir, 'checks.log');
   const git = (...a) => { const r = spawnSync('git', a, { cwd: p.repo, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
-  const note = (labelExpr) => `require('fs').appendFileSync(${JSON.stringify(log)}, ${slotEnv(labelExpr)} + '\\n');`;
+  const note = (labelExpr) => `require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ...JSON.parse(${slotEnv(labelExpr)}), short: ${slotShort} }) + '\\n');`;
   const file = (n, text) => fs.writeFileSync(path.join(p.repo, n), text);
   git('init', '-q', '-b', 'main');
   fs.writeFileSync(path.join(p.repo, '.git/info/exclude'), '.archon/\n.harness/\n');
@@ -1507,7 +1513,7 @@ function tierProject(name) {
   return { ...p, log, claim, git, task, node };
 }
 
-test('every check the gate runs takes a slot and runs admitted: the implement quick tier, the full tier, the baseline single test and the isolated rerun', async () => {
+test('every check the gate runs takes a slot and runs admitted: the implement quick tier, the full tier, the baseline single test and the isolated rerun; only the full check is not short', async () => {
   const home = heavyHome('tiers');
   const p = tierProject('tiers');
   const env = heavyEnv(home, 'run-tiers', { HB_TEST_CHECK_GRACE_MS: '0' });
@@ -1523,18 +1529,18 @@ test('every check the gate runs takes a slot and runs admitted: the implement qu
     const res = await gate.done;
     assert.equal(res.status, 0, res.stdout + res.stderr);
   } finally { stop(gate.child); }
-  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1) }]);
-  // The failing full check, its baseline run and its isolated rerun each take a slot of their own.
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1), short: [true] }]);
+  // The failing full check, its baseline run and its isolated rerun each take a slot of their own; the full check is long.
   fs.rmSync(p.log);
   const verify = runGate(p.repo, p.out, env, 'verify');
   assert.equal(verify.status, 1, verify.stdout + verify.stderr);
-  assert.deepEqual(probed(p.log).map((r) => [r.label, r.admitted, r.custody, r.workers]), [['full', '1', linux, budget(1)], ['baseline', '1', linux, budget(1)], ['isolated', '1', linux, budget(1)]]);
+  assert.deepEqual(probed(p.log).map((r) => [r.label, r.admitted, r.custody, r.workers, r.short]), [['full', '1', linux, budget(1), [false]], ['baseline', '1', linux, budget(1), [true]], ['isolated', '1', linux, budget(1), [true]]]);
   assert.deepEqual(fs.readdirSync(lockDir(home)), [], verify.stderr);
   // With the limit off there is no slot, and a marker or budget in the gate's own environment never reaches a check.
   fs.rmSync(p.log);
   const off = runGate(p.repo, p.out, { ...env, HB_HEAVY_CHECKS: '0', [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' }, 'implement');
   assert.equal(off.status, 0, off.stdout + off.stderr);
-  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: null, custody: false, workers: null }]);
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: null, custody: false, workers: null, short: [] }]);
   // The budget follows the limit the slot was taken under: the project's hornbook.json heavyChecks 3 over machine.json 1.
   fs.rmSync(p.log);
   fs.mkdirSync(path.join(home, '.hornbook'), { recursive: true });
@@ -1544,10 +1550,10 @@ test('every check the gate runs takes a slot and runs admitted: the implement qu
   const { HB_HEAVY_CHECKS: _, ...projectEnv } = env;
   const own = runGate(p.repo, p.out, projectEnv, 'implement');
   assert.equal(own.status, 0, own.stdout + own.stderr);
-  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(3) }]);
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(3), short: [true] }]);
 });
 
-test('the groom baseline checks run admitted, with and without check tiers', () => {
+test('the groom baseline checks run admitted and long, with and without check tiers', () => {
   const home = heavyHome('groom');
   for (const tiered of [false, true]) {
     const p = tierProject(`groom-${tiered}`);
@@ -1560,7 +1566,7 @@ test('the groom baseline checks run admitted, with and without check tiers', () 
     const env = heavyEnv(home, `groom-${tiered}`, { HB_TEST_GROOM_RETENTION_MS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
     const res = spawnSync(process.execPath, [GATE, 'groom-baseline', art], { cwd: p.repo, encoding: 'utf8', env, windowsHide: true });
     assert.equal(res.status, 0, res.stdout + res.stderr);
-    assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1) }], `tiered ${tiered}: ${res.stderr}`);
+    assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1), short: [false] }], `tiered ${tiered}: ${res.stderr}`);
     assert.deepEqual(fs.readdirSync(lockDir(home)), [], res.stderr);
   }
 });
@@ -1771,12 +1777,13 @@ function earlierWaiter(home, extra) {
 }
 const limitEnv = (home, limit) => ({ HB_HOME: home, HB_HEAVY_CHECKS: String(limit), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000' });
 
+// A long check never takes the top slot (DH-1667), so the waiters that take slot 3 here are short.
 test('higher limit: with slots 1 and 2 held and an earlier limit-2 waiter waiting, a limit-3 waiter takes slot 3 at once', async () => {
   const home = heavyHome('higher-limit-free');
   holdSlots(home, 1, 2);
   earlierWaiter(home, { limit: 2 });
   const log = [];
-  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 600000, log: (t) => log.push(t) })];
+  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', short: true, env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 600000, log: (t) => log.push(t) })];
   try {
     const h = await settle(waiters[0], 10000, 'the limit-3 waiter to take slot 3');
     assert.equal(h.slot, 3);
@@ -1790,7 +1797,7 @@ test('higher limit: with slot 2 free and an earlier limit-2 waiter waiting, a li
   holdSlots(home, 1, 3);
   const earlier = earlierWaiter(home, { limit: 2 });
   const log = [];
-  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 100, log: (t) => log.push(t) })];
+  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', short: true, env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 100, log: (t) => log.push(t) })];
   try {
     await waitFor(() => log.some((t) => t.startsWith('still waiting after')), 'the limit-3 waiter to report again');
     assert.equal(fs.existsSync(path.join(lockDir(home), slotName(2))), false, 'slot 2 stays free for the earlier waiter');
@@ -1809,7 +1816,7 @@ test('higher limit: an earlier record without a limit counts as the machine limi
   const [, third] = holdSlots(home, 1, 3);
   earlierWaiter(home, {});
   const log = [];
-  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 100, log: (t) => log.push(t) })];
+  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', short: true, env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 100, log: (t) => log.push(t) })];
   try {
     await waitFor(() => log.some((t) => t.startsWith('still waiting after')), 'the limit-3 waiter to report again');
     assert.equal(fs.existsSync(path.join(lockDir(home), slotName(2))), false, 'slot 2 stays free for the earlier waiter');

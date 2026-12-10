@@ -491,8 +491,9 @@ function adoptGroomEvidence(result, source, run, dir, sourceLog) {
 
 const shellCannotStart = (status) => status === 126 || status === 127;
 
-async function admitHeavyCheck(root) {
-  const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env });
+// A short check (DH-1667) may take the top slot, which a long check leaves free so quick checks never wait behind suites.
+async function admitHeavyCheck(root, short = false) {
+  const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env, short });
   heavySlot = holder;
   return holder;
 }
@@ -1051,7 +1052,7 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup, 
       const results = path.join(dir, `${i}.json`), log = path.join(dir, `${i}.log`);
       fs.rmSync(results, { force: true });
       const load = loadAverage();
-      const slot = await admitHeavyCheck(root);
+      const slot = await admitHeavyCheck(root, true);
       const { res, durationMs } = await runRecorded(`baseline-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree, slot });
       const finished = !res.timedOut && res.status !== null;
       const status = finished ? testResults(results)?.find((x) => x.id === id)?.status ?? null : null;
@@ -1180,7 +1181,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     if (i < 20) {
       const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
       fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
-      const slot = await admitHeavyCheck(root);
+      const slot = await admitHeavyCheck(root, true);
       const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log, { slot });
       const executionId = randomUUID();
       item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs, executionId };
@@ -1503,8 +1504,9 @@ async function checks(outDir, step = null, flag) {
     if (!res.timedOut) setupProof = { command: checkSetup, exitCode: 0, timedOut: false, log, outputSha256: sha256(fs.readFileSync(log)) };
   }
   for (const [name, command] of list) {
-    // Every check shares the machine-wide heavy-check limit, the quick-tier implement check too (DH-636, DH-1241).
-    const slot = await admitHeavyCheck(root);
+    // Every check shares the machine-wide heavy-check limit, the quick-tier implement check too (DH-636, DH-1241); only
+    // that quick check is short (DH-1667).
+    const slot = await admitHeavyCheck(root, !!tiers && step === 'implement');
     const load = loadAverage();
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
@@ -3455,7 +3457,7 @@ async function conflictChecks(outDir, c) {
           for (const id of ids) {
             const n = alone++, file = path.resolve(outDir, `conflict-alone-${n}.json`);
             fs.rmSync(file, { force: true });
-            const one = await runRecorded(`alone-${n}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, path.join(outDir, `conflict-alone-${n}.log`), { slot: await admitHeavyCheck(outDir), exclusive: true, stopAware: true });
+            const one = await runRecorded(`alone-${n}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, path.join(outDir, `conflict-alone-${n}.log`), { slot: await admitHeavyCheck(outDir, true), exclusive: true, stopAware: true });
             if (!one) return { reason: `check ${name} was stopped` };
             if (one.res.status !== 0 || testResults(file)?.find((y) => y.id === id)?.status !== 'passed') break;
             passedAlone.push({ id, log: one.log, results: file, durationMs: one.durationMs });

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { plainTextFindings } from './lib/plain-text.mjs';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
@@ -2245,6 +2246,10 @@ const commands = {
     if (!rel) throw new Error(`no task ${id} in backlog/`);
     const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
     for (const g of markerGaps(content)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
+    const typed = parseTask(content);
+    for (const f of plainTextFindings(typed.meta.title, typed.sections.description)) {
+      out('stderr', `note: ${id}: the ${f.where} holds ${f.holds.join(' and ')}; write it in plain words for a person and keep technical detail after the opening\n`);
+    }
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
     const saved = new Map([[rel, content]]);

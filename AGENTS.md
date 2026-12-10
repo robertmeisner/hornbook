@@ -105,6 +105,10 @@ If hb still requires the person's own command, the agent must leave it pending w
 
 When the coordinator starts a coordinating session with a human operator, and when it starts each new batch of work the operator delegates, it asks the operator once in chat whether they want to see Hornbook UI (`hb ui`). The offer is optional and non-blocking: already-authorized work goes on while the answer is pending, and the coordinator opens the UI or gives its link only on a yes. It does not ask again for each task in the batch, and a bounded workflow node never asks. The owner set this rule in the Hornbook Codex project chat on 2026-12-05: "coosrdinator isntructions should always ask human operator if he /she wants to see hornbook ui when starting the work". The shipped hb-coordinator skill states the same duty. Tracked by DH-1545.
 
+## Owner rule: tasks are written for people
+
+Every task is written for the people who read the backlog: a plain title that says in plain words what a person gains, an opening of two to four plain sentences that a newcomer understands (what changes, for whom, and what is in and out), and acceptance criteria that state the outcome a person can see before the check that proves it. Technical detail follows the opening. A grill reports a breach as a should finding, never a blocker, and `hb task save` warns without refusing when a title or an opening holds code, a file path or a function call. Existing tasks are not rewritten. `human:robert` set this rule on 2026-12-08: "we need to modify po and coordinator skills: task titles and acceptance criteria are not written for people - language must be directed to people; in the task description the first sentences should be written in a way that people are able to understand the scope of the task". Tracked by DH-1690.
+
 ## Current owner reservation on publication
 
 The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Preserve existing private and local work and apply any narrower current scope or pause.

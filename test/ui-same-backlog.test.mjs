@@ -92,7 +92,7 @@ test('#3 two clones of one bare repository share a non-empty identity; a clone p
 
 test('#4 /overview counts a backlog two checkouts read once: 12 Needs you cards and 1 novenuma Done row', async () => {
   const body = await overview(readProjects());
-  const cards = [...body.matchAll(/<li class="ov-card attention">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  const cards = [...body.matchAll(/<li class="ov-card attention"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
   assert.equal(cards.length, 12);
   assert.equal(cards.filter((c) => c.includes('href="/p/novenuma/task/')).length, 10, 'the first checkout links its own task pages');
   assert.equal(cards.filter((c) => c.includes('href="/p/novenuma-2/task/')).length, 0);
@@ -105,7 +105,7 @@ test('#4 an empty identity is counted on its own', async () => {
   const projects = readProjects();
   projects[1].backlog = '';
   projects[0].backlog = '';
-  const cards = (await overview(projects)).match(/<li class="ov-card attention">/g);
+  const cards = (await overview(projects)).match(/<li class="ov-card attention"[^>]*>/g);
   assert.equal(cards.length, 22);
 });
 

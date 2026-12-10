@@ -28,7 +28,7 @@ const fixture = () => snapshot('ui-backlog-detail', () => {
   return p;
 });
 
-const cols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
+const cols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
 const cardsOf = (body) => cols(body).filter((c) => !['needs-you', 'with-agents'].includes(c.stage)).flatMap((c) => [...c.html.matchAll(/<li class="stage-card[^"]*"[^>]*>([\s\S]*?)<\/li>/g)].map(([whole, inner]) => ({
   stage: c.stage, whole, id: /class="task-link" href="[^"]*">([^<]+)<\/a>/.exec(inner)?.[1], idHref: /class="task-link" href="([^"]*)"/.exec(inner)?.[1],
 })));
@@ -92,8 +92,8 @@ test('the Tasks detail pane beside the board', async (t) => {
 
   // DH-1698: besides the shell's, the one script is the Tasks pane's, which opens a clicked task in place.
   await t.test('no scripting', () => {
-    assert.deepEqual(selected.match(/<script\b[^>]*>/gi), ['<script id="theme-switch">', '<script id="stop-page">', '<script id="tasks-pane">', '<script id="release-reload">'], 'the shell theme switch, Turn off button, the pane script and release reload are the only script tags');
-    assert.ok(!/<script/i.test(selected.replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="stop-page">[\s\S]*?<\/script>/, '').replace(/<script id="tasks-pane">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the pane and the board add no other script');
+    assert.deepEqual(selected.match(/<script\b[^>]*>/gi), ['<script id="theme-switch">', '<script id="stop-page">', '<script id="tasks-pane">', '<script id="live-clocks">', '<script id="live-update">', '<script id="release-reload">'], 'the shell theme switch, Turn off button, the pane script, the clocks and live update (DH-1687) and release reload are the only script tags');
+    assert.ok(!/<script/i.test(selected.replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="stop-page">[\s\S]*?<\/script>/, '').replace(/<script id="tasks-pane">[\s\S]*?<\/script>/, '').replace(/<script id="live-clocks">[\s\S]*?<\/script>/, '').replace(/<script id="live-update">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the pane and the board add no other script');
   });
 
   signals.emit('SIGINT');

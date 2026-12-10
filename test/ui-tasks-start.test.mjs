@@ -27,7 +27,7 @@ const START_READS = /^hb: ui start reads done/;
 const LOADING = '<p class="muted board-loading">';
 const localTip = (dir) => git(dir, 'rev-parse', 'refs/remotes/origin/hb/backlog');
 const main = (body) => /<main class="main">([\s\S]*)<\/main>/.exec(body)?.[1] ?? assert.fail(`no main: ${body}`);
-const columns = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">/g)].map((m) => m[1]);
+const columns = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)"[^>]*>/g)].map((m) => m[1]);
 const cardIds = (body) => [...body.matchAll(/<li class="stage-card[^"]*"[^>]*><div class="stage-card-head"><a class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]).sort();
 
 // A page on a fresh fixture copy. hold: the start report read waits for release(); `projects` holds the page's project

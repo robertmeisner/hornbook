@@ -80,7 +80,7 @@ test('narrow shell: the project switcher sits in the sidebar, outside the folded
 test('narrow board: one stage control per column, in order, and a narrow window shows only the selected column', () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
   const body = boardView(project, { read: () => ({ tasks }), now: 0, dates: () => new Map() });
-  const cols = [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">/g)].map((m) => m[1]);
+  const cols = [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)"[^>]*>/g)].map((m) => m[1]);
   const tabs = /<nav class="stage-tabs" aria-label="Stages"[^>]*>([\s\S]*?)<\/nav>\s*<div class="stage-scroll"[^>]*>/.exec(body);
   assert.ok(tabs, 'the stage controls sit just before the board box');
   const controls = [...tabs[1].matchAll(/<button type="button" data-stage="([^"]+)" aria-pressed="(true|false)">/g)];

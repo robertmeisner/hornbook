@@ -34,6 +34,10 @@ After a builder change is integrated into the task's integration branch, the coo
 
 This project runs hb from its own checkout (`node bin/hb.mjs`) for the coordinator, the pump and the lane runner, and a release no longer moves the shared hb clone at `~/tools/hornbook`, which other projects on this machine run. The shared clone moves only by the coordinator's decision, every few major releases. The coordinator may ask the other project's agent questions but gives it no instructions. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-01: "every few major releases update hb in central clone - there is another claude thread that is working on diary project connected to it, do not tell it what to do but you can ask questions". Tracked by DH-1333.
 
+## Claude account for fresh runs
+
+A fresh run here, started without `--profile`, uses the `claude-subscription` provider profile: the work Claude subscription on `~/.claude-work`, with that profile's model set. The coordinator reads each run's profile and `claudeConfig` folder (in its `provenance.json` and `hb run --check`) and reports a run on another profile or folder as a defect, never as a silent fallback. A run in flight keeps the profile, folder and model map it started with. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-09: "i want you to switch to subscription profile for <the work account>" and "same cohort as before". Tracked by DH-1543.
+
 ## Publishing
 
 The coordinator may push and publish on GitHub itself: this repository, and upstream issues and pull requests. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages, ledger) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds. Tracked by DH-9 and DH-15.

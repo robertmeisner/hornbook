@@ -46,7 +46,7 @@ export function nowNext({ id, status, workflow, drawn, summary, journal, readRec
   const answer = status === 'paused' && currentWorkflow(workflow ?? '') === 'hornbook-task' && decisionWaitOf({ metadata: objectMeta(drawn.run) });
   const commands = [`hb run --wait ${id} --as <you>`, `hb run --cancel ${id}`, ...(answer ? [`hb run --answer ${id} --as <you>`] : [])];
   const facts = [['Step', stepText], ['Health', health ? `<span class="now-health h-${HEALTH[health] ?? 'bad'}">${esc(health)}</span>` : dash('no usual time or step start to judge by')],
-    ['Next', next], ['Last activity', quiet === null ? dash('no step time recorded') : ago(new Date(last).toISOString(), now)]];
+    ['Next', next], ['Last activity', quiet === null ? dash('no step time recorded') : ago(new Date(last).toISOString(), now, '')]];
   return `<section class="run-now" id="now-next" aria-label="Now and next"><h2>Now and next</h2>
 <dl class="now-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
 <ul class="now-commands">${commands.map((c) => `<li><code class="now-cmd">${esc(c)}</code><button type="button" class="now-copy" aria-label="Copy the command">Copy</button></li>`).join('')}</ul>

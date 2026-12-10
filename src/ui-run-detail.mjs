@@ -449,7 +449,7 @@ const lead = (f) => (/transcript|summary/i.test(path.basename(f.rel)) ? 0 : 1);
 function artifactsSection(project, id, listing, named, now) {
   const rows = [...listing.files.values()].sort((a, b) => lead(a) - lead(b)).map((f) => {
     const step = named.get(f.rel);
-    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now)}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
+    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now, 'Modified')}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
   });
   for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
   const list = rows.length ? `<details class="artifacts-fold"><summary>${many(rows.length)} file${rows.length === 1 ? '' : 's'}</summary>${table('detail-artifacts', ['File', 'Size', 'Modified', 'Step'], rows.join(''))}</details>` : '<p class="muted">The artifacts folder is empty.</p>';
@@ -544,7 +544,7 @@ export function artifactView(project, id, rel, { row, readRecord, q = '', now = 
       cut = listed.size > n;
     } finally { fs.closeSync(fd); }
   } catch (e) { return `${head}<p class="unavailable">${esc(name)} is unreadable${e.code ? ` (${esc(e.code)})` : ''}.</p>`; }
-  const meta = `<p class="muted">${esc(size(listed.size))} · modified ${ago(listed.mtime, now)} · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
+  const meta = `<p class="muted">${esc(size(listed.size))} · modified ${ago(listed.mtime, now, '')} · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
   let body;
   if (/\.json$/i.test(name) && !cut) {
     try { body = `<div class="json">${jsonTree(JSON.parse(text))}</div>`; } catch { body = `<p class="unavailable">Not valid JSON; shown as text.</p>${textView(text, q)}`; }

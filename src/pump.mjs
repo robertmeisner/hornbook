@@ -18,7 +18,7 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, workflowSteps } from './archon.mjs';
+import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
@@ -66,6 +66,7 @@ const CONFLICT_RUN = 'hornbook-conflict';
 // The severities that block nothing (DH-1282): a recheck adding only these is confirmed under pumpConfirm (DH-1437).
 const NON_BLOCKING = new Set(['should', 'nit', 'advice']);
 const REFUSED = Symbol('launch refused');
+const FULL = Symbol('no place under --total');
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
@@ -90,7 +91,11 @@ export function projectRuns(runs, project, { isGone = gone, host = os.hostname()
     if (typeof r?.id !== 'string' || typeof r.workflow_name !== 'string' || !STATUSES.includes(r.status)) throw new Error(`Archon lists a run this pump cannot read (${r?.id ?? 'no id'}, status ${r?.status ?? 'none'})`);
     const owner = r.metadata?.execution_owner;
     const stale = r.status === 'running' && owner?.host === host && isGone(owner.pid);
-    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task: taskIdInRun(r.user_message), status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
+    const task = taskIdInRun(r.user_message);
+    // An adjudication or recheck message is `<task> <subject> ...`; any other message names no subject.
+    const words = String(r.user_message ?? '').trim().split(/\s+/);
+    const subject = task && words[0] === task && ['task', 'code'].includes(words[1]) ? words[1] : null;
+    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task, subject, status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
       started: Date.parse(r.started_at) || 0, ended: Date.parse(r.completed_at ?? r.started_at) || 0 });
   }
   return out;
@@ -130,7 +135,7 @@ export function launchOutcomes(project) {
 }
 
 // One cycle. io supplies the facts and the actions, so the decisions here are tested with fakes:
-//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired')
+//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired' | 'interrupted')
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
@@ -146,7 +151,7 @@ export function launchOutcomes(project) {
 //   undefined before its verdict line is written; optional, and without it only the run's own check names a build
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
-//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
+//   order, each with its priority; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
 //   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
@@ -154,10 +159,11 @@ export function launchOutcomes(project) {
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
+//   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
 // memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once.
-export async function pumpCycle({ actor, builds, grooms, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
+export async function pumpCycle({ actor, builds, grooms, total, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
   // A journal deferral a fresh status shows against another claim is not that claim's attempt: dropping it for the
@@ -231,8 +237,48 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     say(`cannot count this project's runs (${e.message}); nothing recorded or started in this cycle`);
     return { builds: null, grooms: null };
   }
+  // --total (issue #166): the places this project's runs and launches take, counted afresh before each start, claim and
+  // handoff. A run takes a place while live, paused or stale; a launching task no counted run names, an unnamed launch
+  // and an answer held this cycle (a start with no run and no noWork, a handoff not started) take one each. An
+  // unreadable read takes every place. Without a total every place is free and nothing more is read.
+  const heldAnswers = new Map(); // task or name -> the holder's label, for the rest of this cycle
+  const holdAnswer = (task, label) => { if (total !== undefined) heldAnswers.set(task ?? label, label); };
+  const occupying = (r) => r.live || r.stale || r.status === 'paused';
+  const holdersOf = (list, launching, except) => {
+    const named = new Set(), out = [];
+    for (const r of list.filter(occupying)) { out.push(`run ${r.id}`); if (r.task) named.add(r.task); }
+    for (const id of list.unattributed ?? []) out.push(`run ${id}`);
+    for (const t of launching.tasks ?? []) if (!named.has(t)) { named.add(t); out.push(`launching ${t}`); }
+    for (const l of launching.unnamed ?? []) out.push(`launch ${l.name}`);
+    for (const [key, label] of heldAnswers) if (key !== except && !named.has(key)) out.push(label);
+    return out;
+  };
+  let full = false;
+  const placeTaken = () => {
+    if (total === undefined) return false;
+    if (full) return true;
+    let holders;
+    try { holders = holdersOf(runs, io.launches(now - LAUNCH_HOLD_MS) ?? {}); } catch (e) { holders = [`the pending launches could not be read (${String(e.message).slice(0, 200)})`]; full = true; }
+    if (holders.length >= total) full = true;
+    if (!full) return false;
+    const text = holders.join(', ');
+    if (memo.totalHolders !== text) { memo.totalHolders = text; say(`no place is free under --total ${total} (held by ${text}); this pump starts, claims and hands off nothing more in this cycle`); }
+    return true;
+  };
+  // The refresh-and-retry of a start that answered without a run: only when a fresh inventory and launch read show no
+  // run or launch of the task and a free place besides the place the first answer holds.
+  const retryFree = (task) => {
+    if (total === undefined) return true;
+    let fresh, launching;
+    try { fresh = io.runs(); launching = io.launches(now - LAUNCH_HOLD_MS) ?? {}; } catch { return false; }
+    if (fresh.some((r) => r.task === task && occupying(r)) || (launching.tasks ?? []).includes(task)) return false;
+    return holdersOf(fresh, launching, task).length < total;
+  };
   for (const id of runs.unattributed ?? []) tell(`unattributed:${id}`, `run ${id} is active but cannot be attributed to a repository (its checkout may be gone); this pump does not count it, and a launch of a task it may name is refused until it ends; inspect it with hb run --check ${id} --as ${actor}`);
   const recorded = io.recorded();
+  // An interrupted run is not settled: it is checked like any ended run, and its groom counts as no groom (DH-1821).
+  const interrupted = new Set();
+  for (const [id, verdict] of recorded) if (verdict === 'interrupted') { interrupted.add(id); recorded.delete(id); }
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
   // A complete hb run --retire line, also one written while this pump runs, settles the run.
   for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
@@ -324,7 +370,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     return paced.level === 'stop' || live(workflow).length >= 1;
   };
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication.
-  const last = (workflow, task) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled').sort((a, b) => b.started - a.started)[0] ?? null;
+  const last = (workflow, task, keep = () => true) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled' && keep(r)).sort((a, b) => b.started - a.started)[0] ?? null;
   const conflicts = new Set();
   // The reason the last start gave for a launcher deferral or an ordinary refusal, so its caller can record it.
   let deferredReason = null, startError = null;
@@ -333,10 +379,12 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
   const started = async (what, workflow, task, retry, receipt, quiet = false) => {
     deferredReason = null;
     startError = null;
+    if (placeTaken()) return FULL;
     if (quotaBlocked(workflow)) return QUOTA;
     const start = () => io.start(workflow, task, receipt, profile);
     let s = await start();
-    if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged) {
+    if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`);
+    if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
       const next = retry();
       if (next === HELD) return HELD;
       if (next) s = await start();
@@ -397,7 +445,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
       return true;
     } : undefined;
     const result = await started('build', 'hornbook-task', task, retry, retrying ? attempt.receipt : undefined, retrying && !attempt.fromReady);
-    if (result === WAITING || result === HELD) {
+    if (result === WAITING || result === HELD || result === FULL) {
       if (attempt.receipt) {
         // A launcher deferral is recorded so a later pump, also a restarted one, starts this claimed build again.
         if (deferredReason !== null) {
@@ -503,7 +551,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     if (!evidence.every((e) => e?.classification === 'known' || fresh(e))) return false;
     const status = readStatus(n.id)?.claim;
     const receipt = status?.actor?.id === actor && status.at === claim.since ? status.receipt : undefined;
-    if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
+    if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || placeTaken() || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
     retriedClassified.add(n.id);
     if (await started('build', 'hornbook-task', n.id, undefined, receipt) !== true) return false;
     const added = evidence.filter(fresh);
@@ -522,13 +570,17 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
       if (!['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate'].includes(wf) || memo.tried.has(`handoff:${src.run}`)) continue;
       if (src.task && !mine(src.task, `the handoff of run ${src.run}`)) continue;
       if (live(wf).length >= (wf === 'hornbook-task' ? builds : grooms) || heldRoutes(wf).length || quotaBlocked(wf)) continue;
+      if (placeTaken()) break;
       memo.tried.add(`handoff:${src.run}`);
       let out;
-      try { out = await io.handoff(src.run); } catch (e) { need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
+      try { out = await io.handoff(src.run); } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`); need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
       if (out?.state === 'started' && out.successor) {
         say(`run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was continued as run ${out.successor}${out.reason ? ` (${out.reason})` : ''}`);
         runs.push({ id: out.successor, workflow: wf, task: src.task ?? null, status: 'running', live: true, stale: false, started: now, ended: now });
-      } else need(`handoff:${src.run}:${createHash('sha256').update(String(out?.reason ?? '')).digest('hex').slice(0, 12)}`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was not continued: ${String(out?.reason ?? 'no reason given').slice(0, 400)}; nothing was started for it`);
+      } else {
+        holdAnswer(src.task, `the handoff of run ${src.run}`);
+        need(`handoff:${src.run}:${createHash('sha256').update(String(out?.reason ?? '')).digest('hex').slice(0, 12)}`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was not continued: ${String(out?.reason ?? 'no reason given').slice(0, 400)}; nothing was started for it`);
+      }
     }
   }
   for (const n of brief.next ?? []) {
@@ -575,7 +627,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
           : occupying >= builds ? `no build place (${occupying} of ${builds} running)` : null;
         const ours = mine(n.id, 'its build');
         if (ours && why) { tell(`deferred-wait:${n.id}:${pending.receipt}:${why}`, `deferred build of ${n.id} is not retried yet: ${why}`); continue; }
-        if (!ours || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) continue;
+        if (!ours || placeTaken() || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) continue;
         if (pending.reason) tell(`retrying:${n.id}:${pending.receipt}`, `retrying the deferred build of ${n.id}: ${pending.reason}`);
         const result = await startBuild(n.id, pending, true);
         if (result !== false || pending.fromReady) continue;
@@ -598,13 +650,13 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
     if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)
-      && !quotaBlocked('hornbook-task')) {
+      && !placeTaken() && !quotaBlocked('hornbook-task')) {
       if (held(n.id, 'build') || heldRoutes('hornbook-task').length) continue;
       once(`idle:${n.id}`);
       const claim = readStatus(n.id)?.claim;
       const receipt = claim?.actor?.id === actor && claim.at === claims.get(n.id)?.since ? claim.receipt : undefined;
       const result = await startBuild(n.id, { receipt });
-      if (result === WAITING) memo.tried.delete(`idle:${n.id}`);
+      if (result === WAITING || result === FULL) memo.tried.delete(`idle:${n.id}`);
       if (result !== false) continue;
     }
     const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
@@ -640,6 +692,18 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     return true;
   };
 
+  // The adjudication receipt the ledger holds for a run, or null: an io without the fact, or a failed read, finds none.
+  // A found receipt stays found for the life of the pump, so each run's receipt is read until it is found.
+  const adjudications = (memo.adjudicated ??= new Map());
+  const adjudicatedIn = (id, runId) => {
+    if (!adjudications.has(runId)) {
+      let found = null;
+      try { found = io.adjudicated?.(id, runId)?.receipt ?? null; } catch { /* unreadable: no receipt, as before */ }
+      if (found) adjudications.set(runId, found);
+    }
+    return adjudications.get(runId) ?? null;
+  };
+
   // (b) A groom that passed is followed by its adjudication; an adjudication that ended waits for the coordinator.
   // Higher priority first, the ledger's order within a priority; a row without priority ranks as medium.
   const refining = io.refining().filter((t) => !t.condition && !waits.has(t.id)).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
@@ -648,18 +712,29 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
   // A PO decline of the version a groom produced sends the task back for redrafting the same way, without the wait (DH-1826).
   const redraft = (t, groom) => !!t.declined && groom.started < Date.parse(t.declined);
   const groomed = new Set();
+  // A groom stopped from outside counts as no groom: its task is groomed again, and the start names the stopped run.
+  const stopped = new Map();
   for (const t of refining) {
     const groom = last('hornbook-groom', t.id);
     if (!groom || regrilled(t, groom) || redraft(t, groom)) continue;
+    if (!groom.live && interrupted.has(groom.id)) { stopped.set(t.id, groom.id); continue; }
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
-    const adjudication = last('hornbook-adjudicate', t.id);
+    // Any adjudication after the groom keeps a new one from starting, but only one of task findings is weighed here: a
+    // code adjudication is not the adjudication of a groom (a run with no subject, as from an older Archon row, counts).
+    const latest = last('hornbook-adjudicate', t.id);
+    const adjudication = last('hornbook-adjudicate', t.id, (r) => r.subject !== 'code');
+    const again = `groom ${t.id} again with hb run hornbook-groom --task ${t.id} --as ${actor}, or approve READY`;
     if (recorded.get(groom.id) === 'retired') need(`groom-retired:${groom.id}`, `the last groom of ${t.id} (run ${groom.id}) was retired with hb run --retire; start a new groom with hb run hornbook-groom --task ${t.id} --as ${actor}`);
     else if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run hornbook-groom --task ${t.id} --as ${actor}`);
-    else if (adjudication && adjudication.started >= groom.started) {
+    else if (latest && latest.started >= groom.started && !(adjudication && adjudication.started >= groom.started)) need(`groomed:${groom.id}`, `${t.id} is REFINING after its groom passed (run ${groom.id}) and no adjudication of task findings followed it; ${again}`);
+    else if (latest && latest.started >= groom.started) {
+      // A receipt that already names the run is not inspected or confirmed again: a new --digest could only be refused.
+      const receipt = adjudicatedIn(t.id, adjudication.id);
+      if (receipt) { need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} (run ${adjudication.id}) is already recorded in ${receipt}; ${again}`); continue; }
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
-    } else if (!quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
+    } else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
   }
 
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
@@ -679,6 +754,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
       noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
       for (const id of proposed.ids) {
         if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
+        if (placeTaken()) break;
         if (!mine(id, 'its build') || held(id, 'build')) continue;
         let receipt;
         try { receipt = io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
@@ -695,11 +771,11 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
   for (const t of refining) {
     if (ng >= grooms || !(nb > ng || noneReady)) break;
     if (heldRoutes('hornbook-groom').length) break;
-    if (quotaBlocked('hornbook-groom')) break;
+    if (placeTaken() || quotaBlocked('hornbook-groom')) break;
     // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
     // for one more, after the wait, and a PO decline at once; the key names either so that the pump starts it once.
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
-    const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}`;
+    const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
     if (memo.tried.has(key) || !mine(t.id, 'its groom') || held(t.id, 'groom')) continue;
     // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
     const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
@@ -731,9 +807,10 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     once(key);
     const prior = last('hornbook-groom', t.id);
     if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
+    else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
     const result = await started('groom', 'hornbook-groom', t.id);
     if (result === true) ng++;
-    if (result === WAITING) memo.tried.delete(key);
+    if (result === WAITING || result === FULL) memo.tried.delete(key);
   }
 
   const quote = (e) => String(e.message).slice(0, 400);
@@ -760,7 +837,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
   // (f) The delivery retrospective (DH-1459): one hornbook-retro run, with no task, when the project's deliveryRetro cadence
   // says it is due. It takes no build or groom place, none starts while one runs, and this pump starts a period's run once,
   // so a run that fails is left to the coordinator. The setting is read from the project's file each time.
-  if (io.retro && !live(RETRO).length && !(now - (memo.retroLooked ?? -Infinity) < RETRO_LOOK_MS)) {
+  if (io.retro && !live(RETRO).length && !(now - (memo.retroLooked ?? -Infinity) < RETRO_LOOK_MS) && !placeTaken()) {
     memo.retroLooked = now;
     let due = null;
     try { const f = io.retro(); due = retroDue(f.setting, { ...f, now }); } catch (e) { need(`retro:${e.message}`, `the delivery retrospective's cadence could not be read: ${String(e.message).slice(0, 300)}; this pump starts none until it can`); }
@@ -770,7 +847,10 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
       if (s?.run) {
         say(`delivery retrospective started: run ${s.run} (${due.reached} ${value} of ${every} since ${due.since})`);
         runs.push({ id: s.run, workflow: RETRO, task: null, status: 'running', live: true, stale: false, started: now, ended: now });
-      } else if (!s?.noWork) need(`start:${RETRO}:${due.since}`, `the delivery retrospective did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}; start it with hb run ${RETRO} --as ${actor}`);
+      } else if (!s?.noWork) {
+        holdAnswer(null, 'the delivery retrospective that answered without a run');
+        need(`start:${RETRO}:${due.since}`, `the delivery retrospective did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}; start it with hb run ${RETRO} --as ${actor}`);
+      }
     }
   }
 
@@ -912,7 +992,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, lane: lan
     const holds = (memo.landHeld ??= new Map());
     const fastState = (s) => JSON.stringify([s?.fastLane?.eligible ?? null, s?.fastLane?.reason ?? null]);
     const set = [];
-    for (const { id, condition } of verifying) {
+    // Highest priority first; sort is stable, so the ledger's order holds within one priority.
+    for (const { id, condition } of [...verifying].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))) {
       // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
@@ -1142,11 +1223,13 @@ export function projectIo(project, actor) {
     },
     saveQuota: (rows) => writeQuota(project, rows),
     recorded() {
-      // Only the retired kind of settledRunLine is taken: its other verdicts (interrupted and the like) are left to check.
+      // Only the retired kind of settledRunLine is taken; an interrupted line is kept apart by pumpCycle and never
+      // replaces a verdict the run already has.
       const out = new Map();
       for (const r of journalLines(project)) {
         if (r.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict);
         else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
+        else if (r.run && r.verdict === 'interrupted' && !out.has(r.run)) out.set(r.run, 'interrupted');
       }
       return out;
     },
@@ -1261,6 +1344,7 @@ export function projectIo(project, actor) {
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
+    adjudicated: (id, run) => adjudicationReceipt(project, id, run, { fetch: false }),
     // One task's current stage and condition, from the same local ledger the list read.
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: (options) => runningTasks(project, options)?.running ?? null,
@@ -1308,9 +1392,9 @@ export function hbDrift(seen, now) {
 
 // Hands over to `hb pump` on the hb now on disk: starts it with stdio inherited, in this process group (not detached),
 // and returns once it has started, so this process can exit and leave one pump. A failure to start is thrown.
-export async function reexecPump(project, { actor, builds, grooms, profile, cycles, land, lane }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
+export async function reexecPump(project, { actor, builds, grooms, total, profile, cycles, land, lane }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
   const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
-    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project], { stdio: 'inherit' });
+    ...(total === undefined ? [] : ['--total', String(total)]), ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project], { stdio: 'inherit' });
   await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
   child.unref();
 }
@@ -1319,7 +1403,7 @@ export async function reexecPump(project, { actor, builds, grooms, profile, cycl
 // cycle after the first it hands over to a new pump, with the cycles left, when the active release or the hb code changed,
 // and returns without waiting for it.
 export async function pump(project, actor, {
-  builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
+  builds, grooms = GROOMS, total, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   drift = () => hbState(project), reexec = (args) => reexecPump(project, args),
 } = {}) {
@@ -1339,7 +1423,7 @@ export async function pump(project, actor, {
     builds ??= io.max();
     const limit = once ? 1 : cycles;
     const memo = { said: new Set(), tried: new Set(), refused: new Map() };
-    say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
+    say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms}${total === undefined ? '' : `, total ${total}`}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
     const seen = drift();
     let places = { builds: null, grooms: null };
     for (let c = 1; c <= limit; c++) {
@@ -1353,10 +1437,10 @@ export async function pump(project, actor, {
         held = false;
         await release();
         // The new pump prints its own lines and refusals on the inherited terminal; this one ends here.
-        await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }) });
+        await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }) });
         return;
       }
-      try { places = await pumpCycle({ actor, builds, grooms, land, lane, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);
     }
     await memo.landing;

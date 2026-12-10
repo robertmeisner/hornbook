@@ -4,10 +4,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { sharedSnapshot } from './backlog-helpers.mjs';
+import { fixturesRoot, sharedSnapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-const cache = path.join(path.dirname(TEST_TMP), 'backlog-fixtures');
+const cache = fixturesRoot();
 const tag = `cache-test-${process.pid}`;
 
 // A published template as a build leaves it: its root, its map with the build time, and a mark per process using it.

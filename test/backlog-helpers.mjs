@@ -301,7 +301,8 @@ const sourceKey = () => {
 // the clock forward (20 hours, test/dh-383-claims-and-capacity.test.mjs) leaves four, and the build adds seconds, so a
 // copied claim is never expired when a test asks. Older templates are rebuilt in place under the lock.
 const TEMPLATE_MAX_AGE_MS = 2 * 3600000;
-const fixturesRoot = () => path.join(path.dirname(TEST_TMP), 'backlog-fixtures');
+// HB_TEST_FIXTURES keeps the cache on disk when the scratch root is in memory (test/test-root.mjs, DH-1726).
+export const fixturesRoot = () => (process.env.HB_TEST_FIXTURES ? path.resolve(process.env.HB_TEST_FIXTURES) : path.join(path.dirname(TEST_TMP), 'backlog-fixtures'));
 const templateDir = (name) => path.join(fixturesRoot(), `${sourceKey()}-${name.replace(/[^a-z0-9]+/gi, '-')}`);
 // A file a template names by absolute path (a path written into a hashed or committed file cannot be edited in a copy),
 // kept at one place in the fixtures root, named by the hash of its text and rewritten by each build so the two-day prune

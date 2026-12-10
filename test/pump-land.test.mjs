@@ -89,8 +89,8 @@ function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, 
       if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane lane-1 removed'] }; }
       throw new Error(`unknown lane command ${sub}`);
     },
-    laneAsync(sub) {
-      calls.push(`laneAsync ${sub}`);
+    laneAsync(sub, profile) {
+      calls.push(['laneAsync', sub, ...(profile === undefined ? [] : ['--profile', profile])].join(' '));
       round += 1;
       const results = differs.filter((id) => current?.steps.some((s) => s.task === id)).map((id) => ({ task: id, merge: `${id}-merge`, result: 'done', run: `run-${id}-${round}`, digest: null }));
       const out = recheck ? recheck(results) : { ok: true, results, lines: results.map((r) => `${r.task}: the recheck of its merge ran as ${r.run}`) };
@@ -110,8 +110,8 @@ function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, 
   };
   const memo = { said: new Set(), tried: new Set() };
   // A cycle waits for the landing it started unless `wait` is false, so a test reads the whole lane's flow.
-  const cycle = async (land, actor = PO, { builds = 0, wait = true } = {}) => {
-    const result = await pumpCycle({ actor, builds, grooms: 0, io, memo, now: NOW, say: (l) => lines.push(l), ...(land === undefined ? {} : { land }) });
+  const cycle = async (land, actor = PO, { builds = 0, wait = true, profile } = {}) => {
+    const result = await pumpCycle({ actor, builds, grooms: 0, io, memo, now: NOW, say: (l) => lines.push(l), ...(land === undefined ? {} : { land }), ...(profile && { profile }) });
     if (wait) await result.landing;
     return result;
   };
@@ -247,6 +247,14 @@ test('the pump rechecks while the lane is checked, and again after a refresh', a
   const same = project({ verify: ['DH-1'], differs: ['DH-9'] });
   await same.cycle(true);
   assert.deepEqual(same.calls.filter((c) => c.startsWith('laneAsync')), []);
+});
+
+// DH-1700: a pump started with --profile runs the lane's rechecks on that profile, not the default one.
+test('a pump with --profile passes it to hb lane recheck', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'] });
+  await p.cycle(true, PO, { profile: 'claude-subscription' });
+  assert.deepEqual(p.flow(), ['lane prep DH-1 DH-2', 'laneAsync recheck --profile claude-subscription', 'lane check', 'confirm run-DH-2-1 sha-run-DH-2-1', 'lane land']);
+  assert.deepEqual(p.needs(), []);
 });
 
 // DH-1337: under pumpConfirm the coordinator's pump confirms a recheck with no selected and no new finding, then lands.

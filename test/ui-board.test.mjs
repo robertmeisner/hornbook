@@ -9,7 +9,7 @@ import test from 'node:test';
 import { makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { age } from '../src/ui-backlog.mjs';
-import { BOARD_STYLE, boardView } from '../src/ui-board.mjs';
+import { BOARD_STYLE, boardView, runsByTask } from '../src/ui-board.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
 import { TASKS_VIEW } from '../src/ui-tasks.mjs';
@@ -256,4 +256,61 @@ test('the narrow board starts on the selected task stage, else on the first stag
   assert.deepEqual(start(fake(tasks, new Map(), needs).body({ selected: 'DH-2' })), { pressed: ['READY'], shown: ['READY'], picked: true }, 'the selected READY task, not Needs you');
   assert.deepEqual(start(fake(tasks.slice(1), new Map()).body()), { pressed: ['READY'], shown: ['READY'], picked: true }, 'nothing selected and Needs you empty: the first stage holding a task');
   assert.deepEqual(start(fake(tasks, new Map(), needs).body()).shown, ['needs-you'], 'Needs you when it holds a task');
+});
+
+// DH-1685: a task's run in progress, as Archon's run list gives it (ctx.ownRuns), started 3m 05s before NOW.
+const STARTED = new Date(NOW - 185000).toISOString();
+const run = (id, workflow, step, extra = {}) => ({ id, status: 'running', workflow_name: workflow, current_step_name: step, started_at: STARTED, ...extra });
+const cardOf = (body, id) => columns(body).flatMap((c) => c.cards.split('</li>')).find((c) => c.includes(`>${id}</a>`));
+
+test('a task whose build is running shows building · implement with a pulsing dot and a counting clock, linked to the run', () => {
+  const tasks = [{ id: 'DH-7', title: 'Build me', stage: 'IMPLEMENTING', ordinal: 7 }, { id: 'DH-8', title: 'Idle', stage: 'READY', ordinal: 8 }];
+  const live = new Map([['DH-7', run('a1b2c3d4-run', 'hornbook-task', 'implement')]]);
+  const body = fake(tasks).body({ live });
+  assert.ok(cardOf(body, 'DH-7').includes(`<a class="card-live" href="/p/shop/workflows/run/a1b2c3d4-run" title="Run a1b2c3d4-run"><span class="live-dot" aria-hidden="true"></span>building · implement <time class="ticking" datetime="${STARTED}">3m 05s</time></a>`), cardOf(body, 'DH-7'));
+  assert.ok(!cardOf(body, 'DH-8').includes('card-live'), 'a task with no run shows no live line');
+  assert.match(BOARD_STYLE, /\.stage-card \.card-live\{/, 'the board styles the live line');
+});
+
+test('a task being groomed reads grooming, another workflow shows its name, a paused run has no pulsing dot, and a task with no run no live line', () => {
+  const tasks = ['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id, i) => ({ id, title: id, stage: 'REFINING', ordinal: i + 1 }));
+  const live = new Map([['DH-1', run('groom-run-1', 'hornbook-groom', 'draft')], ['DH-2', run('integ-run-2', 'hornbook-integrate', 'merge')],
+    ['DH-3', run('build-run-3', 'hornbook-task', 'implement', { status: 'paused' })]]);
+  const body = fake(tasks).body({ live });
+  assert.match(cardOf(body, 'DH-1'), /<span class="live-dot" aria-hidden="true"><\/span>grooming · draft <time class="ticking"/);
+  assert.match(cardOf(body, 'DH-2'), /<span class="live-dot" aria-hidden="true"><\/span>hornbook-integrate · merge <time class="ticking"/);
+  assert.match(cardOf(body, 'DH-3'), /title="Run build-run-3">building · paused <time class="ticking"/, 'a paused run says so, with no pulsing dot');
+  assert.ok(!cardOf(body, 'DH-4').includes('card-live'), 'a task with no run shows no live line');
+  assert.ok(!fake(tasks).body().includes('card-live'), 'no runs, no live lines');
+});
+
+test('cards waiting for a person carry the attention highlight; agent and stage cards do not', () => {
+  const tasks = WAITING.map((w, i) => ({ id: w.id, title: w.result, stage: 'REFINING', ordinal: i + 1 }));
+  const { needsYou, agentQueue } = splitWaiting(WAITING);
+  const body = fake(tasks, new Map(), needsYou, 'abc123', agentQueue).body();
+  const needs = columns(body).find((c) => c.stage === 'needs-you');
+  assert.equal((needs.cards.match(/<li class="stage-card">/g) ?? []).length, 2, 'the Needs you cards');
+  // The highlight is the shared one-off flash (DH-1682), drawn only on the cards of the Needs you column.
+  const flashed = BOARD_STYLE.split('}').filter((rule) => rule.includes('animation:hb-attention')).map((rule) => rule.split('{').at(-2).trim());
+  assert.deepEqual(flashed, ['.stage-col[data-stage=needs-you] .stage-card'], 'every Needs you card, and no other card');
+  assert.match(BOARD_STYLE, /@media \(prefers-reduced-motion: reduce\)\{\.stage-col\[data-stage=needs-you\] \.stage-card\{animation:none\}/, 'none with reduced motion');
+});
+
+test('the Tasks route reads the runs in progress, finds each run’s task by its journal row or message, and the list asks for none', async () => {
+  const tasks = [{ id: 'DH-1', title: 'One', stage: 'REFINING', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'IMPLEMENTING', ordinal: 2 }];
+  const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
+  let asked = 0;
+  const ownRuns = async () => { asked += 1; return { runs: [run('newest-run-2', 'hornbook-task', 'implement', { user_message: 'Backlog task DH-2 (version 1): Two' }), run('older-run-22', 'hornbook-groom', 'draft', { user_message: 'Backlog task DH-2 (version 0): Two' })] }; };
+  const route = (q, runs = ownRuns, loading = false) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx: { now: NOW, ownRuns: runs, loading }, read: async () => ({ tasks }) });
+  const body = await route('');
+  assert.match(cardOf(body, 'DH-2'), /href="\/p\/shop\/workflows\/run\/newest-run-2"[^>]*><span class="live-dot" aria-hidden="true"><\/span>building · implement/, 'the newest run of the task');
+  assert.ok(!cardOf(body, 'DH-1').includes('card-live'));
+  assert.ok(!(await route('', async () => ({ error: 'list failed' }))).includes('card-live'), 'an unreadable list leaves the cards plain');
+  asked = 0;
+  await route('layout=list');
+  assert.equal(asked, 0, 'the list layout reads no runs');
+  await route('', ownRuns, true);
+  assert.equal(asked, 0, 'while the start report runs (the warm reads of every project), the board reads no runs');
+  const journal = { launches: new Map([['r-1', { task: 'DH-1' }]]) };
+  assert.deepEqual([...runsByTask([{ id: 'r-1', user_message: 'Backlog task DH-2 (x)' }, { id: 'r-2', user_message: 'other' }], journal).keys()], ['DH-1'], 'the journal row wins over the message, and a run with no task is left out');
 });

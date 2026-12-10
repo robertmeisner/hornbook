@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "8463aea64f6d862dc3c78ce2cd5c129ce55bdeef0cf8a09ba50b8aeccdb829d4",
+  "fingerprint": "faef8b513f820a427e52dbf0cf6307e6ff8013dac10fca8871f39e683738f297",
   "components": {
     "archon": {
       "kind": "tool",
@@ -113,7 +113,7 @@
       "source": {
         "type": "git",
         "repo": "google/elephant-goldfish-model",
-        "constraint": "0.1.1"
+        "constraint": "0.2.0"
       },
       "include": [
         ".claude-plugin/plugin.json",
@@ -125,10 +125,10 @@
         "resources",
         "skills"
       ],
-      "version": "0.1.1",
-      "tag": "v0.1.1",
-      "commit": "dea7761de06ce5b51c177ebb9bba0469f24af5a4",
-      "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "commit": "95a088f4348798a1e0053d026d27d9b4b81ec613",
+      "treeSha256": "7b4c9f135f2a8c7cd2addebc9c4863195cc6fded336b3a6a816c3874899c59e2",
       "license": "Apache-2.0"
     },
     "core": {
@@ -181,9 +181,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-bcdf1af88f91",
+      "version": "local-b717ee461066",
       "snapshot": "content",
-      "treeSha256": "bcdf1af88f914ad36669e7f1e3e32da9df7b2a12c36f067161dd16dede6853ad",
+      "treeSha256": "b717ee461066561bed2f36dfec813b7b04321d21ac1bb7e9eb7bb62266334371",
       "license": "project"
     },
     "delivery": {
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-f0236275d1d2",
+      "version": "local-95842fbbe41f",
       "snapshot": "content",
-      "treeSha256": "f0236275d1d21f99c09679e7889d8a315a0b103652815145b30f9b62d9b6782d",
+      "treeSha256": "95842fbbe41f5953356e782f93e74e3504e30263d1ee9809d00030948bedc635",
       "license": "project"
     },
     "workflows": {
@@ -203,9 +203,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-4127dfe5700c",
+      "version": "local-f5d997dc2501",
       "snapshot": "content",
-      "treeSha256": "4127dfe5700c6bf7007fb85fd067d14d7085edb2330d9fa974bab683c640aa98",
+      "treeSha256": "f5d997dc2501588143265836d0ec468d7f5715eff0dc5e02d38c1cc7ac3a9906",
       "license": "project"
     },
     "authoring": {
@@ -214,9 +214,9 @@
         "type": "local",
         "path": "../../components/authoring"
       },
-      "version": "local-2bb4010a4db8",
+      "version": "local-e9ce83c47eb0",
       "snapshot": "content",
-      "treeSha256": "2bb4010a4db84f12a95ffaf9c214259f1f554b7b2c0bd619b21b071700726388",
+      "treeSha256": "e9ce83c47eb038e1325d705290e8f6d03bfc7d16b708662e47f14a17f8e1b0fc",
       "license": "project"
     }
   }

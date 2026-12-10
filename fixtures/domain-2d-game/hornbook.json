@@ -1,0 +1,10 @@
+{
+  "name": "2d-game",
+  "version": "0.1.0",
+  "extends": "git:robertmeisner/hornbook@0.12//profiles/default",
+  "checks": { "sprite-names": "node .claude/skills/sprite-naming/check-sprite-names.mjs" },
+  "components": {
+    "sprites": { "kind": "skills", "source": { "type": "local", "path": "skills" } }
+  },
+  "policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }
+}

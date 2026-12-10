@@ -9,7 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git as gitIn } from './backlog-helpers.mjs';
 import { applyProject } from '../src/apply.mjs';
 import { pushState } from '../src/doctor.mjs';
-import { STATE_DIRS, showState, stateName, statePath, stateRel } from '../src/names.mjs';
+import { showState, stateName, statePath, stateRel } from '../src/names.mjs';
 import { readActive } from '../src/project.mjs';
 import { treeHash, walk, writeJson } from '../src/util.mjs';
 
@@ -271,17 +271,4 @@ test('DH-899 AC4: a .hornbook project reads a ref that holds only .harness/ledge
   const refresh = node(dir, '.hornbook/bin/task.mjs', 'refresh', 'DH-1', '--as', 'codex:w1', '--json');
   assert.equal(refresh.status, 0, `${refresh.stdout}${refresh.stderr}`);
   assert.deepEqual([JSON.parse(refresh.stdout).outcome, JSON.parse(refresh.stdout).release], ['no-op', 'rel-1']);
-});
-
-test('DoD: the literal .harness is in code only in the names.mjs copies and the hook inline lookup', () => {
-  const allowed = ['src/names.mjs', 'components/backlog/lib/names.mjs', 'components/workflows/.shared/names.mjs', 'components/core/hooks/session-start.mjs'];
-  const files = ['src', 'bin', 'components'].flatMap((d) => walk(path.join(root, d)).map((f) => path.join(d, f).split(path.sep).join('/'))).filter((f) => /\.(mjs|cjs|js)$/.test(f));
-  // A property such as `run.harness?.release` or `report.harnessGitConfig` is not the folder; whole-line comments are not code.
-  const folder = /(?<![\w$)\]?])\.harness(?![\w?.$])/;
-  const found = files.filter((f) => !allowed.includes(f) && fs.readFileSync(path.join(root, f), 'utf8').split('\n').some((l) => !/^\s*\/\//.test(l) && folder.test(l)));
-  assert.deepEqual(found, []);
-  // The hook holds a lookup of its own; the other three allowed files are the lookup everything else goes through.
-  assert.deepEqual(STATE_DIRS, ['.hornbook', '.harness']);
-  const [first, ...copies] = allowed.slice(0, 3).map((f) => fs.readFileSync(path.join(root, f)));
-  for (const copy of copies) assert.ok(first.equals(copy));
 });

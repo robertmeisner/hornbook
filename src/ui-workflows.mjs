@@ -17,7 +17,7 @@ import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources, runStop }
 import { roundResults } from './ui-round-results.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
-import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderTimeBlock } from './ui-flow.mjs';
+import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderStepPanel, renderTimeBlock } from './ui-flow.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100, measured: 9 };
@@ -32,7 +32,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], launches: new Map(), launched: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -41,6 +41,8 @@ export function readJournal(dir) {
     if (invalid) { out.unreadable++; continue; }
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
+    // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
+    if (typeof row.archonHome === 'string' && row.archonHome) out.homes.add(row.archonHome);
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
     else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
   }
@@ -199,8 +201,8 @@ function skipWhy(d) {
   return d?.reason ? String(d.reason).replaceAll('_', ' ') : 'skipped';
 }
 
-// A settled or pending script step that is no gate is bookkeeping: folded out of a run's chart into one list under it
-// (DH-1584), a diamond in a definition's Gates lane (DH-1424).
+// A settled or pending script step that is no gate is bookkeeping: a small mark in a run's Flow chart, left out of its
+// Time chart (DH-1793, DH-1584).
 const QUIET = new Set(['completed', 'skipped', 'pending']);
 
 // DH-1423: each step's facts from a run record: its duration (the last timing, readStepTiming), its tokens and cost (the
@@ -262,6 +264,8 @@ export function buildGraph({ definition, events, run, record, now }) {
     const s = at(id);
     if (!s.d && s.state === 'pending' && typeof state === 'string') s.state = state;
   }
+  // DH-1763: Archon's run state (`workflow get`) gives each step's start time and duration where no console event does.
+  const times = isObject(record?.nodeTimes) ? record.nodeTimes : {};
   const facts = recordFacts(record);
   const errors = isObject(record?.nodeErrors) ? record.nodeErrors : {};
   const settled = !ACTIVE.has(run?.status);
@@ -280,8 +284,9 @@ export function buildGraph({ definition, events, run, record, now }) {
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
     const model = d.binding?.model;
-    const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt);
-    const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : f.durationMs);
+    const t = isObject(times[id]) ? times[id] : {};
+    const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt ?? t.startedAt);
+    const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
     const kind = d.node?.kind ?? def.kind ?? (f.provider ? 'agent' : null);
     const gate = gates.has(id) || def.kind === 'approval';
@@ -336,7 +341,8 @@ function summarize(drawn, ctx, record = null) {
   const current = busy.length ? busy : graph.nodes.filter((n) => ['failed', 'stopped'].includes(n.state));
   const round = Math.max(0, ...graph.nodes.filter((n) => n.round !== null && n.state !== 'pending').map((n) => n.round));
   const unread = drawn.errors.some((e) => e.source.startsWith('Archon run detail'));
-  const step = unread ? 'not read' : current.length ? current.map((n) => n.id).join(', ') : 'none running';
+  // DH-1763: a step that waits says so, so a paused run never reads as running it.
+  const step = unread ? 'not read' : current.length ? current.map((n) => (n.state === 'waiting' ? `${n.id} (waiting)` : n.id)).join(', ') : 'none running';
   return {
     graph, step, unread, roundStep: round && !unread ? `Round ${round} · ${step}` : step,
     tokens: sum(graph.nodes.map((n) => (n.tokens ? (n.tokens.input ?? 0) + (n.tokens.output ?? 0) : null))), usd: sum(graph.nodes.map((n) => n.cost)),
@@ -477,14 +483,16 @@ function liveNote(ctx, live, own) {
 function split(table, panel, graph) {
   return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
 }
-// A run page: its panel and the selected step's card in one wrapping row, then the step graph at full width; no list of
-// other runs (DH-1473, DH-1584).
+// A run page: its panel (and the line naming a `?step=` the run does not hold) in one wrapping row, then the step graph at
+// full width; no list of other runs (DH-1473, DH-1584). The step cards sit in the graph's pinned panel (DH-1794).
 const runTop = (panel, card, graph) => `<div class="run-top">${panel}${card}</div>${graph}`;
-// The run's step graph as the lane chart (DH-1424); bookkeeping steps fold into one list under it (DH-1584). On a run
-// page (`page`, DH-1425) the run header and time block lead it and a bar opens its step's card.
+// The run's step graph as the lane chart (DH-1424), its bookkeeping steps small marks in place (DH-1793). On a run
+// page (`page`, DH-1425) the run header and time block lead it and a bar opens its step's card in the pinned panel on the
+// same page (DH-1794).
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
   return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
+${page ? renderStepPanel(summary.graph, { ...links, current: page.step }) : ''}
 ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
 }
 
@@ -557,11 +565,13 @@ function pager(project, list, total) {
   return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
 }
 
+// DH-1692: where a workflow comes from, as a person says it.
+const SOURCE = { shipped: 'Hornbook', project: 'This project' };
 const defHref = (project, name) => `/p/${encodeURIComponent(project.key)}/workflows/def/${encodeURIComponent(name)}`;
-// DH-1426: every installed workflow, shipped and the project's own, with no task or run needed.
+// DH-1426: every installed workflow, Hornbook's and the project's own, with no task or run needed.
 function catalogue(project, defs, figures) {
   const row = (d) => `<tr data-workflow="${esc(d.name)}"><td><a class="wf-link" href="${defHref(project, d.name)}">${esc(d.name)}</a></td>
-<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${word(d.source)}</td>
+<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${SOURCE[d.source]}</td>
 <td class="num">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td>${esc(usualText(figures.get(d.name)))}</td></tr>`;
   const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
     : '<p class="empty">No workflows are installed in this project.</p>';
@@ -599,7 +609,7 @@ function definitionView(project, ctx, name) {
   if (!found) return null;
   const figures = usualFigures(readJournal(project.dir), runRecordReader(project.dir), [name], ctx).get(name);
   const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(name)}</p>
-<h1>${esc(name)} ${badge(word(found.source))}</h1>`;
+<h1>${esc(name)} ${badge(SOURCE[found.source])}</h1>`;
   if (!found.definition) return `${head}<p class="unavailable">Workflow definition is unavailable: ${esc(found.error)}.</p>`;
   const byId = new Map(found.definition.nodes.map((n) => [n.id, n]));
   const graph = buildGraph({ definition: found.definition, events: [], run: null, record: null, now: ctx.now });
@@ -660,6 +670,12 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
 <p class="lead">${lead}.${first ? ` Task ${taskLink(project, first.task)}.` : ''}</p>${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}</section>`;
 }
 
+// DH-1763: a `workflow get` answer's nodes as the run record's step states (`nodes`) and times (`nodeTimes`) buildGraph reads.
+function archonNodes(detail) {
+  const nodes = (Array.isArray(detail.nodes) ? detail.nodes : []).filter((n) => typeof n?.nodeId === 'string');
+  return { nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])), nodeTimes: Object.fromEntries(nodes.map((n) => [n.nodeId, { startedAt: n.startedAt, durationMs: n.durationMs }])) };
+}
+
 async function runView(project, ctx, id, q, query) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, live, active, cache, drawnById, liveById } = await readRuns(project, ctx, () => []);
@@ -675,21 +691,25 @@ async function runView(project, ctx, id, q, query) {
   const sources = first ? runSources(project, id, verdictRow(journal, id), readRecord) : null;
   const record = sources?.record ?? (first?.record ? { gates: first.record.gates } : null);
   const listed = drawnById.get(id) ?? (found && !live.legacy ? withDefinition(project, await drawRun(live, found, cache), workflow) : null);
-  const drawn = listed ?? withDefinition(project, { run: { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
-    definition: null, errors: sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : [] }, workflow);
-  const summary = summarize(drawn, ctx, record);
+  // DH-1763: a run in progress the console does not draw takes its status and step states from Archon's run state.
+  const state = !listed && inProgress && ctx.runState ? await ctx.runState(project, id) : null;
+  const detail = state?.detail;
+  const errors = [...(sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : []), ...(state?.error ? [{ source: "Archon's run state", reason: state.error }] : [])];
+  const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
+    definition: null, errors }, workflow);
+  const summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
   // The run's own row: its active row, else its newest verdict row.
   const row = [...activeRows(project, ctx, active.filter((x) => x.id === id), drawnById, journal), ...settledRows(settled, liveById, ctx)][0];
   if (row && summary && row.roundStep === 'not read' && ACTIVE.has(found?.status)) Object.assign(row, { roundStep: summary.roundStep, tokens: summary.tokens, usd: summary.usd });
   // A run with no verdict that the console does not draw shows its defined steps as pending, and says why.
-  const note = first || listed ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
+  const note = first || listed || state ? '' : isIdle(live) ? idleLine(project.key, 'live step states are not shown')
     : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
   // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
   const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
-  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `${runHref(project, id)}?step=${encodeURIComponent(s)}`,
+  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
   const graph = graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
-  const card = page.step ? renderStepCard(summary.graph, page.step, { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page.stepHref }) : '';
+  const card = page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
   const status = first?.verdict ?? found?.status ?? inProgress?.status;
@@ -740,7 +760,7 @@ const WORKFLOW_STYLE = `
 .muted{color:var(--muted);font-size:13px;font-weight:500}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}
 .runs-main{flex:3 1 560px;min-width:0}
-.run-top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}.run-top>.step-card{flex:1 1 300px;max-width:560px}
+.run-top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 table.runs{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
 table.runs th,table.runs td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}

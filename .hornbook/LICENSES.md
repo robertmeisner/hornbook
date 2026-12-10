@@ -50,7 +50,7 @@ SOFTWARE.
 
 ---
 
-## egm 0.1.1 (dea7761de06ce5b51c177ebb9bba0469f24af5a4)
+## egm 0.2.0 (95a088f4348798a1e0053d026d27d9b4b81ec613)
 
 Licence: Apache-2.0
 

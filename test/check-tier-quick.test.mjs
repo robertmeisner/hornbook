@@ -4,6 +4,8 @@
 // DH-1204: and the tests that import a changed src/, bin/ or components/ module.
 // DH-1239: only the tests that import it directly, and the two-thirds cap counts the whole union including the quick tier.
 // DH-1455: --changed writes HB_CHANGED_WHOLE_SUITE when it runs the whole suite, as ranWholeSuite decides.
+// DH-1782: a set HB_CHANGED_WHOLE_SUITE (only a lane check sets it) makes --changed run the whole suite and write that file.
+// DH-1784: every *.test.mjs file directly in test/scan/ joins the quick tier, and so the changed tier, with no list entry.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,7 +14,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
-import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, ranWholeSuite, resultsReporters } from './run-suite.mjs';
+import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, quickFiles, ranWholeSuite, resultsReporters } from './run-suite.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -28,6 +30,11 @@ test('QUICK holds the scans and only existing, distinct test files', () => {
   for (const scan of SCANS) assert.ok(QUICK.includes(scan), scan);
   assert.equal(new Set(QUICK).size, QUICK.length);
   for (const f of QUICK) assert.ok(/^test\/[^/]+\.test\.mjs$/.test(f) && fs.statSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile(), `${f} is not an existing test file`);
+});
+
+// DH-1819: the two fast size-limit tests that broke or nearly broke lanes on 2026-12-10 stop a lane in its quick tier.
+test('QUICK names the size-limit tests a lane meets first', () => {
+  for (const f of ['test/workflow-about-shipped.test.mjs', 'test/dh-776-node-policy.test.mjs']) assert.ok(QUICK.includes(f), f);
 });
 
 test('hornbook.json sets the check tiers, package.json the quick and changed scripts, and validate accepts them', () => {
@@ -87,6 +94,20 @@ test('--quick runs only the QUICK files', () => {
   assert.deepEqual(r.ran, [path.basename(QUICK[0])]);
 });
 
+test('--quick runs every test file in test/scan/ that QUICK does not name', () => {
+  // A file in a subfolder of test/scan/ is not one of them.
+  const dir = fixture({ [QUICK[0]]: true, 'test/scan/extra.test.mjs': true, 'test/scan/sub/deep.test.mjs': false });
+  const r = run(dir, {}, '--quick');
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.ran, [path.basename(QUICK[0]), 'extra.test.mjs'].sort());
+});
+
+test('the quick tier takes test/scan/state-folder-literal.test.mjs from the folder, not from QUICK', () => {
+  const file = 'test/scan/state-folder-literal.test.mjs';
+  assert.ok(quickFiles(repo).includes(file));
+  assert.ok(!QUICK.includes(file) && !QUICK.includes('test/state-folder-literal.test.mjs'));
+});
+
 // A git folder like fixture(): the base commit holds the first files, the next commit changes some and adds others.
 const git = (dir, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 function changedFixture() {
@@ -108,10 +129,9 @@ function changedFixture() {
 test('--changed runs the quick tier and the test files changed since HB_FULL_PASS_HEAD in one run that writes the results (DH-931)', () => {
   const { dir, base } = changedFixture();
   assert.deepEqual(changedTests(base, dir), ['test/a.test.mjs', 'test/sub/c.test.mjs']);
-  const results = path.join(dir, 'results.json'), whole = path.join(dir, 'whole-suite');
-  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_TEST_RESULTS: results, HB_CHANGED_WHOLE_SUITE: whole }, '--changed');
+  const results = path.join(dir, 'results.json');
+  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_TEST_RESULTS: results }, '--changed');
   assert.equal(r.status, 0, r.out);
-  assert.equal(fs.existsSync(whole), false, 'a selection is not the whole suite (DH-1455)');
   assert.deepEqual(r.ran, ['a.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
   assert.deepEqual(JSON.parse(fs.readFileSync(results, 'utf8')).map((x) => [x.id, x.status]).sort(), [['test/a.test.mjs', 'passed'], ['test/sub/c.test.mjs', 'passed'], [QUICK_ONLY, 'passed']].sort());
   assert.match(r.out, /--changed: the quick tier plus 2 selected test file\(s\) \(changed test files, direct importers of changed source modules and affected text readers\) since /);
@@ -126,12 +146,9 @@ test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a co
   const { dir } = changedFixture();
   assert.equal(changedTests(undefined, dir), null);
   assert.equal(changedTests('0'.repeat(40), dir), null);
-  const whole = path.join(dir, 'whole-suite');
   for (const extra of [{}, { HB_FULL_PASS_HEAD: '' }, { HB_FULL_PASS_HEAD: 'not-a-commit' }, { HB_FULL_PASS_HEAD: '0'.repeat(40) }]) {
     fs.rmSync(path.join(dir, 'ran.txt'), { force: true });
-    fs.rmSync(whole, { force: true });
-    const r = run(dir, { ...extra, HB_CHANGED_WHOLE_SUITE: whole }, '--changed');
-    assert.equal(fs.existsSync(whole), true, 'the whole suite ran, so the lane is told (DH-1455)');
+    const r = run(dir, extra, '--changed');
     // The whole suite runs b.test.mjs, which fails, and no file outside its pattern (a hidden folder, or outside test/).
     assert.equal(r.status, 1, r.out);
     assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());
@@ -144,6 +161,36 @@ test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a co
     assert.equal(r.status, 1, r.out);
     assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());
   }
+});
+
+test('--changed runs every test file in test/scan/ with the quick tier', () => {
+  const dir = fixture({ [QUICK_ONLY]: true, 'test/scan/extra.test.mjs': true, 'test/unrelated.test.mjs': true, 'test/unrelated2.test.mjs': true, 'test/unrelated3.test.mjs': true });
+  git(dir, 'init', '-q');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'base');
+  const base = git(dir, 'rev-parse', 'HEAD');
+  fs.appendFileSync(path.join(dir, 'test/unrelated.test.mjs'), '// changed\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'change');
+  const r = run(dir, { HB_FULL_PASS_HEAD: base }, '--changed');
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.ran, ['extra.test.mjs', 'unrelated.test.mjs', path.basename(QUICK_ONLY)].sort());
+  // A proven quick pass on this tree drops the scan files with the rest of the quick tier.
+  fs.rmSync(path.join(dir, 'ran.txt'));
+  const skipped = run(dir, { HB_FULL_PASS_HEAD: base, HB_QUICK_PASS_TREE: git(dir, 'rev-parse', 'HEAD^{tree}') }, '--changed');
+  assert.equal(skipped.status, 0, skipped.out);
+  assert.deepEqual(skipped.ran, ['unrelated.test.mjs']);
+});
+
+// A lane check asks the changed tier for the whole suite, so the lane does not run the suite a second time (DH-1782).
+test('--changed runs the whole suite and writes HB_CHANGED_WHOLE_SUITE when a lane check sets it, even with a usable base (DH-1782)', () => {
+  const { dir, base } = changedFixture();
+  const whole = path.join(dir, 'whole-suite');
+  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_CHANGED_WHOLE_SUITE: whole }, '--changed');
+  // The whole suite runs b.test.mjs, which fails, not only the quick tier and the two changed files.
+  assert.equal(r.status, 1, r.out);
+  assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());
+  assert.equal(fs.existsSync(whole), true, 'the whole suite ran, so the lane is told (DH-1455)');
+  assert.match(r.out, /--changed: HB_CHANGED_WHOLE_SUITE is set \(a lane check\), so the whole suite runs/);
+  assert.doesNotMatch(r.out, /selected test file/);
 });
 
 // The claim baseline covers the work of an earlier run and of every fix round: each commit since it adds its changed test files.

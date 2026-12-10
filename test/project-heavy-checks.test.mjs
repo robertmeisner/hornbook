@@ -46,9 +46,10 @@ test('slot above the machine limit: the project with limit 3 takes slot 3 while 
   const held = [];
   try {
     held.push(await acquireHeavyCheck({ project: other.dir, run: 'other-1', env, log }));
-    held.push(await acquireHeavyCheck({ project: other.dir, run: 'other-2', env, log }));
+    // A long check leaves the top slot of its limit to short checks (DH-1667), so the top-slot takers here are short.
+    held.push(await acquireHeavyCheck({ project: other.dir, run: 'other-2', short: true, env, log }));
     assert.deepEqual(held.map((h) => h.slot), [1, 2]);
-    held.push(await acquireHeavyCheck({ project: mine.dir, run: 'mine', env, log }));
+    held.push(await acquireHeavyCheck({ project: mine.dir, run: 'mine', short: true, env, log }));
     assert.equal(held[2].slot, 3);
   } finally {
     for (const h of held) assert.equal(h.releaseSync(), true);

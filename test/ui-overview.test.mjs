@@ -78,7 +78,10 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
     assert.equal(res.status, 302, rel);
     assert.equal(res.headers.get('location'), '/p/shop/overview', `${rel} lands on the project's Overview`);
   }
-  assert.match(await read(one.url, '/p/shop/overview'), /<h1>Overview<\/h1>/);
+  const page = await read(one.url, '/p/shop/overview');
+  assert.match(page, /<h1>Overview<\/h1>/);
+  // DH-1760: the Flow row's pinned history read is one the real task script answers.
+  assert.match(section(page, 'ov-flow'), /^<p>flow \(last 3 days\): started \d+\/day, landed \d+\/day; VERIFY \d+/);
   const two = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }]);
   const res = await fetch(new URL('/', two.url), { redirect: 'manual' });
   assert.equal(res.status, 302);

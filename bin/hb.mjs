@@ -66,6 +66,7 @@ import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
+import { listDeliverables, protectReference } from '../src/deliverables.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
@@ -144,6 +145,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
   outdated [--json]                     check pinned components and git bases against newest upstream
+  deliverables protect <file> --task <id> --as host:name
+    the task's coordinator or PO keeps a fixed copy of one file the task depends on in
+    hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it
+  deliverables list [--task <id>] [--json]  protected references and preserved run outputs, with their project paths
   bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
     [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
@@ -525,6 +530,7 @@ const HELP = {
   trust: 'hb trust <folder>...',
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
+  deliverables: 'hb deliverables protect <file> --task <id> --as host:name | hb deliverables list [--task <id>] [--json]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
   'bench-replay': 'hb bench-replay select [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
@@ -579,6 +585,7 @@ const EXAMPLE = {
   trust: 'hb trust /path/to/shop /path/to/lab',
   probe: 'hb probe --list',
   outdated: 'hb outdated',
+  deliverables: 'hb deliverables protect ~/Downloads/home-mockup.png --task APP-3 --as claude:coordinator',
   bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
   'bench-replay': 'hb bench-replay select --classes M,L --limit 10 --seed first --out ../replay/replay-set.json, then hb bench-replay validate --set ../replay/replay-set.json, then hb bench-replay run --set ../replay/replay-set.json --work ../replay/work --batch 1, then hb bench-replay report --work ../replay/work',
   report: 'hb report --since 2026-11-10',
@@ -1293,6 +1300,20 @@ const commands = {
     const result = await outdatedReport(project);
     if (opts.json) show(result);
     else console.log(formatOutdated(result));
+  },
+  deliverables() {
+    const [sub, ...rest] = args;
+    if (sub === 'protect' && rest.length === 1 && opts.task) {
+      const actor = opts.as ?? process.env.HB_ACTOR;
+      if (!actor) throw new Error('hb deliverables protect needs --as host:name');
+      const r = protectReference(project, rest[0], { task: opts.task, actor, show: taskScript(project, ['show', opts.task, '--json']) });
+      if (opts.json) show(r);
+      else console.log(`${r.added ? 'protected' : 'already protected'}: ${r.item.file} (sha256 ${r.item.sha256}) for ${opts.task}`);
+    } else if (sub === 'list' && !rest.length) {
+      const items = listDeliverables(project, { task: opts.task });
+      if (opts.json) show(items);
+      else for (const i of items) console.log([i.kind, i.path ?? '-', i.sha256 ?? '-', i.task, ...(i.kind === 'output' ? [i.run, i.status] : [])].join(' '));
+    } else throw new Error(`usage: ${HELP.deliverables}`);
   },
   bench() {
     const result = bench(project, {

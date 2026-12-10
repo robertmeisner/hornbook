@@ -133,6 +133,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
   - [Workflow deliverables](guide/runs.md#workflow-deliverables): a run's `deliverables.json`, the private `hb-deliverables/` copies, their statuses and the recovery for each.
+    - [Protected references](guide/runs.md#protected-references): `hb deliverables protect` and `list`, the copy each `hornbook-task` run gets, and the recovery when the gate refuses one.
 - [`guide/ui-overview.md`](guide/ui-overview.md): the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
 - [`guide/ui-tasks.md`](guide/ui-tasks.md): the Tasks board of stage columns at `/p/<project>/tasks`, its list layout and a task's stable address `/p/<project>/task/<id>`.
   - [Links](guide/ui-tasks.md#links): the Links layout of parent, dependency and related links, with pan, zoom and path highlighting; a selected path shows its finished tasks as compact cards labelled Done or Closed.

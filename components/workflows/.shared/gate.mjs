@@ -1774,6 +1774,26 @@ function provenance(outDir, runId, workflow, task, commit) {
         if (context.id !== snapshot.id || typeof context.version !== 'string' || context.version.slice(0, 12) !== snapshot.version || context.derived?.version !== context.version) throw new Error('task context identity or version mismatch');
         fs.writeFileSync(path.join(outDir, 'task-context.json'), bytes);
       } catch (e) { die(`cannot retain task context: ${e.message}`); }
+      // The task's protected references (DH-1636): only the consecutive lines hb wrote right after the task context
+      // line, so a task-text line beginning `Reference:` is never read as one.
+      const all = task.split('\n');
+      const json = '"(?:[^"\\\\]|\\\\.)*"';
+      const shape = new RegExp(`^Reference: source (${json}) \\(SHA-256 ([0-9a-f]{64})\\) as (${json})\\.`);
+      for (let i = all.indexOf(lines[0]) + 1; all[i]?.startsWith('Reference: source "'); i++) {
+        let file = all[i];
+        try {
+          const match = all[i].match(shape);
+          if (!match) throw new Error('invalid reference line');
+          file = JSON.parse(match[1]);
+          const name = JSON.parse(match[3]);
+          if (typeof name !== 'string' || ['', '.', '..'].includes(name) || /[/\\]/.test(name) || /^[A-Za-z]:/.test(name)) throw new Error(`the name ${JSON.stringify(name)} is not a bare file name`);
+          if (!path.isAbsolute(file)) throw new Error('the source is not an absolute path');
+          const bytes = fs.readFileSync(file);
+          if (sha256(bytes) !== match[2]) throw new Error('its bytes changed since it was protected');
+          fs.mkdirSync(path.join(outDir, 'references'), { recursive: true });
+          fs.writeFileSync(path.join(outDir, 'references', name), bytes);
+        } catch (e) { die(`cannot retain reference ${file}: ${e.code === 'ENOENT' ? 'the protected copy is missing' : e.message}; protect the file again with hb deliverables protect, or remove its entry from the task's references manifest.json`); }
+      }
     }
   }
   const record = {

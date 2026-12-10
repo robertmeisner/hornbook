@@ -579,3 +579,17 @@ Each item has one status:
 - `failed`: hb could not read or write a file; the item carries the `error`, and the recovery names it and asks for `hb run --check <run>` once the cause is fixed.
 
 The run's deliverables are `complete` when every item is `preserved` or `in-project`, and `incomplete` otherwise. The run summary reports them in its `deliverables` field ([the workflow reference](../workflows.md)), and each item that was not kept prints `deliverables: incomplete: <path>: <status>; <recovery>` on stderr. Neither changes the verdict or the exit code.
+
+#### Protected references
+
+A task often depends on a file someone approved, such as a mockup or a graphic, that sits in a download folder or another place that may disappear. The task's coordinator or PO puts it under the project's protection:
+
+```sh
+hb deliverables protect ~/Downloads/home-mockup.png --task APP-3 --as claude:coordinator
+```
+
+hb copies the file into the main checkout at `hb-deliverables/<task id>/references/<name>`, where `<name>` is the first 12 hex digits of its sha256, a dash and its file name, and records it in `hb-deliverables/<task id>/references/manifest.json` with its `name`, `file` (relative to the project), `sha256`, `source` (the original path), `actor` and `at`. The task must exist and be open, and the source must be a regular file, inside or outside the project, not a symbolic link. Protecting the same bytes again adds nothing; new bytes under the same file name get their own name, and the earlier copy stays. A refusal names its cause and writes nothing. The copies stay private under the same `hb-deliverables/.gitignore` as run outputs; hb never stages, commits or publishes them, and no command removes one.
+
+Every later `hornbook-task` run of the task gets each reference: its message carries one `Reference: source "<project copy>" (SHA-256 <hex>) as "<name>". …` line after the `Task context:` line, and the run's provenance gate checks the copy's sha256 and copies it to `$ARTIFACTS_DIR/references/<name>`, which the steps read. The original file is no longer needed. A references manifest hb cannot read stops the launch, naming the manifest. A missing or changed project copy fails the provenance gate with `cannot retain reference <file>: …` before any agent step; to recover, protect the file again, or remove its entry from the task's references `manifest.json`, then start the run again. Other workflows do not get references; a reference every task needs belongs in a committed `designReferences` folder, which is read in place and not copied.
+
+`hb deliverables list [--task <id>] [--json]` shows both kinds of file, one line each: the kind (`reference` or `output`), its project path, its sha256 and its task, and for an output its run and status. An output that was not kept has no path. `--json` gives the same as an array of `{ kind, path, sha256, task, run, status }`.

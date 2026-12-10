@@ -17,7 +17,7 @@ import { ago, artifactView, dash, DETAIL_STYLE, runDetail, runSources, runStop }
 import { roundResults } from './ui-round-results.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
-import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderTimeBlock } from './ui-flow.mjs';
+import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderStepPanel, renderTimeBlock } from './ui-flow.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100, measured: 9 };
@@ -479,14 +479,16 @@ function liveNote(ctx, live, own) {
 function split(table, panel, graph) {
   return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
 }
-// A run page: its panel and the selected step's card in one wrapping row, then the step graph at full width; no list of
-// other runs (DH-1473, DH-1584).
+// A run page: its panel (and the line naming a `?step=` the run does not hold) in one wrapping row, then the step graph at
+// full width; no list of other runs (DH-1473, DH-1584). The step cards sit in the graph's pinned panel (DH-1794).
 const runTop = (panel, card, graph) => `<div class="run-top">${panel}${card}</div>${graph}`;
 // The run's step graph as the lane chart (DH-1424), its bookkeeping steps small marks in place (DH-1793). On a run
-// page (`page`, DH-1425) the run header and time block lead it and a bar opens its step's card.
+// page (`page`, DH-1425) the run header and time block lead it and a bar opens its step's card in the pinned panel on the
+// same page (DH-1794).
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
   return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
+${page ? renderStepPanel(summary.graph, { ...links, current: page.step }) : ''}
 ${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
 }
 
@@ -690,10 +692,10 @@ async function runView(project, ctx, id, q, query) {
     : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
   // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
   const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
-  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `${runHref(project, id)}?step=${encodeURIComponent(s)}`,
+  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
   const graph = graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
-  const card = page.step ? renderStepCard(summary.graph, page.step, { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page.stepHref }) : '';
+  const card = page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
   const status = first?.verdict ?? found?.status ?? inProgress?.status;
@@ -744,7 +746,7 @@ const WORKFLOW_STYLE = `
 .muted{color:var(--muted);font-size:13px;font-weight:500}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}
 .runs-main{flex:3 1 560px;min-width:0}
-.run-top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}.run-top>.step-card{flex:1 1 300px;max-width:560px}
+.run-top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 table.runs{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
 table.runs th,table.runs td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}

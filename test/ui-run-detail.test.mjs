@@ -306,6 +306,7 @@ test('step details in place: every Flow, Time and phone step link is #card-<step
     assert.ok(panel.includes(`<aside class="step-card" data-card="${l.id}" id="card-${l.id}"`), `the panel holds ${l.id}'s card`);
   }
   const rules = [...styleRules(body)].map(([, sel, decl]) => [sel, decl]);
-  assert.ok(rules.some(([sel, decl]) => sel.includes('.step-card:target') && decl.includes('position:fixed')), 'a targeted card is pinned to the window');
+  assert.ok(rules.some(([sel, decl]) => sel.trim() === '.step-panel>.step-card' && decl.includes('position:fixed')), 'a card in the panel is pinned to the window');
+  assert.ok(rules.some(([sel, decl]) => sel.includes('.step-panel>.step-card:target') && decl === 'display:block'), 'and shown while its link is followed');
   assert.ok(panel.includes('href="#close"') && /<[a-z]+ id="close" hidden>/.test(panel), 'its close link targets an element with no box, so closing scrolls nothing');
 });

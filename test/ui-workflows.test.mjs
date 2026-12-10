@@ -378,7 +378,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   assert.match(chart, /<div class="lane" data-lane="Gates"/, 'a Gates lane holds the marks');
   assert.deepEqual(markIds(chart), [['prep', 'completed'], ['tidy', 'skipped']], 'the completed and skipped script steps that are no gate are marks with their state');
   assert.ok(!chart.includes('flow-folded') && !/bookkeeping steps?</.test(chart), 'no bookkeeping disclosure');
-  for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-node="${id}"[^>]*href="/p/shop/workflows/run/${ID(70)}\\?step=${id}"`), `${id}'s mark opens its card`);
+  for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-node="${id}"[^>]*href="#card-${id}"`), `${id}'s mark opens its card on the page (DH-1794)`);
   assert.ok(!chart.includes('Show all steps') && !chart.includes('bookkeeping steps hidden') && !chart.includes('steps=all'), 'no toggle and no hidden-steps line');
   assert.ok(!/<script\b/.test(chart.replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the chart needs no script');
   const old = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);

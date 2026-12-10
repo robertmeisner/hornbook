@@ -1,6 +1,8 @@
 # Hornbook guide: Flow in hb brief
 
-`hb brief` has a `flow` section that says how fast work starts and lands, how many tasks wait at VERIFY, roughly how many days the open work will take, and whether landing is the bottleneck. A coordinator sees at a glance when builds start faster than landing can finish them, without counting receipts by hand. The section only reads: it comes from the backlog ledger's receipts and the tasks' current stages, in the same batch read as the rest of the brief.
+`hb brief` has a `flow` section that says how fast work starts and lands, how many tasks wait at VERIFY, roughly how many days the open work will take, and whether landing is the bottleneck.
+
+A coordinator sees at a glance when builds start faster than landing can finish them, without counting receipts by hand. The section only reads: it comes from the backlog ledger's receipts and the tasks' current stages, in the same batch read as the rest of the brief.
 
 **What it counts.** The three 24-hour windows that end at the brief's time (`--now`, else the clock):
 

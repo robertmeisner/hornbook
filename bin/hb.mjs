@@ -198,7 +198,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]  keep build and groom places full;
-    --profile picks the allowed provider profile of every fresh run this pump starts (default: the first);
+    --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
+    the lane rechecks of --land included;
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
     check and land, waiting for the suite; it never accepts a task;
@@ -276,10 +277,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     start a one-task lane whose merge subject ends with <text>, only where the
     manifest at its start sets no integration.mergeMessageSuffix; a set value
     wins. The lane takes no other task and refresh refuses it: hb lane drop
-  lane recheck --as host:name
+  lane recheck --as host:name [--profile <id>]
     start hb run hornbook-recheck --head <merge> for every lane merge that has no
     recheck on the ledger, at most 4 at once, while hb lane check runs; waits and
-    reports each task. It takes no lane lock, writes no lane state, records no recheck
+    reports each task. It takes no lane lock, writes no lane state, records no recheck;
+    --profile starts each run on that provider profile (default: as hb run does)
   lane split [<task>...]
     rebuild a lane that was not pushed without the named tasks, or with the
     first half of its tasks; a task whose merge conflicts is left out by prep
@@ -531,7 +533,7 @@ const HELP = {
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
-  lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
+  lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
@@ -1448,7 +1450,7 @@ const commands = {
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     }
     if (host) await host.revalidate();
-    const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
+    const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR, profile: opts.profile }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
       : sub === 'split' ? laneSplit(project, tasks) : sub === 'refresh' ? laneRefresh(project) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     // The JSON keeps the lines, so hb pump --land can show what a lane command said.
     if (opts.json) show(r); else for (const line of r.lines) console.log(line);
@@ -1923,7 +1925,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
-    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd)) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
+    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd) && !(cmd === 'lane' && args[0] === 'recheck')) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
     if (opts.lane !== undefined && cmd !== 'pump') throw new Error('--lane applies only to hb pump --land');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');

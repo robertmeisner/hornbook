@@ -1,6 +1,7 @@
 // hb bench-replay validate and grade (DH-1447): whether a replay instance's held-back tests tell a solved task from an
 // unsolved one, and how an attempt scores on them. Every check runs in a scratch copy under the system temporary folder,
-// with the commands of that copy's own checkTiers, so the project and the attempt's worktree are never changed.
+// with the commands of that copy's own checkTiers, so the project and the attempt's worktree are never changed. A project
+// that declares bench.grader (DH-1656) is judged by that command instead, on the same scratch copies, with no held-back files.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +26,32 @@ function tiersOf(dir) {
   if (!Array.isArray(singleTest) || !singleTest.includes('{test}')) throw new Error(`${path.basename(manifestPath(dir))} has no checkTiers.singleTest, so solved and regressed cannot be told apart`);
   if (!full || typeof full !== 'object' || !Object.keys(full).length) throw new Error(`${path.basename(manifestPath(dir))} has no checkTiers.full`);
   return { singleTest, full: Object.values(full), timeout: checkLimitSeconds(m) * 1000 };
+}
+
+// The project's declared grader, read from its own checkout so one grader judges every instance of a set; null when none.
+export function graderOf(project) {
+  const grader = readJson(manifestPath(project), {})?.bench?.grader;
+  if (grader === undefined) return null;
+  if (!Array.isArray(grader?.command) || !grader.command.length || grader.command.some((x) => typeof x !== 'string')) {
+    throw new Error(`${path.basename(manifestPath(project))} bench.grader needs a command, a list of strings`);
+  }
+  return grader;
+}
+
+// One verdict of the declared grader on tree, which is a scratch copy; anything but one valid JSON object is refused.
+function runGrader(project, grader, { tree, task, set }) {
+  const named = `bench.grader ${grader.command.join(' ')}`;
+  const argv = grader.command.map((x) => x.replaceAll('{worktree}', tree).replaceAll('{task}', task).replaceAll('{set}', set));
+  const timeout = checkLimitSeconds(readJson(manifestPath(project), {})) * 1000;
+  const r = run(argv[0], argv.slice(1), { cwd: project, timeout, allowFail: true });
+  if (!r.ok) throw new Error(`${named} ${r.error ? `failed: ${r.error.message}` : `exited ${r.status}`}${r.stderr.trim() ? `: ${r.stderr.trim().slice(-400)}` : ''}`);
+  let out;
+  try { out = JSON.parse(r.stdout); } catch { throw new Error(`${named} printed no JSON object: ${r.stdout.trim().slice(0, 200) || 'nothing'}`); }
+  if (!out || typeof out !== 'object' || Array.isArray(out)) throw new Error(`${named} printed no JSON object: ${r.stdout.trim().slice(0, 200)}`);
+  if (typeof out.solved !== 'boolean') throw new Error(`${named} printed no boolean solved: ${JSON.stringify(out.solved ?? null)}`);
+  if (![true, false, null, undefined].includes(out.regressed)) throw new Error(`${named} printed a regressed that is not true, false or null: ${JSON.stringify(out.regressed)}`);
+  if (out.score !== undefined && out.score !== null && !Number.isFinite(out.score)) throw new Error(`${named} printed a score that is not a number: ${JSON.stringify(out.score)}`);
+  return { solved: out.solved, regressed: out.regressed ?? null, score: out.score ?? null };
 }
 
 function scratch(prefix) {
@@ -85,8 +112,17 @@ function instanceOf(set, id) {
 }
 
 // Valid: the held-back tests fail at the baseline, pass at the accepted commit, and the full check passes there.
-export function validateInstance(project, instance) {
+export function validateInstance(project, instance, { grader = graderOf(project), set } = {}) {
   try {
+    if (grader) {
+      const solvedAt = (commit, prefix) => withScratch(prefix, (dir) => {
+        exportCommit(project, commit, dir);
+        return runGrader(project, grader, { tree: dir, task: instance.id, set }).solved;
+      });
+      if (solvedAt(instance.baseline, 'baseline')) return { id: instance.id, valid: false, reason: 'not red at baseline' };
+      if (!solvedAt(instance.accepted, 'accepted')) return { id: instance.id, valid: false, reason: 'not green at accepted' };
+      return { id: instance.id, valid: true, reason: null };
+    }
     const files = heldBack(project, instance);
     const red = withScratch('baseline', (dir) => {
       exportCommit(project, instance.baseline, dir);
@@ -108,7 +144,8 @@ export function validateInstance(project, instance) {
 export function validateSet(project, { set: file, task } = {}) {
   const set = readReplaySet(file);
   const tasks = task === undefined ? set.tasks : [instanceOf(set, task)];
-  const instances = tasks.map((t) => validateInstance(project, t));
+  const grader = graderOf(project);
+  const instances = tasks.map((t) => validateInstance(project, t, { grader, set: path.resolve(file) }));
   return { set: path.resolve(file), valid: instances.filter((i) => i.valid).length, instances };
 }
 
@@ -120,12 +157,24 @@ export function gradeAttempt(project, { set: file, task, worktree } = {}) {
   const attempt = path.resolve(worktree);
   if (!exists(attempt) || !fs.statSync(attempt).isDirectory()) throw new Error(`--worktree ${attempt} is not a folder`);
   const instance = instanceOf(readReplaySet(file), task);
-  const files = heldBack(project, instance);
-  const result = withScratch('attempt', (dir) => {
+  const copyAttempt = (dir) => {
     const own = walk(attempt);
     copyTree(attempt, dir, own);
     // shortcut: installed dependencies are linked, not copied or set up; run checkSetup here once a project needs it.
     if (exists(path.join(attempt, 'node_modules'))) fs.symlinkSync(path.join(attempt, 'node_modules'), path.join(dir, 'node_modules'));
+    return own;
+  };
+  const grader = graderOf(project);
+  if (grader) {
+    const verdict = withScratch('attempt', (dir) => {
+      copyAttempt(dir);
+      return runGrader(project, grader, { tree: dir, task: instance.id, set: path.resolve(file) });
+    });
+    return { task: instance.id, ...verdict, grader };
+  }
+  const files = heldBack(project, instance);
+  const result = withScratch('attempt', (dir) => {
+    const own = copyAttempt(dir);
     putHeldBack(project, instance, files, dir);
     const solved = heldBackPass(dir, files);
     const ownSet = new Set(own);
@@ -147,4 +196,5 @@ export const validateText = (r) => [
   `${r.valid} of ${r.instances.length} instance${r.instances.length === 1 ? '' : 's'} valid`,
 ].join('\n');
 
-export const gradeText = (r) => `task: ${r.task}\nsolved: ${r.solved}\nregressed: ${r.regressed}`;
+export const gradeText = (r) => [`task: ${r.task}`, `solved: ${r.solved}`, `regressed: ${r.regressed}`,
+  ...(r.grader ? [`score: ${r.score}`, `grader: ${r.grader.command.join(' ')}${r.grader.version === undefined ? '' : ` (version ${r.grader.version})`}`] : [])].join('\n');

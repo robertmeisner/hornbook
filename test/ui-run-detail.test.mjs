@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
-import { ID, detailFixture } from './ui-run-detail-helpers.mjs';
+import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
 import { get, page } from './ui-workflow-helpers.mjs';
 
 let f;
@@ -193,4 +193,102 @@ test('glance: no "not recorded" or "Archon: <status>" is shown, empty values are
   assert.ok(!/<p class="lead">Run /.test(f.detail), 'the lead no longer opens with the run id');
   const lead = f.detail.slice(f.detail.indexOf('<p class="lead">')).split('</p>')[0];
   assert.match(lead, /Verdict Passed/, 'the verdict is a plain word');
+});
+
+// DH-1739: a run's page leads with its outcome. `outcome` is the outcome block; `fact` one of its labelled facts as text.
+const outcome = (body) => body.match(/<section class="run-outcome-box[^"]*" id="outcome"[\s\S]*?<\/section>/)?.[0] ?? '';
+const fact = (body, name) => (outcome(body).match(new RegExp(`<dt>${name}</dt><dd>([\\s\\S]*?)</dd></div>`))?.[1] ?? '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const runPage = (n) => page(f.url, `/p/shop/workflows/run/${ID(n)}`);
+
+test('outcome: a failed run leads with its failing test and the command to run next', async () => {
+  const body = await runPage(6);
+  const box = outcome(body);
+  assert.ok(box, 'the page has an outcome block');
+  assert.match(box, /class="run-outcome-box stopped"/, 'a stopped run is marked as one');
+  assert.match(box, /Verdict Blocked, started <time datetime="2026-12-01T10:00:00.000Z"[^>]*>2026-12-01 10:00 UTC<\/time>, took 5m 00s/, 'the state, start date and time taken');
+  const why = fact(body, 'Why it stopped');
+  assert.match(why, /Check test \(npm run test:quick\) failed: 1 failing test/, 'the failed check');
+  assert.match(why, /test\/fetch-window\.test\.mjs:31 reads inside the window/, 'the one failing test, its file and line');
+  assert.ok(box.includes('<code>test/fetch-window.test.mjs:31</code>'));
+  assert.equal(fact(body, 'What next'), 'Use hb task fast-lane DH-1 --full --as <coordinator-or-po>, then hb deliver DH-1 for full route repair', 'the suggested command');
+  assert.ok(box.includes('<code>hb task fast-lane DH-1 --full --as &lt;coordinator-or-po&gt;</code>'), 'the command is code');
+});
+
+test('outcome: a cancelled run gives its stop reason, and its steps that never ran fold into one "not reached" line', async () => {
+  const body = await runPage(7);
+  assert.match(outcome(body), /class="run-outcome-box stopped"/);
+  const why = fact(body, 'Why it stopped');
+  assert.match(why, /stopped at implement: the run cancelled while this step was running/, 'the step it stopped at');
+  assert.match(why, /Cancel-Reason-Marker: the operator cancelled the run in the console/, 'the recorded reason');
+  const panel = body.slice(body.indexOf('<aside class="run-panel"'), body.indexOf('</aside>', body.indexOf('<aside class="run-panel"')));
+  assert.equal([...panel.matchAll(/<details class="t-unreached">/g)].length, 1, 'one "not reached" line');
+  assert.match(panel, /<details class="t-unreached"><summary>3 not reached<\/summary><ul><li>checks<\/li><li>review<\/li><li>finish<\/li><\/ul><\/details>/);
+  for (const step of ['checks', 'review', 'finish']) assert.ok(!panel.includes(`<li data-step="${step}">`), `${step} has no empty timing row`);
+  for (const step of ['prepare', 'implement']) assert.ok(panel.includes(`<li data-step="${step}">`), `${step} keeps its timing row`);
+});
+
+test('outcome: a paused run gives its start, since when it is paused and what it waits for', async () => {
+  const body = await runPage(8);
+  const box = outcome(body);
+  assert.match(box, /class="run-outcome-box"/, 'a paused run is not marked as stopped');
+  assert.match(box, /started <time datetime="2026-12-01T10:00:00.000Z"/, 'its start');
+  assert.ok(!/took /.test(box), 'a paused run has not finished, so it took no time yet');
+  assert.match(box, /<p class="outcome-paused">Paused since <time datetime="2026-12-01T10:03:20.000Z"[^>]*>2026-12-01 10:03 UTC<\/time>, waiting for a decision on coordinator: Decision-Item-Marker<\/p>/);
+  assert.ok(!box.includes('Why it stopped'), 'a paused run has not stopped');
+  assert.equal(fact(body, 'What next'), `Record each answer, then continue with hb run --answer ${ID(8)} --as <you>`);
+});
+
+test('first screen: the outcome block follows the heading, the description is folded and each tool call is one line', async () => {
+  const body = await runPage(6);
+  const main = body.slice(body.indexOf('<main'));
+  const h1 = main.indexOf('<h1>');
+  const between = main.slice(main.indexOf('</h1>', h1) + 5, main.indexOf('<section class="run-outcome-box'));
+  assert.match(between, /^<a class="how-link"[^>]*>How this works<\/a>\n$/, 'only the help link stands between the heading and the outcome');
+  for (const later of ['<details class="wf-fold">', '<details class="run-id">', '<aside class="run-panel"', 'id="steps"', 'id="log"']) {
+    assert.ok(main.indexOf(later) > main.indexOf('</section>', h1), `${later} comes after the outcome block`);
+  }
+  assert.ok(main.includes('<details class="wf-fold"><summary>About this workflow</summary><p class="wf-about">'), 'the description is a closed fold');
+  assert.ok(!/<details class="wf-fold" open/.test(main));
+  assert.match(body, /@media \(max-width:760px\)\{\.outcome-facts div\{grid-template-columns:minmax\(0,1fr\)\}\}/, 'the facts take one column on a phone');
+  // Each call is one line: its summary holds the first line only; the full text is folded.
+  const calls = stepDetail(body, 'implement').match(/<ol class="calls">([\s\S]*?)<\/ol>/)?.[1] ?? '';
+  const heredoc = calls.match(/<li data-call="[^"]*"[^>]*><details><summary>([\s\S]*?)<\/summary><pre>([\s\S]*?)<\/pre><\/details><\/li>/);
+  assert.ok(heredoc, 'a multi-line call is a fold');
+  assert.ok(!heredoc[1].includes('\n') && !heredoc[1].includes('Heredoc-Body-Marker'), 'its summary is one line');
+  assert.match(heredoc[1], /<code>cat &gt; notes\.md &lt;&lt;&#39;EOF&#39;<\/code> <span class="muted">\+3 lines<\/span>/, 'the first line and how many follow');
+  assert.ok(heredoc[2].includes('Heredoc-Body-Marker line two\nline three\nEOF'), 'the full text sits in the fold');
+  const long = calls.match(/<li data-call="[^"]*" class="failed"><details><summary>([\s\S]*?)<\/summary><pre>([\s\S]*?)<\/pre><\/details><\/li>/);
+  assert.ok(long && long[2] === LONG_CALL, 'a long one-line call opens to its full text');
+  for (const s of [...calls.matchAll(/<summary>([\s\S]*?)<\/summary>/g)].map((m) => m[1])) assert.ok(!s.includes('\n'), 'every call summary is one line');
+  const log = section(body, 'log');
+  for (const s of [...log.matchAll(/<details class="tool"><summary>([\s\S]*?)<\/summary>/g)].map((m) => m[1])) assert.ok(!s.includes('\n'), 'every log tool call summary is one line');
+  assert.ok(/<details class="tool"><summary><code>cat &gt; notes\.md/.test(log), 'the heredoc is a log tool call too');
+  assert.match(body, /\.calls>li,\.calls summary,\.e-body details\.tool>summary\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/, 'a call line never wraps');
+  // A short call is one line too, and opens to its full text, so a narrow screen that cuts it hides nothing.
+  assert.ok(stepDetail(f.detail, 'review').includes('<li data-call="command"><details><summary><code>git status --short</code> <span class="muted">ok · 2.0 s</span></summary><pre>git status --short</pre></details></li>'));
+  assert.match(log, new RegExp(`<details class="tool"><summary><code>node --test test/a\\.test\\.mjs [^<]*</code>[\\s\\S]*?</summary><pre class="input">${LONG_CALL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</pre>`), 'a long command repeats in full inside its log entry');
+});
+
+// DH-1739 repair: at 390 px a why line holding one long unbreakable token (a checks key) made the outcome block 520 px
+// wide, cutting off Why it stopped and What next. No browser runs here, so the served style is read: every outcome
+// column may shrink below its content and the folded first line is capped at its box, which then breaks the token.
+const styleRules = (html) => [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n')
+  .replace(/@media[^{]*\{/g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g);
+test('phone width: a why line holding a long unbreakable token keeps the outcome block within a 390 px window', async () => {
+  const body = await runPage(7);
+  assert.ok(KEY_LINE.split(' ').at(-1).length * 7 > 354, 'the token is wider than a phone at any 13 px font');
+  assert.ok(outcome(body).includes(`<details class="more"><summary>${KEY_LINE}</summary>`), 'the token is the folded first line of a why item');
+  const rules = [...styleRules(body)].map(([, sel, decl]) => [sel.split(',').map((x) => x.trim()), decl.split(';')]);
+  const tracks = rules.filter(([sels]) => sels.includes('.outcome-facts div')).flatMap(([, d]) => d.filter((x) => x.startsWith('grid-template-columns:')))
+    .map((x) => x.slice('grid-template-columns:'.length));
+  assert.ok(tracks.length >= 2, 'a wide and a phone column rule');
+  for (const t of tracks) {
+    for (const track of t.match(/minmax\([^()]*\)|\S+/g)) {
+      assert.ok(/^minmax\(0,/.test(track) || (/^(\d+)px$/.test(track) && Number.parseInt(track, 10) <= 354), `${t}: track ${track} cannot grow past a phone to fit its content`);
+    }
+  }
+  const has = (match, decl) => rules.some(([sels, d]) => sels.some(match) && d.includes(decl));
+  assert.ok(has((x) => x === '.outcome-facts dd', 'overflow-wrap:anywhere'), 'a fact breaks a long token');
+  assert.ok(has((x) => x === 'details.more>summary', 'width:max-content'), 'a fold summary is as wide as its text by default');
+  assert.ok(has((x) => /\.why-list\b.*summary$/.test(x), 'max-width:100%'), 'a why fold summary is capped at its box');
 });

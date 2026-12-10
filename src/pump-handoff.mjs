@@ -3,11 +3,15 @@
 // that refuses a mismatched release, hb or session before it takes the lock. It only reads orientation; it never marks.
 import { hbId, releaseOrder, thisHb } from './changes.mjs';
 import { readActive } from './project.mjs';
+import { probePump } from './pump-monitor.mjs';
+import { readPumpStatus } from './pump-status.mjs';
 import { activatedAt, integrationBranch, orientation, pendingIntegrationRelease } from './session.mjs';
 import { ownCheckout } from './source-release.mjs';
 
 export const CHECK_MS = 15000;
 export const DEADLINE_MS = 60 * 60000;
+export const TAKEOVER_CHECK_MS = 5000;
+export const TAKEOVER_MS = 2 * 60000;
 
 // The agent session as --carry-session writes it, and back: `<pid>:<start>` or `pseudo`; null for none.
 export const sessionArg = (session) => (session?.pseudo ? 'pseudo' : session?.pid ? `${session.pid}:${session.start}` : null);
@@ -65,10 +69,38 @@ export function fenceSuccessor(project, { expectRelease, expectHb, carried }, re
   if (refused) throw new Error(`${refused}; no pump started`);
 }
 
-// The hand-over. held: { write, end } from observePump, with the lock still held; spawn(args) starts the successor.
-// Waits, rechecking every CHECK_MS, until the successor is safe or DEADLINE_MS has passed, and ends the status either way
-// before the lock's release: `handoff` and one successor, or `handoff-refused`, one NEEDS COORDINATOR line and none.
-export async function handOver(project, args, held, { carried = null, say, spawn, clock = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...readers } = {}) {
+// DH-1607: after the release and the one spawn, whether the spawned child took over: one line, printed and never written,
+// since the status file now belongs to whoever holds the lock. Proof is the lock holder answering with the child's pid
+// and the status naming that pid and the expected release; the child's exit, another holder or TAKEOVER_MS end it.
+async function takeover(project, child, release, { say, clock, sleep, probe, readStatus }) {
+  const deadline = clock() + TAKEOVER_MS;
+  const pid = child.pid;
+  let exited = child.exitCode ?? child.signalCode ?? null;
+  child.once?.('exit', (code, signal) => { exited = code ?? signal; });
+  const needs = (why) => say(`NEEDS COORDINATOR: ${why}; this pump does not try again, so check hb monitor and start hb pump --continuous if no pump runs`);
+  for (;;) {
+    if (exited !== null) return needs(`the successor pump ${pid} exited (exit code ${exited}) before it took over`);
+    const holder = await probe(project);
+    if (holder && !(holder instanceof Error) && holder.pid !== null && holder.pid !== pid) {
+      return needs(`pump ${holder.pid} holds the project's pump lock, not the successor pump ${pid} this pump started`);
+    }
+    if (holder?.pid === pid) {
+      const status = readStatus(project);
+      if (status?.pid === pid && status.release === release) return say(`handed over to pump ${pid}`);
+    }
+    if (clock() >= deadline) return needs(`the successor pump ${pid} did not take over within ${TAKEOVER_MS / 60000} minutes`);
+    await sleep(TAKEOVER_CHECK_MS);
+  }
+}
+
+// The hand-over. held: { write, end } from observePump, with the lock still held; spawn(args) starts the successor and
+// answers its child process. Waits, rechecking every CHECK_MS, until the successor is safe or DEADLINE_MS has passed, and
+// ends the status either way before the lock's release: `handoff` and one successor, or `handoff-refused`, one NEEDS
+// COORDINATOR line and none. After a spawn it checks the takeover (probe and readStatus replace the lock probe and status
+// reader for tests).
+export async function handOver(project, args, held, {
+  carried = null, say, spawn, clock = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), probe = probePump, readStatus = readPumpStatus, ...readers
+} = {}) {
   const deadline = clock() + DEADLINE_MS;
   let ended = false, said = null;
   try {
@@ -78,7 +110,8 @@ export async function handOver(project, args, held, { carried = null, say, spawn
         const expect = { expectRelease: safe.active.release, expectHb: safe.me.fingerprint };
         ended = true;
         await held.end({ phase: 'handoff', endedReason: 'handoff', unmet: null, ...expect });
-        await spawn({ ...args, ...expect, carried });
+        const child = await spawn({ ...args, ...expect, carried });
+        await takeover(project, child, expect.expectRelease, { say, clock, sleep, probe, readStatus });
         return;
       }
       if (clock() >= deadline) {

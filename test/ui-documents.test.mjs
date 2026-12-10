@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git, refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { noMetrics, noSetup } from './ui-page-helpers.mjs';
+import { noMetrics, noRuns, noSetup } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -81,7 +81,7 @@ async function start(t, dirs, box) {
     port: 0, cwd: box, health: async () => null, consoleSpawn: fakeConsole(), signals, consoleEnv: {},
     endImpl: (child) => { child.emit('exit', null); child.emit('close', 0); return Promise.resolve(); },
     archonHome: path.join(box, 'archon-home'), consolePort: async () => 6600,
-    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup,
+    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns,
   });
   promise.catch(() => {});
   // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
@@ -290,7 +290,7 @@ test('raw HTML is escaped and no external address becomes a fetched resource or 
   assert.equal(res.status, 200);
   const doc = article(res.body);
   assert.ok(doc.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'raw HTML is shown as text');
-  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '').replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'no script, image or frame element is emitted');
+  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '').replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="stop-page">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'no script, image or frame element is emitted');
   assert.ok(!/<[^>]* on\w+=/.test(doc), 'no event handler attribute is emitted');
   for (const found of hrefs(res.body)) assert.ok(!/evil\.example|javascript:|^\/\//i.test(found), `no external address in an attribute: ${found}`);
   assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');
@@ -306,6 +306,7 @@ test('comments and presentational tags are left out and an image shows as its de
     'README.md': [
       '<p align="center">', '  <img src="docs/assets/logo.png" alt="x">', '  <br>', '</p>',
       '<p align="center"><em>Route text</em></p>', '',
+      '<picture>', '  <source media="(max-width: 700px)" srcset="docs/pic-narrow.svg">', '  <img src="docs/pic.png" alt="A drawn picture">', '</picture>', '',
       '# Readme', '',
       '<!-- One-line-comment -->', '',
       'Before <!-- Inline-comment --> after.', '',
@@ -331,7 +332,7 @@ test('comments and presentational tags are left out and an image shows as its de
   assert.ok(doc.includes('<p>Visible text</p>') && doc.includes('<p>Before  after.</p>'), 'the text around a comment stays');
   assert.ok(doc.includes('<code>&lt;!-- kept-in-span --&gt;</code>') && doc.includes('<pre><code>&lt;!-- kept-in-fence --&gt;</code></pre>'), 'a comment in code stays code');
   assert.ok(doc.includes('<p>Route text</p>'), 'the presentational tags go and their text stays');
-  for (const tag of ['&lt;p', '&lt;img', '&lt;br', '&lt;em']) assert.ok(!doc.includes(tag), `no ${tag} text`);
+  for (const tag of ['&lt;p', '&lt;img', '&lt;br', '&lt;em', '&lt;picture', '&lt;source', '&lt;/picture']) assert.ok(!doc.includes(tag), `no ${tag} text`);
   assert.ok(doc.includes('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;'), 'a script tag stays escaped text');
   assert.ok(doc.includes('&lt;a href=&quot;https://evil.example/r&quot;&gt;raw anchor&lt;/a&gt;'), 'an anchor tag stays escaped text');
   assert.ok(doc.includes('<span class="doc-image">ci</span>'), 'an image shows as its description');

@@ -48,15 +48,15 @@ Hover a bar for its duration, cost and kind of step, and the reason when it was 
 
 ### What it shows
 
-One run: its workflow and verdict as the title, the workflow's description with its usual time and cost, one line saying what the run is for and where it stands (such as `Build of DH-1308: passed · round 2 · 7 of 10 steps done`), and its verdict, duration, cost and task in plain words. Above the graph a header leads with how the run ended, then the wall time, the model time, the cost and the time its parallel steps saved; Where the time went lists each lane's share of the step time.
+One run: its workflow and verdict as the title, then its outcome in a box of its own: one line saying what the run is for and where it stands (such as `Build of DH-1308: passed · round 2 · 7 of 10 steps done`), its verdict, start date, time taken, cost and task in plain words, and for a run that stopped, `Why it stopped` and `What next`. A paused run says since when it is paused and what it waits for. The workflow's description, with its usual time and cost, is folded under `About this workflow`. In the run panel the steps that never ran fold into one `N not reached` line, and each tool call in the step detail is one line that opens to its full text. Above the graph a header leads with how the run ended, then the wall time, the model time, the cost and the time its parallel steps saved; Where the time went lists each lane's share of the step time.
 
 ### The rule
 
-The verdict is Hornbook's recorded verdict, else Archon's status. The round is the highest round a step ran in, and the steps done are the completed steps of all its steps. The wall time is the run record's start to end, else an active run's time since it started; the model time adds up the AI steps' durations, and the cost adds up the steps' costs.
+The verdict is Hornbook's recorded verdict, else Archon's status. A run stopped when its verdict is neither passed, completed, no work nor continued, and it is not in progress. `Why it stopped` comes from the run's own records, the first that has it: its spend stop, the signal that interrupted it, its implement diagnostic (for a failed check, the check and each failing test with its file and line), then the step that failed or stopped with the run's recorded problems. `What next` is the first suggested `hb` command in those records. The round is the highest round a step ran in, and the steps done are the completed steps of all its steps. The wall time is the run record's start to end, else an active run's time since it started; the model time adds up the AI steps' durations, and the cost adds up the steps' costs.
 
 ### How to use it
 
-Read the summary line and the header for the outcome, then the run panel and the graph for where it went. The run id and the stable link sit in a toggle for sharing. The Workflows breadcrumb leads back to the list.
+Read the outcome box first: for a stopped run, `Why it stopped` says what failed and `What next` gives the command to run; for a paused run, answer what it waits for. Then the run panel and the graph for where it went. The run id and the stable link sit in a toggle for sharing. The Workflows breadcrumb leads back to the list.
 
 ## A run's steps
 
@@ -76,7 +76,7 @@ Use it to find out why a step was slow or failed: open the step, look at its fai
 
 ### What it shows
 
-Every workflow installed in the project, shipped with hb or the project's own: its name, its description, its source, its number of steps and its usual time and cost. A name opens the workflow's own page with its step graph and a numbered list of its steps.
+Every workflow installed in the project, shipped with hb or the project's own: its name, its description, its source, its number of steps and its usual time and cost. A name opens the workflow's own page, which shows how it works as one column of step cards.
 
 ### The rule
 
@@ -84,7 +84,7 @@ The rows come from the definitions under `.archon/workflows/`: the active Hornbo
 
 ### How to use it
 
-Open a workflow to see its plan before you start it: which steps run, in which lanes, with which model and effort. Workflows are started with `hb run` and changed in their files; the page only reads.
+Open a workflow to see its plan before you start it: which steps run in which order, who does each (an AI model with its effort, or an automatic check), which run only in some cases and which repeat. Workflows are started with `hb run` and changed in their files; the page only reads.
 
 ## Reading any workflow's graph and describing your steps
 
@@ -92,7 +92,7 @@ The step graph reads every workflow the same way, shipped or written by a projec
 
 ### Reading the graph
 
-Read a graph left to right and lane by lane. A lane is one role; the steps in it are that role's work. In Flow, each column holds the steps that can run once the columns before it are done, so steps in one column ran side by side; in Time, a bar's position and length are its real start and duration, so gaps and long bars show where the run waited. Lines join a step to the steps that waited for it, from its `depends_on` list. A band is one round of a repeated cycle and its chip says how that round's review ended; a bracket names the cycle, its limit and the round it settled in. A shield marks a gate, a step that stops the run when it fails. A dashed bar is a plan, not a run: a workflow's own page draws every step dashed, with each AI step's model and effort and an `if` mark for a step that runs only under a condition.
+Read a graph left to right and lane by lane. A lane is one role; the steps in it are that role's work. In Flow, each column holds the steps that can run once the columns before it are done, so steps in one column ran side by side; in Time, a bar's position and length are its real start and duration, so gaps and long bars show where the run waited. Lines join a step to the steps that waited for it, from its `depends_on` list. A band is one round of a repeated cycle and its chip says how that round's review ended; a bracket names the cycle, its limit and the round it settled in. A shield marks a gate, a step that stops the run when it fails. A workflow's own page shows its plan instead, read from top to bottom: one card per step in the order the steps run, an arrow to the next, and steps that can run at once side by side. Each card gives the step's name, its lane, who does it (an AI step with its model and effort, or an automatic check, drawn dashed) and its `# hb:about` text, and says `only in some cases` for a step that runs only under a condition, which shows on hover. A step that repeats in rounds is one card, and the repeating steps are framed under their cycle with its limit, such as `review-cycle · repeats up to 3 times`; a cycle inside another is a frame inside its frame. A plan has no Time view, since nothing ran.
 
 ### Describing your steps
 
@@ -100,4 +100,4 @@ A workflow author describes the workflow and each step with comment lines that A
 
 ### Checking your description
 
-Open the workflow from Available workflows after `hb build`: every step should have a sentence, every role its own lane, and the lines should match the order you meant. A step in the wrong lane or a missing line is fixed in the workflow file, never on the page.
+Open the workflow from Available workflows after `hb build`: every step should have a sentence, every card its lane, and the cards should run in the order you meant. A step in the wrong lane or a missing line is fixed in the workflow file, never on the page.

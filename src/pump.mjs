@@ -151,7 +151,7 @@ export function launchOutcomes(project) {
 //   undefined before its verdict line is written; optional, and without it only the run's own check names a build
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
-//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
+//   order, each with its priority; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
 //   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
@@ -981,7 +981,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     const holds = (memo.landHeld ??= new Map());
     const fastState = (s) => JSON.stringify([s?.fastLane?.eligible ?? null, s?.fastLane?.reason ?? null]);
     const set = [];
-    for (const { id, condition } of verifying) {
+    // Highest priority first; sort is stable, so the ledger's order holds within one priority.
+    for (const { id, condition } of [...verifying].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))) {
       // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {

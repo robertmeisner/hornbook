@@ -116,3 +116,28 @@ test('#5 the choices sit in a closed fold naming the choice, and the comparison 
     assert.ok(html.indexOf('Sources:') > compared, 'the Sources line follows the comparison');
   }
 });
+
+// DH-1808: the ladder cells use the dashboard's forms; counts and the missing mark stay as they were.
+const big = { ...column, firstPass: { value: 0.9307228915662651, sampleSize: 166 }, usd: { step: { value: 643.704627, sampleSize: 166 }, run: stat(2) },
+  tokens: { step: { input: { value: 1174792072, sampleSize: 166 } }, run: {} }, wallMs: { value: 1260000, sampleSize: 166 } };
+const cells = (html) => html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
+
+test('#6 the ladder reads a rate as a percentage and money as dollars with cents', async () => {
+  const html = await render(readerOf(defaultReport(), [big]).read, 'provider');
+  const row = cells(html);
+  assert.match(row, /<td><strong>93 %<\/strong> <span class="meta">sample 166<\/span><\/td>/, `the first-pass rate reads as a percentage: ${row}`);
+  assert.match(row, /<td><strong>\$643\.70<\/strong> <span class="meta">sample 166<\/span><\/td>/, 'the step cost reads as dollars with cents');
+  assert.ok(!html.includes('0.9307228915662651') && !html.includes('643.704627'), 'neither raw number appears in the page');
+});
+
+test('#7 the ladder reads tokens with thousands separators and a wall time in minutes', async () => {
+  const row = cells(await render(readerOf(defaultReport(), [big]).read, 'provider'));
+  assert.match(row, /input <strong>1,174,792,072<\/strong> <span class="meta">sample 166<\/span>/, `the step input reads with separators: ${row}`);
+  assert.match(row, /<td><strong>21 min<\/strong> <span class="meta">sample 166<\/span><\/td>/, 'the median run wall time reads in minutes');
+  assert.match(row, /<td><strong>0<\/strong> <span class="unit">findings<\/span>/, 'a count stays a whole number with its unit');
+});
+
+test('#8 a value the report lacks still reads missing with its sample size', async () => {
+  const row = cells(await render(readerOf(defaultReport(), [{ ...column, firstPass: { value: null, sampleSize: 0 } }]).read, 'provider'));
+  assert.match(row, /<td><span class="gap">missing<\/span> <span class="meta">sample 0<\/span><\/td>/, `the first-pass rate reads missing: ${row}`);
+});

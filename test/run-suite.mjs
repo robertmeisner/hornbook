@@ -143,6 +143,8 @@ const TEXT_READERS = [
   [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton check-setup deepseek dh-29-guide ' +
     'dh-509-workflow-skill-component dh-51-brief dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning groom-rounds ' +
     'guide-architecture guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
+  // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
+  [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
   [/^components\/(?!\.)(?!workflows\/\.)[^/]+\//, 'guide-architecture'],
   // guide-links reads the README and top-level Markdown and checks every entry in the guide directory.
@@ -512,7 +514,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let slot = null;
   let admitted = false;
   if (admission) {
-    try { limit = admission.heavyCheckSettings(process.env).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
+    try { limit = admission.heavyCheckSettings(process.env, process.cwd()).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
     admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
     if (!admitted && limit > 0) {
       try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env }); }

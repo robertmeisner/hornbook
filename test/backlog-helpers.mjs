@@ -246,8 +246,9 @@ export function snapshotCopyError({ name, from, to, cause, version }) {
 
 // Copies a snapshot's tree to `to` and points every clone and worktree at its new folder.
 function relocate(name, from, to) {
-  // Timestamps are kept because the backlog cache picks its newest snapshot and prunes by mtime.
-  fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true });
+  // Timestamps are kept because the backlog cache picks its newest snapshot and prunes by mtime. FICLONE makes the copy a
+  // reflink on APFS, Btrfs and XFS and falls back to a plain copy elsewhere (ext4, NTFS).
+  fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true, mode: fs.constants.COPYFILE_FICLONE });
   try {
     for (const c of clones(to)) {
       git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
@@ -317,12 +318,24 @@ export function fixedFile(name, text) {
 // A template's map names each absolute path under its root relative to the root, so it reads in this process.
 const encodeMap = (obj, root) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k,
   typeof v === 'string' && path.isAbsolute(v) && under(v, root) ? { p: path.relative(root, path.resolve(v)) } : { v }]));
+// A process that reads a template copies it again on every later call, so it marks the template in use until it exits.
+const marks = new Set();
+function markInUse(dir) {
+  const mark = path.join(dir, 'users', String(process.pid));
+  if (marks.has(mark)) return;
+  fs.mkdirSync(path.dirname(mark), { recursive: true });
+  fs.writeFileSync(mark, '');
+  if (!marks.size) process.once('exit', () => { for (const m of marks) fs.rmSync(m, { force: true }); });
+  marks.add(mark);
+}
+const alive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const decodeMap = (map, root) => Object.fromEntries(Object.entries(map).map(([k, o]) => [k, o && typeof o === 'object' && 'p' in o ? path.join(root, o.p) : o?.v]));
 function loadTemplate(name) {
   try {
     const dir = templateDir(name);
     const { map, built } = JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 'utf8'));
     if (!(Date.now() - built < TEMPLATE_MAX_AGE_MS)) return null;
+    markInUse(dir);
     return decodeMap(map, path.join(dir, 'root'));
   } catch { return null; }
 }
@@ -343,8 +356,10 @@ function waitForTemplate(name) {
   }
   return null;
 }
-// Templates older than two days are never read again (the key holds the day) and are removed by a builder to keep the
-// test root small. Two days leaves a process that started just before midnight untouched.
+// A builder removes, to keep the test root small, every entry older than two days (the key holds the day; two days leaves
+// a process that started just before midnight untouched), and every template past its age that no live process marked.
+// The hour's margin covers the gap between a reader's age check and its mark, and readers of releases that wrote no mark.
+const PRUNE_MARGIN_MS = 3600000;
 let pruned = false;
 function pruneTemplates() {
   if (pruned) return;
@@ -352,7 +367,14 @@ function pruneTemplates() {
   const base = path.dirname(templateDir('prune'));
   for (const e of fs.readdirSync(base, { withFileTypes: true })) {
     const entry = path.join(base, e.name);
-    try { if (fs.statSync(entry).mtimeMs < Date.now() - 2 * 86400000) fs.rmSync(entry, { recursive: true, force: true }); } catch { /* another run owns it */ }
+    try {
+      if (fs.statSync(entry).mtimeMs < Date.now() - 2 * 86400000) { fs.rmSync(entry, { recursive: true, force: true }); continue; }
+      if (fs.existsSync(`${entry}.lock`)) continue;
+      const { built } = JSON.parse(fs.readFileSync(path.join(entry, 'map.json'), 'utf8'));
+      if (Date.now() - built < TEMPLATE_MAX_AGE_MS + PRUNE_MARGIN_MS) continue;
+      const users = fs.existsSync(path.join(entry, 'users')) ? fs.readdirSync(path.join(entry, 'users')) : [];
+      if (!users.some(alive)) fs.rmSync(entry, { recursive: true, force: true });
+    } catch { /* not a template (a lock or a fixed file), or another run owns it */ }
   }
 }
 // Builds the state in place under the lock and publishes the map in one rename; every other process copies it.
@@ -374,6 +396,7 @@ function template(name, build) {
     const mapped = relocate(name, build(), root);
     fs.writeFileSync(path.join(dir, 'map.tmp'), JSON.stringify({ built: Date.now(), map: encodeMap(mapped, root) }));
     fs.renameSync(path.join(dir, 'map.tmp'), path.join(dir, 'map.json'));
+    markInUse(dir);
     return mapped;
   } finally {
     fs.rmSync(lock, { recursive: true, force: true });

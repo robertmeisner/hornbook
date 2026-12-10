@@ -5,13 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
 import writes from './test-writes.cjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
-import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -86,39 +86,98 @@ function walk(dir, prefix = '') {
   });
 }
 
+// The files the release checks read: the worktree's, or with `commitFiles` one commit's tree (DH-1701), so a conflict run on a
+// task branch one release behind checks the release its integration head holds while the worktree stays on the task head.
+const WORKTREE = {
+  commit: null,
+  get state() { return stateName('.'); },
+  exists: (f) => fs.existsSync(f),
+  entries: (d) => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).map((e) => ({ name: e.name, dir: e.isDirectory() })) : []),
+  walk: (d) => walk(d),
+  hash: (f) => hashFile(f),
+  json: (f) => readJson(f),
+};
+
+function commitFiles(rev) {
+  const resolved = spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { encoding: 'utf8' });
+  if (resolved.status !== 0) die(`cannot resolve ${rev}`);
+  const commit = resolved.stdout.trim();
+  const ls = spawnHidden('git', ['ls-tree', '-r', '-z', commit], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (ls.status !== 0) die(`cannot read the tree of ${commit}: ${ls.stderr.trim()}`);
+  const blobs = new Map();
+  for (const entry of ls.stdout.split('\0')) {
+    const tab = entry.indexOf('\t');
+    const [, type, object] = entry.slice(0, tab).split(' ');
+    if (tab > 0 && type === 'blob') blobs.set(entry.slice(tab + 1), object);
+  }
+  const names = [...blobs.keys()];
+  const under = (d) => names.filter((f) => f.startsWith(`${d}/`)).map((f) => f.slice(d.length + 1));
+  const bytes = new Map();
+  // One git process reads every file the caller names; each answer is "<object> blob <size>\n<content>\n".
+  const load = (files) => {
+    const want = [...new Set(files)].filter((f) => blobs.has(f) && !bytes.has(f));
+    if (!want.length) return;
+    const r = spawnHidden('git', ['cat-file', '--batch'], { input: `${want.map((f) => blobs.get(f)).join('\n')}\n`, maxBuffer: 1 << 30 });
+    if (r.status !== 0) die(`cannot read the files of ${commit}: ${String(r.stderr).trim()}`);
+    let at = 0;
+    for (const f of want) {
+      const nl = r.stdout.indexOf(10, at);
+      const size = Number(r.stdout.subarray(at, nl).toString('latin1').split(' ')[2]);
+      bytes.set(f, r.stdout.subarray(nl + 1, nl + 1 + size));
+      at = nl + 2 + size;
+    }
+  };
+  const read = (f) => { load([f]); return bytes.get(f); };
+  return {
+    commit,
+    state: STATE_DIRS.find((d) => blobs.has(`${d}/ledger.json`)) ?? stateName('.'),
+    exists: (f) => blobs.has(f) || under(f).length > 0,
+    entries: (d) => [...new Map(under(d).map((f) => [f.split('/')[0], f.includes('/')]))].map(([name, dir]) => ({ name, dir })),
+    walk: under,
+    load,
+    hash: (f) => { const b = read(f); return b ? sha256(b.toString('latin1').replace(/\r\n/g, '\n')) : null; },
+    json: (f) => { const b = read(f); if (!b) die(`${commit} has no ${f}`); return JSON.parse(b.toString('utf8')); },
+  };
+}
+
 // The build's digest covers the release's plugins only (claude/hb-<component>, each holding .claude-plugin/plugin.json). A skill
 // folder of the project's own, such as hb-guide (generated from the builder's documents) or hb-archon, is no plugin and stays
 // out of the digest; it stays in the drift check below.
-function coreDigest() {
-  const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-') && fs.existsSync(`.claude/skills/${e.name}/.claude-plugin/plugin.json`));
+function coreDigest(t = WORKTREE) {
+  const plugins = t.entries('.claude/skills').filter((e) => e.dir && e.name.startsWith('hb-') && t.exists(`.claude/skills/${e.name}/.claude-plugin/plugin.json`));
   // Each entry is [the name in the digest, the file]: the digest names the state folder by its fixed name, whatever the project calls it.
   const entries = [
-    ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => [`.claude/skills/${e.name}/${f}`, `.claude/skills/${e.name}/${f}`])),
-    ...['bin', 'rules'].flatMap((r) => walk(statePath('.', r)).map((f) => [`${DIGEST_STATE}/${r}/${f}`, statePath('.', r, f)])),
-    ...walk(SHARED).filter((f) => f !== 'jev.json').map((f) => [`${SHARED}/${f}`, `${SHARED}/${f}`]),
+    ...plugins.flatMap((e) => t.walk(`.claude/skills/${e.name}`).map((f) => [`.claude/skills/${e.name}/${f}`, `.claude/skills/${e.name}/${f}`])),
+    ...['bin', 'rules'].flatMap((r) => t.walk(`${t.state}/${r}`).map((f) => [`${DIGEST_STATE}/${r}/${f}`, `${t.state}/${r}/${f}`])),
+    ...t.walk(SHARED).filter((f) => f !== 'jev.json').map((f) => [`${SHARED}/${f}`, `${SHARED}/${f}`]),
   ].sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  return sha256(entries.map(([name, file]) => `${name}\0${hashFile(file)}\n`).join(''));
+  t.load?.(entries.map(([, file]) => file));
+  return sha256(entries.map(([name, file]) => `${name}\0${t.hash(file)}\n`).join(''));
 }
 
-// The worktree's ledger names `release` and no harness file drifts from it: a refusal reason, or null.
-function releaseProblem(release) {
-  const ledgerFile = statePath('.', 'ledger.json');
-  if (!fs.existsSync(ledgerFile)) return `no ${ledgerFile}; activation is not committed and pushed`;
-  const ledger = readJson(ledgerFile);
-  if (ledger.release !== release) return `worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`;
-  const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
-  const rulesDir = stateRel('.', 'rules');
-  const roots = ['.archon/workflows/hornbook', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
-  roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
-  for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
-  return drift.length ? `harness surfaces drifted: ${drift.join(', ')}` : null;
+// The ledger names `release` and no harness file drifts from it, in the worktree or the commit `t` reads: a refusal reason, or null.
+function releaseProblem(release, t = WORKTREE) {
+  const ledgerFile = `${t.state}/ledger.json`;
+  if (!t.exists(ledgerFile)) return t.commit ? `${t.commit} has no ${ledgerFile}` : `no ${ledgerFile}; activation is not committed and pushed`;
+  const ledger = t.json(ledgerFile);
+  if (ledger.release !== release) return `${t.commit ? `integration head ${t.commit.slice(0, 12)}` : 'worktree'} holds ${ledger.release}, workflow expects ${release}; activation not pushed`;
+  const listed = { ...ledger.files, ...ledger.preexisting };
+  t.load?.(Object.keys(listed));
+  const drift = Object.entries(listed).filter(([f, h]) => !t.exists(f) || t.hash(f) !== h).map(([f]) => f);
+  const rulesDir = `${t.state}/rules`;
+  const roots = ['.archon/workflows/hornbook', `${t.state}/bin`, ...t.entries(rulesDir).map((e) => `${rulesDir}/${e.name}`), ...t.entries('.claude/skills').filter((e) => e.dir && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`)];
+  roots.push(...new Set(Object.keys(listed).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
+  for (const root of roots) for (const f of t.walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
+  return drift.length ? `harness surfaces drifted${t.commit ? ` in ${t.commit.slice(0, 12)}` : ''}: ${drift.join(', ')}` : null;
 }
 
-function verify(release, digest) {
-  const problem = releaseProblem(release);
+// With `commit`, every release input comes from that commit's tree, not the worktree (DH-1701).
+function verify(release, digest, commit) {
+  const t = commit ? commitFiles(commit) : WORKTREE;
+  const problem = releaseProblem(release, t);
   if (problem) die(problem);
-  if (coreDigest() !== digest) die('core digest differs from the digest built into this workflow');
-  console.log(`harness ${release} verified`);
+  if (coreDigest(t) !== digest) die(`core digest${t.commit ? ` of ${t.commit.slice(0, 12)}` : ''} differs from the digest built into this workflow`);
+  console.log(`harness ${release} verified${t.commit ? ` at integration head ${t.commit}` : ''}`);
 }
 
 // The slow lines of one result, from its recorded fields and the budget recorded with them.
@@ -226,13 +285,13 @@ async function superviseCheck(command) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }), ...(after !== null && { writeBytes: after - before }) }, stop); } catch { stop(); }
     } else stop();
   };
-  const begin = (custody, admitted) => {
+  const begin = (custody, admitted, workers) => {
     if (started || finishing) return;
     started = true;
     if (process.env.HB_TEST_WRITES) before = writes.writeBytes();
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
-      env: { ...process.env, ...(custody && { [CUSTODY_ENV]: custody }), ...(admitted && { [ADMITTED_ENV]: '1' }) },
+      env: { ...process.env, ...(custody && { [CUSTODY_ENV]: custody }), ...(admitted && { [ADMITTED_ENV]: '1' }), ...(admitted && Number.isInteger(workers) && { [WORKERS_ENV]: String(workers) }) },
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
@@ -240,7 +299,7 @@ async function superviseCheck(command) {
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
-  process.on('message', (message) => { if (message?.start === true) begin(message.custody, message.admitted === true); });
+  process.on('message', (message) => { if (message?.start === true) begin(message.custody, message.admitted === true, message.workers); });
   if (!process.connected) return finish(1);
   try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
 }
@@ -251,12 +310,18 @@ async function superviseCheck(command) {
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
   // A check is admitted only under a held slot: the supervisor (Linux) or this gate (elsewhere) then names it, so a test
-  // command inside it takes no second slot; with no slot neither marker may leak in from the gate's own environment.
+  // command inside it takes no second slot, and its worker budget (DH-1644) sizes its test workers; with no slot none of
+  // the three may leak in from the gate's own environment. The budget follows the limit the slot was taken under.
   const held = options.slot?.slot != null;
+  const workers = held ? heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, process.cwd()).limit }) : null;
   env = { ...env };
   delete env[CUSTODY_ENV];
   delete env[ADMITTED_ENV];
-  if (held && process.platform !== 'linux') env[ADMITTED_ENV] = '1';
+  delete env[WORKERS_ENV];
+  if (held && process.platform !== 'linux') {
+    env[ADMITTED_ENV] = '1';
+    if (workers !== null) env[WORKERS_ENV] = String(workers);
+  }
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
@@ -335,7 +400,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       catch (e) { supervisorError = e; console.error(`heavy checks: ${e.message}`); void requireEnd(); return; }
       if (stopped) return;
       try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
-      try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held }); } catch { /* the supervisor is gone; its exit settles the result */ }
+      try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held, workers }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
   });
@@ -1658,10 +1723,13 @@ function taskCriteria(task) {
   return { id: identities[0][1], version: identities[0][2], criteria };
 }
 
-function provenance(outDir, runId, workflow, task) {
+// With `commit` (hornbook-conflict on a branch one release behind, DH-1701) the release, identity and workflow come from that
+// commit, recorded as integrationHead; the baseline and branch stay the worktree's.
+function provenance(outDir, runId, workflow, task, commit) {
   const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
-  const identity = readJson(`${SHARED}/identity.json`);
-  const active = readJson(statePath('.', 'active.json'));
+  const t = commit ? commitFiles(commit) : WORKTREE;
+  const identity = t.json(`${SHARED}/identity.json`);
+  const active = t.json(`${t.state}/active.json`);
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const originalTask = task;
   let snapshot;
@@ -1704,13 +1772,14 @@ function provenance(outDir, runId, workflow, task) {
     ...(snapshot && { criteriaSnapshot: snapshot }),
     run: runId, workflow, task: originalTask, claimBaseline: workflow === 'hornbook-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
-    workflowDigest: hashFile(path.join('.archon/workflows/hornbook', workflow, `${workflow}.yaml`)),
+    workflowDigest: t.hash(`.archon/workflows/hornbook/${workflow}/${workflow}.yaml`),
+    ...(t.commit && { integrationHead: t.commit }),
     ...(profile && { profile: { id: profile[1], variant: profile[2] } }),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(outDir, 'provenance.json'), JSON.stringify(record, null, 2));
-  console.log(JSON.stringify({ release: record.release, baseline: record.baseline }));
+  console.log(JSON.stringify({ release: record.release, baseline: record.baseline, ...(t.commit && { integrationHead: t.commit }) }));
 }
 
 const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' });
@@ -1760,6 +1829,8 @@ const observationId = (prefix, criterion) => {
 // (carried.json) and every blocker and should finding of this run's earlier rounds, each with the full reference a
 // reviewer names it by and the draft its citations point into. Every round shows all of them, also those found resolved
 // in an earlier draft, because only a check of the current draft settles a finding.
+// A should finding is listed so a reviewer can name it repaired and it leaves the advice list (DH-1719); a question is not.
+const listable = (f) => ['blocker', 'should'].includes(f.severity) && f.kind !== 'question';
 function openList(outDir, n, run) {
   let carried = [];
   try { carried = readJson(path.join(outDir, 'carried.json')).findings ?? []; } catch { /* nothing carried */ }
@@ -1769,11 +1840,11 @@ function openList(outDir, n, run) {
       let saved;
       try { saved = readJson(path.join(outDir, 'rounds', String(k), `${g}.json`)); } catch { continue; }
       for (const f of saved.findings ?? []) {
-        if (BLOCKING.has(f.severity)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
+        if (listable(f)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
       }
     }
   }
-  return [...carried.filter((f) => typeof f?.ref === 'string' && BLOCKING.has(f.severity)), ...own];
+  return [...carried.filter((f) => typeof f?.ref === 'string' && listable(f)), ...own];
 }
 // The list check-proposal saved for round n; an earlier saved round without one shows nothing.
 const shownList = (outDir, n) => { try { return readJson(path.join(outDir, 'rounds', String(n), 'open.json')).findings ?? []; } catch { return []; } };
@@ -2605,6 +2676,24 @@ async function proposal(outDir, raw) {
   for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
 
+// Advisory (DH-1623): the tokens of a step's own output that cite a path in the OS temporary folder, outside the run's
+// artifacts folder and the checkout. OS cleanup deletes such evidence after the run, so each one is named on stderr.
+function tempCitations(outDir, text) {
+  const norm = (p) => { const s = p.replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s; };
+  const under = (t, dir) => !!dir && (t === dir || t.startsWith(`${dir}/`));
+  const temps = [os.tmpdir(), process.env.TMPDIR, process.env.TEMP, process.env.TMP].filter(Boolean).map(norm);
+  const inside = [path.resolve(outDir), process.cwd()].map(norm);
+  const vars = ['%TEMP%', '%TMP%', '$TMPDIR', '$TEMP'].map((v) => `${norm(v)}/`);
+  return String(text ?? '').split(/\s+/).map((tok) => tok.replace(/^[`'"([{<]+/, '').replace(/[`'"\])}>.,;:]+$/, '')).filter((tok) => {
+    const t = norm(tok);
+    return !!t && !inside.some((d) => under(t, d)) && (temps.some((d) => under(t, d)) || vars.some((v) => t.startsWith(v)));
+  });
+}
+
+function warnTempCitations(outDir, label, items) {
+  for (const [what, text] of items) for (const tok of tempCitations(outDir, text)) console.error(`warning: ${label}: ${what} cites ${tok} in the OS temporary folder, which cleanup deletes; keep cited evidence under $ARTIFACTS_DIR/step-evidence/`);
+}
+
 async function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const input = stdin();
@@ -2652,13 +2741,14 @@ async function saveGrill(outDir, node, raw) {
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
+  warnTempCitations(outDir, `${node} round ${round.n}`, [...out.findings.map((f) => [`finding ${f.id}`, f.text]), ...observations.map((o) => [`observation "${o.criterion}"`, o.evidence])]);
   writeQuestions(outDir, round.n);
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
-// A round whose reviewers (both, or grill-structure alone on the combined grill route) left no blocker or should finding,
-// whose drafts fit and whose listed earlier findings were all named as resolved has nothing to merge and settles: its
-// synthesis is the reviewers' own nits, and the synthesize
+// A round whose reviewers (both, or grill-structure alone on the combined grill route) left no blocker finding, whose
+// drafts fit and whose listed earlier blocker findings were all named as resolved has nothing to merge and settles, with
+// any should findings left as advice: its synthesis is the reviewers' own should and nit findings, and the synthesize
 // model step is skipped. Any other round goes to the model, because the next round's synthesis continues that session.
 // Returns the quiet round's findings, or null.
 async function quietRound(outDir, n) {
@@ -2719,6 +2809,7 @@ async function saveSynthesis(outDir, raw) {
   if (!input.trim() && !quiet) die(`round ${round.n}: the synthesize step left no output, and the round is not a quiet one`);
   const out = quiet ? { findings: quiet } : JSON.parse(input);
   checkFindings(out.findings, 'synthesize');
+  if (!quiet) warnTempCitations(outDir, `save-synthesis round ${round.n}`, out.findings.map((f) => [`finding ${f.id}`, f.text]));
   // Only the gate marks a finding as a listed earlier one, with its ref.
   const data = { round: round.n, version: round.version, findings: notGate(out.findings).map(({ ref, ...f }) => asQuestion(f)) };
   const task = readJson(path.join(outDir, 'task.json'));
@@ -3124,6 +3215,8 @@ function integrateCandidate(message) {
 // pushes, writes the backlog or judges authority; hb run publishes the passed run's head as it does a build's.
 const CONFLICT_FILE = 'conflict.json';
 const CONFLICT_HANDOFF = 'conflict-handoff.json';
+const CONFLICT_FIRST = 'conflict-first.json';
+const CONFLICT_REPAIR = 'conflict-check-repair.json';
 const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
 
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
@@ -3139,8 +3232,13 @@ async function conflictPrepare(outDir, message) {
   await fetchRefs(`cannot fetch ${integration}`, `+refs/heads/${integration}:refs/remotes/origin/${integration}`, task);
   const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
   const head = gitOut('rev-parse', 'HEAD');
-  const theirs = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
-  if (!head || !theirs) die(`cannot resolve ${head ? ref : 'HEAD'}`);
+  const tip = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  if (!head || !tip) die(`cannot resolve ${head ? ref : 'HEAD'}`);
+  // The integration head provenance checked the release of (DH-1701) is merged, not a newer tip the fetch brought.
+  let recorded;
+  try { recorded = readJson(path.join(outDir, 'provenance.json')).integrationHead; } catch { /* no provenance: the fetched tip */ }
+  if (recorded !== undefined && (typeof recorded !== 'string' || !/^[0-9a-f]{40,64}$/.test(recorded) || git('merge-base', '--is-ancestor', recorded, tip).status !== 0)) die(`provenance.json names integration head ${JSON.stringify(recorded)}, which is not a commit of ${ref}`);
+  const theirs = recorded ?? tip;
   if (git('merge-base', '--is-ancestor', theirs, head).status === 0) die(`the task branch already holds ${ref}; nothing to merge`);
   const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-commit', '--no-verify', theirs],
     { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });
@@ -3183,10 +3281,34 @@ const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); retur
 // the task (DH-1508), leaves a merged tree whose release files do not match the release origin/<integration> holds
 // (DH-1364) or fails the project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and
 // committing nothing; otherwise the merge is committed with parents [task head, integration head].
-async function conflictFinish(outDir) {
-  if (!outDir) die('usage: conflict-finish <run artifacts folder>');
+// DH-1776: with --first (the check step) a resolver's merge that fails only a check, not timed out, is kept in progress
+// for one repair step: stdout is exactly `merged` or `repair`, which the repair step's `when:` compares, and
+// conflict-first.json records the outcome. The plain call (the final gate) then exits 0 after `merged`, repeats the
+// hand-off after a refusal, or judges the repaired merge, naming the first failure as `earlier`. With no conflict-first.json
+// (an older workflow copy calls it alone) it is the whole gate as before.
+async function conflictFinish(outDir, flag) {
+  if (!outDir || (flag !== undefined && flag !== '--first')) die('usage: conflict-finish <run artifacts folder> [--first]');
+  const first = flag === '--first';
+  if (first) console.log = console.error;
   let c;
   try { c = readJson(path.join(outDir, CONFLICT_FILE)); } catch { die(`${CONFLICT_FILE} is missing: the prepare step did not run`); }
+  const firstFile = path.join(outDir, CONFLICT_FIRST);
+  let earlier = null;
+  if (!first && fs.existsSync(firstFile)) {
+    const prior = readJson(firstFile);
+    if (prior.outcome === 'merged') {
+      if (gitOut('rev-parse', 'HEAD') !== prior.commit) die(`HEAD is not the merge ${prior.commit} the check step committed`);
+      return console.log(`merged ${c.ref} into hb/task/${c.task}: ${prior.commit}, committed and checked by the check step`);
+    }
+    if (prior.outcome === 'refused') {
+      let reason;
+      try { reason = readJson(path.join(outDir, CONFLICT_HANDOFF)).reason; } catch { /* named below */ }
+      die(`coordinator: ${reason ?? `the check step refused the merge and ${CONFLICT_HANDOFF} cannot be read`}`);
+    }
+    if (prior.outcome !== 'repair') die(`${CONFLICT_FIRST} records an unknown outcome ${JSON.stringify(prior.outcome)}`);
+    try { const r = readJson(path.join(outDir, CONFLICT_REPAIR)); earlier = { reason: r.reason, check: r.check, output: r.output, ...(r.tests && { tests: r.tests }) }; }
+    catch { die(`${CONFLICT_REPAIR} is missing: the check step's failure cannot be named`); }
+  }
   let resolvedTree = null;
   const carried = c.carried ?? [];
   const taskChanged = c.taskChanged ?? [];
@@ -3199,9 +3321,11 @@ async function conflictFinish(outDir) {
     writeJson(path.join(outDir, CONFLICT_HANDOFF), {
       reason, task: c.task, head: c.head, theirs: c.theirs, integration: c.integration, ref: c.ref, conflicted: c.conflicted, carried, taskChanged, resolvedTree,
       ...failedCheck,
+      ...(earlier && { earlier }),
       ...(diff?.status === 0 && { resolution: 'conflict-resolution.diff' }),
       next: `coordinator: merge ${c.ref} into hb/task/${c.task} by hand or change the task; nothing was committed`,
     });
+    if (first) writeJson(firstFile, { outcome: 'refused' });
     die(`coordinator: ${reason}`);
   };
   if (gitOut('rev-parse', 'HEAD') !== c.head) die(`HEAD is not the task head ${c.head} the prepare step merged into`);
@@ -3232,13 +3356,34 @@ async function conflictFinish(outDir) {
   if (problem) refuse(`the merged tree fails the release check: ${problem}`);
   console.log(`merged tree holds harness ${release}`);
   const failed = await conflictChecks(outDir, c);
+  if (failed?.repairable && first && c.state === 'conflict') {
+    // The merge goes back in progress with the resolution staged; the repair step edits it and the final gate commits it.
+    git('reset', '-q', '--soft', c.head);
+    fs.writeFileSync(gitOut('rev-parse', '--git-path', 'MERGE_HEAD'), `${c.theirs}\n`);
+    fs.writeFileSync(gitOut('rev-parse', '--git-path', 'MERGE_MSG'), `${subject}\n`);
+    const log = `conflict-first-${failed.check.log}`;
+    fs.renameSync(path.join(outDir, failed.check.log), path.join(outDir, log));
+    writeJson(path.join(outDir, CONFLICT_REPAIR), {
+      reason: failed.reason.replace(failed.check.log, log), check: { ...failed.check, log }, output: failed.output, ...(failed.tests && { tests: failed.tests }),
+    });
+    writeJson(firstFile, { outcome: 'repair' });
+    console.error(`${failed.reason}; the merge stays in progress for one repair step`);
+    process.stdout.write('repair\n');
+    return;
+  }
   if (failed) refuse(failed.reason, failed.check && { check: failed.check, output: failed.output });
-  console.log(`merged ${c.ref} into hb/task/${c.task}: ${gitOut('rev-parse', 'HEAD')}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+  const merge = gitOut('rev-parse', 'HEAD');
+  console.log(`merged ${c.ref} into hb/task/${c.task}: ${merge}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+  if (first) {
+    writeJson(firstFile, { outcome: 'merged', commit: merge });
+    process.stdout.write('merged\n');
+  }
 }
 
 // The project's checks on the committed merge: the afterFix tier when the contract has one, else the quick tier (or the
 // single checks list). The changed tier runs what changed since the integration head. Returns null, or the refusal
-// `reason` with, for a failed check, its `check` (name, command, log file name) and the last 40 lines of its `output`.
+// `reason` with, for a failed check, its `check` (name, command, log file name), the last 40 lines of its `output`, its
+// failing test files as `tests` when its results name them, and `repairable` when it ended with an exit code in time.
 async function conflictChecks(outDir, c) {
   if (notApplicable(outDir, 'conflict-finish')) return null;
   const tiers = tierConfig();
@@ -3296,6 +3441,7 @@ async function conflictChecks(outDir, c) {
         failed = {
           reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`,
           check: { name, command, log: path.basename(log) }, output: text.trimEnd().split('\n').slice(-40).join('\n'),
+          repairable: res.status !== null && !res.timedOut, ...(ids?.length && { tests: ids }),
         };
         break;
       }
@@ -3384,8 +3530,15 @@ async function resumedStop(outDir, file, stop) {
   console.log(`resumed after a coordinator stop: the stop was judged again from the current state\n${`${again.stdout ?? ''}${again.stderr ?? ''}`.trim()}`);
   const result = diagnostic(outDir);
   if (result.ok || result.blocked) return result;
-  const still = { ...result, blocked: true, coordinatorItems: items,
-    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`, 'hb run --resume does not run the implement step again: when work is left for it, continue with hb run --adopt <run-id> or a new run'].join('; ') };
+  // A failed commits gate means the implement step has work left, which no resume runs and --adopt refuses once the
+  // items are answered: only a fresh run gets it moving. Any other failure can pass once its cause is resolved.
+  let id = '<ID>';
+  try { id = readJson(path.join(outDir, 'provenance.json')).criteriaSnapshot.id || id; } catch { /* the placeholder names it */ }
+  const fresh = `start a fresh run, which runs the implement step and pins every recorded answer: hb run hornbook-task --task ${id} --as <claimant>`;
+  const implementLeft = /(^|; )run: commits gate:/.test(result.message ?? '');
+  const still = { ...result, blocked: true, coordinatorItems: items, ...(implementLeft && { implementLeft: true }),
+    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`,
+      implementLeft ? `hb run --resume does not run the implement step again; ${fresh}` : `resolve the cause and resume again, or ${fresh}`].join('; ') };
   writeJson(path.join(outDir, 'implement-diagnostic.json'), still);
   return still;
 }

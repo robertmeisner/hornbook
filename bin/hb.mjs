@@ -11,11 +11,11 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
+import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
-import { listRuns } from '../src/pump.mjs';
+import { LANE_MAX, laneSizeOk, listRuns } from '../src/pump.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { continuousPump } from '../src/pump-continuous.mjs';
 import { parseSession } from '../src/pump-handoff.mjs';
@@ -32,7 +32,7 @@ import { changesText, countLine, hbId, projectsList, projectsText, readingList, 
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
+import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -63,7 +63,7 @@ import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { apply as applyAll, format as formatAll, plan as planAll } from '../src/uninstall-all.mjs';
 import { readGuide } from '../src/guide.mjs';
-import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
+import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
@@ -108,7 +108,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
     update pins, build, validate, replay recent runs, activate; one step; a replay difference stops it unless its fingerprint is accepted with a reason
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
-    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
+    in a Hornbook source checkout with its own hb or a downstream project: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -190,11 +190,12 @@ const USAGE = `hb <command> [--project dir] [--help]
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]  keep build and groom places full;
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first);
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
     check and land, waiting for the suite; it never accepts a task;
+    --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
     release or hb change; docs/guide/pump-continuous.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
@@ -211,7 +212,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     reports a misplaced positional task ID as unmet and shows the --task ID correction
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
-    retire a settled run whose artifacts are gone, so the brief stops asking for its check
+    retire a settled run whose artifacts are gone, so the brief stops asking for its check, or
+    abandon and retire a pending run that never started (no owner, no step, over 30 minutes old)
   run --park <run-id> --reason "<why>" --as host:name
     park a paused run you coordinate: hb watch --all and hb brief show who and why, and nothing
     in Archon changes; unlike --handoff it moves the run to no other provider profile
@@ -400,7 +402,7 @@ function localOrientationGate(projectDir, name, rest, flags, called, personOnly,
   // The way out of gate 1 passes gate 2 too (there the hb run forms that wait for, check or cancel a run count as reads),
   // or an agent could neither update the project nor orient.
   if (name !== 'run' && wayOut(name, rest, flags)) return;
-  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), session });
+  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), as: flags.as, session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
   return { state: gate.state, active: JSON.stringify(active) };
@@ -528,7 +530,7 @@ const HELP = {
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land] [--continuous]',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
@@ -561,9 +563,9 @@ const EXAMPLE = {
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
-  release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
+  release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout with its own hb, or a downstream project, on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
-  diff: 'hb diff {state}/releases/<release-a> {state}/releases/<release-b>',
+  diff: 'hb diff <release-a> <release-b> (release ids under {state}/releases, or release directory paths)',
   validate: 'hb validate {state}/build/<release-id>',
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
@@ -622,7 +624,7 @@ try {
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, park: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
-    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, continuous: { type: 'boolean' },
+    batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
@@ -840,7 +842,8 @@ function hostForRun(id) {
   }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
-  const bound = hostRelease(project, { baseline, provenance });
+  // A hornbook-conflict run on a branch one release behind is bound to the integration head it merged (DH-1701).
+  const bound = hostRelease(project, { baseline, provenance, ...conflictAnchor(project, id, detail) });
   return { bound, detail, provenance, query };
 }
 
@@ -998,6 +1001,11 @@ const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.ar
 // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
 const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
+// Each declared deliverable hb could not keep, with its recovery (DH-1635); it never changes the exit code.
+const deliverablesNote = (r) => {
+  if (r.deliverables?.status !== 'incomplete') return;
+  for (const i of r.deliverables.items) if (i.recovery) console.error(`deliverables: incomplete: ${i.path}: ${i.status}; ${i.recovery}`);
+};
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
@@ -1201,10 +1209,15 @@ const commands = {
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');
-    const dirs = args.map((arg) => path.resolve(arg));
-    if (dirs.some((dir) => !exists(path.join(dir, 'release.json')))) {
-      throw new Error('release history unavailable: a release directory is missing; read the current hb guide and available history');
-    }
+    // Each argument is a release directory path, else a bare release id under the project's releases folder.
+    const dirs = args.map((arg) => {
+      const dir = path.resolve(arg);
+      if (exists(path.join(dir, 'release.json'))) return dir;
+      const id = path.basename(arg) === arg && arg !== '.' && arg !== '..' ? releasePath(project, arg) : null;
+      if (id && exists(path.join(id, 'release.json'))) return id;
+      const releases = stateRel(project, 'releases');
+      throw new Error(`${arg} is neither a release id nor a release directory: hb diff takes a release id from ${releases} or a release directory path, for example hb diff ${releases}/<old> ${releases}/<new>; read the current hb guide and available history`);
+    });
     const result = diffReleases(dirs[0], dirs[1], readActive(project).history ?? []);
     if (opts.json) show(result);
     else printDiff(result);
@@ -1394,11 +1407,18 @@ const commands = {
   },
   async deliver() {
     if (!opts.batch && args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
-    await recoverRelease(project);
+    // DH-1715: stdout holds only the result document; any line written on the way (an in-process integration's node
+    // lines included) goes to stderr until the delivery returns.
+    const onStderr = async (fn) => {
+      const write = process.stdout.write;
+      process.stdout.write = process.stderr.write.bind(process.stderr);
+      try { return await fn(); } finally { process.stdout.write = write; }
+    };
+    await onStderr(() => recoverRelease(project));
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     if (opts.batch) {
-      const batch = await deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, profile: opts.profile });
+      const batch = await onStderr(() => deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, profile: opts.profile }));
       show(batch);
       for (const l of batch.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
       if (batch.outcome === 'blocked') {
@@ -1407,7 +1427,7 @@ const commands = {
       }
       return;
     }
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile });
+    const result = await onStderr(() => deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile }));
     show(result);
     if (result.outcome === 'blocked') {
       process.exitCode = 1;
@@ -1448,6 +1468,10 @@ const commands = {
     };
     const limits = { builds: count('builds', 0), grooms: count('grooms', 0), cycles: count('cycles', 1), once: opts.once };
     for (const flag of ['cycles', 'once']) if (opts.continuous && opts[flag] !== undefined) throw new Error(`--continuous cannot go with --${flag}: a continuous pump has no cycle limit`);
+    // DH-1725: --lane sets the landing batch size for this pump, over pump.lane in hornbook.json.
+    const lane = opts.lane === undefined ? undefined : /^\d+$/.test(opts.lane) ? Number(opts.lane) : NaN;
+    if (lane !== undefined && opts.land !== true) throw new Error('--lane goes only with --land: it sets how many tasks one landing batch takes');
+    if (lane !== undefined && !laneSizeOk(lane)) throw new Error(`--lane needs a whole number from 1 to ${LANE_MAX}, not "${opts.lane}"`);
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
@@ -1456,10 +1480,10 @@ const commands = {
       // The chain's first pump carries its own agent session; a successor carries the one it was given (DH-1606).
       const own = opts['carry-session'] === undefined && agentSession();
       const carried = opts['carry-session'] !== undefined ? parseSession(opts['carry-session']) : own?.pid || own?.pseudo ? own : null;
-      await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true,
+      await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, profile: opts.profile, land: opts.land === true, lane,
         carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
     }
-    else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true });
+    else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane });
   },
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
@@ -1621,10 +1645,12 @@ const commands = {
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
         suggestions: r.suggestions ?? null,
         taskRecord: r.taskRecord ?? null,
+        deliverables: r.deliverables ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
+      deliverablesNote(r);
       quotaNote(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
@@ -1662,6 +1688,8 @@ const commands = {
       suggestions: r.suggestions ?? null,
       // The build's record noted on the run's task; a failed note never changes the exit code either.
       taskRecord: r.taskRecord ?? null,
+      // The run's declared deliverables kept in the project; one that could not be kept never changes the exit code.
+      deliverables: r.deliverables ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     quotaNote(r);
@@ -1695,6 +1723,7 @@ const commands = {
     }
     show(summary);
     taskRecordFailure(r);
+    deliverablesNote(r);
     if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));
@@ -1893,6 +1922,7 @@ if (asked) {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
     if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd)) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
+    if (opts.lane !== undefined && cmd !== 'pump') throw new Error('--lane applies only to hb pump --land');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
     // A dry-run flag never reaches deliver, lane or pump, which would launch, merge and record (DH-1608).
@@ -1942,14 +1972,21 @@ if (asked) {
           }
           // A run Archon failed at launch is recorded once and reported; every other run keeps the refusal.
           const report = err.detail && err.starting === undefined && await recordLaunchFailure(project, runId, err.detail, actor);
-          throw report ? Object.assign(new Error(report), { exitCode: 1 }) : err;
+          if (report) throw Object.assign(new Error(report), { exitCode: 1 });
+          // An ended run with no provenance whose verdict is already recorded is reported as recorded, and nothing is written (DH-1702).
+          const settled = opts.check !== undefined && err.detail && err.starting === undefined
+            && await withRecordLock(project, runId, () => journalLines(project).filter((row) => row.run === runId).map(settledRunLine).filter(Boolean).at(-1));
+          if (settled) throw Object.assign(err, { recordedResult: { run: runId, status: err.detail.status ?? null, verdict: settled.verdict, problems: [], recorded: { unchanged: true } } });
+          throw err;
         }
         retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
-        // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
-        // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.
+        // Finished historical grooms, ordinary failed-task checks and completed task runs whose retained host refuses the
+        // committed active release's tools (DH-1712) use the verified reader. Other older runs keep their recorded host;
+        // unqualified engine or inconsistent historical evidence refuses before recording.
         const ordinary = !args.length && !['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
-        const failedTask = selected.detail.id === opts.check && currentWorkflow(selected.detail.workflow_name) === 'hornbook-task' && selected.detail.status === 'failed' && selected.provenance.run === opts.check && selected.provenance.workflow === selected.detail.workflow_name;
+        const taskRun = selected.detail.id === opts.check && currentWorkflow(selected.detail.workflow_name) === 'hornbook-task' && selected.provenance.run === opts.check && selected.provenance.workflow === selected.detail.workflow_name;
+        const recoverTask = taskRun && (selected.detail.status === 'failed' || (selected.detail.status === 'completed' && selected.bound.release.id !== readActive(project).release && await retainedToolsRefusal(snapshot, selected.query) !== null));
         if (selected.bound.release.id !== readActive(project).release && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== selected.detail.workflow_name)) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
         const finishedGroom = selected.detail.id === runId && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && ['completed', 'failed'].includes(selected.detail.status) && selected.provenance.run === runId && selected.provenance.workflow === selected.detail.workflow_name;
         if (finishedGroom && selected.bound.release.id !== readActive(project).release) {
@@ -1966,14 +2003,14 @@ if (asked) {
             } catch { throw Object.assign(new Error('historical run provenance changed or is unavailable; stop recording and inspect any completed writes'), { recoveryBinding: true }); }
           };
           recovery = { ...boundReader({ ...binding, verify }), workflow: selected.detail.workflow_name, status: selected.detail.status };
-        } else if (failedTask && selected.bound.release.id !== readActive(project).release) {
+        } else if (recoverTask && selected.bound.release.id !== readActive(project).release) {
           if (!ordinary) throw new Error('historical recovery supports only ordinary --check and --as');
           const active = readActive(project);
           const found = readRelease(project, active.release);
           if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
           const reader = boundReader(recoveryBinding(project, selected.query, found, selected.bound));
           const detail = reader.read(['workflow', 'get', opts.check, '--verbose']);
-          if (detail.id !== opts.check || detail.workflow_name !== selected.detail.workflow_name || detail.status !== 'failed' || selected.provenance.run !== opts.check || selected.provenance.workflow !== selected.detail.workflow_name) throw new Error('historical run evidence changed before recording');
+          if (detail.id !== opts.check || detail.workflow_name !== selected.detail.workflow_name || detail.status !== selected.detail.status || selected.provenance.run !== opts.check || selected.provenance.workflow !== selected.detail.workflow_name) throw new Error('historical run evidence changed before recording');
           const workflow = workflowFile(selected.bound.dir, detail.workflow_name);
           if (!exists(workflow)) throw new Error('historical recovery cannot verify the recorded workflow contract');
           const workflowText = fs.readFileSync(workflow, 'utf8');
@@ -2009,7 +2046,7 @@ if (asked) {
           if (!fullMessage) differs.push('message: the run has no full message to hash');
           else note('message hash', createHash('sha256').update(fullMessage).digest('hex'), proof?.messageHash);
           if (differs.length) throw Object.assign(new Error(`historical recovery requires matching original task and project launch evidence: ${differs.join('; ')}`), { problems: differs.map((text) => `historical recovery: ${text}`) });
-          recovery = { ...reader, workflow: detail.workflow_name, status: 'failed' };
+          recovery = { ...reader, workflow: detail.workflow_name, status: detail.status };
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
       if (recovery) await handler();
@@ -2045,7 +2082,11 @@ if (asked) {
     } else await handler();
   } catch (err) {
     if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
-    else {
+    else if (err.recordedResult) {
+      if (opts.json) show(err.recordedResult);
+      else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
+      console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
+    } else {
       if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;

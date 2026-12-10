@@ -116,12 +116,14 @@ function stepFor(v) {
       : `${id} is done; no task is ready to build now (hb task next --parallel 1 says why)`);
   }
   // Only a person lifts a pause: the PO, the owner, a human delegate of the PO, or the handover owner or the project's
-  // human owner while agents hold po and owner (state.mjs ignores any other resume).
+  // human owner while agents hold po and owner (state.mjs ignores any other resume), so the line names only people (DH-1720).
   if (v.paused) {
     if (v.canResume) return mine(`hb task resume ${id} --channel "<your words and where you said them>" --as ${as}`);
     // A pause stays a wait: the coordinator records the resume once the person decides, and does not ask again and again.
     const person = recorder(v) && resumePerson(v.po, v.owner, v.handoverOwner);
-    return wait(`${id} is paused; only a person resumes it: its PO (${v.po || 'none'}), its owner (${v.owner || 'none'}) or a human delegate of the PO${person
+    const people = [human(v.po) && `its PO (${v.po})`, human(v.owner) && `its owner (${v.owner})`,
+      human(v.handoverOwner) && `the human owner (${v.handoverOwner})`, 'a human delegate of the PO'].filter(Boolean);
+    return wait(`${id} is paused; only a person resumes it: ${people.slice(0, -1).join(', ')}${people.length > 1 ? ' or ' : ''}${people.at(-1)}${person
       ? `; when ${person} says in the chat to resume it, record it under your own name: hb task resume ${id} ${wordsForm(person, as)}` : ''}`);
   }
   if (['IMPLEMENTING', 'REVIEW'].includes(v.stage) && v.continuation && !v.openTask && !v.openCode) {

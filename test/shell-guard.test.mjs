@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { setComponent } from '../src/edit.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
@@ -244,7 +245,7 @@ test('the default profile ships shell-guard disabled, and an explicit enable bui
     agents: ['claude'],
     // Every other profile component is left out so the fixture builds offline; shell-guard stays inherited.
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null,
+      ...OFFLINE_COMPONENTS, core: null,
       'read-guard': null, backlog: null, delivery: null, workflows: null,
     },
   });

@@ -239,7 +239,7 @@ test('DH-870 controlled checks, reuse and baseline records keep their literal by
   const raw = file => fs.readFileSync(file, 'utf8');
   assert.equal(check('verify').status, 0);
   assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([expected], null, 2));
-  assert.equal(raw(path.join(out, 'check-setup.json')), JSON.stringify({ command: setup, exitCode: 0, timedOut: false, durationMs: 0, log: path.join(out, 'check-setup.log') }, null, 2));
+  assert.equal(raw(path.join(out, 'check-setup.json')), JSON.stringify({ command: setup, exitCode: 0, timedOut: false, durationMs: 0, log: path.join(out, 'check-setup.log'), lfs: { files: 0, bytes: 0 } }, null, 2));
   assert.equal(raw(log), 'check\n'); assert.equal(raw(path.join(out, 'check-setup.log')), 'setup\n');
   assert.equal(check('verify', '--reuse').status, 0);
   assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([{ ...expected, reused: true }], null, 2));
@@ -268,13 +268,14 @@ function retryFixture(t) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-post-fix-retry-'));
   const repo = path.join(dir, 'repo'), out = path.join(repo, 'art'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
-  const ready = path.join(dir, 'ready'), resume = path.join(dir, 'resume'), order = path.join(dir, 'order');
+  // The check writes `done` after `ready` is complete, so a reader waiting for `done` never sees a partial `ready` (DH-1678).
+  const ready = path.join(dir, 'ready'), done = path.join(dir, 'ready.done'), resume = path.join(dir, 'resume'), order = path.join(dir, 'order');
   const run = (args, node, input = '') => spawnSync(process.execPath, [retryGate, ...args], { cwd: repo, env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...retryCaller(node) }, input, encoding: 'utf8', windowsHide: true });
   const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q', '-b', 'main'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t');
   fs.writeFileSync(path.join(repo, '.git/info/exclude'), 'art/\n.archon/\n');
   fs.writeFileSync(path.join(repo, 'f'), 'base\n');
-  fs.writeFileSync(path.join(repo, 'check.cjs'), "const fs=require('fs');const n=process.argv[2];fs.appendFileSync("+JSON.stringify(order)+",n+'\\n');console.log(n);if(n==='second'&&!fs.existsSync("+JSON.stringify(resume)+")){fs.writeFileSync("+JSON.stringify(ready)+",JSON.stringify({pid:process.pid,supervisor:process.ppid}));setInterval(()=>{},1000);}");
+  fs.writeFileSync(path.join(repo, 'check.cjs'), "const fs=require('fs');const n=process.argv[2];fs.appendFileSync("+JSON.stringify(order)+",n+'\\n');console.log(n);if(n==='second'&&!fs.existsSync("+JSON.stringify(resume)+")){fs.writeFileSync("+JSON.stringify(ready)+",JSON.stringify({pid:process.pid,supervisor:process.ppid}));fs.writeFileSync("+JSON.stringify(done)+",'');setInterval(()=>{},1000);}");
   git('add', 'f', 'check.cjs'); git('commit', '-qm', 'base');
   json(path.join(shared, 'checks.json'), { first: 'node check.cjs first', second: 'node check.cjs second' });
   json(path.join(shared, 'identity.json'), { release: 'r1' });
@@ -304,7 +305,7 @@ function retryFixture(t) {
   };
   const post = path.join(out, 'post-fix/1');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return { dir, repo, out, shared, ready, resume, order, post, run, git, prepare, body, nodeBody, caller, approve };
+  return { dir, repo, out, shared, ready, done, resume, order, post, run, git, prepare, body, nodeBody, caller, approve };
 }
 async function interruptRetryFixture(t, r, mode) {
   r.prepare(mode);
@@ -318,7 +319,7 @@ async function interruptRetryFixture(t, r, mode) {
   let stderr = ''; child.stderr.on('data', (b) => { stderr += b; }); child.stdout.resume();
   const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
   await new Promise((resolve, reject) => {
-    const cancel = whenReady(r.ready, resolve);
+    const cancel = whenReady(r.done, resolve);
     child.once('error', (e) => { cancel(); reject(e); });
     child.once('exit', () => { cancel(); reject(new Error('check exited before ready: '+stderr)); });
   });

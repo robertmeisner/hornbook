@@ -106,7 +106,7 @@ function edge(e, at, slot, cls = '') {
 
 // The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes. `link(id)` is
 // a card's address; the script selects the drawn task `selected` on load.
-function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null) {
+function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null, key = name) {
   const stages = [...ORDER, ...new Set(nodes.map((t) => t.stage).filter((s) => !ORDER.includes(s)))];
   const columns = stages.map((stage) => [stage, nodes.filter((t) => t.stage === stage)]).filter(([, list]) => list.length);
   const at = new Map();
@@ -159,7 +159,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   // A link end steps down the card's side, never below its last 8 units.
   const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return Math.min(END(i), at.get(id).h - 8); };
   const markers = KINDS.map(([kind]) => `<marker id="arrow-${kind}" class="arrow-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>`).join('');
-  return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}"${selected !== null && at.has(selected) ? ` data-selected="${esc(selected)}"` : ''} width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
+  return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}" data-project="${esc(key)}"${selected !== null && at.has(selected) ? ` data-selected="${esc(selected)}"` : ''} width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
     + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}${endedEdges.map((e) => edge(e, at, slot, ' ended')).join('')}</g>${cols.join('')}${cards.join('')}</svg></div>`
     + '<p class="conn-more" hidden>The diagram continues past the box: drag to pan.</p>';
 }
@@ -174,9 +174,10 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view and Fit size the SVG to the box's
 // inner width, never below 11/12 of natural size so 12-unit card text stays 11 px or more (DH-1481), and the box clips
 // the rest with a note that the diagram continues; the height is scaled alike, never fitted, so a project of hundreds of
-// tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380), then
-// fits the view to the lit tasks, as Fit does while a task is selected. The box fills the window under its top. The pure
-// parts are top-level functions; a box is [x, y, width, height] in diagram units.
+// tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
+// the view; Fit frames the lit tasks while a task is selected (DH-1680). The view is kept per project in the tab's
+// sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
+// under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
 const SCRIPT = `
 function lit(edges, id) {
   const ids = new Set([id]), on = new Set();
@@ -219,7 +220,11 @@ function pan(box, dx, dy, scale) {
   const nodes = Array.from(svg.querySelectorAll('.node'));
   const links = Array.from(svg.querySelectorAll('.edge'), (el) => ({ el, from: el.getAttribute('data-from'), to: el.getAttribute('data-to'), related: el.classList.contains('edge-related') }));
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
-  const set = (b) => svg.setAttribute('viewBox', b.join(' '));
+  // DH-1680: each view is kept for the tab; storage can be missing or refuse a write, which only loses the keeping.
+  const key = 'hb-links-view ' + svg.getAttribute('data-project');
+  const keep = (v) => { try { sessionStorage.setItem(key, v); } catch {} };
+  const kept = (() => { try { return sessionStorage.getItem(key); } catch { return null; } })();
+  const set = (b) => { svg.setAttribute('viewBox', b.join(' ')); keep(b.join(' ')); };
   // The natural size is the first viewBox's, never the attributes this rewrites; 34 is the box's padding and border.
   const fitSize = () => {
     const inner = scroll.getBoundingClientRect().width - 34, k = Math.min(1, Math.max(11 / 12, inner / base[2])), w = Math.ceil(base[2] * k);
@@ -277,7 +282,7 @@ function pan(box, dx, dy, scale) {
   for (const b of bar.querySelectorAll('.conn-zoom')) {
     b.addEventListener('click', () => {
       const v = b.getAttribute('data-zoom'), r = scroll.getBoundingClientRect();
-      if (v === 'fit') { svg.setAttribute('viewBox', first); fitSize(); if (chosen) frame(); }
+      if (v === 'fit') { set(base); fitSize(); if (chosen) frame(); }
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
@@ -300,7 +305,6 @@ function pan(box, dx, dy, scale) {
     for (const l of links) l.el.classList.toggle('faded', !!t && !t.edges.has(l));
     selection.hidden = !t;
     if (!t) return;
-    frame();
     label.textContent = chosen.getAttribute('aria-label');
     open.setAttribute('href', chosen.getAttribute('href'));
     open.textContent = 'Open ' + chosen.getAttribute('data-id');
@@ -318,9 +322,12 @@ function pan(box, dx, dy, scale) {
   fill();
   addEventListener('resize', fill);
   fitSize();
-  // DH-1442: the page's selected task starts selected, its path lit.
+  // DH-1442: the page's selected task starts selected, its path lit; DH-1680: the kept view, else a chosen task's path.
   const preset = svg.getAttribute('data-selected');
   if (preset) pick(nodes.find((n) => n.getAttribute('data-id') === preset) ?? null);
+  const back = (kept ?? '').split(' ').map(Number);
+  if (back.length === 4 && back.every(Number.isFinite) && back[2] > 0 && back[3] > 0) set(back);
+  else if (chosen) frame();
   bar.hidden = false;
 })();
 `;
@@ -343,7 +350,7 @@ export function linksDiagram(project, { tasks, runs, allDone = false, selected =
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   const link = (id) => href({ task: id });
   return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}
-${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected)}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key)}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 export const LINKS_STYLE = `

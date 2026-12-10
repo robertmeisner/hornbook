@@ -1,11 +1,13 @@
 // Offline, read-only historical ledger replay for metrics (DH-1162).
 // Pins the configured route's local ledger tip once per project, replays first-parent commits
-// incrementally without writing refs, caches or working files, and derives leaf stage stays,
-// human decision waits, completions and explicit coverage gaps.
+// incrementally without writing refs or working files, and derives leaf stage stays,
+// human decision waits, completions and explicit coverage gaps. Its one write is the git answers file that
+// cache.mjs historyAnswers keeps between reads (DH-1671).
 import { spawnSync } from 'node:child_process';
 import { STATUSES, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
-import { isId } from './cache.mjs';
+import { commonDir, historyAnswers, isId } from './cache.mjs';
 import { BRANCH } from './ledger.mjs';
+import { patchId as computePatchId } from './patch-id.mjs';
 import { resolveWorkflowRoute, workflowConfig } from './remotes.mjs';
 import {
   TYPES,
@@ -189,13 +191,16 @@ function readBlobsOffline(repo, oids) {
   return { texts, utf8Valid, missing };
 }
 
-function offlineAsker(repo, commitIndex) {
+// `disk` (cache.mjs historyAnswers) answers from earlier reads and is given every kept answer; it keeps only the stable kinds.
+function offlineAsker(repo, commitIndex, disk) {
   const store = new Map();
   const ask = (kind, a, b, query) => {
     const key = isId(a) && isId(b) ? `${kind}:${a}:${b}` : null;
     if (key && store.has(key)) return store.get(key);
+    const saved = key ? disk.answer(key) : undefined;
+    if (saved !== undefined) { store.set(key, saved); return saved; }
     const { value, keep } = query();
-    if (key && keep) store.set(key, value);
+    if (key && keep) { store.set(key, value); disk.remember(key, value); }
     return value;
   };
   return {
@@ -227,13 +232,7 @@ function offlineAsker(repo, commitIndex) {
       const res = offlineGit(repo, ['rev-list', '--first-parent', '--parents', `${a}..${b}`]);
       return { value: res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null, keep: res.ok };
     }),
-    patchId: (a, b) => ask('p', a, b, () => {
-      const diff = offlineGit(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { raw: true });
-      if (!diff.ok) return { value: null, keep: false };
-      if (!diff.out) return { value: 'empty', keep: true };
-      const res = offlineGit(repo, ['patch-id', '--stable'], { input: `${diff.out}\n` });
-      return { value: res.out.split(' ')[0] || 'empty', keep: res.ok };
-    }),
+    patchId: (a, b) => ask('p', a, b, () => computePatchId(repo, a, b, offlineEnv())),
   };
 }
 
@@ -318,7 +317,13 @@ function emptyHistory(status, route = null, extra = {}) {
   };
 }
 
-export function readLedgerHistory(project) {
+// saveEvery: new git answers after which the answers file is saved, so a stopped read keeps what it asked.
+export function readLedgerHistory(project, { saveEvery = 2000 } = {}) {
+  const answers = historyAnswers(commonDir(project), saveEvery);
+  try { return replayLedger(project, answers); } finally { answers.save(); }
+}
+
+function replayLedger(project, answers) {
   const inRepo = offlineGit(project, ['rev-parse', '--git-common-dir']);
   if (!inRepo.ok || !inRepo.out) return emptyHistory('missing');
 
@@ -407,7 +412,7 @@ export function readLedgerHistory(project) {
 
   // Incremental model state.
   const commitIndex = new Map(commits.map((c, idx) => [c.sha, idx]));
-  const ask = offlineAsker(project, commitIndex);
+  const ask = offlineAsker(project, commitIndex, answers);
   const configTextLog = [];
   const taskPointLog = new Map(); // id -> [{ idx, task, broken }]
 

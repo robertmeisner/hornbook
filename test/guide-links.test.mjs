@@ -15,13 +15,14 @@ const DOCS = path.join(ROOT, 'docs');
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); // CRLF checkouts
 before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the test root is removed at the end by temp-root.mjs
 // DH-1536: features.md, the README's former feature list, follows overview.md.
+// DH-1561: the local remote page, after getting-started.md where hb init --local-remote is set up.
 // DH-1548: the page on evidence behind a decision follows tasks.md.
-const TOPIC_FILES = ['overview', 'features', 'getting-started', 'checks', 'tasks', 'decision-evidence', 'landing', 'findings', 'runs',
-  // DH-1433: one page per hb ui view, linked in this order after runs.md; DH-1462 adds the manual's page.
-  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'manual'].map((v) => `ui-${v}`),
+const TOPIC_FILES = ['overview', 'features', 'getting-started', 'local-remote', 'checks', 'tasks', 'decision-evidence', 'landing', 'findings', 'runs',
+  // DH-1433: one page per hb ui view, linked in this order after runs.md; DH-1462 adds the manual's page, DH-1682 the signs'.
+  ...['overview', 'tasks', 'documents', 'decisions', 'workflows', 'metrics', 'setup', 'improvements', 'manual', 'signs'].map((v) => `ui-${v}`),
   // DH-1595: the project event feed, next to the other watch-and-run pages; DH-1605: the continuous pump after it;
-  // DH-1558: app worktrees behind the default after that.
-  'monitor', 'pump-continuous', 'app-worktrees', 'parallel', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
+  // DH-1558: app worktrees behind the default after that; DH-1627: the groom hold after those.
+  'monitor', 'pump-continuous', 'app-worktrees', 'groom-hold', 'parallel', 'roles', 'retro', 'updating', 'uninstall', 'customising', 'models', 'benchmark', 'bench-replay', 'maintainers'].map((n) => `${n}.md`);
 // DH-1462: the hb ui manual's own pages, served by the page from the package and not part of the guide skill.
 const MANUAL = 'manual';
 // Anchors that dangled before the guide was split; fixing them is another task.
@@ -82,7 +83,7 @@ test('every relative link in the README and the docs reaches an existing file an
   assert.deepEqual(problems, []);
 });
 
-test('the guide is its index and the 30 topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
+test('the guide is its index and the 31 topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
   assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).sort(), [...TOPIC_FILES, MANUAL].sort());
   assert.doesNotThrow(() => guideText());
   const index = read(path.join(DOCS, 'guide.md'));
@@ -117,7 +118,7 @@ test('the agent guide says the guide is an index with its topic files under guid
   assert.match(entry, /full user guide, an index with topic files under `guide\/`/);
 });
 
-test('an offline build ships guide.md and the 30 topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
+test('an offline build ships guide.md and the 31 topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
   const project = path.join(TEST_TMP, 'project');
   writeJson(path.join(project, 'harness.json'), { name: 'fixture', version: '1.0.0', agents: ['claude'], components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(ROOT, 'components/policy') } } } });
   const release = await buildRelease(project);

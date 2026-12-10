@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { chooseModel, deliverThrowaway, directSession, harnessStep, insideCheckout, manifestCap, projectRelease, runRecords, withBatchClaim } from './bench.mjs';
-import { gradeAttempt, readReplaySet } from './bench-replay-grade.mjs';
+import { gradeAttempt, graderOf, readReplaySet } from './bench-replay-grade.mjs';
 import { reads } from './bench-replay-select.mjs';
 import { EFFORTS } from './models.mjs';
 import { exists, readJson, run, writeJsonAtomic } from './util.mjs';
@@ -104,6 +104,8 @@ export function replayRun(project, opts = {}) {
   }
   const choice = chooseModel(settings.model);
   if (!EFFORTS.includes(settings.effort)) fail(`bench-replay run --effort must be one of ${EFFORTS.join(', ')}`);
+  // Read before any arm starts, so a malformed bench.grader stops the call before it spends; every card names it (DH-1656).
+  const grader = graderOf(project) ?? 'tests';
   const approvalFile = path.join(work, APPROVAL_FILE);
   const approved = opts.approved ?? (saved && exists(approvalFile) ? fs.readFileSync(approvalFile, 'utf8').trim() : undefined);
   if (ids.length > MAX_UNAPPROVED && !approved) {
@@ -138,6 +140,7 @@ export function replayRun(project, opts = {}) {
         writeJsonAtomic(cardFile(instance.id, arm), {
           task: instance.id, arm, sizeClass: instance.size ?? null, kind: instance.kind ?? null, model: settings.model, effort: settings.effort,
           solved: grade.solved, regressed: grade.regressed, wallSeconds: attempt.wallSeconds, costUsd: attempt.costUsd, reviewRounds: attempt.reviewRounds,
+          grader, score: grade.score ?? null,
         });
       }
     });

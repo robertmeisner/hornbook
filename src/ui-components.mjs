@@ -20,6 +20,8 @@ export function byStage(tasks) {
   return groups;
 }
 
+// DH-1653: whether an earlier readable project in `projects` reads the same backlog as `p`; an empty identity matches none.
+export const repeatsBacklog = (p, projects) => Boolean(p.backlog) && projects.find((q) => !q.error && q.backlog === p.backlog) !== p;
 export const badge = (text) => `<span class="badge">${esc(text)}</span>`;
 export const chip = (text, cls = 'stage-tag') => `<span class="${esc(cls)}">${esc(text)}</span>`;
 // DH-1479: a task's stage as a chip; its dot takes the stage colour the shell sets for `data-stage`.
@@ -47,6 +49,16 @@ export const dash = (reason) => `<span class="dash" title="${esc(reason)}">—</
 export const details = (summary, html) => `<details class="more"><summary>${esc(summary)}</summary>${html}</details>`;
 // The first `limit` rendered items, the rest behind "Show N more"; the caller supplies the container.
 export const fold = (items, render, limit = 8) => items.slice(0, limit).map(render).join('') + (items.length > limit ? details(`Show ${items.length - limit} more`, items.slice(limit).map(render).join('')) : '');
+// DH-1735: an ISO time as a person reads it, in UTC: `9 Dec 2026, 04:10`; an unreadable one stays as written.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function dateText(iso) {
+  const d = new Date(Date.parse(iso));
+  if (!iso || Number.isNaN(d.getTime())) return String(iso ?? '');
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+}
+// A <time> element showing dateText.
+export const dateTime = (iso) => (iso ? `<time datetime="${esc(iso)}">${esc(dateText(iso))}</time>` : '');
 // How long before `nowMs` the ISO time was ("5 min ago", "3 h ago", "2 d ago"), the full time in the title.
 export function ago(iso, nowMs) {
   const at = Date.parse(iso);

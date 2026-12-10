@@ -849,6 +849,26 @@ function renderProfiles(manifest, runs, releaseDir, pristine, tokens, agents, st
   return { runtime: PROVIDER_SELECTION, failover: compiled.failover, profiles };
 }
 
+// A plugin's Codex hooks file (DH-1618): `{"hooks": {"<event>": [{"matcher"?: string, "hooks": [{"type": "command",
+// "command": string}]}]}}`. Only command handlers, since hb merges each one into .codex/hooks.json as a command.
+function checkCodexHooks(cid, content, file) {
+  const fail = (why) => { throw new Error(`components.${cid}: codexHooks ${file} ${why}`); };
+  if (!content.files.includes(file)) fail('is not a file in the component');
+  let data;
+  try { data = JSON.parse(fs.readFileSync(path.join(content.root, file), 'utf8')); } catch (e) { fail(`does not parse: ${e.message}`); }
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!object(data) || !object(data.hooks)) fail('must be an object with a "hooks" object of events');
+  for (const [event, groups] of Object.entries(data.hooks)) {
+    if (PROTOTYPE_KEYS.has(event) || !Array.isArray(groups)) fail(`event ${event} must be an event name with a list of groups`);
+    for (const g of groups) {
+      if (!object(g) || (g.matcher !== undefined && typeof g.matcher !== 'string') || !Array.isArray(g.hooks)) fail(`event ${event}: every group has an optional string matcher and a "hooks" list`);
+      for (const h of g.hooks) {
+        if (!object(h) || h.type !== 'command' || typeof h.command !== 'string' || !h.command.trim() || Object.hasOwn(h, 'commandWindows')) fail(`event ${event}: every handler must be {"type": "command", "command": "<nonblank string>"}, with no commandWindows`);
+      }
+    }
+  }
+}
+
 // archon.workflowPlugins names plugin components; the ones Claude workflow steps load are those enabled and built for Claude.
 function resolveWorkflowPlugins(manifest, plugins) {
   const given = manifest.archon?.workflowPlugins ?? [];
@@ -903,6 +923,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
 
   const skills = {};
   const plugins = [];
+  const codexHooks = {};
   const tools = {};
   const components = {};
   const agents = manifest.agents ?? ['claude', 'codex'];
@@ -931,6 +952,13 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
         const files = content.files.filter((f) => f.startsWith(`skills/${s}/`));
         for (const f of files) copyFile(path.join(content.root, f), path.join(tmp, 'skills', f.slice('skills/'.length)));
         skills[s] = { surfaces: ['codex'], component: cid, reuse: false };
+      }
+      if (c.codexHooks !== undefined && agents.includes('codex')) {
+        checkCodexHooks(cid, content, c.codexHooks);
+        const folder = path.posix.dirname(c.codexHooks);
+        const prefix = folder === '.' ? '' : `${folder}/`;
+        for (const f of content.files.filter((x) => x.startsWith(prefix))) copyFile(path.join(content.root, f), path.join(tmp, 'codex-hooks', cid, f.slice(prefix.length)));
+        codexHooks[cid] = path.posix.basename(c.codexHooks);
       }
     } else if (c.kind === 'skills') {
       copyComponent(content, path.join(tmp, 'skills'));
@@ -1126,6 +1154,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
     ...(checksNone && { checks: 'none' }),
+    ...(Object.keys(codexHooks).length && { codexHooks }),
     improvement: manifest.improvement ?? null, jev, estimate,
     ...(stepCaps && { stepCaps }),
     // The mirror of the hashed bundle in provider-profiles.json; host verification refuses a disagreement (DH-1169).

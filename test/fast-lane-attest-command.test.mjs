@@ -68,3 +68,18 @@ test('a reviewed fast-lane task over the source cap names no attest command', ()
   assert.equal(lane.next, undefined);
   assert.doesNotMatch(task(project, ['status', 'DH-1']), /fast-lane-diff/);
 });
+
+// DH-1812: the brief's next list (and so hb task next and the pump) names the attestation a reviewed fast-lane task waits for.
+const briefAction = (project) => task(project, ['brief', '--json']).next.find((n) => n.id === 'DH-1')?.action;
+
+test('the brief names the diff attestation a reviewed fast-lane task at VERIFY waits for', () => {
+  const { project } = fastLaneTask(['docs/change.md']);
+  assert.equal(briefAction(project), `attest: inspect the diff and attest it with ${ATTEST}`);
+});
+
+test('the brief shows the usual verify line once the diff is attested', () => {
+  const { project } = fastLaneTask(['docs/change.md']);
+  const { digest } = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest], { as: 'claude:coord' });
+  assert.equal(briefAction(project), 'verify: integrate into main and record verify');
+});

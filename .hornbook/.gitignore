@@ -23,3 +23,4 @@ replaced/
 probe-history.jsonl
 engine-listings.json*
 run-attribution.json*
+delivered-counts.json*

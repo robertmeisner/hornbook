@@ -69,3 +69,26 @@ test('only a page holding a ticking clock carries the clock script', () => {
   assert.ok(clockScript(page(0, '<p>Started <time class="when ticking" datetime="2026-12-09T10:00:00.000Z">5s</time> ago</p>')), 'a ticking clock among other classes counts');
   assert.equal(clockScript(page(0, '<time class="ticking-off" datetime="2026-12-09T10:00:00.000Z">5s</time>')), undefined, 'another class is not a ticking clock');
 });
+
+// DH-1686: the waiting place's countdown counts down from the page's load to its next look and stops at 0s.
+test('a countdown of 5 seconds shows 5s at load, 3s two seconds later and 0s once due', () => {
+  const attrs = new Map([['datetime', 'PT5S']]);
+  const time = { textContent: '5s', getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, String(v)) };
+  const timers = [];
+  const clock = { now: Date.parse('2026-12-09T10:00:00.000Z') };
+  const context = {
+    document: { querySelectorAll: (sel) => (sel === 'time.countdown' ? [time] : []) },
+    Date: { now: () => clock.now, parse: Date.parse },
+    setInterval: (fn, ms) => timers.push({ fn, ms }),
+  };
+  const html = page(0, '<time class="countdown" datetime="PT5S">5s</time>');
+  vm.runInNewContext(clockScript(html), context);
+  assert.equal(time.textContent, '5s');
+  clock.now += 2000;
+  timers[0].fn();
+  assert.equal(time.textContent, '3s', 'it counts down each second');
+  clock.now += 9000;
+  timers[0].fn();
+  assert.equal(time.textContent, '0s', 'it stops at zero');
+  assert.equal(attrs.get('aria-live'), 'off', 'the countdown is not announced each second');
+});

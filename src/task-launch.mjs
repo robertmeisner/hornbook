@@ -191,19 +191,33 @@ export function takeTaskLaunchLock(project, id, actor, kind = null) {
   const record = lockRecord(lock, id, actor, lockProcess, kind);
   if (record.blocked) throw deferredLaunch(record.blocked.reason);
   const acquired = acquireDeliveryLock(lock, id, actor, record.body, { current: record.current, readProcess: lockProcess });
-  if (acquired.blocked) throw deferredLaunch(acquired.blocked.reason);
+  if (acquired.blocked) throw Object.assign(deferredLaunch(acquired.blocked.reason), acquired.busy ? { busy: acquired.busy } : {});
   return () => record.release(lock);
 }
+
+const syncPause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
 // Activation shares the project launch reservation with every task launch and quota handoff (DH-1173): it holds it from
 // before its run scan through the switch of the active release and the cleanup of its pending state, so a launch that
 // revalidated the active release never starts on a release that is being replaced. A folder with no Git common directory has
-// no launch to exclude. A held reservation refuses the activation before anything is written.
-export function takeActivationLock(project, actor = 'activation') {
+// no launch to exclude. A live launch of a task whose run is not named yet holds it only until Archon names that run (DH-938),
+// so activation waits for it, polling about once a second for at most waitMs in all (DH-1800). Any other holder (another
+// activation, a quota successor, a delivery, a lock it cannot check) and a launch held past waitMs refuse the activation
+// before anything is written, with the phrase the pump's release retry matches (DH-1541).
+export function takeActivationLock(project, actor = 'activation', { waitMs = 300000, pollMs = 1000, pause = syncPause, say = console.error } = {}) {
   if (!commonDir(project)) return () => {};
-  try { return takeTaskLaunchLock(project, 'activation', actor); } catch (e) {
-    if (e.launchDeferred) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); retry when it ends`);
-    throw e;
+  let waited = 0;
+  for (;;) {
+    try { return takeTaskLaunchLock(project, 'activation', actor); } catch (e) {
+      if (!e.launchDeferred) throw e;
+      if (e.busy !== 'launch' || waited >= waitMs) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
+      if (!waited) {
+        const [, pid = 'unknown', task = 'unknown'] = /process (\d+) on .*? for task ([^;\s]+)/.exec(e.message) ?? [];
+        say(`activation: waiting up to ${Math.round(waitMs / 1000)} s for the launch of task ${task} (process ${pid}) to be named`);
+      }
+      pause(pollMs);
+      waited += pollMs;
+    }
   }
 }
 

@@ -48,15 +48,15 @@ Hover a bar for its duration, cost and kind of step, and the reason when it was 
 
 ### What it shows
 
-One run: its workflow and verdict as the title, the workflow's description with its usual time and cost, one line saying what the run is for and where it stands (such as `Build of DH-1308: passed · round 2 · 7 of 10 steps done`), and its verdict, duration, cost and task in plain words. Above the graph a header leads with how the run ended, then the wall time, the model time, the cost and the time its parallel steps saved; Where the time went lists each lane's share of the step time.
+One run: its workflow and verdict as the title, then its outcome in a box of its own: one line saying what the run is for and where it stands (such as `Build of DH-1308: passed · round 2 · 7 of 10 steps done`), its verdict, start date, time taken, cost and task in plain words, and for a run that stopped, `Why it stopped` and `What next`. A paused run says since when it is paused and what it waits for. The workflow's description, with its usual time and cost, is folded under `About this workflow`. In the run panel the steps that never ran fold into one `N not reached` line, and each tool call in the step detail is one line that opens to its full text. Above the graph a header leads with how the run ended, then the wall time, the model time, the cost and the time its parallel steps saved; Where the time went lists each lane's share of the step time.
 
 ### The rule
 
-The verdict is Hornbook's recorded verdict, else Archon's status. The round is the highest round a step ran in, and the steps done are the completed steps of all its steps. The wall time is the run record's start to end, else an active run's time since it started; the model time adds up the AI steps' durations, and the cost adds up the steps' costs.
+The verdict is Hornbook's recorded verdict, else Archon's status. A run stopped when its verdict is neither passed, completed, no work nor continued, and it is not in progress. `Why it stopped` comes from the run's own records, the first that has it: its spend stop, the signal that interrupted it, its implement diagnostic (for a failed check, the check and each failing test with its file and line), then the step that failed or stopped with the run's recorded problems. `What next` is the first suggested `hb` command in those records. The round is the highest round a step ran in, and the steps done are the completed steps of all its steps. The wall time is the run record's start to end, else an active run's time since it started; the model time adds up the AI steps' durations, and the cost adds up the steps' costs.
 
 ### How to use it
 
-Read the summary line and the header for the outcome, then the run panel and the graph for where it went. The run id and the stable link sit in a toggle for sharing. The Workflows breadcrumb leads back to the list.
+Read the outcome box first: for a stopped run, `Why it stopped` says what failed and `What next` gives the command to run; for a paused run, answer what it waits for. Then the run panel and the graph for where it went. The run id and the stable link sit in a toggle for sharing. The Workflows breadcrumb leads back to the list.
 
 ## A run's steps
 

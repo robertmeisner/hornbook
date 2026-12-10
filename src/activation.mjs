@@ -28,7 +28,8 @@ const LAUNCH_LOG = /^last-run-(?:\d+-)?(\d+)(?:-[0-9a-f]+)?\.log$/;
 // in that list instead. A log is named when it holds Archon's run id or a line of the state folder's runs.jsonl points at it.
 // An unnamed log holds while the process that launches it is alive, however long that takes: the supervisor once it
 // has written its pid, before that the hb process in the log's name. A log whose process is gone belongs to a launch
-// that has ended; a run it started is in Archon's list.
+// that has ended; a run it started is in Archon's list. So does a log that records Archon's end (the supervisor's
+// `archon exited <code>` line, anywhere in the log), even while its pid lives: that pid may now be an unrelated program.
 export function launchesInProgress(project, { protectedOnly = false } = {}) {
   const dir = statePath(project);
   let names;
@@ -50,7 +51,8 @@ export function launchesInProgress(project, { protectedOnly = false } = {}) {
       if (protectedOnly && !/^protected launch$/m.test(text)) continue;
       if (RUN_ID.test(text)) continue;
       const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1] ?? name.match(LAUNCH_LOG)[1]);
-      if (!gone(pid)) found.push({ name, pid });
+      // The whole log is read only for a live pid; the exit line is written last, past the start a long log keeps.
+      if (!gone(pid) && !/^archon exited /m.test(fs.readFileSync(path.join(dir, name), 'utf8'))) found.push({ name, pid });
     } catch { /* a log that went away while it was read */ }
   }
   return found;

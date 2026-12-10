@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
-import { ID, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
+import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
 import { get, page } from './ui-workflow-helpers.mjs';
 
 let f;
@@ -267,4 +267,28 @@ test('first screen: the outcome block follows the heading, the description is fo
   // A short call is one line too, and opens to its full text, so a narrow screen that cuts it hides nothing.
   assert.ok(stepDetail(f.detail, 'review').includes('<li data-call="command"><details><summary><code>git status --short</code> <span class="muted">ok · 2.0 s</span></summary><pre>git status --short</pre></details></li>'));
   assert.match(log, new RegExp(`<details class="tool"><summary><code>node --test test/a\\.test\\.mjs [^<]*</code>[\\s\\S]*?</summary><pre class="input">${LONG_CALL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</pre>`), 'a long command repeats in full inside its log entry');
+});
+
+// DH-1739 repair: at 390 px a why line holding one long unbreakable token (a checks key) made the outcome block 520 px
+// wide, cutting off Why it stopped and What next. No browser runs here, so the served style is read: every outcome
+// column may shrink below its content and the folded first line is capped at its box, which then breaks the token.
+const styleRules = (html) => [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n')
+  .replace(/@media[^{]*\{/g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g);
+test('phone width: a why line holding a long unbreakable token keeps the outcome block within a 390 px window', async () => {
+  const body = await runPage(7);
+  assert.ok(KEY_LINE.split(' ').at(-1).length * 7 > 354, 'the token is wider than a phone at any 13 px font');
+  assert.ok(outcome(body).includes(`<details class="more"><summary>${KEY_LINE}</summary>`), 'the token is the folded first line of a why item');
+  const rules = [...styleRules(body)].map(([, sel, decl]) => [sel.split(',').map((x) => x.trim()), decl.split(';')]);
+  const tracks = rules.filter(([sels]) => sels.includes('.outcome-facts div')).flatMap(([, d]) => d.filter((x) => x.startsWith('grid-template-columns:')))
+    .map((x) => x.slice('grid-template-columns:'.length));
+  assert.ok(tracks.length >= 2, 'a wide and a phone column rule');
+  for (const t of tracks) {
+    for (const track of t.match(/minmax\([^()]*\)|\S+/g)) {
+      assert.ok(/^minmax\(0,/.test(track) || (/^(\d+)px$/.test(track) && Number.parseInt(track, 10) <= 354), `${t}: track ${track} cannot grow past a phone to fit its content`);
+    }
+  }
+  const has = (match, decl) => rules.some(([sels, d]) => sels.some(match) && d.includes(decl));
+  assert.ok(has((x) => x === '.outcome-facts dd', 'overflow-wrap:anywhere'), 'a fact breaks a long token');
+  assert.ok(has((x) => x === 'details.more>summary', 'width:max-content'), 'a fold summary is as wide as its text by default');
+  assert.ok(has((x) => /\.why-list\b.*summary$/.test(x), 'max-width:100%'), 'a why fold summary is capped at its box');
 });

@@ -1,5 +1,5 @@
 // Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, the parsed store (DH-1513), answers about fixed
-// commits and the printed results of reads (DH-1272). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
+// commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers.json (DH-1671). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -74,6 +74,37 @@ export function readAnswers(common, scriptHash, route) {
   return {
     answer(key) { const v = load().get(key); return v !== undefined && validAnswer(key, v) ? v : undefined; },
     remember(key, value) { load().set(key, value); },
+  };
+}
+
+// The git answers the ledger-history replay (flow-history.mjs) keeps between reads (DH-1671), shared by every worktree:
+// only ancestry, merge bases, counts, first-parent lists and patch ids, which hold for fixed commits whatever the code
+// version. None in a shallow repository or without a common dir. The file is read once; remember saves every `saveEvery`
+// new answers, merged with the file's current ones, and save writes only when there are new answers.
+const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p']);
+const historyAnswer = (k, v) => HISTORY_KINDS.has(k.split(':')[0]) && validAnswer(k, v);
+export function historyAnswers(common, saveEvery = 2000) {
+  const file = common && !fs.existsSync(path.join(common, 'shallow')) ? path.join(common, 'hb/cache/history-answers.json') : null;
+  const stored = () => {
+    const d = file && readJson(file);
+    return new Map(d?.format === 1 && d.answers && typeof d.answers === 'object' && !Array.isArray(d.answers)
+      ? Object.entries(d.answers).filter(([k, v]) => historyAnswer(k, v)) : []);
+  };
+  const disk = stored();
+  const added = new Map();
+  const save = () => {
+    if (!file || !added.size) return;
+    writeFile(file, JSON.stringify({ format: 1, answers: Object.fromEntries([...stored(), ...added]) }));
+    added.clear();
+  };
+  return {
+    answer: (key) => disk.get(key),
+    remember(key, value) {
+      if (!file || !historyAnswer(key, value)) return;
+      added.set(key, value);
+      if (added.size >= saveEvery) save();
+    },
+    save,
   };
 }
 

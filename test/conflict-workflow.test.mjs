@@ -168,7 +168,7 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   const yaml = fs.readFileSync(YAML, 'utf8');
   const resolve = yaml.slice(yaml.indexOf('- id: resolve'), yaml.indexOf('- id: final-gate'));
   assert.match(resolve, /when: "\$prepare\.output == 'conflict'"/);
-  assert.match(yaml, /gate\.mjs conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
+  assert.match(yaml, /node "\$gate" conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
   assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /trigger_rule: all_done[\s\S]*gate\.mjs conflict-finish "\$ARTIFACTS_DIR"[\s\S]*gate\.mjs commits "\$ARTIFACTS_DIR"/);
   assert.match(resolve, /carried/, 'the resolve prompt names the carried files (DH-1494)');
   assert.match(resolve, /taskChanged/, 'the resolve prompt names the files the task changed (DH-1508)');
@@ -195,7 +195,9 @@ test('the final gate checks the release only through conflict-finish; provenance
   const yaml = fs.readFileSync(YAML, 'utf8');
   assert.match(yaml, /^\s*# hb:conflict-merged-release-check$/m);
   const provenance = yaml.slice(yaml.indexOf('- id: provenance'), yaml.indexOf('- id: prepare'));
-  assert.match(provenance, /gate\.mjs verify \{\{releaseId\}\} \{\{coreDigest\}\}/);
+  // DH-1701: a worktree on the run release verifies it there; one behind verifies it at the integration head, with that head's scripts.
+  assert.match(provenance, /if \[ "\$held" = "\{\{releaseId\}\}" \]; then\n\s*node \.archon\/workflows\/hornbook\/\.shared\/gate\.mjs verify \{\{releaseId\}\} \{\{coreDigest\}\}\n/);
+  assert.match(provenance, /node "\$ARTIFACTS_DIR\/release-gate\/\.archon\/workflows\/hornbook\/\.shared\/gate\.mjs" verify \{\{releaseId\}\} \{\{coreDigest\}\} "\$head"/);
   const finalGate = yaml.slice(yaml.indexOf('- id: final-gate'));
   assert.doesNotMatch(finalGate.slice(0, finalGate.indexOf('conflict-finish')), /gate\.mjs verify/);
 });
@@ -449,4 +451,103 @@ test('delivery of a passed run refuses a missing, mismatched or rerouted host la
   assert.match(deliver({ deliveryLaunch: { task: 'DH-1', branch, route: 'private-key' } }).reason, /workflow route changed since the run was launched/);
   // The matching proof passes; this project has no run branch, which is the next refusal.
   assert.match(deliver({ deliveryLaunch: { task: 'DH-1', branch } }).reason, /run branch is missing/);
+});
+
+// DH-1701: hb runs the active release's rendered hornbook-conflict on a task branch one release behind, so its provenance
+// node cannot trust the worktree's older gate scripts. Each branch here tracks a whole release: the .shared folder (the
+// real gate scripts), the conflict workflow, identity.json, active.json and a ledger naming every file. The task branch
+// stays on rel-A and its own gate.mjs only exits 1; origin/main moves to `mainRelease`.
+const SOURCE_SHARED = path.join(root, 'components/workflows/.shared');
+const listFiles = (dir, prefix = '') => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? listFiles(path.join(dir, e.name), `${prefix}${e.name}/`) : [`${prefix}${e.name}`]);
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+function buildReleases(mainRelease) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-release-'));
+  const seed = path.join(dir, 'seed');
+  fs.mkdirSync(seed);
+  const write = (f, t) => { fs.mkdirSync(path.dirname(path.join(seed, f)), { recursive: true }); fs.writeFileSync(path.join(seed, f), t); };
+  const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); return gitIn(seed, 'rev-parse', 'HEAD'); };
+  // The release files of `release`, and the core digest its build would render into the workflow.
+  const harness = (release) => {
+    for (const f of listFiles(SOURCE_SHARED)) write(`${SHARED}/${f}`, fs.readFileSync(path.join(SOURCE_SHARED, f)));
+    write(`${SHARED}/identity.json`, JSON.stringify({ release, lockFingerprint: `fp-${release}`, provider: 'codex', model: 'm', effort: 'medium' }));
+    write('.archon/workflows/hornbook/hornbook-conflict/hornbook-conflict.yaml', fs.readFileSync(YAML));
+    write('.hornbook/bin/lib/ref-lock.mjs', fs.readFileSync(REF_LOCK));
+    write('.hornbook/active.json', JSON.stringify({ release, lockFingerprint: `fp-${release}`, builder: { version: release } }));
+    const files = [...listFiles(path.join(seed, '.archon/workflows/hornbook')).map((f) => `.archon/workflows/hornbook/${f}`), ...listFiles(path.join(seed, '.hornbook/bin')).map((f) => `.hornbook/bin/${f}`)];
+    write('.hornbook/ledger.json', `${JSON.stringify({ release, files: Object.fromEntries(files.map((f) => [f, hash(fs.readFileSync(path.join(seed, f)))])) })}\n`);
+    const core = files.filter((f) => f.startsWith(`${SHARED}/`) ? f !== `${SHARED}/jev.json` : f.startsWith('.hornbook/')).map((f) => [f.replace(/^\.hornbook\//, '.harness/'), f]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    return sha256(core.map(([name, f]) => `${name}\0${hash(fs.readFileSync(path.join(seed, f)))}\n`).join(''));
+  };
+  gitIn(seed, 'init', '-q', '-b', 'main');
+  write('a.txt', 'a one\n');
+  harness('rel-A');
+  commit('base on rel-A');
+  gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-6');
+  write('t.txt', 'task\n');
+  write(`${SHARED}/gate.mjs`, 'process.exit(1);\n');
+  commit('DH-6 work; its own gate only fails');
+  gitIn(seed, 'checkout', '-q', 'main');
+  write('c.txt', 'main\n');
+  const digest = harness(mainRelease);
+  const main = commit(`main on ${mainRelease}`);
+  const origin = path.join(dir, 'origin.git');
+  gitIn(dir, 'clone', '-q', '--bare', seed, origin);
+  return { dir, origin, digest, main };
+}
+
+// A node's bash block as the build renders it for release rel-B with `digest`, run in `repo` as Archon runs it.
+function node(id, repo, out, digest) {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const block = yaml.slice(yaml.indexOf(`- id: ${id}`)).split(/\n  - id: /)[0];
+  const lines = block.slice(block.indexOf('bash: |\n') + 'bash: |\n'.length).split('\n');
+  const script = lines.filter((l) => l.startsWith('      ') || !l.trim()).map((l) => l.slice(6)).join('\n')
+    .replaceAll('{{releaseId}}', 'rel-B').replaceAll('{{coreDigest}}', digest);
+  const env = { ...process.env, ARTIFACTS_DIR: out, WORKFLOW_ID: 'run', ARGUMENTS: 'DH-6', HB_INTEGRATION_BRANCH: 'main', HB_HEAVY_CHECKS: '0' };
+  delete env.HB_WORKFLOW_REFS;
+  return spawnSync('bash', ['-c', script], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
+}
+
+function behindRun(mainRelease) {
+  const fixture = buildReleases(mainRelease);
+  const repo = path.join(fixture.dir, 'repo');
+  gitIn(fixture.dir, 'clone', '-q', fixture.origin, repo);
+  gitIn(repo, 'checkout', '-q', '-b', 'hb/hornbook-conflict-1', 'origin/hb/task/DH-6');
+  const out = path.join(fixture.dir, 'artifacts');
+  fs.mkdirSync(out);
+  return { ...fixture, repo, out, head: gitIn(repo, 'rev-parse', 'HEAD'), run: (id) => node(id, repo, out, fixture.digest) };
+}
+
+test('provenance on a branch one release behind checks and records the release origin/main holds, not the worktree\'s', () => {
+  const r = behindRun('rel-B');
+  const res = r.run('provenance');
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  const record = JSON.parse(fs.readFileSync(path.join(r.out, 'provenance.json'), 'utf8'));
+  assert.equal(record.release, 'rel-B');
+  assert.equal(record.integrationHead, r.main);
+  assert.equal(record.baseline, r.head);
+  assert.equal(record.workflow, 'hornbook-conflict');
+});
+
+test('provenance on a branch one release behind refuses when origin/main holds another release, writing nothing', () => {
+  const r = behindRun('rel-C');
+  const res = r.run('provenance');
+  assert.notEqual(res.status, 0, res.stdout);
+  assert.equal(fs.existsSync(path.join(r.out, 'provenance.json')), false);
+});
+
+test('prepare merges the integration head provenance recorded, not a newer tip of origin/main', () => {
+  const r = behindRun('rel-B');
+  assert.equal(r.run('provenance').status, 0);
+  const seed = path.join(r.dir, 'seed');
+  fs.writeFileSync(path.join(seed, 'later.txt'), 'later\n');
+  gitIn(seed, 'add', '-A');
+  gitIn(seed, 'commit', '-qm', 'main moves on');
+  gitIn(seed, 'push', '-q', r.origin, 'main');
+  const prep = r.run('prepare');
+  assert.equal(prep.status, 0, prep.stderr);
+  assert.equal(prep.stdout.trim(), 'clean');
+  const conflict = JSON.parse(fs.readFileSync(path.join(r.out, 'conflict.json'), 'utf8'));
+  assert.equal(gitIn(r.repo, 'rev-parse', 'origin/main'), gitIn(seed, 'rev-parse', 'HEAD'), 'prepare fetched the newer tip');
+  assert.equal(conflict.theirs, r.main);
 });

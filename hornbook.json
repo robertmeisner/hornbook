@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.407",
+  "version": "0.12.411",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -60,7 +60,8 @@
     "runUsd": 9999,
     "dayUsd": 9999,
     "runTokens": 100000000000,
-    "dayTokens": 1000000000000
+    "dayTokens": 1000000000000,
+    "deriveStepCaps": false
   },
   "implementMaxTries": 15,
   "pump": {
@@ -122,6 +123,15 @@
           }
         }
       },
+      "claude-personal": {
+        "modelSet": "claude-only",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "claudeConfigDir": "/home/user/.claude"
+          }
+        }
+      },
       "claude-subscription": {
         "modelSet": "claude-only",
         "modelClass": "frontier",
@@ -150,8 +160,9 @@
       }
     },
     "allowed": [
-      "claude-api",
+      "claude-personal",
       "claude-subscription",
+      "claude-api",
       "pi"
     ],
     "failover": false

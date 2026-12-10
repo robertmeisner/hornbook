@@ -1,5 +1,7 @@
 # Hornbook guide: Features
 
+This page lists every feature in one place, with the task stages and the architecture.
+
 Hornbook lets a software team hand work to AI coding agents and still trust what lands. It installs one shared, versioned way of working into your project: each change starts as a small task with clear acceptance criteria, an agent builds it, an independent reviewer checks it, your project's own checks decide whether it can land, and a person accepts the result. Every decision is recorded in Git, so anyone can see later what happened and why.
 
 **Who it helps.** Developers and teams who already use Claude Code, Codex or Pi and want their agents to deliver changes they can rely on; product owners who approve what gets built and accept what is delivered without following every command; and maintainers who want spend limits and a record of every run.

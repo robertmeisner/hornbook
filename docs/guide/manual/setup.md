@@ -1,8 +1,8 @@
 # Setup
 
-The Setup view shows how your work runs and how the harness is set up for the project: who does each job and how it signs in, the accounts and keys, the models, the run profiles, the release, the components, the settings and the roles. It opens at `/p/<project>/setup`, with a link per part at the top. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Setup view shows how your work runs and how the harness is set up for the project: who does each job and how it signs in, the accounts and keys, the models, the run profiles, the release, the components, the settings and the roles. It opens at `/p/<project>/setup`, with a link per part at the top. The parts stack in one column, and each has one How this works link to its section here. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
-The view is read-only: it changes no setting and never shows a key's value. Each part names the sources it was read from and says when one could not be read; while a part is still being computed, the top line and each place that waits for `hb doctor` show a waiting place: a sliding bar, a clock of how long the read has run and a countdown to the page's next look, and the page looks again every 5 seconds until every part has answered (a bar stands still when the system asks for less motion). The facts are read when the page starts and kept until it restarts, and a recent `hb doctor` result, up to 15 minutes old, is reused across a restart. Every time reads like 14 Dec 2026, 19:14 UTC. No table has a fixed height, and on a narrow window each table row shows as a card with each value under its column's name.
+The view is read-only: it changes no setting and never shows a key's value. Each part says when a source it reads could not be read, and the Sources and guides fold after the last part lists, part by part, the sources it was read from and the guide sections that explain it; while a part is still being computed, the top line and each place that waits for `hb doctor` show a waiting place: a sliding bar, a clock of how long the read has run and a countdown to the page's next look, and the page looks again every 5 seconds until every part has answered (a bar stands still when the system asks for less motion). The facts are read when the page starts and kept until it restarts, and a recent `hb doctor` result, up to 15 minutes old, is reused across a restart. Every time reads like 14 Dec 2026, 19:14 UTC. No table has a fixed height, and on a narrow window each table row shows as a card with each value under its column's name.
 
 The Help card defines the words the view uses: a job is a kind of work a run does, such as building or reviewing; a provider is the service whose model does a step, such as claude, codex or pi; a model is the AI model it runs; an effort is how hard the model thinks; an account or key is how hb signs in to a provider; and a profile is a named setup a run can choose, with its own accounts, keys and models.
 
@@ -56,7 +56,7 @@ A one-line definition, the profiles a run may select with the default marked, th
 
 ### The rule
 
-The profile routes, their sign-in state and their reset times come from `hb doctor`; an API key is named set or not set in the UI process, and a CLI account signed in, signed out or unknown. A Pi key says nothing of the Pi runtime, which is probed only for a keyless route. The default is shown only when the release can select a profile for a run, and the profile recent runs use is the one the newest run in the run journal names.
+The profile routes, their sign-in state and their reset times come from `hb doctor`; an API key is named set or not set in the UI process, and a CLI account signed in, signed out or unknown. A key's presence in the UI process is configuration only: it does not prove API access. A Pi key says nothing of the Pi runtime, which is probed only for a keyless route. The default is shown only when the release can select a profile for a run, and the profile recent runs use is the one the newest run in the run journal names.
 
 The next ready fallback is the first profile after the default, in the roster's order, whose routes all are ready (an API key set in the UI process, a CLI account signed in, a keyless Pi runtime that answers), none of which is held by a usage-limit reset still to come, and none of which uses the same account (the same type and reference) as a route of the default, so a Pi route on the default's own API key is never offered. A profile passed over gets the first reason that applies: `no account route`, `unavailable` (a key not set or an account signed out), `unverified` (a sign-in doctor could not check), `held until <reset>` or `same account as the default`. The line is advice only: nothing switches to that profile by itself, and a run uses it only when started with `--profile <id>`. A release without a roster, with an unavailable roster or with a roster only shows no such line.
 
@@ -76,7 +76,7 @@ The release facts come from the active release's own record and the previous rel
 
 ### How to use it
 
-Check that the active release is the one you expect after an activation, and name it when you report a problem. To look for newer pinned versions, follow the update guide the part links to (`hb outdated`).
+Check that the active release is the one you expect after an activation, and name it when you report a problem. To look for newer pinned versions, follow the update guide its row in Sources and guides links to (`hb outdated`).
 
 ## Components
 

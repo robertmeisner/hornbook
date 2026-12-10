@@ -107,6 +107,8 @@ const QUICK_NAMES = [
   // DH-1648's store test makes one small offline repository with a linked worktree and starts hb 11 times; it ran in 4.1 s in node --test
   // solo at load about 10 (with 15 starts), and 5.3 to 5.8 s at load 23, on 2026-12-10.
   'store',
+  // DH-1649's prune test makes one small offline repository and starts hb 5 times; it ran in 1.2 s in node --test solo on 2026-12-10.
+  'store-prune',
   'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard',
@@ -170,9 +172,10 @@ const TEXT_READERS = [
   // hornbook-workflow-names scans active source and docs; its history exclusions also apply to removed and moved paths.
   [/^(?!.*\/(?:\.git|node_modules)\/)(?!(?:src\/groom-proof-command\.mjs|docs\/guide\/updating\.md|docs\/(?:costs|evidence|optimisation-review|decision-record)\.md)$|docs\/(?:designs|incidents|investigations|upstream)\/)(?:README\.md$|(?:src|bin|scripts|components|model-sets|profiles|\.github|fixtures\/shop-api|docs)\/)/, 'hornbook-workflow-names'],
   // guideText reads the index and every linked topic and checks for missing or unlinked topics. dh-29-guide also checks installed copies.
+  // DH-1854: guide-index checks each topic page's opening summary.
   [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton check-setup deepseek dh-29-guide ' +
     'dh-509-workflow-skill-component dh-51-brief dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning groom-rounds ' +
-    'guide-architecture guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
+    'guide-architecture guide-index guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
   // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
   [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.

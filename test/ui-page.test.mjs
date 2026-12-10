@@ -79,7 +79,7 @@ const receiptFile = (dir, name, data) => { const file = path.join(dir, name); fs
 // ACCEPTANCE task and one detail task with a description, criteria, an open material finding, code-review advice and
 // receipt history.
 // DH-1440: the inner HTML of one stage column of the Tasks board.
-const column = (body, stage) => new RegExp(`<section class="stage-col(?: shown)?" data-stage="${stage}">([\\s\\S]*?)<\\/section>`).exec(body)?.[1] ?? '';
+const column = (body, stage) => new RegExp(`<section class="stage-col(?: shown)?" data-stage="${stage}"[^>]*>([\\s\\S]*?)<\\/section>`).exec(body)?.[1] ?? '';
 
 const backlogFixture = () => snapshot('ui-backlog', () => {
   const p = setup(4);
@@ -460,7 +460,7 @@ test('Needs you and the counter hold only what waits on a person; With agents li
   const items = (html) => [...html.matchAll(/<li class="stage-card">([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<span class="age">[^<]*<\/span>/, '').replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ').trim());
   assert.deepEqual(items(column(body, 'needs-you')), ['DH-1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 waits on human:robert for PO approval: Task 4'], 'Needs you lists the person items, each naming who it waits on');
   const agents = column(body, 'with-agents');
-  assert.match(body, /<section class="stage-col" data-stage="with-agents"><h2>With agents <span class="badge">2<\/span>/, 'the With agents column counts the agent items');
+  assert.match(body, /<section class="stage-col" data-stage="with-agents" id="stage-with-agents"><h2>With agents <span class="badge">2<\/span>/, 'the With agents column counts the agent items');
   assert.match(agents, /DH-2<\/a><span class="age">2d<\/span>/, 'with the age of the oldest wait');
   assert.deepEqual(items(agents), ['DH-2 waits on claude:coord for a decision: Agent-Question-Marker', 'DH-3 waits on claude:coord for PO approval: Task 3']);
   assert.ok(body.includes('<span class="counter amber">2 need you</span>'), 'the sidebar counter counts person items');

@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compareVersions } from './identity.mjs';
 import { readJson } from './util.mjs';
 
 export const ENGINE_DIR = 'hornbook-engines';
@@ -13,7 +14,7 @@ export const ENGINE_DIR = 'hornbook-engines';
 export const LEGACY_ENGINE = '0.14.0';
 // The providers maintained for this transition. A receipt of one of these, for the selected tag, is reused.
 export const MAINTAINED_PROVIDERS = ['claude', 'codex', 'pi'];
-// Where Archon 0.17.2 records an installed provider receipt inside a home.
+// Where Archon 0.18.0 records an installed provider receipt inside a home.
 export const PROVIDER_RECEIPTS = ['plugins', 'installed', 'coleam00', 'Archon', 'plugins'];
 
 const route = new AsyncLocalStorage();
@@ -62,6 +63,23 @@ export function engineHomes(env = process.env) {
 }
 
 export const engineTag = (version) => `v${version}`;
+
+// From Archon 0.18.0 an ended run's files are deleted after 14 days unless the home's config.yaml turns retention off,
+// and hb reads them for run pages, costs, metrics and evidence (DH-1802). So a 0.18.0 or later home gets
+// `retention.days: false`, and a home whose config.yaml already sets a top-level `retention:` keeps its owner's choice.
+// shortcut: a line match, since hb has no YAML parser; upgrade if hb ever writes other keys into this file.
+const RETENTION_ENGINE = '0.18.0';
+export function keepRunRecords(home, version) {
+  if (!version || compareVersions(version, RETENTION_ENGINE) < 0) return false;
+  const file = path.join(home, 'config.yaml');
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code !== 'ENOENT') throw new Error(`cannot read Archon config ${file}: ${e.message}`);
+  }
+  if (/^retention[ \t]*:/m.test(text)) return false;
+  fs.writeFileSync(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}retention:\n  days: false\n`);
+  return true;
+}
 
 // The provider receipts a home holds, with the fields delivery and registration read. An unreadable home has none.
 export function providerReceipts(home) {

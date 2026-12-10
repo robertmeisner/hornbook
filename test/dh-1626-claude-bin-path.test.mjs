@@ -1,5 +1,6 @@
-// DH-1626: the launch check finds the Claude Code executable where the pinned Archon 0.17.2 provider does
-// (CLAUDE_BIN_PATH, then claudeBinaryPath in its config, then <home>/.local/bin/claude), never on PATH, so a run
+// DH-1626: the launch check finds the Claude Code executable in the order the Archon 0.17.2 provider uses
+// (CLAUDE_BIN_PATH, then claudeBinaryPath in its config, then <home>/.local/bin/claude), never on PATH (the pinned 0.18.0
+// also tries PATH last; following it is a DH-1802 follow-up), so a run
 // started from cron's minimal environment is refused before it starts instead of failing at its first Claude step.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

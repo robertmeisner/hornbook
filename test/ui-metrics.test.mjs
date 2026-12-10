@@ -460,7 +460,7 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
   await withPage(t, dashReader(), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     const top = dash(body);
-    assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort">How this works<\/a><a [^>]*class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the cohort with the most runs is named');
+    assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort">How this works<\/a><a [^>]*class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/, 'the cohort with the most runs is named');
     const labels = [...top.matchAll(/<span class="tile-label">([^<]+)<\/span>/g)].map((m) => m[1]);
     // DH-1747: the Spend tile joins the five, before Suite time.
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
@@ -474,7 +474,7 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
     assert.match(tile(top, 'Suite time'), /the project&#39;s full-suite time/);
 
     const other = dash((await settled(at(`/p/shop/metrics?cohort=${encodeURIComponent(SONNET)}`))).body);
-    assert.match(other, /class="on" aria-current="true">claude\/claude-sonnet-5-5 · effort medium<\/a>/, '?cohort= names the cohort shown');
+    assert.match(other, /class="on" aria-current="true"[^>]*>Builds · claude-sonnet-5-5 medium<\/a>/, '?cohort= names the cohort shown');
     assert.match(tile(other, 'First-pass build rate'), /<span class="tile-value"><span class="gap">missing<\/span><\/span>/, 'a null row reads missing');
     assert.match(tile(other, 'Median lead time'), /<span class="gap">missing<\/span>/);
     assert.ok(!/tile-value">0/.test(other), 'no missing value is shown as zero');
@@ -680,7 +680,7 @@ test('cohort picker: the shown cohort is named, the two other real cohorts and t
   await withPage(t, reader, async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
     const outside = top.replace(/<details[^>]*>[\s\S]*?<\/details>/g, '');
-    assert.match(outside, /class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the shown cohort is named outside any toggle');
+    assert.match(outside, /class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/, 'the shown cohort is named outside any toggle');
     for (const key of [SONNET, GPT]) assert.ok(!outside.includes(picked(key)), `${key} is not linked outside the toggle`);
     assert.ok(!outside.includes('class="cohort-key"'), 'the key line is not shown outside the toggle');
     const [more, ...rest] = toggles(top);
@@ -699,7 +699,7 @@ test('cohort picker: with one real cohort there is no Other cohorts toggle, and 
   await withPage(t, reader, async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
     assert.ok(!top.includes('Other cohorts'), 'no Other cohorts toggle');
-    assert.match(top.replace(/<details[^>]*>[\s\S]*?<\/details>/g, ''), /class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/);
+    assert.match(top.replace(/<details[^>]*>[\s\S]*?<\/details>/g, ''), /class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/);
     const [key, ...rest] = toggles(top);
     assert.ok(key, 'the key line has a toggle');
     assert.equal(rest.length, 0, 'one toggle');
@@ -799,7 +799,7 @@ test('dashboard questions: the cohort panel bars each cohort by its own runs and
     assert.ok(top.indexOf('class="cohort-chart"') > top.indexOf('class="bar-chart"'), 'the panel follows the charts');
     assert.equal(panel.match(/<span class="cohort-bar" /g)?.length, 2, 'one bar per cohort that ran');
     assert.deepEqual([...panel.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['5', '3']);
-    assert.match(panel, /class="finding">[^<]*claude\/claude-opus-5-5 · effort high[^<]*most runs|class="finding">[^<]*most runs[^<]*claude\/claude-opus-5-5 · effort high/i);
+    assert.match(panel, /class="finding">[^<]*most runs[^<]*<span [^>]*>Builds · claude-opus-5-5 high<\/span>/i);
     assert.ok(!/\b8\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
     const steps = panelOf(top, 'bar-chart');
     assert.match(steps, /<h3>Median wall time per workflow step<\/h3><a class="how-link" href="\/p\/shop\/manual\/metrics#the-build-time-chart">How this works<\/a><p class="question">Where does the time go\?<\/p>/);
@@ -1032,7 +1032,7 @@ test('dashboard questions: a "before" value that is null or has no row reads "no
   });
 });
 
-test('dashboard questions: with 24 ran cohorts the panel draws the 8 largest, each name on two lines, and folds the other 16 with their run counts', async (t) => {
+test('dashboard questions: with 24 ran cohorts the panel draws the 8 largest, each name on one line, and folds the other 16 with their run counts', async (t) => {
   const reader = editedReader((report) => {
     const p = report.projects[0];
     p.cohorts = Array.from({ length: 24 }, (_, i) => ({ key: `hornbook-task.review=claude/model-${i} high`, workflow: 'hornbook-task', steps: [step(`model-${i}`, 'high', 'frontier')] }));
@@ -1043,18 +1043,18 @@ test('dashboard questions: with 24 ran cohorts the panel draws the 8 largest, ea
   await withPage(t, reader, async ({ at }) => {
     const panel = panelOf(dash((await settled(at('/p/shop/metrics'))).body), 'cohort-chart');
     assert.equal(panel.match(/<span class="cohort-bar" /g)?.length, 8, '8 bars');
-    const drawn = [...panel.matchAll(/<span class="cohort-model">([^<]*)<\/span><span class="cohort-setup muted">([^<]*)<\/span><span class="bar-row"><span class="cohort-bar" /g)];
-    assert.equal(drawn.length, 8, 'every drawn name has two lines, the second muted, above its bar');
-    assert.deepEqual(drawn.map((m) => m[1]), ['model-23 + model-x', ...[22, 21, 20, 19, 18, 17, 16].map((i) => `model-${i}`)], 'the 8 largest, the model first');
-    assert.deepEqual(drawn.map((m) => m[2]), ['claude · effort high + claude · effort medium', ...Array(7).fill('claude · effort high')], 'provider and effort below');
+    const drawn = [...panel.matchAll(/<span class="cohort-model" title="[^"]*">([^<]*)<\/span><span class="bar-row"><span class="cohort-bar" /g)];
+    assert.equal(drawn.length, 8, 'every drawn name is one line above its bar');
+    assert.ok(!panel.includes('cohort-setup'), 'no second line');
+    assert.deepEqual(drawn.map((m) => m[1]), ['Builds · model-23 high + model-x medium', ...[22, 21, 20, 19, 18, 17, 16].map((i) => `Builds · model-${i} high`)], 'the 8 largest, the work then each setup');
     assert.deepEqual([...panel.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['24', '23', '22', '21', '20', '19', '18', '17']);
     const folds = [...panel.matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)];
     assert.equal(folds.length, 1, 'one fold');
     assert.ok(!/\bopen\b/.test(folds[0][1]), 'the fold is closed');
     const entries = [...folds[0][2].matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
     assert.equal(entries.length, 16, 'the fold holds the other 16');
-    assert.match(entries[0], /^claude\/model-15 · effort high <span class="meta">16 runs<\/span>$/, 'each with its name and run count');
-    assert.match(entries.at(-1), /^claude\/model-0 · effort high <span class="meta">1 runs?<\/span>$/);
+    assert.match(entries[0], /^<span title="[^"]*">Builds · model-15 high<\/span> <span class="meta">16 runs<\/span>$/, 'each with its name and run count');
+    assert.match(entries.at(-1), /^<span title="[^"]*">Builds · model-0 high<\/span> <span class="meta">1 runs?<\/span>$/);
   });
 });
 

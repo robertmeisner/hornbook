@@ -11,6 +11,7 @@ import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, li
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { MONTHS, badge, byStage, chip, criterionLine, dateTime, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
+import { findTasks } from './ui-find.mjs';
 import { historyCard, historyRuns } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { waitingFor } from './ui-shell.mjs';
@@ -18,6 +19,10 @@ import { runRecordReader } from './runs.mjs';
 import { LIMITS, readJournal, recordedRow, runHref, taskRunStates } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
+
+// DH-1749: the Find results the page lists, and the longest Find text it reads.
+const FIND_SHOWN = 20;
+const FIND_MAX = 200;
 
 // A task id is a plain token, never an option or a path.
 const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -27,9 +32,21 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .tasks-view.on-board{grid-template-columns:minmax(0,1fr) minmax(340px,440px)}
 .board-col{min-width:0}
 .tasks-view.on-board>.task-pane{position:sticky;top:72px;max-height:calc(100vh - 160px);overflow:auto}
-.layout-switch{display:inline-flex;gap:4px;margin:0 0 12px;padding:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px}
+.tasks-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
+.layout-switch{display:inline-flex;gap:4px;margin:0;padding:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px}
 .layout-switch a{display:inline-flex;align-items:center;min-height:32px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--muted);text-decoration:none}
 .layout-switch a[aria-current=page]{background:var(--panel);color:var(--text);font-weight:600}
+.task-find{display:flex;gap:6px;flex:1 1 220px;max-width:380px}
+.task-find input{flex:1;min-width:0;border-radius:999px;padding:5px 14px}
+.task-find button{border-radius:999px}
+.find-results{margin:0 0 16px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.find-count{margin:0 0 6px;padding:0 8px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.find-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.find-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;font-size:13px;line-height:1.35}
+.find-list li:hover{background:var(--panel-2)}
+.find-link{font-weight:650;text-decoration:none}
+.find-title{overflow-wrap:anywhere}
+.find-none{margin:0 0 12px;overflow-wrap:anywhere}
 .task-list{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .stage-group summary{display:flex;align-items:center;gap:8px;padding:4px 8px;cursor:pointer;list-style:none;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .stage-group summary::-webkit-details-marker{display:none}
@@ -279,6 +296,19 @@ const idLink = (href, id) => `<a class="task-link" href="${esc(href({ task: id }
 const layoutSwitch = (href, list, links) => `<nav class="layout-switch" aria-label="Layout">${[['Board', { list: false, links: null }, !list && !links], ['List', { list: true, links: null }, list && !links], ['Links', { list: false, links: '1' }, links]]
   .map(([label, over, on]) => `<a href="${esc(href(over))}"${on ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
 
+// DH-1749: the Find field beside the switch: a plain GET form that keeps the layout, a Links value and the Done choice.
+const findForm = (key, text, { list, links, allDone }) => `<form class="task-find" method="get" action="/p/${encodeURIComponent(key)}/tasks" role="search"><input type="search" name="find" value="${esc(text)}" maxlength="${FIND_MAX}" placeholder="Find id or title" aria-label="Find a task by id or title" class="control">${[['layout', list ? 'list' : null], ['links', links], ['done', allDone ? 'all' : null]]
+  .filter(([, v]) => v !== null).map(([name, v]) => `<input type="hidden" name="${name}" value="${esc(v)}">`).join('')}<button type="submit" class="control">Find</button></form>`;
+
+// DH-1749: the tasks Find matched, at most FIND_SHOWN with how many match, each id a link selecting its task; or one line.
+function findResults(text, found, href) {
+  if (!found.length) return `<p class="empty find-none">No task matches “${esc(text)}”.</p>\n`;
+  const n = found.length;
+  const count = n > FIND_SHOWN ? `The first ${FIND_SHOWN} of ${n} tasks that match` : n === 1 ? '1 task matches' : `${n} tasks match`;
+  const items = found.slice(0, FIND_SHOWN).map((t) => `<li><a class="find-link" href="${esc(href({ task: t.id }))}">${esc(t.id)}</a><span class="find-title">${esc(t.title ?? '')}</span>${stageChip(t.stage)}</li>`);
+  return `<section class="find-results" aria-label="Find results"><p class="find-count">${count} “${esc(text)}”</p><ul class="find-list">${items.join('')}</ul></section>\n`;
+}
+
 // The kept read of every task, DONE and CLOSED included, that the Links layout draws.
 const allArgs = (project) => ['list', '--all', '--ref', project.ledger, '--no-fetch'];
 
@@ -351,13 +381,13 @@ export const PANE_SCRIPT = `(() => {
   const here = () => location.pathname + location.search;
   let shown = here(), asked = 0;
   const items = (d) => [...d.querySelectorAll('.stage-card'), ...d.querySelectorAll('.task-row')];
-  // The board's nodes, from the one after the layout switch (or the first) to its scroll box, move into the fetched
+  // The board's nodes, from the one after the switch and Find bar (or the first) to its scroll box, move into the fetched
   // tasks view's board column, in place of the fetched board.
   const wrap = (next) => {
     const scroll = document.querySelector('.stage-scroll'), view = next.querySelector('.tasks-view');
     if (!scroll || !view || !view.querySelector('.board-col')) return false;
-    const box = scroll.parentNode, kids = [...box.children], nav = document.querySelector('.layout-switch');
-    const board = kids.slice(nav && nav.parentNode === box ? kids.indexOf(nav) + 1 : 0, kids.indexOf(scroll) + 1);
+    const box = scroll.parentNode, kids = [...box.children], bar = document.querySelector('.tasks-bar');
+    const board = kids.slice(bar && bar.parentNode === box ? kids.indexOf(bar) + 1 : 0, kids.indexOf(scroll) + 1);
     const fresh = document.importNode(view, true);
     box.insertBefore(fresh, board[0]);
     fresh.querySelector('.board-col').replaceChildren(...board);
@@ -432,19 +462,23 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', manual: 'tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. On a wide window the stages scroll sideways in their own box; on a narrow screen it shows one stage at a time, opening on the chosen task's stage, with a button per stage to move between them. A card's id opens the task in a pane in place, keeping the board where it is, with the address bar, Back and Forward following the opened task. The pane is headed by its id and title, stage and condition chips, the card's live line when a run is in progress, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on, without repeating the title) and the Copy link and Links actions. Copy link copies the task's full address and reads Copied, and on the board Close takes the pane away and keeps the board where it is. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts. Each advice item reads its words first, then a muted source such as grill S1 · 28 Nov. A history or code-review advice still being read after a second shows a loading line with a sliding bar, a clock of how long it has been read and a countdown to the page's next look, and the page reloads itself every 5 seconds. The pane sits beside the board on a window wider than 1100 pixels, fitting the window with its own scroll, and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. Fit sizes the diagram to its box but keeps card text at 11 px or more, panning for the rest, and with a task selected frames its path, at that size too, centred on the task when the path is wider. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; coming back in the same tab shows the view you left; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
+  help: "<strong>Tasks</strong> opens as the stage board: every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. On a wide window the stages scroll sideways in their own box; on a narrow screen it shows one stage at a time, opening on the chosen task's stage, with a button per stage to move between them. A card's id opens the task in a pane in place, keeping the board where it is, with the address bar, Back and Forward following the opened task. The pane is headed by its id and title, stage and condition chips, the card's live line when a run is in progress, a facts row (priority, owner, claimant, parent, children, dependencies and what it waits on, without repeating the title) and the Copy link and Links actions. Copy link copies the task's full address and reads Copied, and on the board Close takes the pane away and keeps the board where it is. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line, and its history as a timeline of stage groups and decisions, with the raw receipts behind All receipts. Each advice item reads its words first, then a muted source such as grill S1 · 28 Nov. A history or code-review advice still being read after a second shows a loading line with a sliding bar, a clock of how long it has been read and a countdown to the page's next look, and the page reloads itself every 5 seconds. The pane sits beside the board on a window wider than 1100 pixels, fitting the window with its own scroll, and above it on a narrower one, so the chosen task opens first. The Board, List and Links switch above shows the tasks as a list by stage instead, each with its condition and why it waits, beside the chosen task or the first task that needs a person; or, with Links, draws each task in its stage column with its condition, run state and parent, dependency and related links, beside the chosen task's pane. One toolbar holds the legend, Zoom in, Zoom out, Fit and the selected task, under at most one muted line about hidden finished tasks and an idle console; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. Fit sizes the diagram to its box but keeps card text at 11 px or more, panning for the rest, and with a task selected frames its path, at that size too, centred on the task when the path is wider. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; coming back in the same tab shows the view you left; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. <strong>Find</strong>, beside the switch, takes a task id or a few words of a title and answers when you press Enter: an exact id, in any case, opens that task; other text lists above the view up to 20 tasks whose id or title holds every word, id matches first, each a link that opens its task, or one line when nothing matches. The address keeps the chosen task, the layout, Links and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null
       : parts[2] === 'task' && parts.length === 4 && PLAIN_ID.test(parts[3]) ? parts[3] : undefined;
     if (path === undefined) return null;
     if (project.error) return errorView(project, project.error);
-    // The path wins over `?task=`; a query value that is not a plain id selects nothing.
-    const asked = query?.get('task');
-    const id = path ?? (asked && PLAIN_ID.test(asked) ? asked : null);
     // DH-1442: `links=1` draws the links in place of the board; the list has no links, so it gives way.
     const links = query?.get('links') === '1';
     const list = !links && query?.get('layout') === 'list';
+    // DH-1749: `?find=` matches the tasks this layout reads, in board order; an exact id selects its task.
+    const text = (query?.get('find') ?? '').trim().slice(0, FIND_MAX);
+    const found = text ? findTasks([...byStage((await read(project, links ? allArgs(project) : listArgs(project)).catch(() => null))?.tasks ?? []).values()].flat(), text) : null;
+    const exact = found?.length === 1 && String(found[0].id).toLowerCase() === text.toLowerCase() ? found[0].id : null;
+    // The path wins over `?find=` and `?task=`; a query value that is not a plain id selects nothing.
+    const asked = query?.get('task');
+    const id = path ?? exact ?? (asked && PLAIN_ID.test(asked) ? asked : null);
     // The list with no id selects the first task that needs a person; the board selects nothing. DH-1578: while the
     // page's start report runs, nothing is known to need a person, and the page reloads itself.
     const loading = Boolean(ctx?.loading);
@@ -465,7 +499,8 @@ export const TASKS_VIEW = {
     const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });
     const live = own ? runsByTask((await own).runs, readJournal(project.dir)) : undefined;
     const options = { read: memory, selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project), loading, live };
-    const render = (more) => `${loading ? RELOAD : ''}${layoutSwitch(href, list, links)}\n${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}`;
+    const bar = `<div class="tasks-bar">${layoutSwitch(href, list, links)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href) : ''}`;
+    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}`;
     try {
       return render();
     } catch (e) {

@@ -417,7 +417,7 @@ disk: 40.0 GB free under ~/.archon/workspaces, 15.0 GB needed (disk.runGB), 25.0
 - **No setting.** Without `disk.runGB` the line gives the free space and says `disk.runGB is not set`, and the run starts as before.
 - **Unreadable.** When the free space cannot be read, the line names the folder and the read error, and the run starts as before.
 
-`--no-worktree` runs, resumed runs and lane checks make no run worktree and are not checked. A protected code recheck is checked against the store's `step-boundary` folder, where it stages its checkout. The reading is the free space at launch: runs already going are not reserved for.
+`--no-worktree` runs, resumed runs and lane checks make no run worktree and are not checked. A protected code recheck is checked against the store's `step-boundary` folder, where it stages its checkout. The reading is the free space at launch: runs already going are not reserved for. To free disk and clear overdue upkeep, `hb run hornbook-maintain --as <you>` writes a read-only maintenance report with proposals that passed their proofs; see [maintenance](maintain.md).
 
 ### Protected code rechecks
 

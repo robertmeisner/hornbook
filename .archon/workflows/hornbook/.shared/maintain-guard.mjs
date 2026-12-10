@@ -12,7 +12,8 @@
 //   path (a relative one is resolved against the project), a pid, or a ledger id. apply: the command the coordinator runs.
 //   Any `tier` or `batch` the draft writes is ignored: the guard sets both from the kind.
 // <artifacts>/evidence.json (DH-1675, DH-1676), the fields read here:
-//   roots: { project, state, archonWorkspace }  absolute paths; without project the git top level of the working folder is
+//   roots: { project, state, archonWorkspace }  absolute paths, or project and workspace at the top level as
+//     maintain-evidence.mjs writes them; without project the git top level of the working folder is
 //     used, without state the project's .hornbook (or .harness) folder, without archonWorkspace none.
 //   processes: [ { pid, startTime } ]  startTime is field 22 of /proc/<pid>/stat (clock ticks since boot), number or text.
 //   claims, optimisation, overlaps: [ { id } ]  the id a ledger proposal's target names; an overlap without id may give
@@ -55,7 +56,8 @@ function git(cwd, args) {
 
 // The folders a path target may lie in. Read once per guard run.
 export function rootsOf(evidence, cwd = process.cwd()) {
-  const r = evidence?.roots ?? {};
+  // maintain-evidence.mjs writes the project and the Archon workspace at the top level; roots, when given, wins.
+  const r = { project: evidence?.project ?? undefined, archonWorkspace: evidence?.workspace ?? undefined, ...evidence?.roots };
   const project = r.project ?? git(cwd, ['rev-parse', '--show-toplevel']).stdout.trim();
   if (!project) throw new Error('maintain-guard: no project folder: evidence.json names no roots.project and the working folder is not a git checkout');
   const state = r.state ?? STATE_DIRS.map((n) => path.join(project, n)).find((p) => fs.existsSync(p));

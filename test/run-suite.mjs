@@ -71,13 +71,15 @@ const QUICK_NAMES = [
   'dh-1626-claude-bin-path',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
-  // DH-1819: a node-policy size limit that broke lane 10 (DH-1807); it ran in 0.8 s wall solo at load 2 on 2026-12-10.
+  // DH-1819: a node-policy size limit that broke lane 10 (DH-1807); it ran in 0.8 s wall solo at load 2, and 1623 ms solo at load 25 (DH-1850), on 2026-12-10.
   'dh-776-node-policy',
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto',
   // DH-1810's leak-owner test runs the gate four times in one small fixture repo; it ran in 1.6 s wall (1.2 s in node --test) solo at load 2.5 on 2026-12-10.
   'gate-leak-owner', 'groom-budget',
   // DH-1053's pack test runs the shipped script in a fixture folder and reads the groom source; it ran in 0.1 s solo on 2026-11-22.
   'groom-context-pack', 'groom-split-state',
+  // DH-1850: the link and guide page-size rules over the README and docs/; it ran in 585 ms solo at load 25 on 2026-12-10.
+  'guide-links',
   // DH-1032's effort test builds two small release fixtures and starts one supervisor; it ran in 5.7 s through the runner on 2026-11-22.
   'dh-1032-task-effort',
   // DH-1048's .gitignore regression spawns one git check-ignore per audited path and ran in 0.2 s solo on 2026-11-21.
@@ -102,15 +104,23 @@ const QUICK_NAMES = [
   'stall-dump',
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
   'stand-in-binary',
+  // DH-1648's store test makes one small offline repository with a linked worktree and starts hb 11 times; it ran in 4.1 s in node --test
+  // solo at load about 10 (with 15 starts), and 5.3 to 5.8 s at load 23, on 2026-12-10.
+  'store',
   'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard',
   // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
   'suite-warning',
   'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
+  // DH-1850: the hb ui font floor and phone-width rules over every view; it ran in 301 ms solo at load 25 on 2026-12-10.
+  'ui-responsive',
   'validate',
+  'wordmerge',
+  // DH-1850: the plain first sentence of every workflow description; it ran in 124 ms solo at load 25 on 2026-12-10.
+  'workflow-about-plain',
   // DH-1819: the workflow description size limit lane 11 nearly crossed (DH-1789); it ran in 0.14 s wall solo at load 2 on 2026-12-10.
-  'wordmerge', 'workflow-about-shipped', 'workflow-routing',
+  'workflow-about-shipped', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 

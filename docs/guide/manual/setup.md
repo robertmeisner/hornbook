@@ -1,14 +1,74 @@
 # Setup
 
-The Setup view shows how the harness is set up for the project: the release, the accounts and keys, the components, the models, the settings and the roles. It opens at `/p/<project>/setup`, with a link per part at the top. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Setup view shows how your work runs and how the harness is set up for the project: who does each job and how it signs in, the accounts and keys, the models, the run profiles, the release, the components, the settings and the roles. It opens at `/p/<project>/setup`, with a link per part at the top. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
-The view is read-only: it changes no setting and never shows a key's value. Each part names the sources it was read from and says when one could not be read; while a part is still being computed, the top line and each place that waits for `hb doctor` show a waiting place: a sliding bar, a clock of how long the read has run and a countdown to the page's next look, and the page looks again every 5 seconds until every part has answered (a bar stands still when the system asks for less motion). The facts are read when the page starts and kept until it restarts, and a recent `hb doctor` result, up to 15 minutes old, is reused across a restart.
+The view is read-only: it changes no setting and never shows a key's value. Each part names the sources it was read from and says when one could not be read; while a part is still being computed, the top line and each place that waits for `hb doctor` show a waiting place: a sliding bar, a clock of how long the read has run and a countdown to the page's next look, and the page looks again every 5 seconds until every part has answered (a bar stands still when the system asks for less motion). The facts are read when the page starts and kept until it restarts, and a recent `hb doctor` result, up to 15 minutes old, is reused across a restart. Every time reads like 14 Dec 2026, 19:14 UTC. No table has a fixed height, and on a narrow window each table row shows as a card with each value under its column's name.
+
+The Help card defines the words the view uses: a job is a kind of work a run does, such as building or reviewing; a provider is the service whose model does a step, such as claude, codex or pi; a model is the AI model it runs; an effort is how hard the model thinks; an account or key is how hb signs in to a provider; and a profile is a named setup a run can choose, with its own accounts, keys and models.
+
+## How your work runs
+
+### What it shows
+
+A one-line definition, then any problems, each a plain sentence that says what to do, then which profile runs use, then one line per job: Building, Reviewing, Fixing, Grooming and Settling findings. Each line shows the job's provider, model and effort, the account or key it signs in with (with its folder or key name) and a ready or problem sign.
+
+### The rule
+
+The profile runs use is the one named by the newest run in the project's run journal (`runs.jsonl`); with none, the roster's default when a run can select a profile; with neither, no profile, and runs use the release's own mapping. A job is one workflow step: Building is `hornbook-task` implement, Reviewing its review, Fixing its fix, Grooming `hornbook-groom` draft and Settling findings `hornbook-adjudicate` propose. A job's provider, model and effort come from that profile's mapping in the release's `provider-profiles.json`, else from the release's mapping, else from the release default. It signs in with the profile route for its provider, as `hb doctor` reports it; without one, with the key the pick needs, or with the provider's usual account. A key is ready when it is set in the UI process; an account when doctor reads it signed in. The problems name a default profile that cannot run when runs use another one, a profile runs use that the active release does not hold, and each sign-in that stops a job, once for all the jobs it stops.
+
+### How to use it
+
+Read this part first when a run will not start or runs on a model you did not expect. Each problem sentence says what to do, such as signing an account in or setting a key where hb runs; the jobs on a ready sign can run now.
+
+## Accounts and keys
+
+### What it shows
+
+A one-line definition, then two tables. Accounts lists each account hb signs in with: the usual claude and codex sign-ins the release uses, and each account folder a profile signs in with, with whether it is signed in and how much of its usage limit is left and when it resets. Keys lists each key a step or profile needs, by name, with what needs it and whether it is present or missing.
+
+### The rule
+
+The usual accounts come from the release's agents, and their sign-in state and usage from `hb doctor`; a profile's account folders and their state come from doctor's profile routes. The keys are those the project manifest's provider keys, the release's model picks and the provider profiles name; each is checked only for being set in the page's environment, and its value is never read into the page. A key that is present shows configuration only: it does not prove API access.
+
+### How to use it
+
+A signed-out account or a missing key stops the jobs that need it, so fix it before starting a run. An account with no usage left explains a run that waits; the reset time says when it can go on.
+
+## Models
+
+### What it shows
+
+A one-line definition, then the jobs with their provider, model and effort, the model source and the default, labelled as being for steps not listed, then every step folded behind a count: for each workflow step its provider, model and effort, with the summary naming where they come from.
+
+### The rule
+
+The step table reads the same mapping the jobs do: the profile runs use, then the release's mapping, and a step in neither runs on the default. The release's mapping is built from the project's model set. The figures of a run are reported per [cohort](glossary.md#cohort), the models and efforts this mapping sets.
+
+### How to use it
+
+Read which model and effort each job runs on before comparing runs in Metrics, and open Every step when you need one step not among the jobs. A change to the mapping is a change to the project's settings and a new release, never an edit here.
+
+## Run profiles
+
+### What it shows
+
+A one-line definition, the profiles a run may select with the default marked, then one row per route of each provider profile in the active release: the profile, the route's type (an API key, a CLI sign-in or a keyless Pi vendor), the variable or account folder it uses, and whether it is ready. The profile recent runs use is marked "Used by recent runs" and the default "Default". When a run can select a profile, a line under the table reads "Next ready fallback:" with the first other profile a run could start on, or "none", followed by "Skipped:" with each profile passed over and its reason. Without a profile roster the part says runs use the release's own mapping and the accounts and keys under Accounts and keys; a profile in the manifest that the active release does not hold is listed as in the manifest, not in the active release.
+
+### The rule
+
+The profile routes, their sign-in state and their reset times come from `hb doctor`; an API key is named set or not set in the UI process, and a CLI account signed in, signed out or unknown. A Pi key says nothing of the Pi runtime, which is probed only for a keyless route. The default is shown only when the release can select a profile for a run, and the profile recent runs use is the one the newest run in the run journal names.
+
+The next ready fallback is the first profile after the default, in the roster's order, whose routes all are ready (an API key set in the UI process, a CLI account signed in, a keyless Pi runtime that answers), none of which is held by a usage-limit reset still to come, and none of which uses the same account (the same type and reference) as a route of the default, so a Pi route on the default's own API key is never offered. A profile passed over gets the first reason that applies: `no account route`, `unavailable` (a key not set or an account signed out), `unverified` (a sign-in doctor could not check), `held until <reset>` or `same account as the default`. The line is advice only: nothing switches to that profile by itself, and a run uses it only when started with `--profile <id>`. A release without a roster, with an unavailable roster or with a roster only shows no such line.
+
+### How to use it
+
+When the profile runs use cannot run, start the next run on the profile the next ready fallback names, with `--profile`. Check which profile is the default before expecting a fresh run to use it.
 
 ## Release and builder
 
 ### What it shows
 
-The active release, its version, the hb version and revision that built it, the previous release, the hb version reading it now, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked.
+The active release, its version, the hb version and revision that built it, the previous release, the hb version reading it now, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked. When the lookup needs sign-in, the row says how to check by hand with `git ls-remote` where you are signed in to GitHub.
 
 ### The rule
 
@@ -17,26 +77,6 @@ The release facts come from the active release's own record and the previous rel
 ### How to use it
 
 Check that the active release is the one you expect after an activation, and name it when you report a problem. To look for newer pinned versions, follow the update guide the part links to (`hb outdated`).
-
-## Providers and accounts
-
-### What it shows
-
-One row per model account the release uses, such as claude or codex, with whether it is signed in and how much of its usage limit is used and when it resets; then one row per key a step needs, with the key's name and whether it is present or missing.
-
-Under them, Workflow authentication lists each provider profile of the active release, one row per route: the profile, the route's type (an API key, a CLI sign-in or a keyless Pi vendor), the variable or account folder it uses, and whether it is ready. The profile a fresh run takes is marked "Default for fresh runs". Without a profile roster the block says runs use the conventional route, the account and key rows above; a profile in the manifest that the active release does not hold is listed as in the manifest, not in the active release. When a run can select a profile, a line under the table reads "Next ready fallback:" with the first other profile a run could start on, or "none", followed by "Skipped:" with each profile passed over and its reason.
-
-### The rule
-
-The accounts come from the release's agents and their sign-in state and usage from `hb doctor`. The keys are those the project manifest's provider keys, the release's model picks and the provider profiles name; each is checked only for being set in the page's environment, and its value is never read into the page.
-
-The profile routes, their sign-in state and their reset times come from `hb doctor`; an API key is named set or not set in the UI process, read there like the keys above, and a CLI account signed in, signed out or unknown. A key that is set shows configuration only: it does not prove API access, and a Pi key says nothing of the Pi runtime, which is probed only for a keyless route. The default is shown only when the release can select a profile for a run.
-
-The next ready fallback is the first profile after the default, in the roster's order, whose routes all are ready (an API key set in the UI process, a CLI account signed in, a keyless Pi runtime that answers), none of which is held by a usage-limit reset still to come, and none of which uses the same account (the same type and reference) as a route of the default, so a Pi route on the default's own API key is never offered. A profile passed over gets the first reason that applies: `no account route`, `unavailable` (a key not set or an account signed out), `unverified` (a sign-in doctor could not check), `held until <reset>` or `same account as the default`. The line is advice only: nothing switches to that profile by itself, and a run uses it only when started with `--profile <id>`. A release without a roster, with an unavailable roster or with a roster only shows no such line.
-
-### How to use it
-
-A signed-out account or a missing key stops the steps that need it, so fix it before starting a run. An account at its limit explains a run that waits; the reset time says when it can go on. When the default profile's account is signed out or at its limit, the next ready fallback names the profile to start the next run on with `--profile`.
 
 ## Components
 
@@ -51,20 +91,6 @@ The rows and their pins come from the release record, and the installed, active 
 ### How to use it
 
 Compare Pinned with Installed: a difference is what `hb doctor` warns about and `hb install` fixes. Open About to learn what a component does before you ask to change it.
-
-## Models
-
-### What it shows
-
-The model source and the default provider, model and effort, then the step mapping: for each workflow step, its provider, model and effort. Under it, the provider profiles that are allowed and the default one.
-
-### The rule
-
-The mapping is the release's, as built from the project's model set; the provider profiles come from `hb doctor`. A step not in the mapping runs on the default. The figures of a run are reported per [cohort](glossary.md#cohort), the models and efforts this mapping sets.
-
-### How to use it
-
-Read which model and effort each step runs on before comparing runs in Metrics. A change to the mapping is a change to the project's settings and a new release, never an edit here.
 
 ## Settings
 
@@ -84,7 +110,7 @@ Check a setting here when a run behaves differently than you expect, such as mor
 
 ### What it shows
 
-Who holds each role (owner, product owner, coordinator and implementer), the coordinator default for new tasks, and every delegation on the ledger with its role, delegate, delegator, scope and when it was recorded, newest first.
+Who holds each role (owner, product owner, coordinator and implementer), the coordinator default for new tasks, and every delegation on the ledger with its role, delegate, delegator, scope and when it was recorded, newest first, folded behind their count.
 
 ### The rule
 

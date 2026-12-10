@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.419",
-  "content": "50da6256eabb6bdc924e4f0671d70a3c6797c19f656fb9c069b950fb696e974c",
-  "lockFingerprint": "951fef94a75eb315909146b422dffa82940ebb945edbec7b854de1b9a19358df",
+  "release": "hornbook-0.12.420",
+  "content": "12d4282af77915b16cd23b798a7b11421739d62512974a47768c6b08ce4f37b2",
+  "lockFingerprint": "3107c234beeb8ed05c6b7dc6a7130eec8196b0daa38392ff39cea28f4c802008",
   "builder": {
-    "version": "0.12.419",
-    "fingerprint": "e4ea82c9f89ae4799df83bda814a3b251411bb42054b08aa9bb3b96aaea73e07",
-    "hostFingerprint": "0ca88c4c220e804a213134a1269a41dd69dd2a4dbce16f5e31ffe6a30ad09589",
+    "version": "0.12.420",
+    "fingerprint": "6622ad9ae22f39c75fb11cfafb3e242a7637a3bc4d49afd13bae254de38b1e07",
+    "hostFingerprint": "430867594f88ee7b0eeb20c66ec82bd921eaab175c81541714ba602c4af24a00",
     "revision": null,
-    "sourceContent": "11eb8463c5509dc8bf14a33e9b5c887d1c747278b1d5ff2700130f89f6258d56",
-    "source": "files:11eb8463c5509dc8bf14a33e9b5c887d1c747278b1d5ff2700130f89f6258d56"
+    "sourceContent": "9a5eac16520b0ec1994ac2d36620a422ca72ad686ed50f4148049b95f6ff900c",
+    "source": "files:9a5eac16520b0ec1994ac2d36620a422ca72ad686ed50f4148049b95f6ff900c"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -102,6 +102,12 @@
       }
     },
     "hornbook-integrate": {},
+    "hornbook-maintain": {
+      "report": {
+        "usd": 9999,
+        "samples": 0
+      }
+    },
     "hornbook-recheck": {
       "review": {
         "usd": 9999,
@@ -239,6 +245,12 @@
         }
       },
       "hornbook-integrate": {},
+      "hornbook-maintain": {
+        "report": {
+          "usd": 9999,
+          "samples": 0
+        }
+      },
       "hornbook-recheck": {
         "review": {
           "usd": 9999,
@@ -375,6 +387,12 @@
         }
       },
       "hornbook-integrate": {},
+      "hornbook-maintain": {
+        "report": {
+          "usd": 9999,
+          "samples": 0
+        }
+      },
       "hornbook-recheck": {
         "review": {
           "usd": 9999,
@@ -511,6 +529,12 @@
         }
       },
       "hornbook-integrate": {},
+      "hornbook-maintain": {
+        "report": {
+          "usd": 9999,
+          "samples": 0
+        }
+      },
       "hornbook-recheck": {
         "review": {
           "usd": 9999,
@@ -560,6 +584,7 @@
       "hornbook-conflict": {},
       "hornbook-groom": {},
       "hornbook-integrate": {},
+      "hornbook-maintain": {},
       "hornbook-recheck": {},
       "hornbook-retro": {},
       "hornbook-selftest": {},
@@ -567,11 +592,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.419",
-    "fingerprint": "e4ea82c9f89ae4799df83bda814a3b251411bb42054b08aa9bb3b96aaea73e07",
+    "version": "0.12.420",
+    "fingerprint": "6622ad9ae22f39c75fb11cfafb3e242a7637a3bc4d49afd13bae254de38b1e07",
     "revision": null,
-    "source": "files:11eb8463c5509dc8bf14a33e9b5c887d1c747278b1d5ff2700130f89f6258d56",
-    "sourceContent": "11eb8463c5509dc8bf14a33e9b5c887d1c747278b1d5ff2700130f89f6258d56"
+    "source": "files:9a5eac16520b0ec1994ac2d36620a422ca72ad686ed50f4148049b95f6ff900c",
+    "sourceContent": "9a5eac16520b0ec1994ac2d36620a422ca72ad686ed50f4148049b95f6ff900c"
   },
   "previous": null,
   "history": []

@@ -387,14 +387,21 @@ function dashCohort(p, asked) {
 // The one direction word the page gives for two reported values: `a` set against `b`.
 const direction = (a, b) => (a < b ? 'lower' : a > b ? 'higher' : 'same');
 // DH-1747: whether a direction is good for a tile whose `better` direction is lower or higher; same is neither.
-const verdict = (word, better) => (word === 'same' ? '' : `, <span class="${word === better ? 'better' : 'worse'}">${word === better ? 'better' : 'worse'}</span>`);
+const good = (word, better) => (word === better ? 'better' : 'worse');
+const verdict = (word, better) => (word === 'same' ? '' : `, <span class="${good(word, better)}">${good(word, better)}</span>`);
+// Text a person reads in a hover title: the HTML's tags dropped, its escapes kept, so it stays safe in an attribute.
+const plain = (html) => html.replace(/<[^>]*>/g, '');
 
 // The one comparison of a tile: two reported values set side by side for one direction word and whether it is better.
+// DH-1852: answers the visible change line (`was <before> · better|worse|same`) and the full finding as plain text.
 function finding(now, before, format, better) {
   const [a, b] = [now?.value, before?.value];
   const word = known(a) && known(b) ? direction(a, b) : null;
+  const was = known(b) ? `was ${esc(FORMATS[format](b))}` : '';
   // DH-1474: no earlier value is a fact of the period, not a fault, so it is muted text and not the warning badge.
-  return `<span class="finding">${shown(a, format)} now, ${known(b) ? `${esc(FORMATS[format](b))} before` : '<span class="meta">no earlier data</span>'}${word ? ` · ${word}${verdict(word, better)}` : ''}</span>`;
+  const line = `<span class="tile-change">${was || '<span class="meta">no earlier data</span>'}${word ? ` · ${word === 'same' ? 'same' : `<span class="${good(word, better)}">${good(word, better)}</span>`}` : ''}</span>`;
+  const detail = `${shown(a, format)} now, ${known(b) ? `${esc(FORMATS[format](b))} before` : 'no earlier data'}${word ? ` · ${word}${verdict(word, better)}` : ''}`;
+  return { line, detail: plain(detail) };
 }
 
 const wholeRow = (w, id, key) => (w?.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
@@ -417,7 +424,10 @@ function tiles(p, key, trend, how) {
   return part('metrics-trend', trend.pending, `<p class="dash-how">Headline tiles${how('the-headline-tiles')}<span class="sep" aria-hidden="true">·</span>Six-week trend and release ticks${how('the-six-week-trend-and-release-ticks')}</p><div class="dash-tiles">${TILES.map((t) => {
     const stat = t.get(p.current, key);
     const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
-    return `<div class="tile">${t.question ? `<span class="tile-question">${esc(t.question)}</span>` : ''}<span class="tile-label">${esc(t.label)}</span><span class="tile-value">${shown(stat?.value, t.format)}</span><span class="meta">${esc(note)}</span>${t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : ''}${trend.read ? trendLine(t, trend, key) : ''}</div>`;
+    const compared = t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : null;
+    // DH-1852: the question, finding, sample and six-week caption are the tile's hover text, one per line.
+    const title = [t.question && esc(t.question), compared?.detail, esc(note), trend.read && plain(trendFinding(trendValues(t, trend, key), t.better))].filter(Boolean).join('\n');
+    return `<div class="tile" title="${title}"><span class="tile-label">${esc(t.label)}</span><span class="tile-value">${shown(stat?.value, t.format)}</span>${compared?.line ?? ''}${trend.read ? trendLine(t, trend, key, false) : ''}</div>`;
   }).join('')}</div>${trend.note}`);
 }
 
@@ -474,18 +484,27 @@ function trendFinding(values, better) {
   return `Six weeks: ${word}${size}${verdict(word, better)}, first to last week with a value · ${count}`;
 }
 
-// One tile's six weekly values as a small line: a week whose read is pending or failed, in which the cohort has no row,
-// or whose value is null is a gap, never a zero.
-function trendLine(t, { list, marks }, key) {
-  const values = list.map(({ window: w }) => (w && (t.project || (w.rows ?? []).some((r) => r.cohort === key)) ? t.get(w, key)?.value : null));
-  const [W, H, P] = [180, 48, 6];
-  const x = (i) => (P + (i * (W - 2 * P)) / (WEEKS - 1)).toFixed(1);
+// One tile's six weekly values: a week whose read is pending or failed, in which the cohort has no row, or whose value is
+// null is a gap, never a zero.
+const trendValues = (t, { list }, key) => list.map(({ window: w }) => (w && (t.project || (w.rows ?? []).some((r) => r.cohort === key)) ? t.get(w, key)?.value : null));
+
+// The six weekly values as a small line, with its caption unless `caption` is false (the Metrics tiles put it in their
+// hover title). DH-1852: the line is as wide as its box at a fixed height: x is in percent of the width, y in pixels, so
+// the points stay round; only the series stretches, in a nested SVG, its stroke kept unscaled. Release ticks are short
+// marks at the foot, below the lowest point.
+function trendLine(t, trend, key, caption = true) {
+  const { list, marks } = trend;
+  const values = trendValues(t, trend, key);
+  const [H, R, TICK] = [40, 3, 7];
+  const x = (i) => (3 + (i * 94) / (WEEKS - 1)).toFixed(1);
   const max = Math.max(0, ...values.filter(known)) || 1;
-  const pts = values.map((v, i) => (known(v) ? [x(i), (P + (H - 2 * P) * (1 - v / max)).toFixed(1)] : null));
+  const low = H - TICK - R - 2;
+  const pts = values.map((v, i) => (known(v) ? [x(i), (R + 1 + (low - R - 1) * (1 - v / max)).toFixed(1)] : null));
   const week = (i) => `${dayLabel(utcDate(list[i].since))} to ${dayLabel(utcDate(list[i].since + WEEK_MS - DAY_MS))}`;
-  const ticks = marks.map(({ r, at, week: i }) => `<line class="trend-release" data-week="${i}" x1="${x(i)}" x2="${x(i)}" y1="0" y2="${H}"><title>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(utcDate(at)))}</title></line>`).join('');
-  const dots = pts.map((pt, i) => (pt ? `<circle class="trend-point" data-week="${i}" data-value="${values[i]}" cx="${pt[0]}" cy="${pt[1]}" r="2.5"><title>${esc(week(i))}: ${esc(FORMATS[t.format](values[i]))}</title></circle>` : '')).join('');
-  return `<figure class="trend"><svg class="trend-line" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t.label)} per week, six weeks">${ticks}<path class="trend-series" d="${series(pts)}"/>${dots}</svg><figcaption class="trend-finding">${trendFinding(values, t.better)}</figcaption></figure>`;
+  const ticks = marks.map(({ r, at, week: i }) => `<line class="trend-release" data-week="${i}" x1="${x(i)}%" x2="${x(i)}%" y1="${H - TICK}" y2="${H}"><title>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(utcDate(at)))}</title></line>`).join('');
+  const dots = pts.map((pt, i) => (pt ? `<circle class="trend-point" data-week="${i}" data-value="${values[i]}" cx="${pt[0]}%" cy="${pt[1]}" r="${R}"><title>${esc(week(i))}: ${esc(FORMATS[t.format](values[i]))}</title></circle>` : '')).join('');
+  const line = `<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" width="100%" height="100%"><path class="trend-series" d="${series(pts)}" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<figure class="trend"><svg class="trend-line" width="100%" height="${H}" overflow="visible" role="img" aria-label="${esc(t.label)} per week, six weeks">${ticks}${line}${dots}</svg>${caption ? `<figcaption class="trend-finding">${trendFinding(values, t.better)}</figcaption>` : ''}</figure>`;
 }
 
 // DH-1438: one project's six-week trend for the Overview, from the reads the Metrics view keeps. The cohort is the one the
@@ -734,10 +753,12 @@ table.metrics .source{color:var(--muted);font-size:12px}
 p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .picker .custom{padding:6px 14px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:650;font-size:14px}
 .picker .meta{margin-left:6px;font-size:13px;color:var(--muted)}
-.dash-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0 0 14px}
+.dash-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 14px;margin:0}
 .tile,.dash-panel{display:flex;flex-direction:column;gap:4px;padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0}
 .tile-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .tile-value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.tile{display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:4px;align-content:start;margin:0 0 14px;cursor:default}
+.tile-label{grid-row:1}.tile-value{grid-row:2}.tile-change{grid-row:3;font-size:13px;color:var(--muted)}.tile .trend{grid-row:4}
 .tile .meta,.dash-panel .meta{font-size:12px;color:var(--muted)}
 .dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:14px;margin:0 0 14px}
 .dash-panel{margin:0 0 14px}
@@ -776,17 +797,17 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .release-list li::before{content:"";display:inline-block;width:12px;margin-right:6px;vertical-align:middle;border-top:2px dashed var(--warn)}
 .all-measures{margin:22px 0 12px;font-size:18px}
 .measures-fold>summary{cursor:pointer;margin:0 0 12px;font-weight:600}
-.tile-question,.dash-panel .question{margin:0;font-size:14px;font-weight:650}
+.dash-panel .question{margin:0;font-size:14px;font-weight:650}
 .finding{margin:0;font-size:13px;color:var(--muted)}
-.finding .better,.trend-finding .better{color:var(--ok);font-weight:650}
-.finding .worse,.trend-finding .worse{color:var(--bad);font-weight:650}
+.finding .better,.tile-change .better,.trend-finding .better{color:var(--ok);font-weight:650}
+.finding .worse,.tile-change .worse,.trend-finding .worse{color:var(--bad);font-weight:650}
 .cohort-chart .cohort-model{font-size:14px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
 .cohort-chart .cohort-setup{font-size:12px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .cohort-fold summary{cursor:pointer;font-size:13px;color:var(--muted)}
 .cohort-rest{margin:6px 0 0;padding:0 0 0 18px;font-size:13px}
 table.metrics.compare{min-width:0;table-layout:auto}
-.tile .trend{margin:6px 0 0;display:flex;flex-direction:column;gap:2px}
-.trend-line{width:100%;height:auto;max-height:56px}
+.tile .trend{margin:4px 0 0}
+.trend-line{display:block;width:100%;height:auto}
 .trend-series{fill:none;stroke:var(--accent);stroke-width:2}
 .trend-point{fill:var(--accent)}
 .trend-release{stroke:var(--warn);stroke-dasharray:2 2}

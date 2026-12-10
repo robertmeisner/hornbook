@@ -32,6 +32,11 @@ test('QUICK holds the scans and only existing, distinct test files', () => {
   for (const f of QUICK) assert.ok(/^test\/[^/]+\.test\.mjs$/.test(f) && fs.statSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile(), `${f} is not an existing test file`);
 });
 
+// DH-1819: the two fast size-limit tests that broke or nearly broke lanes on 2026-12-10 stop a lane in its quick tier.
+test('QUICK names the size-limit tests a lane meets first', () => {
+  for (const f of ['test/workflow-about-shipped.test.mjs', 'test/dh-776-node-policy.test.mjs']) assert.ok(QUICK.includes(f), f);
+});
+
 test('hornbook.json sets the check tiers, package.json the quick and changed scripts, and validate accepts them', () => {
   const m = read('hornbook.json');
   assert.deepEqual(m.checkTiers, { quick: { test: 'npm run test:quick' }, full: { test: 'npm test' }, afterFix: { test: 'npm run test:changed' }, singleTest: ['npm', 'test', '--', '{test}'] });

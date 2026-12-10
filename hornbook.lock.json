@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "5bc4911375ba0721659ad9b0818e7f6fbdc28d767a420847908d461bb9d1eee7",
+  "fingerprint": "951fef94a75eb315909146b422dffa82940ebb945edbec7b854de1b9a19358df",
   "components": {
     "archon": {
       "kind": "tool",
@@ -60,23 +60,23 @@
       "source": {
         "type": "github-release",
         "repo": "earendil-works/pi",
-        "constraint": "1.8.0"
+        "constraint": "1.9.0"
       },
-      "version": "1.8.0",
-      "tag": "v1.8.0",
-      "commit": "867444aa64f64a5dd69efe74a620530fa5fd37ea",
+      "version": "1.9.0",
+      "tag": "v1.9.0",
+      "commit": "1a6ac0bd5f435e21e35f1f9314ac24765664820d",
       "assets": {
         "win32-x64": {
           "name": "pi-windows-x64.zip",
-          "sha256": "0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879"
+          "sha256": "932913987c410707e6c9f6aed63492d5ef12415ff1a07507f4d8bb913d500d2e"
         },
         "linux-x64": {
           "name": "pi-linux-x64.tar.gz",
-          "sha256": "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0"
+          "sha256": "fd0226bf0c1d11de33d7915d61fabc06f06c0549e9a5f2d4d936636a0293e842"
         },
         "darwin-arm64": {
           "name": "pi-darwin-arm64.tar.gz",
-          "sha256": "d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4"
+          "sha256": "44f7e12c56ab2e444014dfc1ac5356be074f035d581da2b308514216aa2d38b9"
         }
       },
       "license": "MIT"
@@ -181,9 +181,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-f64d4b3ee568",
+      "version": "local-a34888f3ec1f",
       "snapshot": "content",
-      "treeSha256": "f64d4b3ee56877fdb0a906c394aa91249726c2c0ac9a707e09cecfe457e7f4f3",
+      "treeSha256": "a34888f3ec1f1e1e8d8366303ebd023be1907c4d6cf8fa7065dd7aba8bc0e629",
       "license": "project"
     },
     "delivery": {
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-095b5b225bce",
+      "version": "local-271bfed579e7",
       "snapshot": "content",
-      "treeSha256": "095b5b225bce5e593656a9faacbd666f2b17133ee624fae164baa67971e75d54",
+      "treeSha256": "271bfed579e721d630aad88ff940736cb3cd7b09f39818f58bb19719957baa96",
       "license": "project"
     },
     "workflows": {
@@ -203,9 +203,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-9e99d93caa37",
+      "version": "local-5085c457a9a1",
       "snapshot": "content",
-      "treeSha256": "9e99d93caa3704d5b179020d935371e4be8a18fc8b9cb011b0f278d920f5b65f",
+      "treeSha256": "5085c457a9a12876d2b9abc8e0332dd1d981e8ab06ac0a155b82e206095fb4f8",
       "license": "project"
     },
     "authoring": {

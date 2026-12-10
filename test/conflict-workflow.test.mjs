@@ -391,7 +391,10 @@ test('repair: a resolution that fails a check stays in progress, and the repaire
   assert.equal(r.gate('commits', r.out).status, 0);
 });
 
-test('repair: a failure the repair leaves is handed off naming both failures, the first as earlier', () => {
+// DH-1789: a repaired merge that still fails a check (an exit code in time) is committed for a build, not handed off.
+const buildOf = (r) => JSON.parse(fs.readFileSync(path.join(r.out, 'conflict-build.json'), 'utf8'));
+
+test('repair: a failure the repair leaves is committed for a build naming both failures, the first as earlier', () => {
   const r = run('DH-1');
   assert.equal(r.prepare().stdout.trim(), 'conflict');
   resolveBoth(r);
@@ -400,15 +403,21 @@ test('repair: a failure the repair leaves is handed off naming both failures, th
   assert.equal(check.stdout, 'repair\n', check.stderr);
   assert.deepEqual(repairOf(r).tests, [ALONE], 'the failing test files the check results name');
   const fin = r.finish();
-  assert.equal(fin.status, 1, fin.stdout);
-  assert.match(fin.stderr, /coordinator: check changed failed/);
-  assert.equal(r.git('rev-parse', 'HEAD'), r.head, 'nothing was committed');
-  const handoff = r.handoff();
-  assert.equal(handoff.check.name, 'changed');
-  assert.equal(handoff.earlier.check.name, 'changed');
-  assert.match(handoff.earlier.reason, /check changed failed/);
-  assert.match(handoff.earlier.output, /suite fails/);
-  assert.deepEqual(handoff.earlier.tests, [ALONE]);
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main], 'the repaired merge is committed');
+  assert.equal(fs.existsSync(path.join(r.out, 'conflict-handoff.json')), false);
+  const build = buildOf(r);
+  assert.equal(build.check.name, 'changed');
+  assert.match(build.reason, /check changed failed/);
+  assert.match(build.output, /suite fails/);
+  assert.deepEqual(build.tests, [ALONE]);
+  assert.equal(build.earlier.check.name, 'changed');
+  assert.match(build.earlier.reason, /check changed failed/);
+  assert.match(build.earlier.output, /suite fails/);
+  assert.deepEqual(build.earlier.tests, [ALONE]);
+  assert.match(build.next, /hb run hornbook-task --task DH-1/);
+  assert.equal(r.git('status', '--porcelain'), '');
+  assert.equal(r.gate('commits', r.out).status, 0);
 });
 
 test('a resolution that passes at once is committed by the check step, with the check run once', () => {
@@ -635,6 +644,42 @@ test('delivery of a passed run refuses a missing, mismatched or rerouted host la
   assert.match(deliver({ deliveryLaunch: { task: 'DH-1', branch, route: 'private-key' } }).reason, /workflow route changed since the run was launched/);
   // The matching proof passes; this project has no run branch, which is the next refusal.
   assert.match(deliver({ deliveryLaunch: { task: 'DH-1', branch } }).reason, /run branch is missing/);
+});
+
+// DH-1789: a passed run that committed a repaired merge still failing a check is delivered as any passed run, and its
+// recorded result names the build that comes next. The task script is a fake answering the claim of hb/task/DH-1.
+test('delivery of a passed run that left conflict-build.json pushes the merge and names the build that comes next', async () => {
+  const { conflictDelivery } = await import('../src/archon.mjs');
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-build-'));
+  const origin = path.join(dir, 'origin.git');
+  const project = path.join(dir, 'project');
+  gitIn(dir, 'init', '-q', '--bare', origin);
+  gitIn(dir, 'clone', '-q', origin, project);
+  fs.writeFileSync(path.join(project, 'a.txt'), 'task\n');
+  gitIn(project, 'add', '-A');
+  gitIn(project, 'commit', '-qm', 'task');
+  gitIn(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  const branch = 'hb/hornbook-conflict-1';
+  gitIn(project, 'checkout', '-q', '-b', branch);
+  fs.writeFileSync(path.join(project, 'a.txt'), 'merged\n');
+  gitIn(project, 'commit', '-qam', 'merge');
+  const head = gitIn(project, 'rev-parse', 'HEAD');
+  const run = '00000000-0000-4000-8000-000000000002';
+  fs.mkdirSync(path.join(project, '.hornbook/bin'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.hornbook/runs.jsonl'), `${JSON.stringify({ run, workflow: 'hornbook-conflict', deliveryLaunch: { task: 'DH-1', branch } })}\n`);
+  fs.writeFileSync(path.join(project, '.hornbook/bin/task.mjs'), `process.stdout.write(JSON.stringify({ id: 'DH-1', stage: 'REVIEW', claim: { branch: 'hb/task/DH-1', actor: { id: 'claude:builder' } } }));\n`);
+  const artifacts = path.join(dir, 'artifacts');
+  fs.mkdirSync(artifacts);
+  const record = { run, verdict: 'passed', artifacts, provenance: { task: 'DH-1', branch } };
+  const plain = conflictDelivery(project, record, 'DH-1');
+  assert.equal(plain.delivery.outcome, 'pushed', JSON.stringify(plain.delivery));
+  assert.equal(plain.build, undefined, 'a run that left no conflict-build.json names no build');
+  fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), JSON.stringify({ reason: 'check changed failed on the merged tree', check: { name: 'changed', command: 'x', log: 'conflict-check-changed.log' }, output: 'suite fails' }));
+  gitIn(dir, '--git-dir', origin, 'update-ref', 'refs/heads/hb/task/DH-1', gitIn(project, 'rev-parse', 'HEAD^'));
+  const out = conflictDelivery(project, record, 'DH-1');
+  assert.equal(out.delivery.outcome, 'pushed', JSON.stringify(out.delivery));
+  assert.equal(gitIn(dir, '--git-dir', origin, 'rev-parse', 'refs/heads/hb/task/DH-1'), head, 'hb/task/DH-1 holds the merge');
+  assert.deepEqual(out.build, { check: 'changed', next: 'hb run hornbook-task --task DH-1 --as claude:builder' });
 });
 
 // DH-1701: hb runs the active release's rendered hornbook-conflict on a task branch one release behind, so its provenance

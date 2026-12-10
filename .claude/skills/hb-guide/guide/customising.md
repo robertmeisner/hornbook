@@ -234,17 +234,13 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
    `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shell-guard`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `hornbook.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
 
-4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
+4. **Check the folder before tagging.** Commit your files, then run, from the repository folder:
 
    ```bash
-   hb apply --as <host>:<name>
-   hb sync
-   hb doctor
-   node .claude/skills/sprite-naming/check-sprite-names.mjs
-   hb validate .hornbook/releases/<release id>
+   hb validate --domain .
    ```
 
-   `hb apply` activates the release `<project name>-<version>`; the project name comes from its folder, so the domain's `name` does not become the release id. `hb apply` installs the pinned tools and adds the machine-local entries it can, such as the RTK hook once RTK is installed; running `hb apply` again after `hb tools` adds a hook an earlier activation skipped. `hb sync` does the same for a fresh clone. `hb doctor` lists your skill and plugin rows with `drift none`. The check exits 0 when every name follows the rule and 1 when it lists the names that do not. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. For a release built with provider profiles it also validates each variant under `<profile>/<workflow>` and seeds the union of every profile's required providers and the conventional render's providers into its disposable engine home, and its Claude probe runs without ambient credentials or routing overrides. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`.
+   It runs the folder's tracked `*.test.mjs` files, builds a release in a scratch project that extends the folder, and checks that release, as [Checking a domain harness before tagging](#checking-a-domain-harness-before-tagging) describes. Go on to step 5 only when it exits 0 and prints `"ok": true`.
 
 5. **Commit, tag and push.** Create an empty repository on your git host, such as `owner/2d-game`, and add it as `origin`; the example used a local bare repository (`git init --bare`) for the same steps. The tag is `v` plus the `version` in `hornbook.json`, and it names the commit that consumers pin:
 
@@ -257,7 +253,16 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
    git ls-remote --tags origin
    ```
 
-6. **Install it by its git reference.** In a project folder, set `extends` to the repository's reference, such as `"git:owner/2d-game@0.1"`, and run `hb apply`, `hb sync` and `hb validate .hornbook/releases/<release id>` as in step 4. `@0.1` takes the newest stable 0.1.x tag. `hornbook.lock.json` records both bases under `bases`, each with its `version`, `tag` and `commit`: the domain's tag and commit, and the builder's tag and commit. The example's lock pins `v0.1.0` and `v0.12.38`. Once the release validates, commit the project's `hornbook.json` and `hornbook.lock.json`: step 8 restores from that commit, so it must be made before `hb update`.
+6. **Install it by its git reference.** In a project folder, set `extends` to the repository's reference, such as `"git:owner/2d-game@0.1"`, and run:
+
+   ```bash
+   hb apply --as <host>:<name>
+   hb sync
+   hb doctor
+   hb validate .hornbook/releases/<release id>
+   ```
+
+   `@0.1` takes the newest stable 0.1.x tag. `hb apply` activates the release `<project name>-<version>`; the project name comes from the project's own `hornbook.json`, which `hb init` takes from its folder, so the domain's `name` does not become the release id. `hb apply` installs the pinned tools and adds the machine-local entries it can, such as the RTK hook once RTK is installed; running `hb apply` again after `hb tools` adds a hook an earlier activation skipped. `hb sync` does the same for a fresh clone. `hb doctor` lists your skill and plugin rows with `drift none`. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. For a release built with provider profiles it also validates each variant under `<profile>/<workflow>` and seeds the union of every profile's required providers and the conventional render's providers into its disposable engine home, and its Claude probe runs without ambient credentials or routing overrides. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`. `hornbook.lock.json` records both bases under `bases`, each with its `version`, `tag` and `commit`: the domain's tag and commit, and the builder's tag and commit. The example's lock pins `v0.1.0` and `v0.12.38`. Once the release validates, commit the project's `hornbook.json` and `hornbook.lock.json`: step 8 restores from that commit, so it must be made before `hb update`.
 
 7. **Take base updates on purpose.** Run:
 
@@ -270,7 +275,30 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
 8. **Undo with `hb rollback`.** The previous installed release becomes active. Review settings and pins separately and inspect the working tree before deciding what to keep. To restore the layout after a name change, first reverse the recorded moves. See [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names).
 
-**The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the manifest version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
+**The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the manifest version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. The Hornbook repository keeps its skill, check script and policy line, without the plugin, in `fixtures/domain-2d-game/`, with `skills/sprite-naming/check-sprite-names.test.mjs`, a test of the check script; copy it as a starting point and try `hb validate --domain` on the copy, as in [Checking a domain harness before tagging](#checking-a-domain-harness-before-tagging).
+
+### Checking a domain harness before tagging
+
+`hb validate --domain <folder>` checks a domain harness folder before you tag it, with no project that uses it. A relative `<folder>` is read from the working directory. It runs four steps in order:
+
+1. **Domain tests.** Every `*.test.mjs` file Git tracks in the folder, in one `node --test` call from the folder, limited by the folder's `checkLimitSeconds`, or hb's default check limit when it sets none. A folder with no such file passes this step and says so. Untracked files do not run, so commit a new test first.
+2. **Build.** A release built in a new scratch project under the system temporary folder, whose `hornbook.json` holds only `extends` set to the folder's absolute path, so the release id is the domain's `<name>-<version>`. The scratch project has no lock, so a `git:` base resolves to the newest tag its range takes, as it does for a new project. Any build error, such as a manifest refusal or a component folder that does not exist, fails this step.
+3. **Release check.** `hb validate` of the built release, the same check as `hb validate <release-dir>`: a disposable project and Archon home, `archon validate` of the workflows and one `claude -p` session when the release has plugins. It is skipped, and reported as not run, when the build failed.
+4. **Version tag.** The `version` in the folder's `hornbook.json` against the repository's stable tags of the form `v<major>.<minor>.<patch>`; prerelease tags and tags without the `v` are ignored. It passes, naming the tag to make (`tag v<version>`), when there is no such tag yet or `version` is above the newest one, and it passes when `v<version>` already tags the checked commit. It fails, naming the tag and asking you to raise `version` in `hornbook.json`, when `v<version>` tags another commit or `version` is below the newest tag. It creates no tag and changes no file.
+
+It prints one JSON object, `{ "domain", "release", "ok", "results" }`, where `release` is the built release id (`null` when the build failed) and `results` holds one `{ "name", "ok", "detail" }` per step: `domain tests` (on a failure, the test output), `build` (the release id or the build error), `release check` (the release check's own result) and `version tag` (the tag to make, or the tag that stops it). It exits 0 when every step is ok and 1 otherwise. It refuses with exit 1 and one line on stderr, with nothing built, only when the folder has no readable `hornbook.json` or is not inside a Git work tree; `hb validate --domain` with no folder exits 2 and prints its usage.
+
+**Prerequisite.** The release check runs the Archon the base pins from hb's store, and installs nothing: when that Archon is not in the store, the `archon validate` step fails with `Archon is not installed; run hb tools`. Running `hb tools` in any project on the same pin installs it into the store. The release check also needs the release's Archon providers, as step 6 of [Building a domain harness](#building-a-domain-harness) describes for `hb validate`.
+
+**What it leaves behind.** Nothing in the domain folder or in your Archon home: the scratch project and its build are removed in every case, and the release check uses its own disposable Archon home. A `git:` base the build reads is fetched into hb's store, as any build does.
+
+**A check that calls a script the domain ships.** A check or `checkSetup` can run a script that a skills component of the domain ships. The fixture's check is:
+
+```json
+"checks": { "sprite-names": "node .claude/skills/sprite-naming/check-sprite-names.mjs" }
+```
+
+A skills component installs each skill folder as `.claude/skills/<folder>/` for Claude and `.agents/skills/<folder>/` for Codex, with every file in the folder, so the script sits at `.claude/skills/sprite-naming/check-sprite-names.mjs` in a project that builds for Claude; a project whose `agents` leaves out `claude` has only the `.agents/skills/` copy, so name that path there. A check and `checkSetup` run from the root of the run's worktree, so the path is relative to the project root, and so is any path the script reads, such as `assets/sprites`. The same holds for `checkSetup`, for example `"checkSetup": ["node", ".claude/skills/sprite-naming/setup.mjs"]`. A project that disables the component (`"enabled": false`), removes it (`null`) or replaces its `source` with one that lacks the script installs no such file, so the command fails: the check fails, and a failed `checkSetup` stops the later checks. Such a project sets the same `checks` key to a command of its own, or its own `checkSetup`.
 
 #### Codex hooks from a plugin
 
@@ -445,7 +473,7 @@ A project that already uses the harness often adds its own skills, plugins, chec
 
 **A path on this machine.** The committed `extends` names the folder's path on this machine, first as a path and then as a `git:` reference to it, so other clones of the project cannot build until you publish the domain repository and change the reference to its URL. Publishing it is your own step.
 
-**Feeding changes back.** A later improvement goes into the domain repository, not into each project. While a project extends the folder by its path, make the change there and test it with that project's `hb build`; then commit it in the domain repository and tag a new version, such as `v0.1.1`. Every project that extends it by its `git:` reference takes the change with `hb update` and `hb upgrade`, as in [Building a domain harness](#building-a-domain-harness), step 7.
+**Feeding changes back.** A later improvement goes into the domain repository, not into each project. While a project extends the folder by its path, make the change there and test it with that project's `hb build`; then raise `version` in the domain's `hornbook.json`, such as from `0.1.0` to `0.1.1`, commit it in the domain repository, run `hb validate --domain` (its `version tag` result names the tag to make) and tag that new version, such as `v0.1.1`. Every project that extends it by its `git:` reference takes the change with `hb update` and `hb upgrade`, as in [Building a domain harness](#building-a-domain-harness), step 7.
 To move more of a project's own pieces into the domain later, such as a skill that turned out to suit every project in it, use `hb extract --into`, described in [Moving more components into an existing domain harness](#moving-more-components-into-an-existing-domain-harness).
 
 ### Moving more components into an existing domain harness

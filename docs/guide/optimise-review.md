@@ -1,6 +1,6 @@
 # Hornbook guide: Reviewing the optimisation log
 
-The optimisation log (`hb task optimise`, see [the optimisation log](roles.md#the-optimisation-log)) holds the project's experiments. `hb optimise review` measures each experiment that is due from the project's own run records, writes the result on the entry, and turns a newly failed experiment into an action, so no experiment waits on someone remembering to measure it.
+`hb optimise review` measures each due experiment of [the optimisation log](roles.md#the-optimisation-log) from the project's own run records, writes the result on the entry, and turns a newly failed experiment into an action.
 
 **The command.**
 

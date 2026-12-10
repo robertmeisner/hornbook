@@ -21,14 +21,11 @@ import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../compo
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { composedLines, wordMergeFile } from './wordmerge.mjs';
+import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
-// Word-level merging is for prose only: a word merge of code can compile and still be wrong.
-// shortcut: the file kinds are fixed (Markdown and YAML); make them a project setting when a project needs others.
-const PROSE = /\.(md|ya?ml)$/i;
 
 const home = (project) => statePath(project, 'integration/lane');
 const stateFile = (project) => path.join(home(project), 'current.json');

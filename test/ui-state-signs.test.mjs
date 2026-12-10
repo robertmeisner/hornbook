@@ -91,7 +91,7 @@ test("a run page's Step timings and Flow bars draw a waiting step with the pause
   assert.match(timing, /<span class="sign-icon sign-paused" title="waiting">⏸<\/span>b<\/span>/, 'Step timings: the paused icon');
   assert.match(timing, /class="fill sign-paused"/, 'Step timings: the paused class');
   const bar = body.slice(body.search(/<(?:a|div) class="flow-bar [^"]*"[^>]*data-node="b"/)).split(/<\/(?:a|div)>/)[0];
-  assert.match(bar, /^<(?:a|div) class="flow-bar pos w sign-paused[ "]/, 'Flow bar: the paused class');
+  assert.match(bar, /^<(?:a|div) class="flow-bar pos w kind-[a-z]+ sign-paused[ "]/, 'Flow bar: the paused class');
   assert.ok(bar.includes('<span class="sign-icon sign-paused" title="waiting">⏸</span>'), 'Flow bar: the paused icon');
   assert.ok(!/sign-running|◌/.test(timing + bar), 'not the running sign');
 });

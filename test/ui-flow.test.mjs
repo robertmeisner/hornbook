@@ -42,9 +42,9 @@ const groom = () => ({
 test('lanes', () => {
   const html = flowOf(renderFlow(groom(), 'run'));
   const lanes = [...html.matchAll(/<div class="lane" data-lane="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(lanes, ['Gates', 'Prepare', 'Drafter', 'Structure reviewer', 'Risk reviewer', 'Synthesizer'], 'one lane per name, in first-appearance order, the bookkeeping steps in Gates (DH-1793)');
+  assert.deepEqual(lanes, ['Prepare', 'Drafter', 'Structure reviewer', 'Risk reviewer', 'Synthesizer', 'Checks and gates'], 'one lane per name, in first-appearance order, a bookkeeping step in its own lane (DH-1767)');
   const shown = groom().nodes;
-  const lane = (n) => (n.bookkeeping ? 'Gates' : n.lane);
+  const lane = (n) => n.lane;
   const drawn = bars(html);
   assert.deepEqual(drawn.map((b) => b.id).sort(), shown.map((n) => n.id).sort(), 'one bar or mark per step');
   for (const n of shown) {
@@ -61,7 +61,7 @@ test('lanes', () => {
   assert.equal(renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run').match(/data-lane="([^"]+)"/)[1], 'Steps', 'a step with no lane is in Steps');
 });
 
-// DH-1793: a bookkeeping step is a small mark at its level in the Gates lane, named in its hover text, and an item at
+// DH-1793: a bookkeeping step is a small mark at its level in its own lane (DH-1767), named in its hover text, and an item at
 // its level in the phone list; no disclosure lists them.
 test('bookkeeping in place', () => {
   const html = renderFlow(groom(), 'run', { stepHref: (id) => `?step=${id}` });
@@ -70,8 +70,8 @@ test('bookkeeping in place', () => {
   for (const [id, level] of [['provenance', 0], ['loop-check-r1', 5]]) {
     assert.ok(chart.includes(`data-node="${id}"`), `${id} is in the Flow chart`);
     const mark = barOf(chart, id);
-    assert.match(mark.split('>')[0], /class="flow-bar [^"]*\bdiamond\b/, `${id} is a mark`);
-    assert.match(mark, /data-lane="Gates"/, `${id} sits in the Gates lane`);
+    assert.match(mark.split('>')[0], /class="flow-bar [^"]*\bmark\b/, `${id} is a mark`);
+    assert.match(mark, new RegExp(`data-lane="${groom().nodes.find((n) => n.id === id).lane}"`), `${id} sits in its own lane`);
     assert.match(mark, new RegExp(`data-level="${level}"`), `${id} sits at its level ${level}`);
     assert.ok(!mark.includes('class="name"'), `${id}'s mark shows no name`);
     assert.match(mark, /class="sign-icon sign-done"/, `${id}'s mark shows its state by its sign`);
@@ -159,11 +159,11 @@ test('rounds', () => {
   assert.ok(!html.includes('<details class="round'), 'no old round groups');
 });
 
-test('diamonds and theme', () => {
+test('marks and theme', () => {
   const html = flowOf(renderFlow(cycle(), 'run'));
   // DH-1793: a run's round checks are bookkeeping, so they are marks in place; the bands and the bracket span them too.
   const books = cycle().nodes.filter((n) => n.bookkeeping && n.round < 3).map((n) => n.id);
-  for (const id of books) assert.match(barOf(html, id).split('>')[0], /\bdiamond\b/, `${id} is a mark`);
+  for (const id of books) assert.match(barOf(html, id).split('>')[0], /\bmark\b/, `${id} is a mark`);
   assert.deepEqual(bars(html).map((b) => b.id).sort(), cycle().nodes.filter((n) => n.round !== 3).map((n) => n.id).sort(), 'the not-needed round 3 is not drawn');
   const box = (re) => html.match(re)?.slice(1).map(Number);
   const [w1x, c1] = [varOf(barOf(html, 'work-r1'), 'fx'), barOf(html, 'refine-cycle-check-r1')];
@@ -242,7 +242,7 @@ test('names in full', () => {
       for (const { id } of bars(flow)) {
         const bar = barOf(flow, id), min = pxOf(bar, 'min');
         // DH-1793: a bookkeeping step's mark shows no name.
-        if (!/\bdiamond\b/.test(bar.split('>')[0])) assert.ok(min >= id.length * CHAR_WIDTH, `${id}: --min ${min} holds its name`);
+        if (!/\bmark\b/.test(bar.split('>')[0])) assert.ok(min >= id.length * CHAR_WIDTH, `${id}: --min ${min} holds its name`);
         assert.ok((varOf(bar, 'fw') * track) / 100 >= min, `${id}: its Flow width is at least --min`);
       }
     }
@@ -361,7 +361,7 @@ test('phone', () => {
   assert.ok(pair && pair[2].includes('data-phone="risk-r1"') && pair[1].includes('fl-bracket'), 'the two parallel steps sit under one bracket');
   assert.equal(levels.filter((m) => m[1].includes('fl-bracket')).length, 1, 'only that level is bracketed');
   assert.ok(!list.includes('fl-gates'), 'a run counts no gates line');
-  assert.match(list, /class="fl-step sign-done fl-quiet" data-phone="provenance"/, 'a bookkeeping step is a small item of its own (DH-1793)');
+  assert.match(list, /class="fl-step kind-script sign-done fl-quiet" data-phone="provenance"/, 'a bookkeeping step is a small item of its own (DH-1793)');
   assert.match(FLOW_STYLE, /(^|[}\n])\.flow-list\{display:none/, 'the list is hidden on a wide screen');
   const phone = FLOW_STYLE.slice(FLOW_STYLE.indexOf('@media (max-width:760px){'));
   assert.ok(phone.length > 30, 'a phone rule');
@@ -461,12 +461,14 @@ test('plan cards', () => {
   assert.ok(cardOf(html, 'fix').body.includes(`<span class="pf-if" title="${esc(`runs only if: ${fix.when}`)}">only in some cases</span>`), 'a conditional step says so, its condition on hover');
   assert.ok(!cardOf(html, 'review').body.includes('pf-if'), 'an unconditional step does not');
   const ai = cardOf(html, 'review'), auto = cardOf(html, 'review-head');
-  assert.match(ai.cls, /\bpf-ai\b/);
+  assert.match(ai.cls, /\bkind-ai\b/);
   assert.ok(ai.body.includes(`AI step: ${esc(review.model)}, effort ${esc(review.effort)}`), 'an AI step names its model and effort');
-  assert.match(auto.cls, /\bpf-auto\b/);
+  assert.match(auto.cls, /\bkind-script\b/);
   assert.ok(auto.body.includes('automatic check') && !auto.body.includes('AI step'), 'a script step is an automatic check');
   const rule = (sel) => [...FLOW_STYLE.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].split(',').map((s) => s.trim()).includes(sel)).map((m) => m[2]).join(';');
-  assert.ok(rule('.pf-ai') && rule('.pf-auto') && rule('.pf-ai') !== rule('.pf-auto'), 'automatic checks look different from AI steps');
+  // DH-1767: a kind's face is one rule for a plan card and a run's bar and item.
+  const kind = (k) => [...FLOW_STYLE.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].trim().endsWith(`.fl-step).${k}`)).map((m) => m[2]).join(';');
+  assert.ok(kind('kind-ai') && kind('kind-script') && kind('kind-ai') !== kind('kind-script'), 'automatic checks look different from AI steps');
   assert.ok(!/fm-time|flow-mode|>Time</.test(html), 'a plan offers no Time view');
   assert.match(rule('.pf-card'), /overflow-wrap:anywhere/, 'a card wraps its words, so a phone needs no sideways scroll');
   // Steps of one level sit side by side in one row.

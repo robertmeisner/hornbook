@@ -3615,7 +3615,8 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   }
   if (pending) return retirePending(project, run, id, by, why, now);
   if (paused) {
-    const task = taskOf(run);
+    // listRuns rows (what hb run --retire passes) carry the task as `task`; raw Archon rows only in user_message.
+    const task = typeof run.task === 'string' && run.task ? run.task : taskOf(run);
     let stage = null;
     if (task) {
       try { stage = stageOf(task); } catch (e) { throw new Error(`run ${id} is paused and its task ${task} cannot be read (${String(e.message).split('\n')[0]}); nothing recorded`); }

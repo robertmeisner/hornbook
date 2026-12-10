@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
-import { needsText } from '../src/ui-backlog.mjs';
 import { criterionLine } from '../src/ui-components.mjs';
 import { PANE_SCRIPT, TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
 
@@ -53,7 +52,8 @@ test('header: the id and title as an h2, stage and condition chips, one facts ro
   assert.equal(facts.length, 1, 'one facts row');
   const row = facts[0];
   for (const value of ['high', 'claude:owner', 'codex:w1', '2 children', 'human:robert']) assert.ok(row.includes(value), `the facts row names ${value}: ${row}`);
-  assert.ok(row.includes(needsText(WAITING)), 'the facts row says what the task waits on');
+  // DH-1841: the waiting line leaves out the item's text when it is the task's title.
+  assert.ok(row.includes('waits on human:robert for PO approval') && !row.includes('Pane title'), `the facts row says what the task waits on, without the title: ${row}`);
   for (const id of ['DH-2', 'DH-7', 'DH-8']) assert.ok(row.includes(`<a href="/p/shop/tasks?task=${id}&amp;layout=list">${id}</a>`), `${id} is a link that keeps the layout`);
   assert.match(html, /<a class="stable-link" href="\/p\/shop\/task\/DH-5" title="\/p\/shop\/task\/DH-5">Copy link<\/a>/, 'Copy link is the stable address');
   assert.match(html, /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-5&amp;links=1">Links<\/a>/, 'Links opens the diagram');
@@ -219,14 +219,14 @@ test('long advice: a 900-character advice item shows about 200 characters and it
   const review = sectionOf(pane(showOf({ derived: { advice: [{ receipt: 'g.json', id: 'A1', text: long }, { receipt: 'g.json', id: 'A2', text: short }] } })), 'Review advice');
   const [longLi, shortLi] = listItems(review, 'advice-item');
   const shown = visibleText(longLi);
-  assert.ok(shown.startsWith('advice') && shown.includes('g.json#A1') && shown.includes('Long-Advice-Start'), `severity, receipt and the start show: ${shown}`);
-  assert.ok(shown.length <= 'advice g.json#A1 '.length + 205, `at most about 200 characters show: ${shown.length}`);
+  assert.ok(shown.startsWith('Long-Advice-Start') && shown.endsWith('g.json A1'), `the start shows first, the source after: ${shown}`);
+  assert.ok(shown.length <= ' g.json A1'.length + 205, `at most about 200 characters show: ${shown.length}`);
   assert.ok(!shown.includes('Long-Advice-End'), 'the end is folded');
   const folds = itemFolds(longLi);
   assert.equal(folds.length, 1, `one fold on the item: ${longLi}`);
   assert.match(folds[0], /^<details class="[^"]*"><summary>Show all<\/summary>[^]*Long-Advice-End/, 'a closed Show all holds the rest');
   assert.ok(!shortLi.includes('<details'), `no fold on the short item: ${shortLi}`);
-  assert.ok(visibleText(shortLi).endsWith(short), 'the short item shows whole');
+  assert.equal(visibleText(shortLi), `${short} g.json A2`, 'the short item shows whole, then its source');
 });
 
 test('long criterion: a 900-character criterion shows about 200 characters and folds the rest behind Show all; a short one is unchanged', () => {
@@ -321,7 +321,7 @@ const boardPage = (id) => `${tasksBoard(project, { read: pageRead, selected: id,
 const listPage = (id) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(`task=${id}&layout=list`), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
 
 // The page at `address` with its script run; `pages` answers fetch by address and `fail` makes fetch reject.
-function live(body, address, pages, { paneTop = 10, fail = false, status = 200 } = {}) {
+function live(body, address, pages, { paneTop = 10, fail = false, status = 200, navigator } = {}) {
   const scripts = [...body.matchAll(/<script id="tasks-pane">([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body, paneTop);
@@ -329,7 +329,8 @@ function live(body, address, pages, { paneTop = 10, fail = false, status = 200 }
   const calls = { fetched: [], pushed: [], assigned: [] };
   const win = {
     document: doc, listeners: {},
-    location: { pathname, search: search && `?${search}`, assign: (url) => calls.assigned.push(url) },
+    location: { origin: 'http://127.0.0.1:4317', pathname, search: search && `?${search}`, assign: (url) => calls.assigned.push(url) },
+    ...(navigator ? { navigator } : {}),
     history: { pushState: (state, title, url) => { calls.pushed.push(url); [win.location.pathname, win.location.search] = [url.split('?')[0], url.includes('?') ? `?${url.split('?')[1]}` : '']; } },
     DOMParser: class { parseFromString(html) { return parse(html, paneTop); } },
     fetch: async (url) => { calls.fetched.push(url); if (fail) throw new TypeError('fetch failed'); return { ok: status < 400, status, text: async () => pages[url] }; },
@@ -500,4 +501,76 @@ test('loading pane: the history read shows the sliding bar, a clock from its sta
   history = { history: [] };
   const done = render(at + 9000);
   assert.ok(!done.includes('class="waiting"') && !done.includes('http-equiv="refresh"'), 'a pane whose reads answered shows no signs and does not reload');
+});
+
+// DH-1841: the pane's header shows the run in progress with the card's words, clock and run link, on the board and the
+// list; Close removes the board's pane in place; Copy link copies the full stable address; advice reads words first.
+const header = (body) => /<header class="pane-head">([\s\S]*?)<\/header>/.exec(body)?.[1] ?? assert.fail(`no pane header: ${body}`);
+
+test('DH-1841 live run: a task with a run in progress shows its live line in the pane header on the board and the list', async () => {
+  const run = { id: 'run-dh5-review', status: 'running', workflow_name: 'hornbook-task', current_step_name: 'review-r1', started_at: '2026-12-10T10:00:00.000Z', user_message: 'Backlog task DH-5 (version 1): Pane title' };
+  const ctx = { now: Date.parse('2026-12-10T10:10:32Z'), limits: { paneWaitMs: 0 }, ownRuns: async () => ({ runs: [run] }) };
+  const route = (q) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx, read: async (_, args) => pageRead(args) });
+  for (const [name, q] of [['board', 'task=DH-5'], ['list', 'task=DH-5&layout=list']]) {
+    const head = header(await route(q));
+    assert.match(head, /<a class="card-live" href="\/p\/shop\/workflows\/run\/run-dh5-review" title="Run run-dh5-review"><span class="live-dot" aria-hidden="true"><\/span>building · review-r1 <time class="ticking" datetime="2026-12-10T10:00:00.000Z">10m 32s<\/time><\/a>/, `${name}: the live line in the header: ${head}`);
+    assert.ok(head.indexOf('card-live') > head.indexOf('pane-chips'), `${name}: under the chips`);
+  }
+  assert.ok(!header(pane(showOf())).includes('card-live'), 'no run in progress: no live line');
+});
+
+test('DH-1841 close: a plain click on the board pane\'s Close removes the pane in place and pushes the board address without task', async () => {
+  const bare = tasksHref('shop', {});
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [bare]: boardPage(null) });
+  const { doc, calls } = page;
+  const board = doc.querySelector('.stage-board');
+  const close = doc.querySelector('.task-pane').querySelector('.pane-close');
+  assert.ok(close, 'the board pane has a Close');
+  assert.equal(close.getAttribute('href'), bare);
+  assert.equal(fire(close, 'click'), true, 'the click is taken over');
+  await settle();
+  assert.equal(doc.querySelector('.task-pane'), null, 'the pane is gone');
+  assert.equal(doc.querySelector('.stage-board'), board, 'the board element stays');
+  assert.deepEqual(calls.pushed, [bare], 'the board address is pushed');
+  assert.deepEqual(calls.assigned, [], 'no navigation');
+  const list = await listPage('DH-5');
+  const links = tasksBoard(project, { read: pageRead, selected: 'DH-5', ctx: { now: 0 }, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', links: '1', ...over }) });
+  assert.ok(!list.includes('class="pane-close"') && !links.includes('class="pane-close"'), 'no Close on the list or Links layouts');
+});
+
+test('DH-1841 copy: a plain click on Copy link copies the full stable address and reads Copied; a refused copy reads Copy failed; no clipboard is a link', async () => {
+  const written = [];
+  const copyLink = (page) => page.doc.querySelector('.task-pane').querySelector('.stable-link');
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), {}, { navigator: { clipboard: { writeText: async (t) => { written.push(t); } } } });
+  assert.equal(fire(copyLink(page), 'click'), true, 'the click is taken over');
+  await settle();
+  assert.deepEqual(written, ['http://127.0.0.1:4317/p/shop/task/DH-5'], 'the clipboard holds the origin and the stable address');
+  assert.equal(copyLink(page).textContent, 'Copied');
+  assert.deepEqual([page.calls.assigned, page.calls.fetched, page.calls.pushed], [[], [], []], 'the page stays');
+  const refused = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), {}, { navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } } });
+  fire(copyLink(refused), 'click');
+  await settle();
+  assert.equal(copyLink(refused).textContent, 'Copy failed');
+  assert.deepEqual(refused.calls.assigned, [], 'the page stays');
+  const plain = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), {}, { navigator: {} });
+  assert.equal(fire(copyLink(plain), 'click'), false, 'with no clipboard the browser follows the link');
+});
+
+test('DH-1841 words first: an advice item shows its text, then a muted kind, id and day from its receipt name', () => {
+  const receipt = 'receipts/DH-1157/20261128T220348081Z-grill-434d9bf5.json';
+  const html = pane(showOf({ derived: { advice: [{ receipt, id: 'S1', text: 'Advice-Words-Marker' }, { receipt: 'odd/g.json', id: 'A1', text: 'Odd-Marker' }] } }), { advice: [{ receipt: 'receipts/DH-5/20260102T030405000Z-code-review-abcd1234.json', id: 'C1', text: 'Code-Words-Marker' }] });
+  const [grill, odd] = listItems(sectionOf(html, 'Review advice'), 'advice-item');
+  assert.equal(visibleText(grill), 'Advice-Words-Marker grill S1 · 28 Nov', grill);
+  assert.ok(grill.includes(`<span class="muted advice-source" title="${receipt}#S1">grill S1 · 28 Nov</span>`), `a muted source with the receipt path as its title: ${grill}`);
+  assert.equal(visibleText(odd), 'Odd-Marker g.json A1', 'another receipt name shows its base name and id');
+  const [code] = listItems(sectionOf(html, 'Code-review advice'), 'advice-item');
+  assert.equal(visibleText(code), 'Code-Words-Marker code-review C1 · 2 Jan', code);
+});
+
+test('DH-1841 waiting line: a decision keeps its question; only the task title is left out', () => {
+  const decision = { id: 'DH-5', outcome: 'Decision', result: 'Which layout should we pick?', waitsOn: 'human:robert' };
+  const read = (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? showOf() : args[0] === 'findings' ? { advice: [] } : { history: [] });
+  const body = tasksView({ ...project, needsYou: [decision] }, { read, selected: 'DH-5', ctx: { now: 0 }, href: (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over }) });
+  const row = /<ul class="pane-facts">([\s\S]*?)<\/ul>/.exec(body)?.[1] ?? '';
+  assert.ok(row.includes('waits on human:robert for a decision: Which layout should we pick?'), row);
 });

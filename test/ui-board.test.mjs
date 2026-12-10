@@ -327,7 +327,7 @@ test('cards waiting for a person carry the attention highlight; agent and stage 
   assert.match(BOARD_STYLE, /@media \(prefers-reduced-motion: reduce\)\{\.stage-col\[data-stage=needs-you\] \.stage-card\{animation:none\}/, 'none with reduced motion');
 });
 
-test('the Tasks route reads the runs in progress, finds each run’s task by its journal row or message, and the list asks for none', async () => {
+test('the Tasks route reads the runs in progress, finds each run’s task by its journal row or message, and a list with no pane asks for none', async () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'REFINING', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'IMPLEMENTING', ordinal: 2 }];
   const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
   let asked = 0;
@@ -339,7 +339,12 @@ test('the Tasks route reads the runs in progress, finds each run’s task by its
   assert.ok(!(await route('', async () => ({ error: 'list failed' }))).includes('card-live'), 'an unreadable list leaves the cards plain');
   asked = 0;
   await route('layout=list');
-  assert.equal(asked, 0, 'the list layout reads no runs');
+  assert.equal(asked, 0, 'a list with no pane reads no runs');
+  await route('layout=list&task=DH-2');
+  assert.equal(asked, 1, 'a list with a pane reads them for its live line (DH-1841)');
+  asked = 0;
+  await route('layout=list&links=1');
+  assert.equal(asked, 0, 'the Links layout reads none');
   await route('', ownRuns, true);
   assert.equal(asked, 0, 'while the start report runs (the warm reads of every project), the board reads no runs');
   const journal = { launches: new Map([['r-1', { task: 'DH-1' }]]) };

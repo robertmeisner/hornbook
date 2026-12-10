@@ -1,5 +1,5 @@
 name: hornbook-conflict
-# hb:about Merges the integration branch into a task branch that no longer merges cleanly; one fresh agent resolves the conflicted, carried and task-changed files. Started by hb run hornbook-conflict, or hb pump --land for a lane that ended in a conflict. When the resolved merge fails one check, one more fresh agent repairs it once from that output, and the checks rerun. It makes one checked merge commit.
+# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in; one fresh agent resolves the conflicted, carried and task-changed files. Started by hb run hornbook-conflict or hb pump --land. If the merge fails one check, one more fresh agent repairs it once and the checks rerun; it makes one checked merge commit.
 description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only on a conflict does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge. The check gate runs these checks first; when the agent's resolution fails only a check, not timed out, the merge stays in progress and one more fresh agent repairs it from that check's output, then the final gate runs them again and hands off a second failure naming the first as earlier, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: {{provider}}
 model: {{model}}
@@ -8,7 +8,7 @@ nodes:
   # A task branch one release behind holds older gate scripts than this workflow (DH-1701): the integration head's own
   # .shared folder, extracted under $ARTIFACTS_DIR, checks the release that head holds and records it as integrationHead.
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the run release (on a branch one release behind, the one the integration head holds) and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run started on, so the run can be traced. On a branch one release behind it checks the integration head's release, and records it in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
@@ -26,7 +26,7 @@ nodes:
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files, the carried files and the task's changed files (taskChanged).
   - id: prepare
-    # hb:about Fetches the integration branch, refuses a dirty worktree or a branch that holds it, starts merging the head provenance names (else the tip) and lists the conflicted, carried and task-changed files.
+    # hb:about Starts the merge and finds the clashes. Merges the head provenance names (else the tip), refuses a dirty worktree or a branch that has it, and lists conflicted, carried, task-changed files.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -37,7 +37,7 @@ nodes:
 
   # One fresh agent, only when git left a conflict. It edits the conflicted, carried and task-changed files; the finish gate judges and commits.
   - id: resolve
-    # hb:about Only when prepare found conflicts: one fresh agent edits the conflicted, carried and, where main's change reaches them, task-changed files so each keeps both sides' intent, without committing.
+    # hb:about An AI agent edits the clashing files so each keeps what both sides meant, when there are clashes. It covers conflicted, carried and, where main's change reaches them, task-changed files, uncommitted.
     # hb:lane Resolver
     depends_on: [prepare]
     when: "$prepare.output == 'conflict'"
@@ -67,7 +67,7 @@ nodes:
   # own copy carries the line below.
   # hb:conflict-merged-release-check
   - id: check # hb:gate
-    # hb:about Stages the resolution, refuses edits outside the allowed files, conflict markers or another release, runs the checks and commits the merge; a resolved merge failing a check stays open for repair.
+    # hb:about Checks the resolved merge and saves it when the checks pass. Refuses edits outside the allowed files, conflict markers or another release; a merge failing a check stays open for repair.
     # hb:lane Gates
     depends_on: [prepare, resolve]
     trigger_rule: all_done
@@ -77,7 +77,7 @@ nodes:
 
   # One fresh agent, only when the check gate kept the resolver's merge for a repair. The final gate runs the checks again.
   - id: repair
-    # hb:about Only when the resolved merge failed one check: one fresh agent repairs the conflicted, carried and task-changed files from that check's output, without committing.
+    # hb:about An AI agent fixes the merge when it failed a check. Using that check's output, it repairs the conflicted, carried and task-changed files once, uncommitted.
     # hb:lane Resolver
     depends_on: [check]
     when: "$check.output == 'repair'"
@@ -96,7 +96,7 @@ nodes:
 
   # Runs after a skipped repair too: commits the repaired merge, accepts the check gate's commit or repeats its refusal.
   - id: final-gate # hb:gate
-    # hb:about Commits the repaired merge after the finish checks and checks rerun, accepts the check gate's commit or repeats its refusal; then checks the branch's commits and a clean worktree.
+    # hb:about Saves the repaired merge once the checks pass again. It accepts the check gate's commit or repeats its refusal, then checks the branch's commits and a clean worktree.
     # hb:lane Gates
     depends_on: [check, repair]
     trigger_rule: all_done

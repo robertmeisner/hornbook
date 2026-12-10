@@ -2,7 +2,11 @@
 // returns them. No server, console or browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHAR_WIDTH, FLOW_STYLE, renderFlow, renderRunHeader, renderStepCard, renderTimeBlock } from '../src/ui-flow.mjs';
+import fs from 'node:fs';
+import { escapeHtml as esc } from '../src/ui-components.mjs';
+import { CHAR_WIDTH, FLOW_STYLE, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderTimeBlock } from '../src/ui-flow.mjs';
+import { buildGraph } from '../src/ui-workflows.mjs';
+import { parseDefinition } from '../src/workflow-definitions.mjs';
 
 const MIN = 60_000;
 // One step of the model; its round comes from a `-r<N>` suffix, as buildGraph reads it.
@@ -152,7 +156,6 @@ test('diamonds and theme', () => {
   assert.match(FLOW_STYLE, /var\(--accent\)/, 'and it does use the tokens');
   const linked = renderFlow(cycle(), 'run', { consoleUrl: 'http://127.0.0.1:9/', runId: 'run-1' });
   assert.match(barOf(linked, 'work-r1'), /^<a [^>]*href="http:\/\/127\.0\.0\.1:9\/console\/r\/run-1\?node=work-r1" target="_blank" rel="noopener noreferrer"/, 'a step links its transcript when the console is known');
-  assert.match(renderFlow(cycle(), 'definition'), /<div class="flow definition">/, 'the definition mode marks the chart for dashed steps');
 });
 
 // DH-1457: rows packed per mode, not-needed rounds folded, names never cut.
@@ -315,55 +318,107 @@ test('phone', () => {
   assert.match(phone, /\.flow-list\{display:block\}/, 'and shows the list');
 });
 
-// DH-1426: a definition draws every step pending and dashed, with its model and effort, an if mark for a conditional
-// step and one bracket per cycle with its round limit; the same steps in run mode draw none of these.
-test('definition mode', () => {
-  const pending = { state: 'pending', durationMs: null };
-  const graph = {
-    nodes: [
-      step('load', [], { ...pending, kind: 'exec', bookkeeping: true }),
-      step('work', ['load'], { ...pending, kind: 'loop', model: 'opus', effort: 'xhigh', max: 15 }),
-      ...[1, 2, 3].flatMap((r) => [
-        step(`review-r${r}`, [r === 1 ? 'work' : `loop-check-r${r - 1}`], { ...pending, model: 'sonnet', effort: 'high' }),
-        step(`fix-r${r}`, [`review-r${r}`], { ...pending, model: 'sonnet', when: `$review-r${r}.output == 'fix'` }),
-        step(`loop-check-r${r}`, [`fix-r${r}`], { ...pending, kind: 'exec', bookkeeping: true }),
-      ]),
-    ],
-  };
-  const html = renderFlow(graph, 'definition');
-  assert.match(html, /<div class="flow definition">/);
-  assert.equal(bars(html).length, graph.nodes.length, 'every step is drawn');
-  assert.match(barOf(html, 'work'), /<span class="def-model">opus · xhigh<\/span>/);
-  assert.match(barOf(html, 'fix-r1'), /<span class="def-model">sonnet<\/span>/, 'a model with no effort');
-  assert.ok(!barOf(html, 'load').includes('def-model'), 'a script step has no model');
-  assert.match(barOf(html, 'fix-r2'), /<span class="if-mark" title="runs only if: \$review-r2\.output == &#39;fix&#39;">if<\/span>/);
-  assert.match(barOf(html, 'fix-r2'), /title="[^"]*runs only if: \$review-r2\.output == &#39;fix&#39;/, 'the bar\'s hover names the condition');
-  assert.match(html, /<div class="cycle pos w" data-cycle="loop" [^>]*>loop · limit 3<\/div>/, 'one bracket with the limit and no settled round');
-  assert.ok(!html.includes('settled in round') && !html.includes('class="band'), 'nothing ran');
-  // A bar is as wide as its name, model and if mark need, so nothing is cut.
-  assert.ok(pxOf(barOf(html, 'fix-r1'), 'min') > pxOf(barOf(renderFlow(graph, 'run'), 'fix-r1'), 'min'), 'the extra parts widen the bar');
-  const run = renderFlow(graph, 'run');
-  assert.ok(!run.includes('def-model') && !run.includes('if-mark') && !run.includes('data-cycle='), 'run mode is unchanged');
-});
-
-// DH-1487: a long definition wraps onto stacked strips, each at most two 1,100 px boxes wide with its lane label.
-test('definition width', () => {
+// DH-1487: a long run's Flow wraps onto stacked strips; with no step timing it offers no Time.
+test('long run', () => {
   const ids = Array.from({ length: 28 }, (_, i) => `step-${String(i + 1).padStart(2, '0')}-review`);
-  const graph = { nodes: ids.map((id, i) => step(id, i ? [ids[i - 1]] : [], { state: 'pending', durationMs: null, model: 'claude-opus-5-5', effort: 'xhigh' })) };
-  const html = renderFlow(graph, 'definition');
-  const charts = [...html.matchAll(/class="flow-chart" style="([^"]*)"/g)].map((m) => pxOf(m[1], 'track'));
-  assert.ok(charts.length > 1, `a 28-step chain is drawn in more than one chart (${charts.length})`);
-  for (const track of charts) assert.ok(track + 120 <= 2200, `a chart is ${track + 120} px wide with its label`);
-  assert.deepEqual(bars(html).map((b) => b.id).sort(), ids.slice().sort(), 'every step is drawn once');
-  for (const id of ids) assert.match(barOf(html, id), /<span class="def-model">claude-opus-5-5 · xhigh<\/span>/, `${id} shows its model`);
-  assert.equal(html.match(/continued below/g)?.length, charts.length - 1, 'a continued below line between strips');
-  const edges = [...html.matchAll(/<g class="edge" data-from="([^"]+)" data-to="([^"]+)">/g)];
-  assert.equal(edges.length, ids.length - charts.length, 'no connector crosses from one strip to the next');
-  const levels = [...html.matchAll(/<li class="fl-level[^"]*" data-level="(\d+)"/g)].map((m) => Number(m[1]));
-  assert.deepEqual(levels, ids.map((_, i) => i), 'the phone list keeps one item per level, numbered across strips');
-  assert.equal(barOf(html, ids[27]).match(/data-level="(\d+)"/)[1], '27', 'a bar keeps its level across strips');
-  assert.equal(html.match(/class="flow-mode fm-time"/g).length, 1, 'one Flow and Time switch');
-  const run = renderFlow(graph, 'run');
+  const run = renderFlow({ nodes: ids.map((id, i) => step(id, i ? [ids[i - 1]] : [], { state: 'pending', durationMs: null, model: 'claude-opus-5-5', effort: 'xhigh' })) }, 'run');
   assert.ok([...run.matchAll(/class="flow-chart"/g)].length > 1, 'a run of that chain is drawn as more than one Flow strip');
   assert.ok(!run.includes('fm-time'), 'with no Time radio, since no step ran');
+});
+
+// DH-1688: a plan page is one top-to-bottom column of step cards, the repeating steps framed under their cycle.
+// A plan's graph as the definition page builds it: the installed definition read by buildGraph, each step with its model
+// and effort.
+const planOf = (name) => {
+  const definition = parseDefinition(fs.readFileSync(new URL(`../.archon/workflows/hornbook/${name}/${name}.yaml`, import.meta.url), 'utf8'), name);
+  const byId = new Map(definition.nodes.map((n) => [n.id, n]));
+  const graph = buildGraph({ definition, events: [], run: null, record: null, now: 0 });
+  return { definition, html: renderPlan({ nodes: graph.nodes.map((n) => ({ ...n, model: byId.get(n.id).model, effort: byId.get(n.id).effort })) }) };
+};
+const cards = (html) => [...html.matchAll(/<div class="pf-card ([^"]*)" data-node="([^"]+)" data-lane="([^"]+)"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => ({ cls: m[1], id: m[2], lane: m[3], body: m[4] }));
+const cardOf = (html, id) => cards(html).find((c) => c.id === id);
+// A frame from its opening <li> to its own closing tag.
+const frameOf = (html, name) => {
+  const at = html.indexOf(`<li class="pf-frame" data-cycle="${name}"`);
+  if (at < 0) return null;
+  const re = /<li\b|<\/li>/g;
+  re.lastIndex = at;
+  for (let depth = 0, m; (m = re.exec(html));) if (!(depth += m[0] === '</li>' ? -1 : 1)) return html.slice(at, re.lastIndex);
+  return null;
+};
+const labelOf = (frame) => frame.match(/^<li [^>]*><p class="pf-label">([^<]*)<\/p>/)?.[1];
+// A round step is one card under its name without `-r<N>`; a wait on an earlier round is the cycle repeating, no order.
+const base = (id) => id.replace(/-r\d+$/, '');
+const roundOf = (id) => Number(id.match(/-r(\d+)$/)?.[1] ?? 0);
+
+test('plan order', () => {
+  const { definition, html } = planOf('hornbook-task');
+  const list = cards(html);
+  assert.deepEqual(list.map((c) => c.id), ['provenance', 'implement', 'implement-decision', 'implement-decision-wait', 'implement-continue',
+    'implement-continue-check', 'implement-result', 'verify', 'review-head', 'review', 'save-review', 'fix', 'fix-check', 'review-cycle-check',
+    'review-cycle', 'final-gate'], 'one card per step, a round step once, in the order the steps run');
+  const first = new Map();
+  for (const n of definition.nodes) if (!first.has(base(n.id))) first.set(base(n.id), n);
+  for (const c of list) {
+    const n = first.get(c.id);
+    assert.ok(n.lane && n.about, `${c.id} has a lane and a description in the definition`);
+    assert.equal(c.lane, n.lane, `${c.id} is marked with its lane`);
+    assert.ok(c.body.includes(`<span class="pf-lane">${esc(n.lane)}</span>`), `${c.id} shows its lane word`);
+    assert.ok(c.body.includes(`<p class="pf-about">${esc(n.about)}</p>`), `${c.id} shows its hb:about text`);
+    assert.ok(c.body.includes(`<span class="pf-name">${esc(c.id)}</span>`), `${c.id} shows its name`);
+  }
+  assert.ok(!html.includes('continued below'), 'one flow, no break');
+  assert.ok(!html.includes('flow-chart') && !html.includes('flow-edges'), 'no lane chart and no lines drawn over the steps');
+  // Every shipped plan lists each step after the steps it waits for.
+  for (const name of ['hornbook-task', 'hornbook-groom']) {
+    const plan = planOf(name);
+    const at = new Map(cards(plan.html).map((c, i) => [c.id, i]));
+    assert.equal(at.size, new Set(plan.definition.nodes.map((n) => base(n.id))).size, `${name}: one card per step name`);
+    for (const n of plan.definition.nodes) {
+      for (const d of n.depends_on) {
+        if (roundOf(d) && roundOf(d) < roundOf(n.id)) continue;
+        if (base(d) !== base(n.id)) assert.ok(at.get(base(d)) < at.get(base(n.id)), `${name}: ${base(d)} comes before ${base(n.id)}`);
+      }
+    }
+  }
+});
+
+test('plan cycles', () => {
+  const { html } = planOf('hornbook-task');
+  assert.equal(html.match(/class="pf-frame"/g)?.length, 2, 'one frame per cycle');
+  const review = frameOf(html, 'review-cycle'), fix = frameOf(html, 'fix');
+  assert.ok(review && fix && review.includes(fix), 'the fix cycle is framed inside the review cycle');
+  assert.match(labelOf(review), /^review-cycle\b.*up to 3\b/, 'the review cycle has its own label naming its limit');
+  assert.match(labelOf(fix), /^fix\b.*up to 3\b/, 'and so has the fix cycle');
+  assert.equal(review.match(/class="pf-label"/g).length, 2, 'two label elements, never one over the other');
+  assert.deepEqual(cards(fix).map((c) => c.id), ['fix', 'fix-check']);
+  assert.deepEqual(cards(review).map((c) => c.id), ['review-head', 'review', 'save-review', 'fix', 'fix-check', 'review-cycle-check']);
+  // A plain round with no round check is one `rounds` frame; a step only later rounds hold runs only in some cases.
+  const plain = renderPlan({ nodes: [step('a'), step('fix-r1', ['a']), step('fix-r2', ['fix-r1']), step('resume-r2', ['fix-r2'], { kind: 'exec' }), step('z', ['resume-r2'])] });
+  assert.match(labelOf(frameOf(plain, 'rounds')), /^rounds\b.*up to 2\b/);
+  assert.deepEqual(cards(plain).map((c) => c.id), ['a', 'fix', 'resume', 'z']);
+  assert.match(cardOf(plain, 'resume').body, /<span class="pf-if" title="runs from round 2 on">only in some cases<\/span>/);
+  assert.ok(!renderPlan({ nodes: [step('a'), step('b', ['a'])] }).includes('pf-frame'), 'no round, no frame');
+});
+
+test('plan cards', () => {
+  const { definition, html } = planOf('hornbook-task');
+  const fix = definition.nodes.find((n) => n.id === 'fix-r1'), review = definition.nodes.find((n) => n.id === 'review-r1');
+  assert.ok(fix.when && !review.when);
+  assert.ok(cardOf(html, 'fix').body.includes(`<span class="pf-if" title="${esc(`runs only if: ${fix.when}`)}">only in some cases</span>`), 'a conditional step says so, its condition on hover');
+  assert.ok(!cardOf(html, 'review').body.includes('pf-if'), 'an unconditional step does not');
+  const ai = cardOf(html, 'review'), auto = cardOf(html, 'review-head');
+  assert.match(ai.cls, /\bpf-ai\b/);
+  assert.ok(ai.body.includes(`AI step: ${esc(review.model)}, effort ${esc(review.effort)}`), 'an AI step names its model and effort');
+  assert.match(auto.cls, /\bpf-auto\b/);
+  assert.ok(auto.body.includes('automatic check') && !auto.body.includes('AI step'), 'a script step is an automatic check');
+  const rule = (sel) => [...FLOW_STYLE.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].split(',').map((s) => s.trim()).includes(sel)).map((m) => m[2]).join(';');
+  assert.ok(rule('.pf-ai') && rule('.pf-auto') && rule('.pf-ai') !== rule('.pf-auto'), 'automatic checks look different from AI steps');
+  assert.ok(!/fm-time|flow-mode|>Time</.test(html), 'a plan offers no Time view');
+  assert.match(rule('.pf-card'), /overflow-wrap:anywhere/, 'a card wraps its words, so a phone needs no sideways scroll');
+  // Steps of one level sit side by side in one row.
+  const beside = renderPlan({ nodes: [step('a'), step('b', ['a']), step('c', ['a']), step('d', ['b', 'c'])] });
+  const rows = [...beside.matchAll(/<li class="pf-row( pf-beside)?">([\s\S]*?)<\/li>/g)].map((m) => [Boolean(m[1]), cards(m[2]).map((c) => c.id)]);
+  assert.deepEqual(rows, [[false, ['a']], [true, ['b', 'c']], [false, ['d']]]);
+  assert.equal(renderPlan({ nodes: [] }), '', 'no step, no plan');
 });

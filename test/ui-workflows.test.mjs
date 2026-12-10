@@ -635,7 +635,7 @@ test('another Archon home: the runs in progress of a home the journal names are 
   const row = body.slice(body.indexOf(`data-run="${ID(2)}"`)).split('</tr>')[0];
   assert.match(row, /<span class="chip v-running">Running<\/span>/);
   assert.match(row, /DH-1/, 'the task its launch row names');
-  assert.ok(body.includes('<span class="counter running">2 running</span>'));
+  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
 });
 
 for (const [name, opts, reads] of [

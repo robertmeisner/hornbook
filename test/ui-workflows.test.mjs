@@ -12,8 +12,12 @@ import { openUi } from '../src/ui.mjs';
 import { statePath } from '../src/names.mjs';
 import { LIMITS, WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { duration } from '../src/ui-flow.mjs';
+import { startRunsListing } from '../src/archon.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import {
-  EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
+  EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
 } from './ui-workflow-helpers.mjs';
 
 
@@ -611,6 +615,27 @@ test('no console running: the runs in progress from the run list come first with
   assert.ok(!body.includes('live runs are not shown'), 'no "live runs are not shown" line');
   assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
   assert.equal(s.stub.requests.length, 0, 'no console is read');
+});
+
+// DH-1693: a project whose runs ran under an Archon home of its own. With two fixture homes, each with its own run list
+// (archon-homes-fixture.mjs), and a journal whose launch row names the second, the Workflows page lists the runs in
+// progress of both homes like any other runs, and the second home's run keeps its task from the launch row.
+test('another Archon home: the runs in progress of a home the journal names are listed like any other', async (t) => {
+  const pin = '0.17.1-homes';
+  const s = await start(t, { pin, up: false, extra: { runList: (dir, homes) => startRunsListing(dir, { homes, timeout: 60000 }).wait() } });
+  placeStandIn(toolPath('archon', { version: pin, bin: { [PLATFORM]: 'archon' } }));
+  setEnv(t, 'NODE_OPTIONS', homesShim(path.join(s.b.root, 'stand-in')));
+  const other = path.join(s.b.root, 'own-base', 'hornbook-engines', pin);
+  const listed = (o) => ({ ...runObject({ codebase: { id: 'cb1' }, origin: s.checkout, ...o }), current_step_name: 'implement' });
+  homeRuns(path.join(process.env.ARCHON_HOME, 'hornbook-engines', pin), [listed({ id: ID(1), status: 'running', startedAt: 0 })]);
+  homeRuns(other, [listed({ id: ID(2), status: 'running', startedAt: MIN, message: 'no task named' }), listed({ id: ID(3), status: 'completed', startedAt: 2 * MIN })]);
+  writeJournal(s.dir, s.b, [{ run: ID(2), task: 'DH-1', archonHome: other }]);
+  const body = await page(s.url, '/p/shop/workflows');
+  assert.deepEqual([...body.matchAll(/<tr data-run="([^"]+)"/g)].map((m) => m[1]), [ID(2), ID(1)], 'both homes\' runs in progress, newest first');
+  const row = body.slice(body.indexOf(`data-run="${ID(2)}"`)).split('</tr>')[0];
+  assert.match(row, /<span class="chip v-running">Running<\/span>/);
+  assert.match(row, /DH-1/, 'the task its launch row names');
+  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
 });
 
 for (const [name, opts, reads] of [

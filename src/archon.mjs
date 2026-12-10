@@ -34,7 +34,7 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
-import { archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
+import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
@@ -213,8 +213,10 @@ function engineUsed(project, home, version, listing) {
 }
 
 // The homes one run-list read asks, each with the binary that can read it: the selected engine's home first, then every
-// other created home whose engine has a binary here.
-function listingEntries(project, release) {
+// other created home whose engine has a binary here. DH-1693: `named` adds the homes a caller names (the homes the
+// project's run journal records its launches under, such as a project's own ARCHON_HOME), each read with the binary of
+// the engine its folder names (`<base>/hornbook-engines/<version>`, else the legacy engine).
+function listingEntries(project, release, named = []) {
   const rel = release !== undefined ? release : activeRelease(project);
   const version = rel?.tools?.archon?.version;
   const home = boundHome() ?? engineHome(version);
@@ -224,12 +226,19 @@ function listingEntries(project, release) {
     const bin = engineBinFor(project, h.version);
     if (bin && exists(h.home)) entries.push({ ...h, bin, selected: false });
   }
+  for (const h of named) {
+    const at = path.resolve(h);
+    if (entries.some((e) => path.resolve(e.home) === at) || !exists(at)) continue;
+    const v = path.basename(path.dirname(at)) === ENGINE_DIR ? path.basename(at) : LEGACY_ENGINE;
+    const bin = engineBinFor(project, v);
+    if (bin) entries.push({ home: at, version: v, bin, selected: false, named: true });
+  }
   return entries;
 }
 const listArgs = (limit) => ['workflow', 'runs', '--limit', String(limit), '--json'];
 const listEnv = (entry) => ({ ...archonEnv(entry.version), ARCHON_HOME: entry.home });
-// An uncreated home, or one this project never used, adds no rows; the selected engine's home always counts.
-const usedListings = (project, listed) => listed.filter((e) => e.selected || engineUsed(project, e.home, e.version, e.listing));
+// An uncreated home, or one this project never used, adds no rows; the selected engine's home and a named one always count.
+const usedListings = (project, listed) => listed.filter((e) => e.selected || e.named || engineUsed(project, e.home, e.version, e.listing));
 // A run list is bounded: killed at this, which fails it.
 const LIST_MS = 120000;
 
@@ -394,10 +403,10 @@ export function allRunsListing(project, { limit = 1000, save } = {}) {
 // this process is blocked in a synchronous call. `wait()` awaits the children; `take()` waits for their files without
 // the event loop, for a synchronous caller. Both then apply the checks allRunsListing applies, and answer or throw as it
 // does; a failure to start is thrown by both.
-export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = {}) {
+export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, homes = [] } = {}) {
   let entries, dir, children;
   try {
-    entries = withSaved(project, listingEntries(project), limit, false);
+    entries = withSaved(project, listingEntries(project, undefined, homes), limit, false);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-runs-'));
     // A home answered from its saved listing starts no child.
     children = entries.map(({ entry, saved }, i) => {
@@ -3164,7 +3173,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = { quotaDomain: prep.quotaDomain ?? null, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
+    // DH-1693: the Archon home the run runs under, so hb ui reads its runs from there too.
+    const folder = { quotaDomain: prep.quotaDomain ?? null, ...(plain.ARCHON_HOME && { archonHome: plain.ARCHON_HOME }), ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });

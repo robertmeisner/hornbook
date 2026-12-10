@@ -8,26 +8,26 @@ import { run } from './util.mjs';
 // It reads only: the steps are printed for a person to run, and hb writes no file and changes no git state.
 export const MOVED_KEYS = ['components', 'checks', 'checkSetup', 'limits', 'testBudget', 'archon', 'policy'];
 
-const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-const slash = (p) => p.split(path.sep).join('/');
-const inside = (child, parent) => {
+export const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+export const slash = (p) => p.split(path.sep).join('/');
+export const inside = (child, parent) => {
   const rel = path.relative(parent, child);
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
-const present = (file) => {
+export const present = (file) => {
   try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 };
 // The real path of a path that may not exist yet: its nearest existing parent's real path joined with the rest.
-function realOf(p) {
+export function realOf(p) {
   let dir = p;
   while (!present(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
   try { return path.join(fs.realpathSync(dir), path.relative(dir, p)); } catch { return p; }
 }
-const bump = (version) => version.split('.').map((n, i) => (i === 2 ? Number(n) + 1 : n)).join('.');
-const git = (cwd, args) => run('git', ['-c', 'core.quotepath=off', ...args], { cwd, allowFail: true });
+export const bump = (version) => version.split('.').map((n, i) => (i === 2 ? Number(n) + 1 : n)).join('.');
+export const git = (cwd, args) => run('git', ['-c', 'core.quotepath=off', ...args], { cwd, allowFail: true });
 
 // The local components the project's own file declares, each with its root and the files the release takes from it.
-function localComponents(project, own, causes) {
+export function localComponents(project, own, causes) {
   const out = [];
   for (const [id, c] of Object.entries(own.components ?? {})) {
     if (c?.source?.type !== 'local') continue;
@@ -52,7 +52,7 @@ function localComponents(project, own, causes) {
 
 // Each file the route copies and removes must be committed as it is, so the domain folder, the step 7 removal and the
 // step 5 build hold the same content.
-function uncleanFiles(project, files, causes) {
+export function uncleanFiles(project, files, causes) {
   if (!files.length) return;
   const tracked = new Set(git(project, ['ls-files', '-z', '--', ...files]).stdout.split('\0').filter(Boolean));
   const changed = new Set(git(project, ['status', '--porcelain', '-z', '--ignored', '--', ...files]).stdout.split('\0').filter(Boolean).map((l) => l.slice(3)));

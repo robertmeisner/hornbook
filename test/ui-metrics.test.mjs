@@ -198,7 +198,7 @@ test('ladder case: the effort, class and provider views are separate and labelle
       assert.match(body, /input <strong>1000<\/strong> <span class="unit"><\/span> <span class="meta">sample 5<\/span>/);
       assert.match(body, /<strong>120500<\/strong> <span class="unit">ms<\/span>/);
       assert.match(body, /<span class="gap">missing<\/span> <span class="meta">sample 2<\/span>/, 'a value the report leaves null is named missing');
-      assert.match(body, /1 unknown runs, 0 unknown tasks, 3 mixed tasks and 2 runs outside the selection/);
+      assert.match(body, /1 unknown run, 0 unknown tasks, 3 mixed tasks and 2 runs outside the selection/);
       assert.match(body, /from runs\.jsonl, each run-record\.json and the pinned ledger/);
     }
     const chosen = await ready(at('/p/shop/metrics/provider?step=hornbook-task.review&class=frontier'));

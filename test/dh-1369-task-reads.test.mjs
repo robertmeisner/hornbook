@@ -123,7 +123,7 @@ test('fallback', () => {
     log.setMode(mode);
     assert.deepEqual(answers(), batched, mode);
     assert.deepEqual(log.starts().map((a) => a.slice(0, 2).join(' ')), [
-      'reads --json', 'brief --json', 'list --all', 'list --json', 'start --json', 'optimise list',
+      'reads --json', 'brief --json', 'list --all', 'list --json', 'start --json', 'optimise list', 'history --json',
       'reads --json', 'list --json', 'who --json', 'verify --ref',
       'reads --json', 'list --all', 'history --json', 'brief --json',
     ], mode);

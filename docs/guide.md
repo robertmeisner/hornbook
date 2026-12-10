@@ -154,6 +154,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Hand-over](guide/pump-continuous.md#hand-over)
 - [`guide/pump-total.md`](guide/pump-total.md): `hb pump --total N` sets one limit on all the workflows the pump starts; this page says what takes a place, how answers are held and why `--land` refuses it.
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): This page says which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
+- [`guide/flow.md`](guide/flow.md): the `flow` section of `hb brief`: how many tasks start and land per day, how many wait at VERIFY, an estimate for the open work, and when landing is the bottleneck.
 - [`guide/run-memory-tmp.md`](guide/run-memory-tmp.md): Builds and checks write many temporary files. With many runs at once on one machine those writes can make the disk the bottleneck. So on Linux, hb gives every fresh workflow run a temp folder in memory, and the run's steps and checks write their temporary files there instead of on disk.
   - [The folder](guide/run-memory-tmp.md#the-folder)
   - [When a run keeps its usual temp folder](guide/run-memory-tmp.md#when-a-run-keeps-its-usual-temp-folder)

@@ -294,8 +294,8 @@ test('phone width: a why line holding a long unbreakable token keeps the outcome
 });
 
 // DH-1794: a step link stays on the page: it names its step's card, which the page holds in the pinned panel.
-test('step details in place: every Flow, Time and phone step link is #card-<step>, whose card is in the pinned panel', () => {
-  const body = f.detail;
+test('step details in place: every Flow, Time and phone step link is #card-<step>, whose card is in the pinned panel', async () => {
+  const body = await runPage(9);
   const links = [...body.matchAll(/<a class="(flow-bar|time-bar|fl-step)[^"]*" (?:data-node|data-time-node|data-phone)="([^"]+)"[^>]*href="([^"]*)"/g)].map((m) => ({ kind: m[1], id: m[2], href: m[3] }));
   for (const kind of ['flow-bar', 'time-bar', 'fl-step']) assert.ok(links.some((l) => l.kind === kind), `the page has ${kind} links`);
   assert.ok(!/<(?:a|div) class="(?:flow-bar|time-bar|fl-step)[^>]*href="[^"#]/.test(body), 'no step link loads a page');

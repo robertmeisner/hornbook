@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "8463aea64f6d862dc3c78ce2cd5c129ce55bdeef0cf8a09ba50b8aeccdb829d4",
+  "fingerprint": "9a190111c982a3ee9494d1552df1a6de9ca1a320f8eaf0581a1ea566354a9564",
   "components": {
     "archon": {
       "kind": "tool",
@@ -113,7 +113,7 @@
       "source": {
         "type": "git",
         "repo": "google/elephant-goldfish-model",
-        "constraint": "0.1.1"
+        "constraint": "0.2.0"
       },
       "include": [
         ".claude-plugin/plugin.json",
@@ -125,10 +125,10 @@
         "resources",
         "skills"
       ],
-      "version": "0.1.1",
-      "tag": "v0.1.1",
-      "commit": "dea7761de06ce5b51c177ebb9bba0469f24af5a4",
-      "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "commit": "95a088f4348798a1e0053d026d27d9b4b81ec613",
+      "treeSha256": "7b4c9f135f2a8c7cd2addebc9c4863195cc6fded336b3a6a816c3874899c59e2",
       "license": "Apache-2.0"
     },
     "core": {

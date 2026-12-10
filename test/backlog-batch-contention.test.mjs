@@ -41,15 +41,17 @@ test('ledger contention retries three races, stops at its limit, and reports hoo
   const { root, remote, project } = fixtures.tasks(1);
   const other = clone(root, remote, 'contender');
   const plan = (n) => ({ message: `write ${n}`, changes: new Map([[`notes/${n}`, String(n)]]) });
+  // The rival writes a ledger-wide record, which is every write's own, so its races count against the limit of 5.
+  const rival = (n) => ({ message: `write ${n}`, changes: new Map([[`receipts/_global/${n}`, String(n)]]) });
   let races = 0;
   const result = casWrite(project, (_base, i) => {
-    if (i < 3) casWrite(other, () => plan(`race-${races++}`));
+    if (i < 3) casWrite(other, () => rival(`race-${races++}`));
     return plan('winner');
   });
   assert.equal(result.attempts, 4);
   assert.equal(git(project, 'show', `${result.commit}:notes/winner`), 'winner');
   assert.throws(() => casWrite(project, () => {
-    casWrite(other, () => plan(`race-${races++}`));
+    casWrite(other, () => rival(`race-${races++}`));
     return plan('exhausted');
   }), /contention.*5 attempts/);
   const hook = path.join(remote, 'hooks', 'pre-receive');
@@ -127,17 +129,18 @@ test('hb task record-batch records its receipts once when another writer moves t
   const before = tipOf(project);
   const receipts = (ref) => git(project, 'ls-tree', '-r', '--name-only', ref, 'receipts/DH-1').split('\n').filter((f) => f.includes('-grill-')).length;
   const race = (mode) => ({ nodeArgs: ['--import', pathToFileURL(path.join(import.meta.dirname, 'lock-race.mjs')).href], cli: true, as: 'claude:coord',
-    env: { HB_TEST_RACE: mode, HB_TEST_RACE_OTHER: other } });
+    env: { HB_TEST_RACE: mode, HB_TEST_RACE_OTHER: other, HB_TEST_LEDGER_WAIT_MS: '1' } });
   const r = run(project, ['record-batch', '--file', file], race('once'));
   assert.equal(r.status, 0, r.stderr);
   const tip = tipOf(project);
   assert.equal(receipts(tip), receipts(before) + 1);
   // The rival write is an empty commit under the recorded one: the batch was rebuilt on it, not on the old tip.
   assert.equal(git(project, 'rev-parse', `${tip}^^{tree}`), git(project, 'rev-parse', `${before}^{tree}`));
-  // A ledger that moves on every attempt ends with a plain sentence and status 75, and records nothing.
+  // A ledger that moves on every attempt ends with a plain sentence and status 75, and records nothing. The rival's
+  // empty commits touch no record of DH-1, so the write gives up at the limit for unrelated races and names the last.
   const lost = run(project, ['record-batch', '--file', writeJsonFile(tmp(), 'c.json', { receipts: [{ ...grill, node: 'n2', actor: { ...grill.actor, id: 'archon:r1:n2' } }] })], race('always'));
   assert.equal(lost.status, 75, lost.stderr);
-  assert.equal(lost.stderr.trim(), 'task: contention: the ledger moved during 5 attempts; run the command again');
+  assert.equal(lost.stderr.trim(), `task: contention: the ledger moved during 20 attempts; the last move was ${git(remote, 'rev-parse', 'refs/heads/hb/backlog').slice(0, 12)} "concurrent write"; run the command again`);
   assert.equal(receipts(tipOf(project)), receipts(tip));
 });
 
@@ -173,4 +176,24 @@ test('a locale-sensitive ledger rejection uses the actual C child environment an
   assert.equal(git(project, 'show', `${result.commit}:notes/locale-safe`), 'locale-safe');
   assert.equal(git(remote, 'rev-parse', 'refs/heads/hb/backlog'), result.commit);
   t.diagnostic(`observed Git push child locales: ${JSON.stringify(locales)}; two prepares, one recorded write`);
+});
+
+test('races lost to unrelated writes wait longer each time, 100 ms doubling to 2 s with jitter, up to their own limit of 20', () => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'unrelated');
+  const waits = [];
+  let moved, thrown, prepares = 0;
+  setGitSpawn({ spawn: (command, args, options) => {
+    if (!ledgerPush(command, args) || options.cwd !== project) return cp.spawnSync(command, args, { ...options, windowsHide: true });
+    const res = lostLock(other, ledgerPush(command, args), 'receipts/DH-2/race.txt');
+    moved = res.moved;
+    return res;
+  }, sleep: (ms) => waits.push(ms) });
+  try { casWrite(project, () => { prepares++; return { message: 'mine', changes: new Map([['receipts/DH-1/mine.txt', 'mine']]) }; }); }
+  catch (e) { thrown = e; } finally { setGitSpawn(); }
+  assert.equal(thrown?.contention, true, thrown?.stack);
+  assert.equal(thrown.message, `contention: the ledger moved during 20 attempts; the last move was ${moved.slice(0, 12)} "concurrent write of receipts/DH-2/race.txt"; run the command again`);
+  assert.equal(prepares, 20, 'every attempt is prepared again on the new tip');
+  assert.equal(waits.length, 19);
+  waits.forEach((ms, n) => { const cap = Math.min(2000, 100 * 2 ** n); assert.ok(ms >= cap / 2 && ms <= cap, `wait ${n + 1} of ${ms} ms is outside ${cap / 2} to ${cap} ms`); });
 });

@@ -87,7 +87,7 @@ const fact = (card, name) => card.match(new RegExp(`<dt>${name}</dt><dd>([\\s\\S
 const plain = (html) => html.replace(/<[^>]*>/g, '');
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-test('log: one card per active entry with the option as its title, the id in small text, why and the decision in words, under a legend', async (t) => {
+test('log: one card per active entry with the option as its title, the id in small text, why and the decision in words, with no legend', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const nav = await readPage(at('/p/shop/backlog'));
     assert.match(nav, /<a class="section-link" href="\/p\/shop\/improvements">[\s\S]*?Improvements<\/a>/, 'the navigation names the Improvements view');
@@ -109,11 +109,9 @@ test('log: one card per active entry with the option as its title, the id in sma
     assert.equal(fact(o2, 'Decision'), '<span class="opt-status works">keep</span>');
     assert.equal(fact(o3, 'Decision'), '<span class="opt-status fails">drop</span>');
     assert.equal(fact(o1, 'Decision'), '<span class="opt-status unclear">still measuring</span>');
-    // The legend sits under the page lead, before the log, and explains the decision words and the check date.
-    const legend = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="imp-legend">([\s\S]*?)<\/p>/)?.[1];
-    assert.ok(legend, 'a legend follows the page lead');
-    assert.ok(body.indexOf('<p class="imp-legend">') < body.indexOf('<h2>Optimisation log'));
-    for (const words of ['keep', 'drop', 'still measuring', 'Next check', 'overdue']) assert.ok(legend.includes(words), `the legend explains ${words}`);
+    // DH-1738: no legend paragraph between the page lead and the log; Help explains the decision words instead.
+    assert.match(body, /<p class="lead">[^<]*<\/p>\s*<p class="stable">/, 'the stable link follows the page lead, no legend between');
+    assert.ok(!body.includes('imp-legend'), 'the page holds no legend');
   });
 });
 
@@ -121,19 +119,45 @@ test('log: one card per active entry with the option as its title, the id in sma
 const rulesFor = (style, name) => [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
   .filter(([, sel]) => new RegExp(`\\.${name}(?![\\w-])`).test(sel)).map(([, sel, rule]) => ({ sel: sel.trim(), rule }));
 
-test('layout: no other view\'s flex or grid rule reaches the legend sentence, and a card\'s label column fits its longest label without wrapping', async (t) => {
+test('layout: a card\'s label column fits its longest label without wrapping', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const body = await readPage(at('/p/shop/improvements'));
     const styles = [...body.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
     assert.equal(styles.length, 1, 'the page has one style');
-    const name = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="([\w-]+)">/)?.[1];
-    assert.ok(name, 'the legend paragraph has a class');
-    const legend = rulesFor(styles[0], name);
-    assert.ok(legend.length, `a rule styles .${name}`);
-    for (const r of legend) assert.doesNotMatch(r.rule, /display:\s*(flex|grid|inline-flex)\b/, `${r.sel} leaves the legend ordinary text`);
     const facts = rulesFor(styles[0], 'opt-facts');
     assert.ok(facts.some((r) => r.sel === '.opt-facts' && r.rule.includes('grid-template-columns:max-content minmax(0,1fr)')), 'the label column fits the longest label');
     assert.ok(facts.some((r) => r.sel === '.opt-facts dt' && r.rule.includes('white-space:nowrap')), 'a label never wraps');
+  });
+});
+
+// DH-1738: Help's cards, each More fold as one list of short points ending with a link into the view's manual page.
+const helpCards = (body) => Object.fromEntries([...body.matchAll(/<article class="help-card"><h3><a href="\/p\/shop\/([\w-]+)">([\s\S]*?)<\/article>/g)].map((m) => [m[1], m[2]]));
+
+test('help: every card\'s More is a list of points of at most 400 characters, ending with a link into the manual', async (t) => {
+  await withPage(t, fixture(), async ({ at }) => {
+    const cards = helpCards(await readPage(at('/p/shop/help')));
+    assert.ok(cards.tasks && cards.improvements, 'Help has the Tasks and Improvements cards');
+    let folds = 0;
+    for (const [id, card] of Object.entries(cards)) {
+      const fold = /<details class="more"><summary>More<\/summary>([\s\S]*?)<\/details>/.exec(card)?.[1];
+      if (!fold) continue;
+      folds += 1;
+      assert.match(fold, /^<ul class="help-points">(<li>[\s\S]*?<\/li>)+<\/ul>$/, `${id}: More is one list of points`);
+      assert.ok(!fold.includes('<p>'), `${id}: More holds no paragraph`);
+      const points = [...fold.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => plain(m[1]));
+      assert.ok(points.length > 2, `${id}: More has several points`);
+      for (const point of points) assert.ok(point.length <= 400, `${id}: a point of ${point.length} characters: ${point.slice(0, 60)}`);
+      assert.match(fold, /<li><a class="how-link" href="\/p\/shop\/manual\/[\w-]+#[\w-]+">More in the manual<\/a><\/li><\/ul>$/, `${id}: the last point links its manual page`);
+    }
+    for (const id of ['tasks', 'improvements']) assert.ok(cards[id].includes('<details class="more">'), `the ${id} card folds its long help`);
+    assert.ok(folds >= 2, 'the long help texts fold');
+  });
+});
+
+test('help: the Improvements card explains the decision words and the next-check day', async (t) => {
+  await withPage(t, fixture(), async ({ at }) => {
+    const card = plain(helpCards(await readPage(at('/p/shop/help'))).improvements);
+    for (const words of ['keep means', 'drop means', 'still measuring means', 'Next check is the day', "twice the log's half-life", 'overdue']) assert.ok(card.includes(words), `Help explains ${words}`);
   });
 });
 

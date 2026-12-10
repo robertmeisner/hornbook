@@ -57,16 +57,17 @@ const calmFixture = () => snapshot('ui-tasks-calm', () => {
 
 const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const part = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
-const listOf = (body) => part(body, /<nav class="task-list"[^>]*>([\s\S]*?)<\/nav>/, 'a task list');
+// DH-1687: the list's rows sit in its live part.
+const listOf = (body) => part(body, /<nav class="task-list"[^>]*><div data-live="rows">([\s\S]*?)<\/div><\/nav>/, 'a task list');
 const paneOf = (body) => part(body, /<article class="task-pane">([\s\S]*?)<\/article>/, 'a detail pane');
 const groups = (list) => [...list.matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>([^<]*) <span class="badge">(\d+)<\/span><\/summary><ul class="task-rows">([\s\S]*?)<\/ul><\/details>/g)]
   .map(([, stage, label, count, rows]) => ({ stage, label, count: Number(count), rows }));
 const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span>(?:<span class="cond-chip">([^<]+)<\/span>)?(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
   .map(([, selected, href, id, title, condition, reason]) => ({ selected: Boolean(selected), href, id, title, condition: condition ?? null, reason: reason === undefined ? null : decode(reason) }));
 // DH-1440: the board layout's stage columns as { stage, html }, and the cards marked current in them as [stage, id].
-const stageCols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)">([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
+const stageCols = (body) => [...body.matchAll(/<section class="stage-col(?: shown)?" data-stage="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, stage, html]) => ({ stage, html }));
 const cardIds = (html) => [...html.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]);
-const marked = (body) => stageCols(body).flatMap((c) => [...c.html.matchAll(/<li class="stage-card selected" aria-current="page"><div class="stage-card-head"><a class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => [c.stage, m[1]]));
+const marked = (body) => stageCols(body).flatMap((c) => [...c.html.matchAll(/<li class="stage-card selected" aria-current="page"[^>]*><div class="stage-card-head"><a class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => [c.stage, m[1]]));
 const boardOf = (body) => part(body, /<div class="stage-board[^"]*">([\s\S]*?)<\/div><\/div>(?:<\/div>)?\n?(?:<article|<\/main>|$)/, 'a stage board');
 // DH-1441: a link's address as the browser reads it, and the Board and List switch as { label: [href, current] }.
 const hrefs = (html) => [...html.matchAll(/class="task-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
@@ -127,7 +128,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   const detailRows = rows(listOf(detail));
   assert.equal(detailRows.length, 4, 'the task page holds the whole list');
   assert.deepEqual(detailRows.filter((r) => r.selected).map((r) => r.id), ['DH-1'], "DH-1's row is selected");
-  assert.match(detail, /<li class="task-row selected" aria-current="page"><a class="task-link" href="\/p\/shop\/tasks\?task=DH-1&amp;layout=list">/);
+  assert.match(detail, /<li class="task-row selected" aria-current="page"[^>]*><a class="task-link" href="\/p\/shop\/tasks\?task=DH-1&amp;layout=list">/);
   const pane = paneOf(detail);
   assert.ok(pane.includes('Detail-Description-Marker'), 'the pane shows the description');
   // DH-1288: the text cards render Markdown; links stay inert text and raw HTML is escaped.

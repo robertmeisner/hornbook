@@ -54,7 +54,10 @@ function fixture(dir, { active, moved, pending = () => null, own = () => true, e
   const start = (cmd, argv, opts) => {
     f.started.push({ cmd, argv, opts });
     const child = new EventEmitter();
+    child.pid = 4100 + f.started.length;
+    child.exitCode = null;
     child.unref = () => {};
+    f.child = child;
     setImmediate(() => child.emit('spawn'));
     return child;
   };
@@ -73,6 +76,8 @@ function fixture(dir, { active, moved, pending = () => null, own = () => true, e
       clock: () => f.t,
       sleep: async (ms) => { f.t += ms; f.sleeps += 1; await each(f); },
       readActive: () => f.active, pending: () => pending(f), own, me: () => NEW, env,
+      // The successor takes over at once (DH-1607), so its takeover check makes no wait of its own.
+      probe: async () => ({ pid: f.child?.pid ?? null }), readStatus: () => ({ pid: f.child?.pid, release: f.active.release }),
     },
   });
   return f;

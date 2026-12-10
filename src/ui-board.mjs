@@ -8,6 +8,8 @@
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, howLink, problems, taskLink } from './ui-components.mjs';
+import { duration } from './ui-flow.mjs';
+import { runHref } from './ui-workflows.mjs';
 
 // DH-1371: below 760 px one stage at a time: the stage buttons press one button and mark its column `shown`. DH-1480: the
 // board, marked `picked`, opens with its start stage so marked (boardView).
@@ -32,6 +34,8 @@ export const BOARD_STYLE = `
 .stage-card.selected{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
 .stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn)}
+.stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:12px;text-decoration:none;overflow-wrap:anywhere}
+.stage-card .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-col .fold>summary{padding:4px 2px;font-size:12px}
 .stage-all{display:block;padding:4px 2px;font-size:12px}
@@ -60,6 +64,31 @@ export function readCreated(project) {
   return new Map([...files.values()].filter((f) => f.id && f.created_date).map((f) => [f.id, f.created_date]));
 }
 
+// DH-1685: each task's newest run in progress, from the runs Archon's run list holds for this checkout (ctx.ownRuns,
+// newest start first, as the top bar's running counter reads them, DH-1469): the task its journal launch row names, else
+// the task its message names.
+export function runsByTask(runs, journal) {
+  const out = new Map();
+  for (const run of runs ?? []) {
+    const task = journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1];
+    if (task && !out.has(task)) out.set(task, run);
+  }
+  return out;
+}
+
+const DOING = { 'hornbook-task': 'building', 'harness-task': 'building', 'hornbook-groom': 'grooming', 'harness-groom': 'grooming' };
+
+// DH-1685: a card's live line, linked to the run's page: a pulsing dot (none while the run is paused), what is happening
+// ('building', 'grooming' or another workflow's name), the step and a clock that counts from the run's start (DH-1682).
+export function liveLine(project, run, now) {
+  if (!run) return '';
+  const paused = run.status === 'paused';
+  const what = [DOING[run.workflow_name] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.current_step_name].filter(Boolean).join(' · ');
+  const start = Date.parse(run.started_at);
+  const clock = Number.isFinite(start) ? ` <time class="ticking" datetime="${new Date(start).toISOString()}">${duration(Math.max(0, now - start))}</time>` : '';
+  return `<a class="card-live" href="${runHref(project, run.id)}" title="Run ${esc(run.id)}">${paused ? '' : '<span class="live-dot" aria-hidden="true"></span>'}${esc(what)}${clock}</a>`;
+}
+
 // DH-1578: the line that stands in for what waits on people and agents while the page's start report runs.
 export const LOADING_WAITING = 'Loading what waits on people and agents; this page reloads itself.';
 
@@ -73,8 +102,8 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link
 // to `allHref`; selected: the task whose stage-column card is marked current; href: a card's address for a task id, by
 // default its stable address (DH-1441); loading: the page's start report still runs, so one loading line stands in place of
-// the Needs you and With agents columns (DH-1578).
-export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false }) {
+// the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards.
+export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map() }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id));
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
@@ -84,7 +113,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     const when = age(created.get(t.id), now);
     const tag = t.claimant ? `claimed by ${t.claimant}` : t.condition;
     const on = t.id === selected;
-    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
+    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
   // DH-1480: a narrow window starts on the selected task's stage, else Needs you when it holds a task, else the first
   // stage that does; With agents repeats tasks of the stages, so it is never the start.
@@ -102,11 +131,12 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
-  const waiting = (n) => {
+  // DH-1685: a card waiting for a person carries the brief attention highlight (DH-1682).
+  const waiting = (person) => (n) => {
     const when = age(n.since, now);
-    return `<li class="stage-card"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span></li>`;
+    return `<li class="stage-card${person ? ' attention' : ''}"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
-  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting)), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting))];
+  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting(true))), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting(false)))];
   for (const [stage, list] of groups) {
     if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
     const done = [...list].sort(byOrdinalDesc);

@@ -249,7 +249,7 @@ test('first screen: the outcome block follows the heading, the description is fo
   }
   assert.ok(main.includes('<details class="wf-fold"><summary>About this workflow</summary><p class="wf-about">'), 'the description is a closed fold');
   assert.ok(!/<details class="wf-fold" open/.test(main));
-  assert.match(body, /@media \(max-width:760px\)\{\.outcome-facts div\{grid-template-columns:1fr\}\}/, 'the facts take one column on a phone');
+  assert.match(body, /@media \(max-width:760px\)\{\.outcome-facts div\{grid-template-columns:minmax\(0,1fr\)\}\}/, 'the facts take one column on a phone');
   // Each call is one line: its summary holds the first line only; the full text is folded.
   const calls = stepDetail(body, 'implement').match(/<ol class="calls">([\s\S]*?)<\/ol>/)?.[1] ?? '';
   const heredoc = calls.match(/<li data-call="[^"]*"[^>]*><details><summary>([\s\S]*?)<\/summary><pre>([\s\S]*?)<\/pre><\/details><\/li>/);

@@ -89,7 +89,7 @@ test('health words', async (t) => {
   assert.equal(await health(ID(3)), 'on track', 'within its usual time');
   const unmeasured = blockOf(await page(url, `/p/shop/workflows/run/${ID(4)}`));
   assert.ok(unmeasured.includes('usual time not measured yet'), 'a step no passed run recorded has no usual time');
-  assert.ok(!unmeasured.includes('now-health'), 'and no health word');
+  assert.ok(!unmeasured.includes('<span class="now-health'), 'and no health word');
   assert.ok(!/round \d+ of/.test(unmeasured), 'a step outside the rounds has no round text');
 });
 

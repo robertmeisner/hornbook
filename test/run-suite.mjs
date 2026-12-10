@@ -484,9 +484,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // source modules and mapped text readers, or the whole suite when the base or diff is unusable or the whole union
   // exceeds two thirds of the suite (DH-1239).
   const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
-  const selection = args.length === 1 && args[0] === CHANGED_OPTION ? changedSelection(base, process.cwd(), process.env.HB_QUICK_PASS_TREE) : undefined;
+  const changed = args.length === 1 && args[0] === CHANGED_OPTION;
+  // Only a lane check sets HB_CHANGED_WHOLE_SUITE: it gets the whole suite here, before any selection or the "nothing
+  // changed" exit, so it never runs fewer files and the lane does not run the suite a second time (DH-1782).
+  const laneWhole = changed && Boolean(process.env.HB_CHANGED_WHOLE_SUITE);
+  const selection = !changed ? undefined : laneWhole ? null : changedSelection(base, process.cwd(), process.env.HB_QUICK_PASS_TREE);
   if (selection !== undefined) {
-    if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
+    if (laneWhole) console.log(`${CHANGED_OPTION}: HB_CHANGED_WHOLE_SUITE is set (a lane check), so the whole suite runs`);
+    else if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
     else if (selection.capped) console.log(`${CHANGED_OPTION}: the whole selection is ${selection.union.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
     else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
@@ -503,7 +508,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(problem ?? REFUSAL);
     process.exit(2);
   }
-  // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455).
+  // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455, DH-1782).
   if (selection !== undefined && ranWholeSuite(selection) && process.env.HB_CHANGED_WHOLE_SUITE) fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'the whole suite ran\n');
   const cores = os.availableParallelism();
   // The worker budget of the admitted check this run belongs to, if any (DH-1644); the test process does not get it.

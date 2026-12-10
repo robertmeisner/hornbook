@@ -1,20 +1,20 @@
 name: hornbook-recheck
-# hb:about Rechecks a repaired task version or code head with one fresh, read-only reviewer, so a repair is judged by someone who did not make it. The coordinator starts it with hb run hornbook-recheck after a task or code repair, after a conflict resolution, or when the VERIFY gate asks. It produces a recheck proposal the coordinator confirms by its sha256, and never edits the task, code or ledger.
+# hb:about Has a fresh reviewer look again at a repaired task or code change, so a repair is judged by someone who did not make it. One read-only reviewer checks the repaired task version or code head. Started with hb run hornbook-recheck after a repair, a conflict resolution, or when the VERIFY gate asks; it produces a proposal confirmed by its sha256 and edits no task, code or ledger.
 description: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
 provider: codex
 model: gpt-6.2-sol
 effort: high
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.415 86b59bd602eb0f067e1aaf159584706d4d594c5e8033d5e3aaab1a5e4ff071fd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.416 81d66231b30b6326618a24b99577e245a57fcbc0dc9b0f33adeb24dab2000da5
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
-    # hb:about Fetches the ledger and task branches, captures the target and the selected findings, and copies each source receipt after checking its hash.
+    # hb:about Gathers the repaired work and the problems to recheck, with their evidence. Fetches the ledger and task branches, captures target and findings, and copies each source receipt after checking its hash.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -23,7 +23,7 @@ nodes:
 
   # One fresh reviewer, no earlier conversation and no Jev path. It proposes; the coordinator decides.
   - id: review
-    # hb:about One fresh, read-only reviewer reads the whole target and each open finding, says whether each remains, and adds any new finding.
+    # hb:about A fresh reviewer who cannot edit anything checks whether each problem is fixed and looks for new ones. It reads the whole target and each open finding.
     # hb:lane Reviewer
     provider: claude
     model: "opus"
@@ -93,7 +93,7 @@ nodes:
       For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. A blocker is a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build.
       A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — is a should finding with a proposed follow-up title, not a blocker; data loss, security loss and a broken build still block. Where the covered rule above already decides severity, it still decides, and this bar applies wherever it leaves severity open. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
   - id: save-proposal
-    # hb:about Turns the reviewer's output into proposal.json only when every selected finding appears once, unchanged, with a valid answer.
+    # hb:about Saves the reviewer's answers once every problem has exactly one valid answer. Writes proposal.json only when every selected finding appears once, unchanged.
     # hb:lane Reviewer
     depends_on: [review]
     bash: |
@@ -104,13 +104,13 @@ nodes:
   # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
   # hb run --check <run> --digest <sha256> records the coordinator's recheck.
   - id: final-gate # hb:gate
-    # hb:about Runs even after a failure: checks the harness files, an unchanged backlog/, a still valid proposal.json and a clean worktree.
+    # hb:about A last safety check that runs even after a failure, so nothing is left in a bad state. Checks the harness files, an unchanged backlog/, a still valid proposal.json and a clean worktree.
     # hb:lane Gates
     depends_on: [save-proposal]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.415 86b59bd602eb0f067e1aaf159584706d4d594c5e8033d5e3aaab1a5e4ff071fd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.416 81d66231b30b6326618a24b99577e245a57fcbc0dc9b0f33adeb24dab2000da5
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

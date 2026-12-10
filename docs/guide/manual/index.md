@@ -20,6 +20,7 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 
 - [Overview](overview.md): Needs you, the project summary, Running now, Done, last 24 hours and Quality and cost.
 - [Tasks](tasks.md): the stage columns and a task's page, section by section.
+- [Pipeline](pipeline.md): tasks per stage, the open lane and the reviewed tasks waiting at VERIFY.
 - [Decisions](decisions.md): the project's recorded decisions and one decision's page.
 - [Documents](documents.md): the index, search and a document.
 - [Help](help.md): the page's short guide.

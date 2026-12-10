@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { sweepRunRefs } from '../components/backlog/lib/run-refs.mjs';
 import { storePath } from './names.mjs';
 
 export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
 export const storeDir = (env = process.env) => storePath(userHome(env));
 
-export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nui-doctor.json\nquota.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nreplay-accepted.jsonl\nroute-holds.json\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\nchecks/\ntask-context/\nreplaced/\nprobe-history.jsonl\nengine-listings.json*\nrun-attribution.json*\n';
+export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nui-doctor.json\nquota.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nrun-parks.jsonl\nreplay-accepted.jsonl\nroute-holds.json\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\nchecks/\ntask-context/\nreplaced/\nprobe-history.jsonl\nengine-listings.json*\nrun-attribution.json*\n';
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -103,7 +104,11 @@ export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
   child.on('close', (status) => resolve({ ok: status === 0, status, ...out, error: null }));
 });
 
-export const git = (cwd, ...args) => run('git', args, { cwd, allowFail: true });
+export function git(cwd, ...args) {
+  // An empty run branch ref left by an interrupted start makes every fetch fail with "bad object" (DH-1754).
+  if (args[0] === 'fetch') for (const line of sweepRunRefs(cwd)) console.error(line);
+  return run('git', args, { cwd, allowFail: true });
+}
 
 // A temporary folder holding a worktree records the process that made it, so hb clean keeps that worktree while the
 // process lives and removes it once a kill left it behind (DH-1499). Returns dir.

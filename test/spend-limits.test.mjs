@@ -132,7 +132,7 @@ const dsNode = (nodeId, start, split, cost, state = 'completed') => ({
 
 describe('limits', () => {
   test('defaults, merge over them and validation that names the key', () => {
-    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, countEstimates: false });
+    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, countEstimates: false, deriveStepCaps: true });
     assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
     assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
     for (const v of [0, -1, '10', null, Infinity, NaN, true]) {

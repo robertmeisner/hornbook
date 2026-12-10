@@ -5,7 +5,7 @@
 // them. It shows no question text and offers no action: decisions are made in chat. DH-1603: Quality and cost (the 7-day
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
-import { badge, chip, escapeHtml as esc, howLink, problems, table, taskLink } from './ui-components.mjs';
+import { badge, chip, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
@@ -13,7 +13,8 @@ import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-
 // The report's Needs you kinds as one short action line.
 const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
 
-// DH-1388: each table scrolls sideways in its own box, as the Workflows table does (DH-1372), never the page.
+// DH-1388: each table scrolls sideways in its own box, as the Workflows table does (DH-1372), never the page. The summary
+// never needs to: at phone width each row is a four-column grid under its project's name (OVERVIEW_STYLE).
 const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
 
 const needsCard = (p, item, titles) => `<li class="ov-card">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-title">${esc(titles.get(item.id) ?? '')}</span><span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
@@ -92,8 +93,10 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
   const runRows = runs.flatMap((r) => r.rows);
   const titles = await Promise.all(readable.map((p) => titlesOf(p, read)));
-  const done = readable.flatMap((p, i) => doneRows(p, titles[i]));
-  const needs = readable.flatMap((p, i) => (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])));
+  // DH-1653: a backlog an earlier checkout reads adds no cards or Done rows; the earlier checkout's stand.
+  const once = (p) => !repeatsBacklog(p, readable);
+  const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i]) : []));
+  const needs = readable.flatMap((p, i) => (once(p) ? (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])) : []));
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
   const summary = scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')));
@@ -133,6 +136,7 @@ table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
 table.ov-table th,table.ov-table td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
 table.ov-table th{font-size:13px;font-weight:600;color:var(--muted)}
 table.ov-table .task-link{font-weight:650;text-decoration:none}
+@media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:12px}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .ov-trend{margin:0 0 14px}
 .ov-trend h4{margin:0 0 2px;font-size:14px}
 .ov-trend-cohort{margin:0 0 8px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}

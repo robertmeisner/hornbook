@@ -235,3 +235,14 @@ test('forgetSavedListing changes nothing and throws nothing for a missing or unr
     assert.equal(fs.readFileSync(savedFile(f), 'utf8'), '{ not json');
   } finally { f.restore(); }
 });
+
+// DH-1579: an older release's ignore file may lack the saved listing; the save is then skipped, so the checkout stays clean.
+test('a project whose ignore file does not cover the saved listing gets no saved file and a clean status', () => {
+  const f = fixture();
+  try {
+    writeFile(path.join(f.project, '.harness/.gitignore'), HARNESS_GITIGNORE.split('\n').filter((l) => !l.includes('engine-listings.json')).join('\n'));
+    assert.deepEqual(idsOf(engineListings(f.project)), ['a-1', 'b-1']);
+    const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', '.harness/engine-listings.json'], { cwd: f.project, encoding: 'utf8', windowsHide: true });
+    assert.equal(status, '');
+  } finally { f.restore(); }
+});

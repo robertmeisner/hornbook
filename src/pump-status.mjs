@@ -109,6 +109,8 @@ export function observePump(project, actor, options = {}) {
   const continuous = options.continuous === true;
   let failed = false;
   const fail = () => { failed = true; };
+  // The lock a continuous hand-over keeps (DH-1606): { write, end } until options.reexec(args, held) takes it.
+  let deferred = null;
   const write = (changes = {}) => {
     if (!status) return;
     Object.assign(status, changes);
@@ -143,13 +145,16 @@ export function observePump(project, actor, options = {}) {
     };
     write();
     return (...rest) => {
-      const end = now();
-      write({
-        phase: handoff ? 'handoff' : 'ended', phaseAt: end, endedReason: handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit',
-        landingSince: null, ...(open && { lastCycleAt: end, held, holdsRead: { at: end, workflows: read } }),
-      });
-      status = null;
-      return release(...rest);
+      // The last write, then the release: nothing is written after it.
+      const end = (changes) => {
+        const at = now();
+        write({ phaseAt: at, landingSince: null, ...(open && { lastCycleAt: at, held, holdsRead: { at, workflows: read } }), ...changes });
+        status = null;
+        return release(...rest);
+      };
+      // DH-1606: a continuous pump's hand-over keeps the lock and its status; the hand-over module ends both.
+      if (continuous && handoff) { deferred = { write: (changes) => write({ phaseAt: now(), ...changes }), end }; return; }
+      return end({ phase: handoff ? 'handoff' : 'ended', endedReason: handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit' });
     };
   };
   // The first read starts cycle 1; each later read starts the next cycle, unless it finds hb changed: then the pump
@@ -214,5 +219,9 @@ export function observePump(project, actor, options = {}) {
       wrapped.release = (...args) => tap(io.release, io, args, clear, clear);
     }
   }
-  return pump(project, actor, { ...options, io: wrapped, lock: observedLock, drift: observedDrift, sleep: observedSleep });
+  if (!continuous) return pump(project, actor, { ...options, io: wrapped, lock: observedLock, drift: observedDrift, sleep: observedSleep });
+  const reexec = (args) => { const held = deferred; deferred = null; return options.reexec(args, held); };
+  // A hand-over that never reached reexec still ends its status and releases the lock.
+  return pump(project, actor, { ...options, io: wrapped, lock: observedLock, drift: observedDrift, sleep: observedSleep, reexec })
+    .finally(() => deferred?.end({ phase: 'ended', endedReason: 'error' }));
 }

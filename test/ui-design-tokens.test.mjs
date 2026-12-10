@@ -171,3 +171,87 @@ test("every view carries the backdrop and its family's title photo", () => {
     for (const mode of ['dark', 'light']) assert.ok(html.includes(`<img class="photo-${mode}" src="/hb-ui/photo/${scene}-${mode}.webp"`), `${label}: the ${mode} photo`);
   }
 });
+
+// DH-1859: glass is translucent, so each text colour is measured on the glass (and inner rows on --glass-2 over it)
+// composited over every colour the backdrop shows: the --ground stops, and each colour field at --aura-opacity over
+// them, turned by each scene's hue and along the hue the scroll travels (the grain, at a few per cent, is left out).
+const rgba = (c) => {
+  const m = /^rgba?\(([^)]*)\)$/.exec(c);
+  if (m) { const [r, g, b, a = 1] = m[1].split(',').map(Number); return [r, g, b, a]; }
+  let h = c.slice(1);
+  if (h.length === 3) h = [...h].map((x) => x + x).join('');
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).concat(1);
+};
+const over = (top, bottom) => [0, 1, 2].map((i) => top[i] * top[3] + bottom[i] * (1 - top[3])).concat(1);
+const hex = (c) => `#${c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+// The CSS hue-rotate() matrix (Filter Effects), clamped to the colour range.
+function hueRotate([r, g, b, a], deg) {
+  const t = (deg * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+  const m = [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928,
+    0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283,
+    0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072];
+  return [0, 3, 6].map((i) => Math.min(255, Math.max(0, m[i] * r + m[i + 1] * g + m[i + 2] * b))).concat(a);
+}
+
+test('every Light and Dark text colour reaches WCAG AA on the glass over each backdrop colour', () => {
+  const scenes = [0, ...[...style.matchAll(/\.backdrop\[data-scene=[a-z]+\]\{--scene-hue:(-?\d+)deg\}/g)].map((m) => Number(m[1]))];
+  const travel = Number(/@keyframes hb-hue\{[^}]*\}to\{filter:hue-rotate\(calc\(var\(--scene-hue,0deg\) \+ (\d+)deg\)\)\}\}/.exec(style)?.[1]);
+  assert.ok(scenes.length > 1 && travel > 0, `the scene hues (${scenes}) and the scroll hue travel (${travel}deg) are read from the style`);
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) {
+    const stops = (set['--ground'] ?? '').match(/#[0-9a-f]{3,6}\b/g) ?? [];
+    assert.ok(stops.length >= 2, `${name} --ground is a gradient of colours`);
+    const aura = Number(set['--aura-opacity']);
+    assert.ok(aura > 0, `${name} shows its colour fields`);
+    const backdrop = stops.map(rgba).flatMap((g) => [g, ...['--chroma-1', '--chroma-2', '--chroma-3'].map((k) => over([...rgba(set[k]).slice(0, 3), aura], g))]);
+    for (const hue of scenes.flatMap((h) => [h, h + travel / 2, h + travel])) {
+      for (const colour of backdrop.map((c) => hueRotate(c, hue))) {
+        const glass = over(rgba(set['--glass']), colour);
+        for (const [surface, ground] of [['--glass', glass], ['--glass-2', over(rgba(set['--glass-2']), glass)]]) {
+          for (const fg of ['--text', '--muted', '--accent', '--warn', '--done', '--trouble-text']) {
+            const ratio = contrast(set[fg], hex(ground));
+            assert.ok(ratio >= 4.5, `${name} ${fg} on ${surface} over ${hex(colour)} (hue ${hue}deg) is ${ratio.toFixed(2)}:1, under 4.5:1`);
+          }
+        }
+      }
+    }
+  }
+});
+
+// The style's rules outside the scroll guard, each as [selectors, declarations], selectors split at top-level commas.
+function rules(css) {
+  return [...css.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim().split(/,(?![^(]*\))/).map((s) => s.trim()), m[2]]);
+}
+
+test('the backdrop moves slowly, and reduced motion stops every animation the style declares', () => {
+  const guard = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
+  const at = style.indexOf(guard);
+  const end = style.indexOf('}}', style.indexOf('hb-reveal linear both', at)) + 2;
+  const outside = style.slice(0, at) + style.slice(end);
+  const reduce = new Set((/@media \(prefers-reduced-motion: reduce\)\{([^{]*)\{animation:none\}/.exec(style)?.[1] ?? '').split(/,(?![^(]*\))/));
+  const animated = rules(outside.replace(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g, ''))
+    .filter(([, body]) => /(?:^|;)animation:(?!none)/.test(body));
+  assert.ok(animated.length >= 5, `the style declares its animations: ${animated.map(([s]) => s).join(' | ')}`);
+  for (const [selectors] of animated) for (const s of selectors) assert.ok(reduce.has(s), `reduced motion stops ${s}`);
+  // Every time-based backdrop animation, inside the guard or not, runs 20 seconds or longer.
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) {
+    const backdrop = rules(style).filter(([selectors, body]) => selectors.some((s) => /^\.(?:backdrop|aura|streaks|grain)/.test(s)) && /(?:^|;)animation:(?!none)/.test(body));
+    assert.ok(backdrop.length >= 2, 'the backdrop has animations');
+    for (const [selectors, body] of backdrop) {
+      for (const item of /(?:^|;)animation:([^;]*)/.exec(body)[1].split(/,(?![^(]*\))/)) {
+        const time = /\s(var\(--[\w-]+\)|\d*\.?\d+m?s)(?=\s|$)/.exec(item)?.[1];
+        if (!time) { assert.match(body, /animation-timeline:/, `${selectors}: ${item} without a duration follows the scroll`); continue; }
+        const value = time.startsWith('var(') ? set[time.slice(4, -1)] : time;
+        const seconds = value?.endsWith('ms') ? parseFloat(value) / 1000 : parseFloat(value);
+        assert.ok(seconds >= 20, `${name} ${selectors}: ${item.trim()} runs ${value}, under 20s`);
+      }
+    }
+  }
+});
+
+test('the backdrop is drawn without an image address', () => {
+  const backdrop = page.slice(page.indexOf('<div class="backdrop"'), page.indexOf('<div class="app">'));
+  assert.ok(backdrop.includes('<i class="grain"></i>'), 'the backdrop carries the grain');
+  assert.ok(!backdrop.includes('url('), `the backdrop markup names no url(): ${backdrop}`);
+  const grain = /\n\.grain\{([^}]*)\}/.exec(style)?.[1] ?? '';
+  assert.match(grain, /repeating-(?:radial|conic)-gradient\(/, 'the grain is drawn from gradients');
+});

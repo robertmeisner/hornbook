@@ -97,7 +97,8 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 @keyframes hb-drift{to{transform:translate3d(7vmax,5vmax,0) scale(1.12)}}
 .streaks{position:absolute;inset:-25% -40%;opacity:var(--streak-opacity);transform:rotate(-12deg);background:linear-gradient(90deg,transparent,var(--chroma-1),transparent) 8% 18%/34% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 72% 31%/28% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-2),transparent) 26% 57%/42% 2px no-repeat,linear-gradient(90deg,transparent,var(--chroma-4),transparent) 88% 74%/24% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 40% 88%/30% 1px no-repeat;animation:hb-streak 38s linear var(--drift-at,0s) infinite alternate}
 @keyframes hb-streak{from{transform:rotate(-12deg) translate3d(-4%,0,0)}to{transform:rotate(-12deg) translate3d(4%,0,0)}}
-.grain{position:absolute;inset:0;width:100%;height:100%;opacity:var(--grain-opacity);mix-blend-mode:overlay}
+/* The grain is fine rings and rays from off-grid centres whose interference reads as noise; gradients only, no image address. */
+.grain{position:absolute;inset:0;opacity:var(--grain-opacity);mix-blend-mode:overlay;background:repeating-radial-gradient(circle at 13% 27%,#000 0 .6px,transparent .6px 2.1px),repeating-radial-gradient(circle at 71% 64%,#fff 0 .6px,transparent .6px 1.7px),repeating-conic-gradient(from 17deg at 41% 83%,#000 0 .7deg,transparent 0 1.9deg,#fff 0 2.4deg,transparent 0 3.1deg)}
 .view-photo{position:absolute;z-index:-1;top:0;right:0;transform-origin:100% 0;width:min(76%,1120px);height:clamp(200px,21vw,300px);overflow:hidden;pointer-events:none;-webkit-mask-image:linear-gradient(to left,#000 35%,transparent 94%),linear-gradient(to bottom,#000 40%,transparent);-webkit-mask-composite:source-in;mask-image:linear-gradient(to left,#000 35%,transparent 94%),linear-gradient(to bottom,#000 40%,transparent);mask-composite:intersect}
 .view-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:var(--photo-opacity)}
 .view-photo .photo-dark,:root[data-theme=dark] .view-photo .photo-light{display:none}
@@ -392,7 +393,7 @@ ${NOTICE}
 ${THEME_SCRIPT}
 <style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
 <body>
-<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><svg class="grain" preserveAspectRatio="none"><filter id="hb-grain"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#hb-grain)"/></svg></div>
+<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
 <div class="app">
 <aside class="sidebar">
 ${BRAND}

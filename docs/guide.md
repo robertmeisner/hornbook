@@ -145,16 +145,21 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/ui-pipeline.md`](guide/ui-pipeline.md): This page describes the Pipeline view at `/p/<project>/pipeline`: tasks per stage and where work piles up, the open lane's tasks on one track, and the reviewed tasks waiting at VERIFY, ready or in conflict groups.
 - [`guide/ui-manual.md`](guide/ui-manual.md): This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
 - [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change.
-- [`guide/ui-not-found.md`](guide/ui-not-found.md): what a stale link to a missing run, task, decision, workflow, project or page shows: a 404 inside the frame that names what is missing and links back to its view.
+- [`guide/ui-not-found.md`](guide/ui-not-found.md): A stale link to a missing run, task, decision, workflow, project or page shows a 404 inside the hb ui frame that names what is missing and links back to its view.
 - [`guide/monitor.md`](guide/monitor.md): Several chats can work on one project. Each one needs to learn what happened while it was closed, without taking those updates away from the other chats. The project event feed keeps what happened, and every chat reads it from a bookmark of its own.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)
   - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous` is a pump with no cycle limit; this page says how it ends, hands over and is stopped, and what a restart clears.
   - [Hand-over](guide/pump-continuous.md#hand-over)
-- [`guide/pump-total.md`](guide/pump-total.md): `hb pump --total N`, one limit on all the workflows the pump starts: what takes a place, held answers, and why `--land` refuses it.
+- [`guide/pump-total.md`](guide/pump-total.md): `hb pump --total N` sets one limit on all the workflows the pump starts; this page says what takes a place, how answers are held and why `--land` refuses it.
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): This page says which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
-- [`guide/run-memory-tmp.md`](guide/run-memory-tmp.md): on Linux a fresh workflow run's temp folder lives in memory under `/dev/shm`: [The folder](guide/run-memory-tmp.md#the-folder), [When a run keeps its usual temp folder](guide/run-memory-tmp.md#when-a-run-keeps-its-usual-temp-folder), [Cleanup](guide/run-memory-tmp.md#cleanup), [Turning it off](guide/run-memory-tmp.md#turning-it-off) and [Risks](guide/run-memory-tmp.md#risks).
+- [`guide/run-memory-tmp.md`](guide/run-memory-tmp.md): Builds and checks write many temporary files. With many runs at once on one machine those writes can make the disk the bottleneck. So on Linux, hb gives every fresh workflow run a temp folder in memory, and the run's steps and checks write their temporary files there instead of on disk.
+  - [The folder](guide/run-memory-tmp.md#the-folder)
+  - [When a run keeps its usual temp folder](guide/run-memory-tmp.md#when-a-run-keeps-its-usual-temp-folder)
+  - [Cleanup](guide/run-memory-tmp.md#cleanup)
+  - [Turning it off](guide/run-memory-tmp.md#turning-it-off)
+  - [Risks](guide/run-memory-tmp.md#risks)
 - [`guide/groom-hold.md`](guide/groom-hold.md): `hb task groom-hold` holds a REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
   - [The command](guide/groom-hold.md#the-command)
   - [What it shows](guide/groom-hold.md#what-it-shows)
@@ -184,11 +189,11 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [The report and the proposals](guide/retro.md#the-report-and-the-proposals)
   - [Filing](guide/retro.md#filing)
   - [What it never does](guide/retro.md#what-it-never-does)
-- [`guide/maintain.md`](guide/maintain.md): the read-only `hornbook-maintain` workflow, started by hand with `hb run hornbook-maintain --as <you>`, which proposes fixes for what fills the disk and for overdue upkeep, keeps those whose proofs pass and writes `maintenance-report.md`; it changes nothing.
+- [`guide/maintain.md`](guide/maintain.md): The read-only `hornbook-maintain` workflow, started by hand with `hb run hornbook-maintain --as <you>`, proposes fixes for what fills the disk and for overdue upkeep, keeps those whose proofs pass and writes `maintenance-report.md`; it changes nothing.
   - [Running it](guide/maintain.md#running-it)
   - [What it reads](guide/maintain.md#what-it-reads)
   - [Proofs and tiers](guide/maintain.md#proofs-and-tiers)
-  - [Keeping a folder](guide/maintain.md#keeping-a-folder): an empty `.hb-keep` file keeps a folder and everything below it out of every proposal
+  - [Keeping a folder](guide/maintain.md#keeping-a-folder)
   - [The report](guide/maintain.md#the-report)
   - [What it never does](guide/maintain.md#what-it-never-does)
 - [`guide/updating.md`](guide/updating.md): This page covers shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
@@ -203,7 +208,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Taking it out again](guide/uninstall.md#taking-it-out-again)
     - [Legacy uninstall transcript](guide/uninstall.md#legacy-uninstall-transcript)
   - [Removing it](guide/uninstall.md#removing-it)
-- [`guide/run-records.md`](guide/run-records.md): how much disk the project's run records use, as `hb doctor` shows it.
+- [`guide/run-records.md`](guide/run-records.md): This page says how much disk the project's run records use, as `hb doctor` shows it.
   - [The run records line](guide/run-records.md#the-run-records-line)
   - [The archon.db lines](guide/run-records.md#the-archondb-lines)
   - [In hb doctor --json](guide/run-records.md#in-hb-doctor---json)
@@ -227,7 +232,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Restoring only the media a check needs](guide/media-storage.md#restoring-only-the-media-a-check-needs)
   - [Keeping evidence citable](guide/media-storage.md#keeping-evidence-citable)
   - [Sparse run worktrees](guide/media-storage.md#sparse-run-worktrees)
-  - [Artifact store](guide/media-storage.md#artifact-store): `hb store put`, `get` and `verify` keep a large file once by its SHA-256 for every worktree of the clone
+  - [Artifact store](guide/media-storage.md#artifact-store)
 - [`guide/models.md`](guide/models.md): This page covers spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Spend limits](guide/models.md#spend-limits)
   - [Context compaction in steps](guide/models.md#context-compaction-in-steps)

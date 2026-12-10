@@ -1,5 +1,7 @@
 # Hornbook guide: Maintenance
 
+The read-only `hornbook-maintain` workflow, started by hand with `hb run hornbook-maintain --as <you>`, proposes fixes for what fills the disk and for overdue upkeep, keeps those whose proofs pass and writes `maintenance-report.md`; it changes nothing.
+
 The `hornbook-maintain` workflow finds what fills the disk and which upkeep is overdue, and proposes a fix for each item. Every proposal is measured again by a guard and kept only when its proofs pass, so the report lists only fixes that are safe to apply as written. The run changes nothing: the coordinator reads the report and applies the proposals it accepts. [Workflows explained](../workflows.md#hornbook-maintain-propose-disk-and-upkeep-maintenance) shows its steps.
 
 ## Running it

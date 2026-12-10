@@ -144,7 +144,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): This page describes the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
 - [`guide/ui-pipeline.md`](guide/ui-pipeline.md): This page describes the Pipeline view at `/p/<project>/pipeline`: tasks per stage and where work piles up, the open lane's tasks on one track, and the reviewed tasks waiting at VERIFY, ready or in conflict groups.
 - [`guide/ui-manual.md`](guide/ui-manual.md): This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the "How this works" links that lead to it.
-- [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change. Records (Decisions, Documents, Setup and Improvements) use none of them, except Setup's waiting place below.
+- [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change.
 - [`guide/monitor.md`](guide/monitor.md): Several chats can work on one project. Each one needs to learn what happened while it was closed, without taking those updates away from the other chats. The project event feed keeps what happened, and every chat reads it from a bookmark of its own.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)

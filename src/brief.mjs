@@ -586,6 +586,15 @@ function monitorLine(m) {
   return `monitor: running (process ${m.monitor.pid}), pump ${m.pump.state} (${m.pump.reason}), last cycle ${m.lastCycleAt ?? 'none'}, last output ${out}`;
 }
 
+// DH-1758: the pump's state from the same read as the monitor line, and how a live pump was started.
+function pumpLine(m) {
+  if (m.unavailable) return `pump: unavailable (${m.unavailable})`;
+  const line = `pump: ${m.pump.state} (${m.pump.reason})`;
+  if (['stopped', 'unavailable'].includes(m.pump.state) || !m.settings) return line;
+  const { builds, grooms, land } = m.settings;
+  return `${line}; builds ${builds ?? 'unknown'}, grooms ${grooms}, ${land ? 'landing' : 'not landing (started without --land)'}`;
+}
+
 // --- the brief ---
 
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
@@ -849,7 +858,7 @@ export function briefText(result, now = new Date().toISOString()) {
   else if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
-  if (result.monitor) lines.push(monitorLine(result.monitor));
+  if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor));
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active, now));

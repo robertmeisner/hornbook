@@ -34,7 +34,7 @@ test('running: a monitor answering 4242 and no pump give the running line, and -
   assert.deepEqual(JSON.parse(JSON.stringify(result)).monitor, {
     monitor: { state: 'running', pid: 4242, lastPollAt: null },
     pump: { state: 'stopped', reason: 'no pump has run', holds: [], unknown: [] },
-    lastCycleAt: null, lastOutput: null,
+    lastCycleAt: null, lastOutput: null, settings: null,
   });
   // A caller that passes no monitor gets the parts as before.
   assert.equal('monitor' in briefed(), false);

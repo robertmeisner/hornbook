@@ -6,7 +6,7 @@ The Tasks view shows every task of the project on a board of [stage](glossary.md
 
 ### What it shows
 
-Every task as a compact card in the column of its stage: first Needs you and With agents, then IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. A card shows the task's id, title and age, and who [claimed](glossary.md#claim) it or its condition, such as PAUSED. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a counting clock; Needs you cards flash a brief highlight. Each column shows 8 cards and folds the rest; Done shows its newest 8 and links to all of them. On a narrow screen one column shows at a time, with a button per stage. Until the page's first report answers, one loading line stands in for Needs you and With agents and the page reloads itself.
+Every task as a compact card in the column of its stage: first Needs you and With agents, then IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. A card shows the task's id, title and age, and who [claimed](glossary.md#claim) it or its condition, such as PAUSED. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, grooming or the workflow's name, the step and a counting clock; Needs you cards flash a brief highlight. Each column shows 8 cards and folds the rest; Done shows its newest 8 and links to all of them. A chip per stage, with its count, brings its column into view, and on a wide window the column headers stay in view. On a narrow screen one column shows at a time, opening on Needs you, else With agents, else VERIFY. Until the page's first report answers, one loading line stands in for Needs you and With agents and the page reloads itself.
 
 ### The rule
 
@@ -14,7 +14,7 @@ The backlog ledger decides a task's stage: a task enters a stage only when that 
 
 ### How to use it
 
-Read the board left to right to see where work piles up, and start with Needs you. Click a card's id to open its page beside the board. The Board, List and Links switch above shows the same tasks as a list or as a map of their links. To jump to a task, type its id or a few words of its title in Find beside the switch and press Enter: an id opens the task, and words list the tasks that hold them all. `hb task list` prints the same tasks from a project checkout.
+Read the board left to right to see where work piles up, and start with Needs you; the stage chips take you to a column in one click. Click a card's id to open its page beside the board. The Board, List and Links switch above shows the same tasks as a list or as a map of their links. To jump to a task, type its id or a few words of its title in Find beside the switch and press Enter: an id opens the task, and words list the tasks that hold them all. `hb task list` prints the same tasks from a project checkout.
 
 ## A task's page
 

@@ -48,7 +48,8 @@ test('a changed active release asks for the checks again before a push, even wit
 });
 
 // DH-1103: a clean merge of the integration branch into a task branch at VERIFY, as hb task refresh makes, keeps the review.
-test('a task at VERIFY whose branch took a clean merge of main joins the lane with its reviewed head', () => {
+// DH-1861: the lane merges that branch head, so the step names it beside the reviewed head.
+test('a task at VERIFY whose branch took a clean merge of main joins the lane with its reviewed head, merged from its branch head', () => {
   const p = fixture();
   const { project } = p;
   const reviewed = git(project, 'rev-parse', 'origin/hb/task/DH-1');
@@ -60,12 +61,13 @@ test('a task at VERIFY whose branch took a clean merge of main joins the lane wi
   git(project, 'checkout', '-q', '-B', 'refresh', reviewed);
   git(project, 'merge', '-q', '--no-edit', 'main');
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  const branchHead = git(project, 'rev-parse', 'HEAD');
   git(project, 'checkout', '-q', 'main');
   const prep = lanePrep(project, ['DH-1']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   assert.ok(prep.lines.some((l) => /^DH-1: clean merge; .*the patch is the reviewed one$/.test(l)), prep.lines.join('\n'));
-  assert.deepEqual(prep.steps.map((s) => [s.task, s.reviewedHead, s.samePatch]), [['DH-1', reviewed, true]]);
-  assert.equal(git(project, 'rev-list', '--parents', '-n', '1', prep.head), `${prep.head} ${originMain(p)} ${reviewed}`);
+  assert.deepEqual(prep.steps.map((s) => [s.task, s.reviewedHead, s.branchHead, s.samePatch]), [['DH-1', reviewed, branchHead, true]]);
+  assert.equal(git(project, 'rev-list', '--parents', '-n', '1', prep.head), `${prep.head} ${originMain(p)} ${branchHead}`);
 });
 
 test('a lane whose head origin holds, or whose origin cannot be read, is not dropped; nor is a pushed lane split', () => {

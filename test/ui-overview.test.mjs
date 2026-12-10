@@ -177,7 +177,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   const paused = listed('approve', { id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, message: 'Backlog task DH-2 (version x): Task 2' });
   const p2 = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs: [...runs, paused] }) });
   const withPaused = await read(p2.url, '/p/shop/overview');
-  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
+  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span></a><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
   assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'hornbook-task Paused', 'approve', '8m 00s']);
   assert.match(first[2], /<span class="chip v-paused">Paused<\/span>/, 'the paused run is marked paused');

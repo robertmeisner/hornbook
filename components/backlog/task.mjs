@@ -3381,7 +3381,11 @@ const commands = {
       if (!fs.existsSync(dir) || !git(dir, ['rev-parse', '--is-inside-work-tree'], { allowFail: true }).ok) throw refuse(`${opts.repo} is not a git checkout; --repo names the sibling checkout that holds the change`);
       if (!outsideRepository(root, dir)) throw refuse(`${opts.repo} lies inside this repository; --repo names a sibling checkout outside it`);
       repo = dir;
-      repository = { path: opts.repo, url: git(dir, ['remote', 'get-url', 'origin'], { allowFail: true }).out };
+      // The origin URL as configured, without a user or password: a token there must not reach the ledger.
+      const url = git(dir, ['config', '--get', 'remote.origin.url'], { allowFail: true }).out;
+      let shown = url;
+      try { const u = new URL(url); if (u.username || u.password) { u.username = ''; u.password = ''; shown = u.href; } } catch { /* a path or scp-style address has no password */ }
+      repository = { path: opts.repo, url: shown };
     }
     const where = repository ? ` of ${repository.path}` : '';
     const sha = (rev) => git(repo, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { allowFail: true }).out || null;

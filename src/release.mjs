@@ -224,11 +224,14 @@ async function refreshClaimed(project, { x, actor, step }) {
 // A release that stopped before the push ran none of this; it says what is still to be run by hand after the push. Silent
 // when nothing is configured and no task is claimed, so a project that uses neither sees no new line.
 async function stoppedBefore(project, { x, p, actor, env, step }) {
-  let tasks = null;
+  let tasks = null, paused = [], unread = '';
   try { tasks = await x.claims(project); } catch { /* unread: said below, as if some were claimed */ }
   if (!p.after.length && tasks?.length === 0) return;
+  // A paused task keeps its branch as it is (DH-1639), so it is named on its own line and never on the refresh list.
+  if (tasks?.length) try { paused = await x.paused(project); } catch (e) { unread = `\nthe paused tasks could not be read (${String(e.message).split('\n')[0].slice(0, 300)}); leave every paused task as it is until it is resumed`; tasks = null; }
+  const refresh = tasks?.filter((id) => !paused.includes(id));
   const facts = Object.entries(env).map(([k, v]) => `${k}=${v}`).join(' ');
-  step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${tasks?.length ? `: ${tasks.join(', ')}` : ''}`);
+  step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${refresh?.length ? `: ${refresh.join(', ')}` : ''}${tasks?.filter((id) => paused.includes(id)).map((id) => `\n${id}: it is paused, so its branch was left as it is; after it is resumed, run hb task refresh ${id} --as ${actor}`).join('') ?? ''}${unread}`);
 }
 
 // acceptReleaseCommands runs the manifest's release commands when they differ from the active release's record (the

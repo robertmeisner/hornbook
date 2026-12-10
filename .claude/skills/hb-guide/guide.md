@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.397.
+Applies to builder 0.12.412.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg); the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all five diagrams; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -68,10 +68,18 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Projects with files of their own](guide/getting-started.md#projects-with-files-of-their-own)
       - [Legacy refusal transcripts](guide/getting-started.md#legacy-refusal-transcripts)
     - [Checked on](guide/getting-started.md#checked-on)
+- [`guide/local-remote.md`](guide/local-remote.md): where the local remote `hb init --local-remote` makes lives, moving a checkout, re-adopting its bare and which copies share Git LFS data.
+  - [Where the local remote lives](guide/local-remote.md#where-the-local-remote-lives)
+  - [Moving or renaming a checkout](guide/local-remote.md#moving-or-renaming-a-checkout)
+  - [Re-adopting a moved local remote](guide/local-remote.md#re-adopting-a-moved-local-remote)
+  - [A bare outside the store](guide/local-remote.md#a-bare-outside-the-store)
+  - [Git LFS data: checkouts, worktrees, clones and bares](guide/local-remote.md#git-lfs-data-checkouts-worktrees-clones-and-bares)
 - [`guide/checks.md`](guide/checks.md): check tiers, check setup, Git LFS content in run worktrees and projects graded outside the harness.
   - [Check tiers](guide/checks.md#check-tiers)
   - [Check setup](guide/checks.md#check-setup)
   - [Git LFS content in run worktrees](guide/checks.md#git-lfs-content-in-run-worktrees)
+    - [Restoring only the LFS files checks need](guide/checks.md#restoring-only-the-lfs-files-checks-need)
+  - [Windows long paths in run worktrees](guide/checks.md#windows-long-paths-in-run-worktrees)
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
 - [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.
   - [Everyday use](guide/tasks.md#everyday-use) covers target validation at save, READY approval, source copy and fresh claim. It also covers a person's resume, READY approval, acceptance, rejection or delegation of a role that the task's coordinator records from the chat with `--person`, `--words` and `--source`, and the two limits on it. Use a literal branch name or locally resolvable commit revision for `baseline` and a literal branch on the workflow remote for `integration`, with `origin` as the default. Omit `--source-task` to use ledger defaults when a source field is invalid. Correct an approved card through the [target correction procedure](guide/landing.md#correcting-a-tasks-integration-target).
@@ -85,6 +93,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Answering an owner question](guide/tasks.md#answering-an-owner-question)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
+- [`guide/decision-evidence.md`](guide/decision-evidence.md): `hb task evidence` keeps the files a decision cites with the task on the ledger, under `evidence/<id>/<sha256>`: [Keeping a file](guide/decision-evidence.md#keeping-a-file), [Reading it back](guide/decision-evidence.md#reading-it-back) and [Limits and refusals](guide/decision-evidence.md#limits-and-refusals).
 - [`guide/landing.md`](guide/landing.md): the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch` and landing on a private workflow remote.
   - [Acceptance packet](guide/landing.md#acceptance-packet): the results of the commands the criteria name, run on the integrated head.
   - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)
@@ -101,7 +110,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run (`hb watch --all` and its PENDING and RESULT lines) and continuing a stopped one, and the `hb ui` page as a whole; each of its views has its own page, listed next.
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
-  - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on): the `hb ui` page, with its Light, Dark and Green themes
+  - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on): the `hb ui` page, with its Light, Dark and Green themes and the Turn off button that stops only the page
   - [Replaying recent runs under a release](guide/runs.md#replaying-recent-runs-under-a-release): `hb replay` re-derives recent runs' verdicts under a release's gates and fingerprints the differences
   - [Measuring what each rule and skill is worth](guide/runs.md#measuring-what-each-rule-and-skill-is-worth): `hb ablate` lists the AGENTS.md sections and hb-* skills, writes one variant per item with it absent, and compares replay cards to propose what to remove or shorten
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
@@ -117,16 +126,18 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
+  - [Free disk before a run](guide/runs.md#free-disk-before-a-run)
   - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers the pinned Archon 0.17.2 and protocol-4 Codex provider, Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
   - [Long run messages and the message file](guide/runs.md#long-run-messages-and-the-message-file)
   - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
   - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
+  - [Workflow deliverables](guide/runs.md#workflow-deliverables): a run's `deliverables.json`, the private `hb-deliverables/` copies, their statuses and the recovery for each.
 - [`guide/ui-overview.md`](guide/ui-overview.md): the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
 - [`guide/ui-tasks.md`](guide/ui-tasks.md): the Tasks board of stage columns at `/p/<project>/tasks`, its list layout and a task's stable address `/p/<project>/task/<id>`.
   - [Links](guide/ui-tasks.md#links): the Links layout of parent, dependency and related links, with pan, zoom and path highlighting; a selected path shows its finished tasks as compact cards labelled Done or Closed.
 - [`guide/ui-documents.md`](guide/ui-documents.md): the read-only, searchable Documents view of the committed Markdown.
-- [`guide/ui-decisions.md`](guide/ui-decisions.md): the read-only Decisions view of the recorded decisions.
+- [`guide/ui-decisions.md`](guide/ui-decisions.md): the read-only Decisions view: what waits for a decision, then each recorded decision in one row.
 - [`guide/ui-workflows.md`](guide/ui-workflows.md): the Workflows view of active and recorded runs, and each run's page.
   - [The Workflows view in hb ui](guide/ui-workflows.md#the-workflows-view-in-hb-ui)
   - [The run detail in hb ui](guide/ui-workflows.md#the-run-detail-in-hb-ui)
@@ -139,6 +150,8 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Pump monitor](guide/monitor.md#pump-monitor)
   - [Waiting from a chat](guide/monitor.md#waiting-from-a-chat)
 - [`guide/pump-continuous.md`](guide/pump-continuous.md): `hb pump --continuous`, a pump with no cycle limit: how it ends, hands over and is stopped, and what a restart clears.
+  - [Hand-over](guide/pump-continuous.md#hand-over)
+- [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
@@ -181,8 +194,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Delegating named files](guide/customising.md#delegating-named-files) in interactive Claude Code with DeepSeek and a person-recorded allowance. Workflow steps use bounded reads or search.
     - [Guards in workflow steps](guide/customising.md#guards-in-workflow-steps)
     - [Archon projects and probes](guide/customising.md#archon-projects-and-probes)
+      - [A checkout that replaces a registered clone](guide/customising.md#a-checkout-that-replaces-a-registered-clone): the `hb doctor` relocation line and how to move a registration without losing its runs
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
     - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+    - [Where each setting comes from](guide/customising.md#where-each-setting-comes-from)
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.

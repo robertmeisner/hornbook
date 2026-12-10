@@ -52,7 +52,7 @@ function noteFor({ checks, packageManager }, manifest) {
 // The one folder hb init --local-remote makes for a project; hb uninstall --all (DH-886) deletes an origin only when it is exactly this.
 export const localRemotePath = (dir) => path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
 
-function localPushRepository(dir, url) {
+export function localPushRepository(dir, url) {
   // Git's file transport uses the decoded path and ignores the URL's host.
   const file = /^file:\/\/[^/]*(\/.*)$/s.exec(url);
   if (file) {

@@ -37,7 +37,8 @@ export function parseDefinition(text, name = 'workflow') {
   const top = (key) => scalar(yaml.match(new RegExp(`^${key}:(.*)$`, 'm'))?.[1] ?? '');
   const defaults = { model: top('model'), effort: top('effort') };
   return {
-    name, about,
+    // DH-1669: a release built before DH-1421 has no # hb:about line, only the top-level description: key.
+    name, about: about ?? top('description'),
     nodes: nodes.map((node) => {
       const keys = node.keys.filter((k) => !k.claudeOnly);
       // A key's value runs to the node's next key; comment lines inside it are not values.

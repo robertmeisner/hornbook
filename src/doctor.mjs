@@ -10,6 +10,7 @@ import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/bac
 import { boundaryLine } from './step-boundary.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
+import { checkSetupLine, lastCheckSetup } from './lfs-setup.mjs';
 import { longPathsState } from './git-longpaths.mjs';
 import { runsInProgress } from './activation.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
@@ -42,6 +43,7 @@ import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
+import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
 import { manifestName, showState, statePath, stateRel, currentWorkflow, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
@@ -756,6 +758,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
+  // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
+  report.localRemote = localRemoteStatus(project);
   const { available, reason, providers } = protectedAdmission(project, env);
   report.stepBoundary = { available, ...(reason && { reason }), providers };
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.
@@ -908,7 +912,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.models = { source, sets: modelSets(), file: MODELS_FILE };
   // DH-1137: information only; a project whose index holds no Git LFS file gets no lfs line.
   const lfsFiles = git(project, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout.split('\0').filter(Boolean).length;
-  if (lfsFiles) report.lfs = { files: lfsFiles, runs: lfsEnv(project, active.release).GIT_LFS_SKIP_SMUDGE ? 'pointers' : 'content' };
+  const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
+  if (lfsFiles) report.lfs = { files: lfsFiles, runs: lfsEnv(project, active.release).GIT_LFS_SKIP_SMUDGE ? 'pointers' : 'content', setup: lastCheckSetup(lines) };
   // An edit of checks or modelSet in the manifest reaches the workflows only in a new release.
   try {
     const manifest = loadManifest(project);
@@ -922,7 +927,6 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const authState = probe.auth();
   const pluginList = probe.plugins();
   const exercised = new Set();
-  const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
   const passed = lines.filter((r) => r.release === release.id && r.verdict === 'passed');
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
   if (passed.some((r) => currentWorkflow(r.workflow) === 'hornbook-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
@@ -1020,6 +1024,7 @@ export function printDoctor(r) {
   if (r.probeReminder) console.log(r.probeReminder);
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
   if (r.remotes) console.log(r.remotes.unavailable ? `remotes unavailable: ${r.remotes.unavailable}` : `remotes ${r.remotes.map((x) => `${x.alias}: ${x.role}`).join('; ')}`);
+  if (r.localRemote) console.log(localRemoteLine(r.localRemote));
   // A hand-built report may predate this line; doctor's own report always has it.
   if (r.harnessGitConfig) console.log(r.harnessGitConfig.unavailable
     ? `harness git config unavailable: ${r.harnessGitConfig.unavailable}`
@@ -1031,6 +1036,8 @@ export function printDoctor(r) {
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
     ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`
     : `runs of ${r.active} get the LFS content; when worktree creation is slow or times out, try "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
+  // DH-1560: a hand-built report may predate lfs.setup; doctor's own report always has it, null included.
+  if (r.lfs && r.lfs.setup !== undefined) console.log(checkSetupLine(r.lfs.setup));
   if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
     : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);

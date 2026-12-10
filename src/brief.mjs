@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -19,7 +19,8 @@ import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { taskReads } from './task-reads.mjs';
-import { appWorktrees } from './app-worktrees.mjs';
+import { parkSuffix, readParks } from './run-park.mjs';
+import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -200,14 +201,19 @@ function decisionOf(r, client) {
   return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>`, since: wait.waitingSince ?? null };
 }
 
-// A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision: it is stale and is retired.
-const staleRunOf = (r, finished) => (r.status === 'paused' && finished?.has(taskOf(r))
-  ? { stale: true, next: `hb run --retire ${r.id} --as <you> --reason "<why>"` } : null);
+// A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision, and a pending run that never
+// started (DH-1707) will not run: each is stale and is retired. `why` says which.
+const retireNext = (r) => `hb run --retire ${r.id} --as <you> --reason "<why>"`;
+const staleRunOf = (r, finished, now) => (r.status === 'paused' && finished?.has(taskOf(r))
+  ? { stale: true, why: 'its task is DONE or CLOSED', next: retireNext(r) }
+  : neverStarted(r, now ?? Date.now())
+    ? { stale: true, why: `pending with no owner and no step for over ${NEVER_STARTED_MS / 60000} minutes, so it never started`, next: retireNext(r) }
+    : null);
 
 export const activeRow = (r, now, client, finished = null) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
-  ...(staleRunOf(r, finished) ?? decisionOf(r, client)),
+  ...(staleRunOf(r, finished, now) ?? decisionOf(r, client)),
 });
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
@@ -631,10 +637,12 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const finished = finishedTasks(read);
   // --retire cannot change Archon's status, so a retired paused run is left out here.
   const retired = listErr ? null : checkedRuns(project);
+  // A park (DH-1588) is named on its paused run's row; an unparseable park line names no park.
+  const { parks } = listErr ? { parks: new Map() } : readParks(project);
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status) && !(r.status === 'paused' && retired.get(r.id)?.verdict === 'retired'))
-        .map((r) => activeRow(r, now, client, finished)),
+        .map((r) => ({ ...activeRow(r, now, client, finished), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
   // Local state only, so it reads the same with or without the fetch.
@@ -655,7 +663,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   return {
-    appWorktrees: part(() => appWorktrees(project, { route, env })),
+    appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     release, runs, lane, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
@@ -680,11 +688,13 @@ const ASSESSED = ['hornbook-adjudicate', 'hornbook-recheck'];
 // hb runs recent: this project's ended runs, newest end first, so a long build that just ended is on top. Each row has
 // its end time, task and title, workflow, verdict, duration and the next step the coordinator owes, if one is owed.
 // Read only: it writes no brief snapshot. A part that cannot be read leaves its column empty and says why.
-export function recentRuns(project, { limit = 20, now = new Date().toISOString(), archon } = {}) {
-  const listing = runList(archon ?? defaultArchon(project, 1000));
-  const read = batchReader(project, [briefRead(true, now), LIST_ALL]);
+// The run list is read in the background while the backlog is read, then taken (DH-1631), so the slower read alone counts.
+export function recentRuns(project, { limit = 20, now = new Date().toISOString(), archon, read = null } = {}) {
+  const client = archon ?? prefetchedArchon(project, 1000);
+  read ??= batchReader(project, [briefRead(true, now), LIST_ALL]);
   const backlog = part(() => backlogOf(project, { fetch: true, now, read }));
   const tasks = part(() => new Map(read(LIST_ALL).tasks.map((t) => [t.id, t])));
+  const listing = runList(client);
   const unavailable = [backlog, tasks].filter((p) => p.unavailable).map((p) => `backlog: ${p.unavailable}`).slice(0, 1);
   const verdicts = checkedRuns(project);
   // A run the ledger names has its receipts; an assessment is confirmed only that way, as its inspection writes a verdict too.
@@ -750,10 +760,10 @@ function activeRows(active, now) {
   const unavailable = unavailableRows(active);
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
   return active.map((r) => (r.stale
-    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: its task is DONE or CLOSED; next: ${r.next}`
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: ${r.why ?? 'its task is DONE or CLOSED'}; next: ${r.next}`
     : r.decision
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
-    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`));
+    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`) + (r.park ? ` ${parkSuffix(r.park)}` : ''));
 }
 
 function toRecordRows(toRecord, now) {
@@ -825,12 +835,17 @@ function goalsRows(goals) {
     ...(goals.review ? [`  ${reviewLine(goals.review)}`] : [])];
 }
 
+// More than three app worktrees behind fold into one line, the most recently changed first (DH-1771); hb doctor keeps one warning each.
+const appsLine = ({ ref, entries }) => `app worktrees behind ${ref}: ${entries.length}; the most recently changed: ${entries.slice(0, 3)
+  .map((e) => `${e.path} (${e.branch ?? 'detached'})${e.current ? ' (this checkout)' : ''}: ${updateCommand(e, ref)}`).join('; ')}; all ${entries.length} with their state and command: hb doctor`;
+
 // now: the time the brief was read at, from which every ` waiting <age>` is counted.
 export function briefText(result, now = new Date().toISOString()) {
   if (result.noHarness) return result.text;
   const lines = [];
   const apps = result.appWorktrees;
-  if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
+  if (apps?.entries?.length > 3) lines.push(appsLine(apps));
+  else if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor));

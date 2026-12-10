@@ -15,7 +15,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, repairDue, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -200,6 +200,21 @@ export function numstatCounts(text) {
 export function delivered(project, base, head) {
   const res = git(project, ['diff', '--numstat', '-z', base, head], { allowFail: true });
   return res.ok ? numstatCounts(res.out) : null;
+}
+// The kept counts of `sizes --counts`, by `<base>..<head>`: an unreadable or malformed file is an empty one, and an
+// entry that is not whole counts is read as absent. The file is written whole through a renamed temporary file, and a
+// failed write keeps nothing, as the counts are only a saving.
+const wholeCount = (n) => Number.isInteger(n) && n >= 0;
+function readCounts(file) {
+  try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+function keptCounts(entry) {
+  const l = entry?.lines;
+  return wholeCount(entry?.files) && wholeCount(l?.code) && wholeCount(l?.tests) && wholeCount(l?.docs) ? { files: entry.files, lines: { code: l.code, tests: l.tests, docs: l.docs } } : null;
+}
+function writeCounts(file, counts) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try { fs.writeFileSync(tmp, `${JSON.stringify(counts)}\n`); fs.renameSync(tmp, file); } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* nothing kept */ } }
 }
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
@@ -1088,9 +1103,13 @@ function nextAction(model, t, d) {
     return d.claim ? `run: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}` : `claim: hb task claim ${id} --as <you> (finished work kept)`;
   }
   if (d.stage === 'REVIEW') {
+    // A claimed task owing only repair evidence for accepted findings gets its repair build (DH-1705).
+    if (d.claim && repairDue(d)) return `repair: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}`;
     if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
+  // A reviewed fast-lane task waits on the coordinator's diff attestation while its command would not refuse (DH-1812).
+  if (d.stage === 'VERIFY' && d.fastLane?.next) return `attest: inspect the diff and attest it with ${d.fastLane.next}`;
   if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
@@ -1117,6 +1136,10 @@ function chatResume(model, id) {
     ? ` When ${person} says in the chat to resume it, its coordinator records it: \`hb task resume ${id} ${wordsForm(person, coordinator)}\`.` : '';
 }
 
+// The repair build is named first only at REVIEW, where branch findings are owed; findings owed later are integration
+// findings, which keep the adjudication route alone (DH-1705).
+const repairBuild = (d) => d.stage === 'REVIEW' ? `, repair it with hb run hornbook-task --task ${d.id} --as <claimant>; if its repair is not code` : ' whose repair is not code';
+
 function actionableTask(model, d) {
   const receipts = model.receipts.get(d.id) ?? [];
   const ref = (file) => model.files.has(file) ? [{ kind: 'ledger', value: `${model.commit}:${file}` }] : [];
@@ -1141,7 +1164,7 @@ function actionableTask(model, d) {
   const gate = d.gates.find((g) => !g.ok);
   const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${chatResume(model, d.id)}${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
-      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding whose repair is not code, run hb run hornbook-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
+      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding${repairBuild(d)}, run hb run hornbook-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
   return { blockers, next_action, references };
 }
@@ -3711,21 +3734,35 @@ const commands = {
     print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
-  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
+  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds. With
+  // --counts <file> the delivered counts of each range are kept in that file, so a later call diffs only new ranges
+  // (DH-1791): the diff of two fixed commits never changes. The printed result is the same either way.
   sizes(opts) {
     const model = loadLocal(opts);
     runBudget(model.hb);
+    const counts = opts.counts ? readCounts(opts.counts) : null;
+    let learned = false;
+    const deliveredOf = (base, head) => {
+      if (!counts) return delivered(call.project, base, head);
+      const key = `${base}..${head}`;
+      const kept = keptCounts(counts[key]);
+      if (kept) return kept;
+      const diff = delivered(call.project, base, head);
+      if (diff) { counts[key] = diff; learned = true; }
+      return diff;
+    };
     const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
       const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
       const finding = taskCheckFinding(model.tasks.get(id), model.hb);
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
-      const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
+      const diff = verify ? deliveredOf(verify.range.base, verify.range.head) : null;
       const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
       const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
       return { id, chars, class: cls, criteria, checks: finding.checks, finding: finding.message, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
         groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
     });
+    if (learned) writeCounts(opts.counts, counts);
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
   },
 
@@ -4506,6 +4543,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
+                                       --counts <file> keeps the delivered counts of each verified range in <file> and diffs
+                                       only the ranges not kept there; it writes that file and nothing else
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   reads [--json] [--no-fetch] -- <read> [-- <read>]...
@@ -4682,7 +4721,7 @@ function prepare(args, sync) {
   const opts = parseTaskArgs(args);
   // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
-  for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
+  for (const k of ['file', 'out', 'proposal', 'artifacts', 'counts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
   call.sub = opts._[0];
   // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.

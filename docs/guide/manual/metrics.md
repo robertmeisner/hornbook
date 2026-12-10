@@ -16,7 +16,7 @@ A cohort is the provider, model, model class and effort of every step of a run. 
 
 ### How to use it
 
-Choose a cohort to read its figures; name it when you raise a figure with the coordinator. To compare models on purpose, use the Effort ladder, Class ladder or Provider tabs, which set different setups side by side and say so.
+Choose a cohort to read its figures; name it when you raise a figure with the coordinator. To compare models on purpose, use the Effort ladder, Class ladder or Provider tabs, which set different setups side by side and say so. Each opens on the step with the most runs in the period, and on its model or class that ran it most; open the fold under the banner to choose another, and read the period as the UTC days it covers.
 
 ## The headline tiles
 

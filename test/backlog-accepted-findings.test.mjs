@@ -120,6 +120,13 @@ test('a later unresolved recheck reopens an accepted finding', () => {
   assert.equal(state.stage, 'REVIEW');
   assert.equal(state.repairs.find((r) => r.receipt === source && r.finding === 'F1').repair, null);
   assert.match(JSON.stringify(state.gates), /accepted findings need independent repair evidence/);
+  // The repair build is the route named first, the adjudication route for a repair that is not code second (DH-1705).
+  const owed = state.gates.find((g) => g.into === 'VERIFY').reasons;
+  assert.equal(owed.length, 1, JSON.stringify(owed));
+  assert.match(owed[0], /^accepted findings need independent repair evidence: \S+#F1; repair them with hb run hornbook-task --task DH-1 --as <claimant>, [^;]*; if the repair is not code, run hb run hornbook-adjudicate --task DH-1 --subject code --as <coordinator>$/);
+  const claimant = state.claim.actor.id;
+  assert.equal(read(project, ['brief', '--json', '--no-fetch']).next.find((n) => n.id === 'DH-1').action, `repair: hb run hornbook-task --task DH-1 --as ${claimant}`);
+  assert.match(state.actionable.next_action, /repair it with hb run hornbook-task --task DH-1 --as <claimant>; if its repair is not code, run hb run hornbook-adjudicate --task DH-1 --subject code/);
 });
 
 
@@ -158,7 +165,13 @@ test('integration coverage supersedes branch repair for acceptance, including le
     assert.equal(state.stage, 'VERIFY');
     assert.equal(state.repairs.find((r) => r.receipt === source && r.finding === 'F1').repair, null);
     assert.match(JSON.stringify(state.gates), /accepted integration findings need independent repair evidence/);
+    // An integration finding keeps the adjudication route alone: its repair is no build of the task branch (DH-1705).
+    const acceptance = state.gates.find((g) => g.into === 'ACCEPTANCE').reasons.join(' ');
+    assert.match(acceptance, /hb run hornbook-adjudicate --task DH-1 --subject code/);
+    assert.doesNotMatch(acceptance, /hb run hornbook-task/);
   }
+  assert.match(status().actionable.next_action, /hb run hornbook-adjudicate --task DH-1 --subject code/);
+  assert.doesNotMatch(status().actionable.next_action, /hb run hornbook-task/);
   const repaired = advanceIntegration('resolved');
   recheck(repaired, 'resolved');
   for (const state of [status(), ledgerState()]) {

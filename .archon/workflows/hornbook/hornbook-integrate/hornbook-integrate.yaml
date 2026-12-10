@@ -1,18 +1,18 @@
 name: hornbook-integrate
-# hb:about Brings a reviewed task branch into its pinned integration target as a gated merge candidate, with no model. The task's coordinator or PO starts it with hb run hornbook-integrate, by hand or through hb pump --land. It produces the merge commit; hb run then checks it on the host, updates the target branch and records the verify receipt.
+# hb:about Merges a reviewed task's work into the shared branch, with checks and no AI model, so finished work lands safely. It builds a gated merge candidate of the reviewed branch into its pinned integration target. The coordinator or PO starts it with hb run hornbook-integrate or hb pump --land; hb run then checks the merge on the host, updates the target branch and records the verify receipt.
 description: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
 provider: codex
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and writes provenance.json, with the pinned target as baseline.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It writes provenance.json, with the pinned target as baseline.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.417 4586ba2a6c94e021c5307fb471167a0b2e2bcc94e4ebdf79b393f607a89f2c4f
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-integrate "$ARGUMENTS"
 
   - id: merge
-    # hb:about Reads the target and the reviewed head from the message, refuses a wrong or dirty start, and merges the reviewed head into the target.
+    # hb:about Merges the reviewed work into the shared branch after checking it starts from the right place. Reads the target and reviewed head from the message, refuses a wrong or dirty start, then merges.
     # hb:lane Merge
     depends_on: [provenance]
     bash: |
@@ -20,7 +20,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs integrate-merge "$ARGUMENTS"
 
   - id: candidate # hb:gate
-    # hb:about Passes only when HEAD has exactly the target and the reviewed head as parents, its tree equals their merge, and the worktree is clean.
+    # hb:about Confirms that the merge holds exactly the shared branch and the reviewed work, nothing more. HEAD has the target and reviewed head as parents, a tree equal to their merge and a clean worktree.
     # hb:lane Gates
     depends_on: [merge]
     bash: |
@@ -28,11 +28,11 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs integrate-candidate "$ARGUMENTS"
 
   - id: final-gate # hb:gate
-    # hb:about Checks the harness files again, that backlog/ is untouched and that the worktree is clean, before the host takes over.
+    # hb:about A last safety check before the host takes over. Checks the harness files again, that backlog/ is untouched and that the worktree is clean.
     # hb:lane Gates
     depends_on: [candidate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.417 4586ba2a6c94e021c5307fb471167a0b2e2bcc94e4ebdf79b393f607a89f2c4f
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

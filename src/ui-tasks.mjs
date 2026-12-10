@@ -313,7 +313,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
   const row = (t) => {
     const on = t.id === id;
     const reason = cut(waitingReason(t, waiting));
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
   const rowsOf = (stage, items) => {
@@ -331,13 +331,13 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
   const list = waits + [...groups].filter(([, items]) => items.length).map(([stage, all]) => {
     const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
-    return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
+    return `<details class="stage-group" data-stage="${esc(stage)}" data-key="${esc(`group:${stage}`)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
   const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href)
     : loading ? `<h1>Tasks</h1><p class="empty">${LOADING_WAITING}</p>`
       : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">
-<nav class="task-list" aria-label="Tasks of ${esc(project.name)}">${list || '<p class="empty">No tasks on the ledger.</p>'}</nav>
+<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || '<p class="empty">No tasks on the ledger.</p>'}</div></nav>
 <article class="task-pane">${pane}</article>
 </div>`;
 }

@@ -63,8 +63,8 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
 
 const read = async (url, rel) => { const res = await fetch(new URL(rel, url)); assert.equal(res.status, 200, rel); return res.text(); };
 const section = (body, cls) => { const m = new RegExp(`<section class="ov-panel ${cls}"[^>]*>([\\s\\S]*?)</section>`).exec(body); assert.ok(m, `the ${cls} section`); return m[1]; };
-const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card attention">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
-const rows = (html) => [...html.matchAll(/<tr>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
+const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card attention"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+const rows = (html) => [...html.matchAll(/<tr(?: data-key="[^"]*")?>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
 const text = (html) => html.replace(/<[^>]+>/g, '');
 const head = (html) => [...html.matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
 const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
@@ -328,8 +328,8 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><span class="badge ov-failed-badge">4 failed<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
   assert.deepEqual(rows(landed).map((r) => text(r[0])), ['DH-1'], 'the finished task keeps its own row');
   const at = landed.indexOf('<h3>Failed attempts</h3>');
-  assert.ok(at > landed.indexOf('<tr><td>'), 'the failed attempts come under the finished tasks');
-  const failed = [...landed.matchAll(/<tr class="ov-failed">((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
+  assert.ok(at > landed.search(/<tr data-key="done:[^"]*"><td>/), 'the failed attempts come under the finished tasks');
+  const failed = [...landed.matchAll(/<tr class="ov-failed"[^>]*>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
   assert.equal(failed.length, 4, 'every failed row carries the ov-failed class; the passed run and the run older than 24 hours are left out');
   assert.deepEqual(head(landed.slice(at)), ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason']);
   const [blocked, groom, stopped, bare] = failed;

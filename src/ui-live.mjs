@@ -1,0 +1,128 @@
+// DH-1687: pages that show live work update themselves. A view wraps each part of its page that updates in an element
+// with `data-live="<name>"` and marks each item in it with a unique `data-key`; the page frame (src/ui-shell.mjs) adds
+// LIVE_STYLE, LIVE_STATUS and LIVE_SCRIPT only to a page holding such a part. While the tab is visible the script asks for
+// the page's current address every LIVE_MS, puts each answer part in place of its own and the answer's top-bar counters
+// in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
+// the items that are new or whose text changed. It runs no script that arrives in an answer.
+import { duration } from './ui-flow.mjs';
+
+export const LIVE_MS = 15000;
+
+// Whether rendered content holds a live part.
+export const isLive = (content) => /<[a-z][^>]*\sdata-live="/.test(content);
+
+// What a compared item's text leaves out because it moves with the clock alone: times, a card's age, the usual-time bar.
+const DRIFT = 'time,.age,.ov-usual';
+
+// An item's text as the comparison reads it: its text nodes, without the parts matching `drift`.
+export function itemText(node, drift) {
+  if (node.nodeType === 3) return node.nodeValue;
+  if (node.nodeType !== 1 || node.matches(drift)) return '';
+  let text = '';
+  for (const child of node.childNodes) text += itemText(child, drift);
+  return text;
+}
+
+// The live part's items, key to compared text; only the innermost keyed items count, so a column is not marked for a card.
+export function texts(part, drift) {
+  const out = Object.create(null);
+  for (const el of part.querySelectorAll('[data-key]')) if (!el.querySelector('[data-key]')) out[el.getAttribute('data-key')] = itemText(el, drift);
+  return out;
+}
+
+// The keys whose item is new or whose text changed.
+export const changedKeys = (before, after) => Object.keys(after).filter((k) => before[k] !== after[k]);
+
+// The part's details elements, each named by the data-key of the item it sits in (itself included) and its place there.
+export function folds(part) {
+  const seen = Object.create(null);
+  return [...part.querySelectorAll('details')].map((d) => {
+    const owner = d.closest('[data-key]');
+    const key = owner ? owner.getAttribute('data-key') : '';
+    seen[key] = (seen[key] ?? 0) + 1;
+    return [`${key}#${seen[key]}`, d];
+  });
+}
+
+export const LIVE_SCRIPT = `(() => {
+  const DRIFT = ${JSON.stringify(DRIFT)}, FIELD = 'input,select,textarea,[contenteditable]', FOCUS = 'a,summary,button', duration = ${duration}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
+  const status = document.getElementById('live-status');
+  let last = Date.now(), reason = '', busy = false, timer = null;
+  const show = () => { if (status) status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago'; };
+  // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.
+  // A focused link or summary (a click focuses it) does not hold the update; the swap puts its focus back.
+  const waits = () => {
+    const sel = typeof getSelection === 'function' ? getSelection() : null;
+    if (sel && String(sel)) return true;
+    const f = document.activeElement;
+    return Boolean(f && f.closest && f.closest('[data-live]') && f.matches(FIELD));
+  };
+  const fresh = (from) => { for (const s of from.querySelectorAll('script')) s.remove(); return [...from.childNodes].map((n) => document.importNode(n, true)); };
+  const swap = (part, next) => {
+    const before = texts(part, DRIFT), open = Object.create(null);
+    for (const [k, d] of folds(part)) open[k] = d.open;
+    const picked = part.querySelector('.stage-col.shown'), stage = picked && picked.getAttribute('data-stage');
+    const box = part.parentNode, left = box ? box.scrollLeft : 0, x = scrollX, y = scrollY;
+    // The focused element, as the keyed item it sits in and its place among that item's focusable elements.
+    const f = document.activeElement, owner = f && f.closest && f.closest('[data-live]') === part ? f.closest('[data-key]') : null;
+    const focusKey = owner && owner.getAttribute('data-key'), focusAt = owner ? [owner, ...owner.querySelectorAll(FOCUS)].indexOf(f) : -1;
+    part.replaceChildren(...fresh(next));
+    const again = focusKey && [...part.querySelectorAll('[data-key]')].find((e) => e.getAttribute('data-key') === focusKey);
+    const target = again && focusAt >= 0 && [again, ...again.querySelectorAll(FOCUS)][focusAt];
+    if (target) target.focus({ preventScroll: true });
+    for (const [k, d] of folds(part)) if (k in open) d.open = open[k];
+    const cols = [...part.querySelectorAll('.stage-col')];
+    if (stage && cols.some((c) => c.getAttribute('data-stage') === stage)) for (const c of cols) c.classList.toggle('shown', c.getAttribute('data-stage') === stage);
+    const changed = new Set(changedKeys(before, texts(part, DRIFT)));
+    for (const el of part.querySelectorAll('[data-key]')) if (changed.has(el.getAttribute('data-key')) && !el.querySelector('[data-key]')) el.classList.add('live-changed');
+    // The page-open pulse plays once: an updated part stops it on the items that did not change.
+    part.classList.add('live-updated');
+    if (box) box.scrollLeft = left;
+    scrollTo(x, y);
+  };
+  const update = async () => {
+    if (document.hidden) return show();
+    if (busy || waits()) return;
+    busy = true;
+    try {
+      const res = await fetch(location.href, { headers: { accept: 'text/html' } });
+      if (!res.ok) { reason = String(res.status); return; }
+      const next = new DOMParser().parseFromString(await res.text(), 'text/html');
+      if (waits()) return;
+      const parts = [...document.querySelectorAll('[data-live]')];
+      const found = parts.map((p) => next.querySelector('[data-live="' + p.getAttribute('data-live') + '"]'));
+      // An answer without the page's live parts is another page: read it whole, once, and stop.
+      if (!parts.length || found.some((f) => !f)) { clearInterval(timer); location.reload(); return; }
+      parts.forEach((p, i) => swap(p, found[i]));
+      const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
+      if (bar && nextBar) bar.replaceChildren(...fresh(nextBar));
+      reason = '';
+      last = Date.now();
+    } catch {
+      reason = 'no answer';
+    } finally {
+      busy = false;
+      show();
+    }
+  };
+  document.addEventListener('visibilitychange', () => (document.hidden ? show() : update()));
+  timer = setInterval(update, ${LIVE_MS});
+  setInterval(show, 1000);
+  show();
+})();`;
+
+// The top bar's status line, filled by the script.
+export const LIVE_STATUS = '<span class="live-status" id="live-status"></span>';
+
+// A live part lays out as its content would (display:contents keeps the board's sticky hint and scroll). A changed or new
+// item's highlight fades over two seconds, a static outline under reduced motion; an updated part stops the page-open
+// pulse of the Needs you cards that did not change. Below 760 px the status line takes its own row in the top bar.
+export const LIVE_STYLE = `
+[data-live]{display:contents}
+.live-status{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.live-changed{outline:2px solid transparent;outline-offset:-2px;animation:hb-live 2s ease-out 1}
+@keyframes hb-live{from{background-color:var(--accent-soft);outline-color:var(--accent)}to{background-color:transparent;outline-color:transparent}}
+.live-updated .attention:not(.live-changed),.live-updated .stage-card:not(.live-changed){animation:none}
+@media (prefers-reduced-motion: reduce){.live-changed{animation:none;outline-color:var(--accent)}}
+@media (max-width:760px){.topbar:has(.live-status){flex-wrap:wrap}.live-status{order:3;flex:1 1 100%;margin-left:0}}
+`;

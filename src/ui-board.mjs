@@ -118,7 +118,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     const when = age(created.get(t.id), now);
     const tag = t.claimant ? `claimed by ${t.claimant}` : t.condition;
     const on = t.id === selected;
-    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
+    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
   // DH-1480, DH-1750: a narrow window starts on the selected task's stage, else on urgent work: Needs you when it holds
   // an item, else With agents when that does, else VERIFY when it holds a task, else the first stage that does.
@@ -134,14 +134,15 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     tabs.push(`<a href="#stage-${esc(stage)}" data-stage="${esc(stage)}"${on ? ' aria-current="true"' : ''}>${esc(label)} ${total || items.length}</a>`);
     const more = total > FOLD_AT ? allDoneLink(allHref, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
-    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
+    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}" data-key="${esc(`col:${stage}`)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
-  const waiting = (n) => {
+  // DH-1687: a card's live key names its column, as a task can wait in both and sit in its stage.
+  const waiting = (col) => (n) => {
     const when = age(n.since, now);
-    return `<li class="stage-card"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
+    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.outcome ?? ''}`)}"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
-  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting)), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting))];
+  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting('needs-you'))), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting('with-agents')))];
   for (const [stage, list] of groups) {
     if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
     const done = [...list].sort(byOrdinalDesc);
@@ -153,5 +154,5 @@ ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 ${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
 <nav class="stage-tabs" aria-label="Stages" onclick="${PICK}">${tabs.join('')}</nav>
-<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><p class="stage-hint">Scroll sideways for more stages</p><div class="stage-board picked">${columns.join('')}</div></div>`;
+<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board"><p class="stage-hint">Scroll sideways for more stages</p><div class="stage-board picked">${columns.join('')}</div></div></div>`;
 }

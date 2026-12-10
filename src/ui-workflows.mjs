@@ -410,7 +410,7 @@ function runsTable(project, rows, selected) {
   const cell = (v, r, why, show) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : esc(show(v)));
   const step = rows.some((r) => r.active);
   const headers = ['Task', 'Workflow', 'Status', ...(step ? ['Round / step'] : []), 'When', 'Elapsed', 'Tokens', 'Cost'];
-  const tr = (r) => `<tr data-run="${esc(r.run)}"${r.run === selected ? ' class="selected" aria-selected="true"' : ''}><td>${taskLink(project, r.task)}</td>
+  const tr = (r) => `<tr data-run="${esc(r.run)}" data-key="run:${esc(r.run)}"${r.run === selected ? ' class="selected" aria-selected="true"' : ''}><td>${taskLink(project, r.task)}</td>
 <td><a class="run-link" href="${runHref(project, r.run)}" title="${esc(r.title)}">${esc(r.workflow ?? 'unnamed workflow')}</a></td><td>${verdictChip(r.verdict)}</td>
 ${step ? `<td>${cell(r.roundStep, r, 'no step recorded', String)}</td>` : ''}<td class="when">${r.when}</td><td>${counts(r) ? ticking(r.started, r.elapsed) : cell(r.elapsed, r, r.elapsedWhy, String)}</td>
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', number)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', money)}</td></tr>`;
@@ -599,7 +599,8 @@ async function workflowsView(project, ctx, query) {
   const counts = [live.reader && shownActive.length && active.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${active.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
   const outOfRange = list.f.page > 1 && !list.shown.length;
   const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, first?.run.id);
-  const table = `${todayStrip(journal, readRecord, ctx)}${filterForm(project, list)}${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length)}${outOfRange ? '' : empty}`;
+  // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
+  const table = `<div data-live="today">${todayStrip(journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
 <p class="lead">Run progress, verdicts and resource use of this checkout.</p>
@@ -845,7 +846,7 @@ table.workflows td:nth-child(2){min-width:260px}table.workflows tr:last-child td
 export const WORKFLOWS_VIEW = {
   id: 'workflows', label: 'Workflows', manual: 'workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. The runs are read when you load the page; reload to refresh. The strip above the runs sums up today\'s recorded runs whatever the filters; hover a run\'s workflow for its run id. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon.',
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. The run list and the strip above it update every 15 seconds while you look at the page, a changed or new run briefly highlighted; a run\'s own page is read when you load it. The strip above the runs sums up today\'s recorded runs whatever the filters; hover a run\'s workflow for its run id. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon.',
   route: async ({ project, parts, query, ctx }) => {
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';
     const def = parts.length === 5 && parts[3] === 'def';

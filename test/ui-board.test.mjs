@@ -40,7 +40,7 @@ const boardFixture = () => snapshot('ui-board', () => {
 
 // Each column of a Board body: its data-stage, heading, count badge, the inner HTML of its card list and whether it is
 // the column a narrow window shows (DH-1480).
-const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
+const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
   .map(([, shown, stage, label, count, cards]) => ({ stage, label, count: Number(count), cards, shown: Boolean(shown), ids: [...cards.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]) }));
 
 test('GET /p/<key>/tasks shows the stage columns in order, each task in its stage, Needs you first, ages from the pinned ledger', async (t) => {
@@ -142,7 +142,7 @@ test('a card shows the id link, the escaped title, its age and tag, and no cost'
   const tasks = [{ id: 'DH-7', title: 'Fix <script>alert(1)</script> & co', stage: 'IMPLEMENTING', claimant: 'codex:<w1>', ordinal: 7 }];
   const { body } = fake(tasks, new Map([['DH-7', '2026-11-28 09:00']]));
   const card = columns(body()).find((c) => c.stage === 'IMPLEMENTING').cards;
-  assert.equal(card, '<li class="stage-card"><div class="stage-card-head"><a class="task-link" href="/p/shop/task/DH-7">DH-7</a><span class="age">3d</span></div><span class="card-title">Fix &lt;script&gt;alert(1)&lt;/script&gt; &amp; co</span><span class="card-tag">claimed by codex:&lt;w1&gt;</span></li>');
+  assert.equal(card, '<li class="stage-card" data-key="IMPLEMENTING:DH-7"><div class="stage-card-head"><a class="task-link" href="/p/shop/task/DH-7">DH-7</a><span class="age">3d</span></div><span class="card-title">Fix &lt;script&gt;alert(1)&lt;/script&gt; &amp; co</span><span class="card-tag">claimed by codex:&lt;w1&gt;</span></li>');
   assert.ok(!/cost|\$\d|USD/i.test(body()), 'no cost element');
 });
 
@@ -240,7 +240,7 @@ test('with a pane open the stage row sits in one scroll box carrying the hint, a
   assert.equal(body.split('class="stage-scroll"').length, 2, 'one scroll box');
   const box = /<div class="stage-scroll"[^>]*>([\s\S]*)<\/div>\n<article class="task-pane">/.exec(body)?.[1] ?? '';
   assert.ok(box.includes('Scroll sideways for more stages'), 'the box carries the hint');
-  assert.match(box, /<div class="stage-board[^"]*">(?:<section class="stage-col[^"]*" data-stage="[^"]+"[^>]*>[\s\S]*?<\/section>){10}<\/div><\/div>$/, 'and holds the whole stage row');
+  assert.match(box, /<div class="stage-board[^"]*">(?:<section class="stage-col[^"]*" data-stage="[^"]+"[^>]*>[\s\S]*?<\/section>){10}<\/div><\/div><\/div>$/, 'and holds the whole stage row');
   assert.match(TASKS_VIEW.style, /\.stage-scroll\{[^}]*min-width:0;[^}]*overflow-x:auto/, 'the page style lets the box shrink and scroll sideways');
 });
 
@@ -254,7 +254,7 @@ const chips = (body) => [...(/<nav class="stage-tabs"[^>]*>([\s\S]*?)<\/nav>/.ex
 test('every stage chip links #stage-<stage>, the id of its column, one chip per column', () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'VERIFY', ordinal: 2 }];
   const body = fake(tasks, new Map(), [{ id: 'DH-1', outcome: 'Decision', result: 'Pick' }]).body();
-  const ids = [...body.matchAll(/<section class="stage-col[^"]*" data-stage="([^"]+)" id="([^"]+)">/g)].map(([, stage, id]) => [stage, id]);
+  const ids = [...body.matchAll(/<section class="stage-col[^"]*" data-stage="([^"]+)" id="([^"]+)"[^>]*>/g)].map(([, stage, id]) => [stage, id]);
   assert.deepEqual(ids.map(([stage]) => stage), ORDER, 'every column is there');
   assert.deepEqual(ids.map(([stage, id]) => id), ORDER.map((s) => `stage-${s}`), 'each column has the id stage-<stage>');
   assert.deepEqual(chips(body).map((c) => [c.stage, c.href]), ids.map(([stage, id]) => [stage, `#${id}`]), 'one chip per column, linking its id');
@@ -320,7 +320,7 @@ test('cards waiting for a person carry the attention highlight; agent and stage 
   const { needsYou, agentQueue } = splitWaiting(WAITING);
   const body = fake(tasks, new Map(), needsYou, 'abc123', agentQueue).body();
   const needs = columns(body).find((c) => c.stage === 'needs-you');
-  assert.equal((needs.cards.match(/<li class="stage-card">/g) ?? []).length, 2, 'the Needs you cards');
+  assert.equal((needs.cards.match(/<li class="stage-card"[^>]*>/g) ?? []).length, 2, 'the Needs you cards');
   // The highlight is the shared one-off flash (DH-1682), drawn only on the cards of the Needs you column.
   const flashed = BOARD_STYLE.split('}').filter((rule) => rule.includes('animation:hb-attention')).map((rule) => rule.split('{').at(-2).trim());
   assert.deepEqual(flashed, ['.stage-col[data-stage=needs-you] .stage-card'], 'every Needs you card, and no other card');

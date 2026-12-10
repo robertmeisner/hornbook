@@ -42,6 +42,7 @@ import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFi
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
+import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { releaseAnchor } from './host.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
@@ -2124,7 +2125,7 @@ export function prepareMessage(message) {
   const first = text.split('\n')[0].slice(0, 200);
   return { text: `${first}\nRun message: sha256 ${hash} at ${file.split(path.sep).join('/')}`, file, dir, sha256: hash };
 }
-// A disposable temp folder hb created directly under the system temp folder: a run message, a per-run workflow source.
+// A disposable temp folder hb created: a run message, a per-run workflow source, a run's temp folder in memory.
 export function removeTempDir(dir) {
   if (dir) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a disposable temp folder; the run result stands */ }
 }
@@ -3151,10 +3152,16 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   message = prep.message;
   // Every read and write of this run goes through the engine home it was launched in, including its settlement.
   const engine = { home: plain.ARCHON_HOME, bin };
-  try { return await withArchonHome(engine, startRun); } catch (e) {
+  // DH-1731: this process waits for the Archon process, so it owns the run's temp folder in memory and removes it below.
+  let memory = null;
+  try {
+    memory = memoryTmpFor(project);
+    return await withArchonHome(engine, startRun);
+  } catch (e) {
     if (launch) await withArchonHome(engine, () => settleFailedLaunch(project, launch, workflow, e));
     throw e;
   } finally {
+    removeTempDir(memory?.dir);
     // The full message stays readable, and the per-run workflow source stays readable to Archon, until the Archon workflow
     // process has exited; the run settles above first.
     removeMessageFile(prep.messageFile?.dir);
@@ -3226,7 +3233,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
-        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig }, detached: DETACHED });
+        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig, ...memory?.env }, detached: DETACHED });
       const out = fs.createWriteStream(log, attempt ? { flags: 'a' } : undefined);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {

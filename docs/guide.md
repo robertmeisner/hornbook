@@ -156,6 +156,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Hand-over](guide/pump-continuous.md#hand-over)
 - [`guide/pump-total.md`](guide/pump-total.md): `hb pump --total N`, one limit on all the workflows the pump starts: what takes a place, held answers, and why `--land` refuses it.
 - [`guide/app-worktrees.md`](guide/app-worktrees.md): which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and the read-only commands that bring each up to date.
+- [`guide/run-memory-tmp.md`](guide/run-memory-tmp.md): on Linux a fresh workflow run's temp folder lives in memory under `/dev/shm`: [The folder](guide/run-memory-tmp.md#the-folder), [When a run keeps its usual temp folder](guide/run-memory-tmp.md#when-a-run-keeps-its-usual-temp-folder), [Cleanup](guide/run-memory-tmp.md#cleanup), [Turning it off](guide/run-memory-tmp.md#turning-it-off) and [Risks](guide/run-memory-tmp.md#risks).
 - [`guide/groom-hold.md`](guide/groom-hold.md): `hb task groom-hold`, holding a REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
   - [The command](guide/groom-hold.md#the-command)
   - [What it shows](guide/groom-hold.md#what-it-shows)

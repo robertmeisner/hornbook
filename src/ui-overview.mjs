@@ -249,7 +249,7 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-stage{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;text-decoration:none}
 .ov-stage:hover{border-color:var(--accent)}
 .ov-stage-count{color:var(--accent);font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
-.ov-stage-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}
+.ov-stage-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--muted);overflow-wrap:normal}
 .ov-stage-name::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
 .ov-trend-wait{height:96px;margin:0 0 8px}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}

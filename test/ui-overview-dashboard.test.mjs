@@ -109,7 +109,8 @@ test('the summary numbers and the stage counts are drawn in the link colour', ()
 test('a stage tile is never narrower than its longest stage name, and the name never breaks inside the word', () => {
   const rule = (selector) => [...OVERVIEW_VIEW.style.matchAll(/^([^{@]+)\{([^}]*)\}$/gm)].filter(([, sel]) => sel.split(',').includes(selector)).map((m) => m[2]).join(';');
   const name = rule('.ov-stage-name');
-  assert.match(name, /white-space:nowrap/, `the stage name keeps its word whole: ${name}`);
+  // A stage name is one word: overflow-wrap:normal undoes main's overflow-wrap:anywhere, so it never breaks inside.
+  assert.match(name, /(?:^|;)overflow-wrap:normal(?:;|$)/, `the stage name keeps its word whole: ${name}`);
   const px = (decls, prop) => Number((decls.match(new RegExp(`(?:^|;)${prop}:([\\d.]+)px`)) || [])[1]);
   const tile = Number((rule('.ov-stage-row').match(/minmax\(([\d.]+)px,1fr\)/) || [])[1]);
   const [padY, padX] = (rule('.ov-stage').match(/padding:([\d.]+)px ([\d.]+)px/) || []).slice(1).map(Number);

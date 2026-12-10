@@ -3,6 +3,7 @@
 // `ctx.now` and timers are node:test mock timers. No hb metrics process, server, network or wall-clock wait.
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import vm from 'node:vm';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { METRICS_VIEW } from '../src/ui-metrics.mjs';
@@ -172,4 +173,108 @@ test('a kept good read 11 minutes old is answered unchanged and renewed once thr
   const kept = await metricsAt(a, read, signal, failing);
   assert.equal(tileValue(kept, 'First-pass build rate'), '75 %', 'a failed renewal keeps the old value');
   assert.ok(!kept.includes('could not be read') && !kept.includes('renewal refused'), 'and shows no failure');
+});
+
+// DH-1748: a pending part fills in where it stands. A reader whose reads each wait for their own `release()`, oldest first.
+function oneByOne(answer = (args) => report(args)) {
+  const calls = [], gates = [];
+  const read = (p, args) => new Promise((resolve) => { calls.push(args); gates.push(() => resolve(answer(args))); });
+  return { calls, read, release: () => gates.shift()?.() };
+}
+const LADDERS = ['effort-ladder', 'class-ladder', 'provider'];
+const iso = (ms) => new Date(ms).toISOString();
+// The ids of the parts the page script replaces, in page order, and the markup of one of them up to the next part.
+const marked = (body) => [...body.matchAll(/<div id="([a-z-]+)" data-pending>/g)].map((m) => m[1]);
+const partOf = (body, id) => {
+  const at = body.indexOf(`<div id="${id}" data-pending>`);
+  assert.ok(at >= 0, `the pending part ${id}`);
+  const next = body.indexOf(' data-pending>', at + id.length + 20);
+  return body.slice(at, next < 0 ? undefined : next);
+};
+const clockOf = (part) => /<time class="ticking" datetime="([^"]+)">/.exec(part)?.[1];
+// No reload tag, the page script, and each named part pending with its clock from `since`.
+function fillsInPlace(body, name, parts) {
+  assert.ok(!body.includes('http-equiv="refresh"'), `${name} carries no reload tag`);
+  assert.deepEqual(marked(body), Object.keys(parts), `${name} marks each pending part`);
+  assert.match(body, /<script id="metrics-live">/, `${name} carries the script that fills the parts in`);
+  for (const [id, since] of Object.entries(parts)) assert.equal(clockOf(partOf(body, id)), iso(since), `${name}: ${id} counts from its read's start`);
+}
+
+test('pending Metrics and ladder pages fill in place: no reload tag, a marker and a clock from its read\'s start on each pending part', async () => {
+  const reader = oneByOne();
+  const signal = new AbortController().signal;
+  const a = project('a');
+  fillsInPlace(await metricsAt(a, reader.read, signal), 'the Metrics page', { 'metrics-report': NOW });
+  for (const view of LADDERS) fillsInPlace(await metricsAt(a, reader.read, signal, NOW + MIN, [view]), `the ${view} view`, { 'metrics-report': NOW });
+  reader.release();
+  await drain();
+  // The report is read; the comparison and the trend reads, demanded by the first request, are still held.
+  fillsInPlace(await metricsAt(a, reader.read, signal, NOW + 2 * MIN), 'the dashboard', { 'metrics-trend': NOW, 'metrics-compare': NOW });
+  for (const view of LADDERS) fillsInPlace(await metricsAt(a, reader.read, signal, NOW + 3 * MIN, [view]), `the ${view} view read`, { 'metrics-report': NOW + 3 * MIN });
+  for (let i = 0; i < 7; i++) { reader.release(); await drain(); }
+  const done = await metricsAt(a, reader.read, signal, NOW + 4 * MIN);
+  assert.deepEqual(marked(done), [], 'nothing is pending once every read is in');
+  assert.ok(!done.includes('metrics-live'), 'and the page carries no script');
+  assert.equal(tileValue(done, 'First-pass build rate'), '50 %');
+});
+
+test('a pending part says how long the project\'s newest good read took: nothing before one finished, usually about 2 min after one of 130 seconds', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const reader = oneByOne();
+  const signal = new AbortController().signal;
+  const a = project('a');
+  const first = await metricsAt(a, reader.read, signal);
+  assert.ok(first.includes(NOTICE));
+  assert.ok(!first.includes('usually'), 'no read has finished, so no usual time');
+  t.mock.timers.tick(130_000);
+  reader.release();
+  await drain();
+  const next = await metricsAt(a, reader.read, signal, NOW + 130_000);
+  assert.match(partOf(next, 'metrics-compare'), /The comparison is being computed \(usually about 2 min\): <time class="ticking"/, 'the comparison says the usual time');
+  assert.ok(!(await metricsAt(project('b'), reader.read, signal, NOW + 130_000)).includes('usually'), 'another project has no finished read, so no usual time');
+});
+
+// The page script in a stub document: `pages` are the answers of its fetches, each a map of part id to pending.
+function runLive(src, start, pages) {
+  const doc = new Map();
+  const timers = [], fetched = [];
+  const el = (id, pending) => ({ id, pending, querySelectorAll: () => [], replaceWith(n) { doc.set(id, n); } });
+  for (const [id, pending] of Object.entries(start)) doc.set(id, el(id, pending));
+  const pendingParts = () => [...doc.values()].filter((e) => e.pending);
+  const sandbox = {
+    Date, Math,
+    location: { href: '/p/a/metrics?days=14' },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
+    fetch: async (url) => { fetched.push(url); const page = pages.shift(); return { ok: true, text: async () => page }; },
+    DOMParser: class { parseFromString(page) { return { getElementById: (id) => (id in page ? el(id, page[id]) : null) }; } },
+    document: { querySelectorAll: (sel) => (sel === '[data-pending]' ? pendingParts() : []), querySelector: (sel) => (sel === '[data-pending]' ? pendingParts()[0] ?? null : null), importNode: (n) => n },
+  };
+  vm.runInNewContext(src, sandbox);
+  return { doc, timers, fetched };
+}
+
+test('the page script looks again every 5 seconds, replaces only the pending parts and stops once none is pending', async () => {
+  const reader = oneByOne();
+  const signal = new AbortController().signal;
+  const a = project('a');
+  await metricsAt(a, reader.read, signal);
+  reader.release();
+  await drain();
+  const body = await metricsAt(a, reader.read, signal, NOW + MIN);
+  const src = /<script id="metrics-live">([\s\S]*?)<\/script>/.exec(body)?.[1] ?? assert.fail('no page script');
+  const live = runLive(src, { 'metrics-trend': true, 'metrics-compare': true, about: false }, [{ 'metrics-trend': true, 'metrics-compare': false, about: false }, { 'metrics-trend': false }]);
+  const about = live.doc.get('about');
+  assert.deepEqual(live.timers.map((x) => x.ms), [5000], 'the first look is 5 seconds after the page loads');
+  live.timers.shift().fn();
+  await drain();
+  assert.deepEqual(live.fetched, ['/p/a/metrics?days=14'], 'it fetches the same address');
+  assert.equal(live.doc.get('metrics-compare').pending, false, 'the comparison filled in');
+  assert.equal(live.doc.get('metrics-trend').pending, true, 'the trend is still pending');
+  assert.equal(live.doc.get('about'), about, 'a part that was not pending is left as it is');
+  assert.deepEqual(live.timers.map((x) => x.ms), [5000], 'it looks again in 5 seconds');
+  live.timers.shift().fn();
+  await drain();
+  assert.equal(live.doc.get('metrics-trend').pending, false, 'the trend filled in');
+  assert.equal(live.fetched.length, 2);
+  assert.deepEqual(live.timers, [], 'no part is pending, so it stops');
 });

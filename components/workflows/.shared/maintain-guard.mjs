@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { STATE_DIRS } from './names.mjs';
 
 export const TIERS = ['lossless', 'regenerable', 'orphan', 'judgment'];
 // Cost if wrong: lossless loses nothing, regenerable is rebuilt by hb, orphan is a finished leftover nobody reads again,
@@ -57,7 +58,7 @@ export function rootsOf(evidence, cwd = process.cwd()) {
   const r = evidence?.roots ?? {};
   const project = r.project ?? git(cwd, ['rev-parse', '--show-toplevel']).stdout.trim();
   if (!project) throw new Error('maintain-guard: no project folder: evidence.json names no roots.project and the working folder is not a git checkout');
-  const state = r.state ?? ['.hornbook', '.harness'].map((n) => path.join(project, n)).find((p) => fs.existsSync(p));
+  const state = r.state ?? STATE_DIRS.map((n) => path.join(project, n)).find((p) => fs.existsSync(p));
   const list = git(project, ['worktree', 'list', '--porcelain']);
   const worktrees = list.status === 0 ? list.stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => real(l.slice(9))) : [];
   return {

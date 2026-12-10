@@ -8,7 +8,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectIo, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -1651,15 +1651,19 @@ test('pump start result: the deferral line followed by the delivery-lock "next:"
 // up DH-5 joins too), check and land pass. DH-1365: `conflicts` is the pump's read of the closed lanes, `verify` the tasks
 // at VERIFY and `runs` the runs it starts with. DH-1384: `stages` overrides a task's stage (VERIFY by default), and a
 // recheck run's check answers a passed proposal on code with no finding unless `proposals` gives its fields.
-function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [], stages = {}, proposals = {} } = {}) {
-  const p = fake({ runs, brief: { settings: { pumpConfirm: { value: true, source: 'default' } } } });
+function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [], stages = {}, proposals = {}, builds = 0, build, claims = [], recorded, repairBuild } = {}) {
+  const p = fake({ runs, recorded, brief: { settings: { pumpConfirm: { value: true, source: 'default' } }, claims: claims.map(([task, id]) => ({ task, actor: { id } })) } });
   const heads = { 'DH-1': 'h1', 'DH-5': 'h5' };
   Object.assign(p.io, {
     ...(conflicts && { conflicts: () => { p.calls.push('conflicts'); return conflicts(); } }),
+    ...(repairBuild && { repairBuild }),
     status: (id) => ({ stage: stages[id] ?? 'VERIFY', condition: null, reviewedHead: heads[id] }),
     check(id) {
       p.calls.push(`check ${id}`);
-      if (runs.find((r) => r.id === id)?.workflow !== 'hornbook-recheck') return { verdict: 'passed' };
+      const workflow = runs.find((r) => r.id === id)?.workflow;
+      // DH-1789: `build` is what the recorded result of a repair that committed a merge still failing a check carries.
+      if (build && workflow === 'hornbook-conflict') return { verdict: 'passed', recorded: { task: 'DH-5', delivery: { outcome: 'pushed' }, build } };
+      if (workflow !== 'hornbook-recheck') return { verdict: 'passed' };
       return { verdict: 'passed', proposal: { text: JSON.stringify({ run: id, subject: 'code', selected: [], newFindings: [], ...proposals[id] }), digest: `sha-${id}` } };
     },
     confirm(id, digest) { p.calls.push(`confirm ${id} ${digest}`); },
@@ -1680,7 +1684,7 @@ function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [],
   });
   const memo = { said: new Set(), tried: new Set() };
   const cycle = async () => {
-    const result = await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, land: true, io: p.io, memo, now: NOW, say: (line) => p.lines.push(line) });
+    const result = await pumpCycle({ actor: ACTOR, builds, grooms: 0, land: true, io: p.io, memo, now: NOW, say: (line) => p.lines.push(line) });
     await result.landing;
   };
   const repairs = () => p.calls.filter((c) => c === 'start hornbook-conflict DH-5');
@@ -1781,6 +1785,65 @@ test('repaired: a completed hornbook-conflict run starts one code recheck of the
   assert.deepEqual(started, [['run', 'hornbook-recheck', '--task', 'DH-5', '--as', ACTOR, '--subject', 'code']]);
 });
 
+// DH-1789: a repair that committed a merge still failing a check gets one build of the task, which fixes and reviews it.
+test('repaired for a build: a completed hornbook-conflict run whose check result carries build starts one hornbook-task build and no code recheck', async () => {
+  const build = { check: 'changed', next: `hb run hornbook-task --task DH-5 --as ${ACTOR}` };
+  const { p, runs, cycle, rechecks } = conflictLanes([at(20)], { builds: 1, build, claims: [['DH-5', ACTOR]] });
+  await cycle();
+  finish(runs.find((r) => r.workflow === 'hornbook-conflict'));
+  await cycle();
+  await cycle();
+  assert.deepEqual(p.calls.filter((c) => c === 'start hornbook-task DH-5'), ['start hornbook-task DH-5'], p.lines.join('\n'));
+  assert.equal(rechecks().length, 0, p.lines.join('\n'));
+  const built = runs.find((r) => r.workflow === 'hornbook-task');
+  assert.equal(p.lines.filter((l) => l.includes('DH-5') && l.includes('changed') && l.includes(built.id)).length, 1, p.lines.join('\n'));
+
+  // The claim is another actor's: one line names the build command, and nothing starts.
+  const other = conflictLanes([at(20)], { builds: 1, build, claims: [['DH-5', 'claude:other']] });
+  await other.cycle();
+  finish(other.runs.find((r) => r.workflow === 'hornbook-conflict'));
+  await other.cycle();
+  await other.cycle();
+  assert.equal(other.p.calls.filter((c) => c.startsWith('start hornbook-task')).length, 0, other.p.lines.join('\n'));
+  assert.equal(other.rechecks().length, 0);
+  const named = other.p.needs().filter((l) => l.includes('hb run hornbook-task --task DH-5'));
+  assert.equal(named.length, 1, other.p.lines.join('\n'));
+});
+
+test('repaired for a build, recorded first: a repair its supervisor recorded is built from its verdict line, not rechecked', async () => {
+  // The verdict line hb run's supervisor wrote, read by the real projectIo; the run's artifacts hold conflict-build.json.
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'pump-repair-build-'));
+  try {
+    const artifacts = path.join(dir, 'artifacts');
+    fs.mkdirSync(artifacts);
+    fs.mkdirSync(statePath(dir, ''), { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ verdict: 'passed' }));
+    fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), JSON.stringify({ reason: 'check changed failed', check: { name: 'changed' } }));
+    const io = projectIo(dir, ACTOR);
+    assert.equal(io.repairBuild('repair-1'), undefined, 'no verdict line yet');
+    fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${JSON.stringify({ run: 'repair-1', workflow: 'hornbook-conflict', verdict: 'passed', artifacts })}\n`);
+    assert.deepEqual(io.repairBuild('repair-1'), { check: 'changed' });
+
+    const { p, cycle, rechecks } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], recorded: { 'repair-1': 'passed' }, builds: 1, claims: [['DH-5', ACTOR]], repairBuild: (id) => io.repairBuild(id) });
+    await cycle();
+    await cycle();
+    await cycle();
+    assert.equal(p.calls.includes('check repair-1'), false, 'the recorded run is not checked again');
+    assert.deepEqual(p.calls.filter((c) => c === 'start hornbook-task DH-5'), ['start hornbook-task DH-5'], p.lines.join('\n'));
+    assert.equal(rechecks().length, 0, p.lines.join('\n'));
+    assert.equal(p.lines.filter((l) => l.includes('DH-5') && l.includes('changed') && l.includes('new-run-')).length, 1, p.lines.join('\n'));
+
+    // A delivered repair without conflict-build.json keeps its code recheck.
+    fs.rmSync(path.join(artifacts, 'conflict-build.json'));
+    assert.equal(io.repairBuild('repair-1'), null);
+    const clean = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], recorded: { 'repair-1': 'passed' }, builds: 1, claims: [['DH-5', ACTOR]], repairBuild: (id) => io.repairBuild(id) });
+    await clean.cycle();
+    await clean.cycle();
+    assert.equal(clean.rechecks().length, 1, clean.p.lines.join('\n'));
+    assert.equal(clean.p.calls.filter((c) => c.startsWith('start hornbook-task')).length, 0, clean.p.lines.join('\n'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {
   const repair = () => run('repair-1', 'conflict', 'DH-5', 'completed', 20);
   const conflicts = () => [{ task: 'DH-5', at: at(30) }];
@@ -1865,4 +1928,44 @@ test('approval: a REFINING task whose READY gate lists two reasons keeps its NEE
   const p = await approvalCycle({ 'DH-61': { gates: [{ into: 'READY', ok: false, reasons }] } });
   assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: approve READY for DH-61: hb task ready DH-61 --channel "<approval>" --as <po> (not approved by the pump: its READY gate needs more: ${reasons.join('; ')})`]);
   assert.deepEqual(p.calls.filter((c) => c.startsWith('ready')), []);
+});
+
+// DH-1705: a claim of the pump whose accepted findings are owed repair evidence, and the adjudication that accepted them.
+const REPAIR = `repair: hb run hornbook-task --task DH-90 --as ${ACTOR}`;
+const repairFake = ({ runs = [run('build', 'task', 'DH-90', 'completed', 60), run('adj', 'adjudicate', 'DH-90', 'completed', 30)], claim = {}, starts } = {}) => fake({
+  runs, starts, recorded: Object.fromEntries(runs.map((r) => [r.id, 'passed'])),
+  brief: { claims: [{ task: 'DH-90', actor: { id: ACTOR }, since: at(90), lastActivity: at(1), ...claim }], next: [{ id: 'DH-90', stage: 'REVIEW', action: REPAIR }] },
+});
+
+test('an accepted finding owed repair evidence gets one repair build, with no NEEDS COORDINATOR line', async () => {
+  const p = repairFake();
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-90']);
+  assert.deepEqual(p.lines, ['repair build of DH-90 started: run new-run-1']);
+  // The repair build runs now, so the next cycle starts nothing and says nothing.
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-90']);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a repair build is left to the coordinator, with the repair line, unless every condition holds', async () => {
+  const line = (build) => `NEEDS COORDINATOR: DH-90 is REVIEW${build ? ` and its last build ${build}` : ''}: ${REPAIR}`;
+  const cases = {
+    'a build since the adjudication': [{ runs: [run('adj', 'adjudicate', 'DH-90', 'completed', 30), run('fix', 'task', 'DH-90', 'completed', 20)] }, 3, line('fix ended passed')],
+    'no adjudication on record': [{ runs: [run('build', 'task', 'DH-90', 'completed', 60)] }, 3, line('build ended passed')],
+    'no build place': [{}, 0, line('build ended passed')],
+    'another actor\'s claim': [{ claim: { actor: { id: 'codex:w1' } } }, 3, line('build ended passed')],
+  };
+  for (const [name, [given, builds, expected]] of Object.entries(cases)) {
+    const p = repairFake(given);
+    await p.cycle(builds, 0);
+    assert.deepEqual(p.calls, [], name);
+    assert.deepEqual(p.needs(), [expected], name);
+  }
+  // A start that fails is named once and not tried again by the same pump.
+  const p = repairFake({ starts: { 'hornbook-task DH-90': { error: 'branch refused' } } });
+  await p.cycle(3, 0);
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-90']);
+  assert.deepEqual(p.needs(), ['NEEDS COORDINATOR: the repair build of DH-90 did not start: branch refused', line('build ended passed')]);
 });

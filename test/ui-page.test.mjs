@@ -904,7 +904,7 @@ test('the sidebar nav follows the mockup order with Tasks current, no Board or B
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
   // DH-1440: Board and Backlog folded into Tasks; DH-1442 folds Connections into it too.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Tasks', 'Pipeline', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Tasks'], 'Tasks is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');

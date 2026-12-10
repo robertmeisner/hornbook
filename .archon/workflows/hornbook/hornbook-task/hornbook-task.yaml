@@ -1,21 +1,21 @@
 name: hornbook-task
-# hb:about Builds a claimed READY task on its own branch and has the change reviewed: the builder implements until the project checks pass, then review and fix repeat until a reviewer approves the current commit. The claimant starts it with hb run hornbook-task, by hand or through an hb pump lane. It produces the task branch commits, the check results, the review receipts and a final gate verdict.
+# hb:about Builds an approved task on its own branch and has an independent reviewer check the change before it can land. The builder implements until the project checks pass, then review and fix repeat until a reviewer approves the current commit. The claimant starts it with hb run hornbook-task or an hb pump lane; it produces the branch commits, check results, review receipts and a final gate verdict.
 description: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
 provider: codex
 model: gpt-6.2-sol
 effort: high
 nodes:
   - id: provenance # hb:gate
-    # hb:about Checks that the harness files match the release this workflow was built from and records it in provenance.json, so the run can be traced.
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.418 db58a2682da0e892e099054cfcffc0b5b8cfc5f11faa344ca0b65c8b7160ac05
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
-    # hb:about The builder implements the approved task, commits and reports its status on each try, until the checks pass or a coordinator item stops it.
+    # hb:about An AI builder makes the change the task asks for, trying again until the project's checks pass. It commits and reports its status on each try; a coordinator item stops it.
     # hb:lane Builder
     provider: claude
     model: "opus"
@@ -168,7 +168,7 @@ nodes:
         - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
         - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
         - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-        - Split test files by concern. Share no state between files.
+        - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
         - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
         - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
         - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -178,7 +178,7 @@ nodes:
 
         These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-        - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+        - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
         - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
         - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
         - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -196,7 +196,7 @@ nodes:
   # The decision output is the pending coordinator stop, or the literal `none`. The wait below pauses the run only on an
   # item and its attention text names the items; with none it is skipped and the run goes straight on.
   - id: implement-decision
-    # hb:about After the implement loop, even when it failed, prints the pending stop's coordinator items, or none, for the wait that follows.
+    # hb:about Lists any questions the builder needs the coordinator to answer, or none. Runs after the implement loop, even when it failed, for the wait that follows.
     # hb:lane Builder
     depends_on: [implement]
     trigger_rule: all_done
@@ -205,7 +205,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs implement-decision "$ARTIFACTS_DIR"
 
   - id: implement-decision-wait
-    # hb:about Pauses the run with the pending coordinator items until hb run --answer records an answer to each; skipped when nothing is pending.
+    # hb:about Pauses the run until the coordinator answers the builder's questions; skipped when there are none. The answers are recorded with hb run --answer.
     # hb:lane Builder
     depends_on: [implement-decision]
     when: "$implement-decision.output != 'none'"
@@ -216,7 +216,7 @@ nodes:
   # The coordinator answered every item in place. This step resumes the implement session and applies the answers hb
   # pinned into run-input.json, then reports like any implement try; the stop check below judges that report.
   - id: implement-continue
-    # hb:about Resumes the builder's session after the answers, applies each recorded answer, commits and reports a fresh status.
+    # hb:about Resumes the builder with the coordinator's answers, so it can finish the work. It applies each recorded answer, commits and reports a fresh status.
     # hb:lane Builder
     provider: claude
     model: "opus"
@@ -342,7 +342,7 @@ nodes:
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-      - Split test files by concern. Share no state between files.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -352,7 +352,7 @@ nodes:
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
       - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
       - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
       - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -366,7 +366,7 @@ nodes:
   # The same stop check that ends the implement loop judges the continued try: it consumes the fresh report, runs the
   # commits gate and the configured checks, and leaves a second coordinator item as the stop the final node fails on.
   - id: implement-continue-check
-    # hb:about Runs the same stop check on the continued try: the commits gate and the configured checks.
+    # hb:about Checks the resumed work the same way as the first try. It runs the stop check: the commits gate and the configured checks.
     # hb:lane Checks
     depends_on: [implement-continue]
     when: "$implement-decision.output != 'none'"
@@ -375,7 +375,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR"
 
   - id: implement-result
-    # hb:about Reports the last completion diagnostic after the implement loop, even on failure; a stop still pending fails the run here.
+    # hb:about Reports how the build ended, even on failure; a question still unanswered fails the run here. It shows the last completion diagnostic after the implement loop.
     # hb:lane Checks
     depends_on: [implement, implement-continue-check]
     trigger_rule: all_done
@@ -387,7 +387,7 @@ nodes:
   # A conditional ancestor (the decision wait) requires all_done here, so verify also starts after a failed implement; the
   # first line keeps a failed implement from spending checks on it.
   - id: verify # hb:gate
-    # hb:about Refuses at once when implement did not pass; otherwise checks that the commits are the task's own and that the project checks pass.
+    # hb:about Confirms the build is the task's own work and passes the project's checks, before review starts. Refuses at once when implement did not pass.
     # hb:lane Checks
     depends_on: [implement-result]
     trigger_rule: all_done
@@ -401,7 +401,7 @@ nodes:
   # The first review starts fresh and each re-review continues the previous one; each fix continues the implementer.
   # review-cycle: round 1 of 3
   - id: review-head-r1
-    # hb:about Refuses another branch's merge, rebase, pull or cherry-pick, then records the commit and tree the review is about to see.
+    # hb:about Records exactly what the reviewer is about to see, refusing work brought in from other branches. It refuses another branch's merge, rebase, pull or cherry-pick and records the commit and tree.
     # hb:lane Reviewer
     depends_on: [verify]
     bash: |
@@ -411,7 +411,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
 
   - id: review-r1
-    # hb:about A reviewer that did not write the change reads the diff, the reproduction and the check results, and approves or asks for changes.
+    # hb:about A reviewer who did not write the change reads it with its test results and approves it or asks for changes. It reads the diff, the reproduction and the check results.
     # hb:lane Reviewer
     depends_on: [review-head-r1]
     provider: claude
@@ -569,7 +569,7 @@ nodes:
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-      - Split test files by concern. Share no state between files.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -579,7 +579,7 @@ nodes:
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
       - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
       - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
       - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -593,7 +593,7 @@ nodes:
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
   - id: save-review-r1
-    # hb:about Saves the review with its commit, verdict and findings, runs a fix's post-fix checks before an approval, and routes to fix or skip.
+    # hb:about Saves the review and sends the run on to a fix or past it. Records commit, verdict and findings, and runs a fix's post-fix checks before an approval.
     # hb:lane Reviewer
     depends_on: [review-r1]
     bash: |
@@ -603,7 +603,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" 1
 
   - id: fix-r1
-    # hb:about Runs when the review asked for changes: continues the builder's session and commits repairs for the findings.
+    # hb:about The builder repairs what the reviewer asked to change, when the review asked for changes. It continues the builder's session and commits repairs for the findings.
     # hb:lane Fixer
     depends_on: [save-review-r1]
     provider: claude
@@ -745,7 +745,7 @@ nodes:
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-      - Split test files by concern. Share no state between files.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -755,7 +755,7 @@ nodes:
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
       - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
       - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
       - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -775,7 +775,7 @@ nodes:
       Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review-r1.output.blockers
 
   - id: fix-check-r1
-    # hb:about Fails when the fix left HEAD where the review saw it; otherwise records the reviewed and the new commit for the next round.
+    # hb:about Makes sure the fix actually changed something before the next review. Fails when HEAD stayed where the review saw it; otherwise records both commits for the next round.
     # hb:lane Fixer
     depends_on: [fix-r1]
     bash: |
@@ -784,7 +784,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 1 3
 
   - id: review-cycle-check-r1
-    # hb:about Repeats review and fix for up to three rounds until the latest review approves the current commit; a failed round stops the loop.
+    # hb:about Repeats review and fix for up to three rounds, until a reviewer approves the latest change. A failed round stops the loop.
     # hb:lane Reviewer
     depends_on: [fix-check-r1]
     trigger_rule: all_done
@@ -794,7 +794,7 @@ nodes:
 
   # review-cycle: round 2 of 3
   - id: review-head-r2
-    # hb:about Refuses another branch's merge, rebase, pull or cherry-pick, then records the commit and tree the review is about to see.
+    # hb:about Records exactly what the reviewer is about to see, refusing work brought in from other branches. It refuses another branch's merge, rebase, pull or cherry-pick and records the commit and tree.
     # hb:lane Reviewer
     depends_on: [review-cycle-check-r1, fix-check-r1, verify]
     when: "$review-cycle-check-r1.output == 'open'"
@@ -805,7 +805,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
 
   - id: review-r2
-    # hb:about A reviewer that did not write the change reads the diff, the reproduction and the check results, and approves or asks for changes.
+    # hb:about A reviewer who did not write the change reads it with its test results and approves it or asks for changes. It reads the diff, the reproduction and the check results.
     # hb:lane Reviewer
     depends_on: [review-head-r2]
     provider: claude
@@ -963,7 +963,7 @@ nodes:
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-      - Split test files by concern. Share no state between files.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -973,7 +973,7 @@ nodes:
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
       - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
       - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
       - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -987,7 +987,7 @@ nodes:
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
   - id: save-review-r2
-    # hb:about Saves the review with its commit, verdict and findings, runs a fix's post-fix checks before an approval, and routes to fix or skip.
+    # hb:about Saves the review and sends the run on to a fix or past it. Records commit, verdict and findings, and runs a fix's post-fix checks before an approval.
     # hb:lane Reviewer
     depends_on: [review-r2]
     bash: |
@@ -997,7 +997,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" 2
 
   - id: fix-r2
-    # hb:about Runs when the review asked for changes: continues the builder's session and commits repairs for the findings.
+    # hb:about The builder repairs what the reviewer asked to change, when the review asked for changes. It continues the builder's session and commits repairs for the findings.
     # hb:lane Fixer
     depends_on: [save-review-r2]
     provider: claude
@@ -1139,7 +1139,7 @@ nodes:
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-      - Split test files by concern. Share no state between files.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -1149,7 +1149,7 @@ nodes:
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
       - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
       - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
       - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -1169,7 +1169,7 @@ nodes:
       Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review-r2.output.blockers
 
   - id: fix-check-r2
-    # hb:about Fails when the fix left HEAD where the review saw it; otherwise records the reviewed and the new commit for the next round.
+    # hb:about Makes sure the fix actually changed something before the next review. Fails when HEAD stayed where the review saw it; otherwise records both commits for the next round.
     # hb:lane Fixer
     depends_on: [fix-r2]
     bash: |
@@ -1178,7 +1178,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 2 3
 
   - id: review-cycle-check-r2
-    # hb:about Repeats review and fix for up to three rounds until the latest review approves the current commit; a failed round stops the loop.
+    # hb:about Repeats review and fix for up to three rounds, until a reviewer approves the latest change. A failed round stops the loop.
     # hb:lane Reviewer
     depends_on: [fix-check-r2, review-cycle-check-r1]
     trigger_rule: all_done
@@ -1189,7 +1189,7 @@ nodes:
 
   # review-cycle: round 3 of 3
   - id: review-head-r3
-    # hb:about Refuses another branch's merge, rebase, pull or cherry-pick, then records the commit and tree the review is about to see.
+    # hb:about Records exactly what the reviewer is about to see, refusing work brought in from other branches. It refuses another branch's merge, rebase, pull or cherry-pick and records the commit and tree.
     # hb:lane Reviewer
     depends_on: [review-cycle-check-r2, fix-check-r2, verify]
     when: "$review-cycle-check-r2.output == 'open'"
@@ -1200,7 +1200,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
 
   - id: review-r3
-    # hb:about A reviewer that did not write the change reads the diff, the reproduction and the check results, and approves or asks for changes.
+    # hb:about A reviewer who did not write the change reads it with its test results and approves it or asks for changes. It reads the diff, the reproduction and the check results.
     # hb:lane Reviewer
     depends_on: [review-head-r3]
     provider: claude
@@ -1358,7 +1358,7 @@ nodes:
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-      - Split test files by concern. Share no state between files.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -1368,7 +1368,7 @@ nodes:
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
       - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
       - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
       - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -1382,7 +1382,7 @@ nodes:
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
   - id: save-review-r3
-    # hb:about Saves the review with its commit, verdict and findings, runs a fix's post-fix checks before an approval, and routes to fix or skip.
+    # hb:about Saves the review and sends the run on to a fix or past it. Records commit, verdict and findings, and runs a fix's post-fix checks before an approval.
     # hb:lane Reviewer
     depends_on: [review-r3]
     bash: |
@@ -1392,7 +1392,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" 3
 
   - id: fix-r3
-    # hb:about Runs when the review asked for changes: continues the builder's session and commits repairs for the findings.
+    # hb:about The builder repairs what the reviewer asked to change, when the review asked for changes. It continues the builder's session and commits repairs for the findings.
     # hb:lane Fixer
     depends_on: [save-review-r3]
     provider: claude
@@ -1534,7 +1534,7 @@ nodes:
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
       - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-      - Split test files by concern. Share no state between files.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
@@ -1544,7 +1544,7 @@ nodes:
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
 
-      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to.
+      - One file per unit of work. A central file (a README, index, table of contents, glossary, bibliography or registry) holds only a one-line link or entry per unit, and a file that keeps drawing conflicts is split by unit: most merge conflicts land in the few central files every task appends to. A check or script that lists or counts the units is a central file and finds them itself.
       - Shared keyed data (a dictionary, glossary, registry or reference list) is split per area, or declared additive so two tasks' new entries merge: in one long keyed file every task that adds a key collides with every other.
       - A file past about 1,500 lines that several tasks touch is split by unit: a long shared file draws conflicts and is slow to read and review.
       - A task's documentation and notes go to its unit's own page, not to a shared page: then the text of two tasks never lands in the same place.
@@ -1564,7 +1564,7 @@ nodes:
       Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review-r3.output.blockers
 
   - id: fix-check-r3
-    # hb:about Fails when the fix left HEAD where the review saw it; otherwise records the reviewed and the new commit for the next round.
+    # hb:about Makes sure the fix actually changed something before the next review. Fails when HEAD stayed where the review saw it; otherwise records both commits for the next round.
     # hb:lane Fixer
     depends_on: [fix-r3]
     bash: |
@@ -1573,7 +1573,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 3 3
 
   - id: review-cycle-check-r3
-    # hb:about Repeats review and fix for up to three rounds until the latest review approves the current commit; a failed round stops the loop.
+    # hb:about Repeats review and fix for up to three rounds, until a reviewer approves the latest change. A failed round stops the loop.
     # hb:lane Reviewer
     depends_on: [fix-check-r3, review-cycle-check-r2]
     trigger_rule: all_done
@@ -1583,7 +1583,7 @@ nodes:
       if node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"; then echo settled; else echo open; fi
 
   - id: review-cycle
-    # hb:about Repeats review and fix for up to three rounds until the latest review approves the current commit; a failed round stops the loop.
+    # hb:about Repeats review and fix for up to three rounds, until a reviewer approves the latest change. A failed round stops the loop.
     # hb:lane Reviewer
     depends_on: [review-cycle-check-r3]
     trigger_rule: all_done
@@ -1592,14 +1592,14 @@ nodes:
       if node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"; then echo "review-cycle settled"; else echo "review-cycle reached its limit of 3 rounds without settling"; exit 1; fi
 
   - id: final-gate # hb:gate
-    # hb:about Runs even after a failure: refuses an incomplete build, then checks the harness files, the commits, the checks, the approval and a clean worktree.
+    # hb:about A last check, run even after a failure, that passes only a complete, approved and clean build. Refuses an incomplete build, then checks harness files, commits, checks, approval and a clean worktree.
     # hb:lane Gates
     depends_on: [review-cycle]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.414 5a539e99c38d77d017a3458fbb9b9a65d0ff49f076a8286c8fffb256e8aa7778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.418 db58a2682da0e892e099054cfcffc0b5b8cfc5f11faa344ca0b65c8b7160ac05
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

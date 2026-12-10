@@ -143,11 +143,13 @@ export function launchOutcomes(project) {
 //   holds?(workflow) -> the provider-route holds that workflow uses, [] when none; optional, and without it nothing is held
 //   quota() -> { readings, workflows } or absent (no pacing): the subscription rows and the accounts each workflow uses
 //   saveQuota(readings) -> records the readings in the project state folder
+//   repairBuild?(runId) -> { check } for a delivered hornbook-conflict run that left conflict-build.json, null when not,
+//   undefined before its verdict line is written; optional, and without it only the run's own check names a build
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
 //   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
-//   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub) -> a promise
-//   of the JSON of hb lane <sub> run beside the check (recheck); conflicts?() -> [{ task, at }] the closed lanes recorded
+//   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
+//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
@@ -325,6 +327,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     refused.delete(r.id);
     const settled = ['passed', 'blocked'].includes(out?.verdict);
     if (settled) recorded.set(r.id, out.verdict);
+    // A repair that committed a merge still failing a check names the build that fixes it (DH-1789).
+    if (r.workflow === CONFLICT_RUN && out?.recorded?.build) (memo.repairBuilds ??= new Map()).set(r.id, out.recorded.build);
     // A build that failed its checks has the gate's classification of each failure (DH-1245); unreadable is recorded as null.
     if (r.workflow === 'hornbook-task' && r.status === 'failed' && out?.failedChecks?.length && io.classification) {
       let found = null;
@@ -622,6 +626,19 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         once(`idle:${n.id}`);
       }
     }
+    // A claim of the pump's actor that owes only repair evidence for accepted findings gets its repair build, once per
+    // pump, within the build limit and only when no build of it started since its last adjudication (DH-1705). A repair
+    // build that ended keeps the last-build line below, the existing failure handling.
+    if (n.stage === 'REVIEW' && n.action?.startsWith('repair:') && holders.get(n.id) === actor) {
+      const build = last('hornbook-task', n.id), weighed = last('hornbook-adjudicate', n.id);
+      if ((!build || weighed?.started > build.started) && live('hornbook-task').length < builds && mine(n.id, 'its repair build')
+        && !held(n.id, 'build') && !heldRoutes('hornbook-task').length && once(`repair:${n.id}`)) {
+        const result = await started('repair build', 'hornbook-task', n.id);
+        if (result === true) continue;
+        // A paced, deferred or waiting start is tried again in a later cycle; a refused one has said its line.
+        if (result !== false) { memo.tried.delete(`repair:${n.id}`); continue; }
+      }
+    }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
     if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)
@@ -634,7 +651,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (result === WAITING || result === FULL) memo.tried.delete(`idle:${n.id}`);
       if (result !== false) continue;
     }
-    const build = n.stage === 'IMPLEMENTING' ? last('hornbook-task', n.id) : null;
+    const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
     if (build && await retryClassified(n, build)) continue;
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
@@ -832,13 +849,47 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       const r = last(CONFLICT_RUN, task), key = `repair:${task}:${at}`;
       if (r && r.started >= at) {
         if (r.status === 'failed') need(key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task} --subject code`);
-        else if (r.status === 'completed') await recheckRepaired(task, r);
+        else if (r.status === 'completed') {
+          const build = repairBuild(r);
+          if (build === undefined) continue;
+          await (build || last('hornbook-task', task)?.started >= r.ended ? buildRepaired(task, r) : recheckRepaired(task, r));
+        }
         continue;
       }
       if (busy(task) || !once(key)) continue;
       const result = await started('conflict repair', CONFLICT_RUN, task);
       if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
     }
+  }
+
+  // The build a repair run names (DH-1789): its own check's result, else its recorded verdict line read once, since the run's
+  // supervisor usually records it before this pump does; null for none, undefined while that run is not yet recorded.
+  function repairBuild(r) {
+    const known = (memo.repairBuilds ??= new Map());
+    if (!known.has(r.id)) {
+      let found = null;
+      try { found = io.repairBuild?.(r.id) ?? null; } catch (e) { tell(`repair-build:read:${r.id}`, `the result of the ${CONFLICT_RUN} run ${r.id} could not be read (${String(e.message).slice(0, 300)}); this pump reads it again next cycle`); return undefined; }
+      if (found === undefined) return undefined;
+      known.set(r.id, found);
+    }
+    return known.get(r.id);
+  }
+
+  // A repaired merge that still fails a check (DH-1789) gets one build of the task per repair run in place of the code
+  // recheck: the build runs the checks, fixes them and is reviewed again, and its result is an ordinary build's. A build
+  // of the task started after the repair ended is that build, also for a fresh pump that never read the repair's result.
+  async function buildRepaired(task, r) {
+    const b = last('hornbook-task', task), build = memo.repairBuilds?.get(r.id), key = `repair-build:${r.id}`;
+    if (b && b.started >= r.ended) { if (!b.live) memo.conflicts.delete(task); return; }
+    if (busy(task) || memo.tried.has(key)) return;
+    const next = build?.next ?? `hb run hornbook-task --task ${task} --as ${holders.get(task) ?? '<claimant>'}`;
+    const failing = `check ${build?.check ?? '(unnamed)'} fails on the merge the ${CONFLICT_RUN} run ${r.id} committed`;
+    if (holders.get(task) !== actor) return need(key, `${task}: ${failing}, and its claim is held by ${holders.get(task) ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
+    if (!mine(task, 'its build after the conflict repair') || live('hornbook-task').length >= builds || held(task, 'build') || heldRoutes('hornbook-task').length) return;
+    once(key);
+    const result = await started(`build (${failing})`, 'hornbook-task', task, undefined, undefined, true);
+    if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+    else if (result !== true) need(key, `the build of ${task} did not start (${failing}): ${String(startError ?? 'no work').slice(0, 300)}; start it with ${next}`);
   }
 
   // The repaired head gets one code recheck per repair run, unless a recheck of the task started after the repair ended;
@@ -886,7 +937,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // waits for both. Its lines say each task's recheck run; the rechecks' answer (null when none ran) goes back with the check.
     const checkWithRecheck = async (result) => {
       const recheck = (result.steps ?? []).some((s) => s.samePatch === false)
-        ? io.laneAsync('recheck').catch((e) => ({ ok: false, lines: [`hb lane recheck was refused: ${quote(e)}`] })) : null;
+        ? io.laneAsync('recheck', profile).catch((e) => ({ ok: false, lines: [`hb lane recheck was refused: ${quote(e)}`] })) : null;
       let check, error = null;
       try { check = await io.lane('check'); } catch (e) { error = e; }
       const rechecked = await recheck;
@@ -1157,6 +1208,18 @@ export function projectIo(project, actor) {
       if (task) { try { interpretations = taskScript(project, ['show', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }
       return decisionOf(detail, id, interpretations);
     },
+    // A passed hornbook-conflict run's build (DH-1789), from its verdict line's artifacts as conflictDelivery reads them:
+    // { check } when it delivered a merge and left conflict-build.json, null when not, undefined while no verdict is written.
+    repairBuild(id) {
+      const row = journalLines(project).findLast((r) => r.run === id && ['passed', 'blocked'].includes(r.verdict));
+      if (!row) return undefined;
+      if (row.verdict !== 'passed' || !row.artifacts || readJson(path.join(row.artifacts, 'run-record.json'), null)?.unfinished) return null;
+      const file = path.join(row.artifacts, 'conflict-build.json');
+      if (!fs.existsSync(file)) return null;
+      let failed = {};
+      try { failed = readJson(file, {}); } catch { /* an unreadable file still names a build, as in conflictDelivery */ }
+      return { check: failed?.check?.name ?? null };
+    },
     // A failed build's classification/results.json in its artifacts folder, read through its Archon detail as decision() does;
     // null when it cannot be read.
     classification(id) {
@@ -1216,8 +1279,8 @@ export function projectIo(project, actor) {
       const r = await runAsync(process.execPath, [HB, 'lane', sub, ...tasks, '--json', ...(sub === 'land' ? ['--as', actor] : []), '--project', project], { cwd: project, ...startEnv(process.env) });
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
-    async laneAsync(sub) {
-      const r = await runAsync(process.execPath, [HB, 'lane', sub, '--as', actor, '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
+    async laneAsync(sub, profile) {
+      const r = await runAsync(process.execPath, [HB, 'lane', sub, '--as', actor, ...(profile === undefined ? [] : ['--profile', profile]), '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './ledger.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
+import { refusalOf, refusalRoutes } from './provider-refusal.mjs';
 
 // A hornbook-task run recorded interrupted (by its record or a journal line) whose implement step wrote neither
 // implement-diagnostic.json nor implement-stop.json was stopped before it did any work: nothing is left to continue (DH-1718).
@@ -65,6 +66,9 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   if (record.status === 'completed' && record.verdict === 'passed') return null;
   const attempt = rows.findLastIndex((r) => r.run === run && r.recovery && ['starting', 'started'].includes(r.state));
   if (attempt >= 0 && !rows.slice(attempt + 1).some((r) => r.run === run && (r.verdict || r.state === 'failed'))) return blocked('a continuation attempt is already recorded; wait or check it before another continuation', run, `hb run --wait ${run} --as ${actor}`);
+  // A refused source is never retried by delivery itself: the coordinator picks a route (DH-1721).
+  const refusal = refusalOf(record.nodeErrors);
+  if (refusal) return blocked(`the source run stopped on a provider refusal at ${refusal.step}: "${refusal.message}"; ${refusalRoutes({ task: id, actor })}`, run, `hb run hornbook-task --task ${id} --as ${actor}`);
   let stop, diagnostic;
   try {
     diagnostic = read(path.join(artifacts, 'implement-diagnostic.json'));

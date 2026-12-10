@@ -1,9 +1,10 @@
 // hb ablate (DH-1427): what each instruction item is worth. `list` names the removable items (each `##` section of the
-// project's AGENTS.md and each installed hb-* skill), `plan` writes one variant per item with that item absent, and
+// project's AGENTS.md, each installed hb-* skill and each skill the project names in `ablate.skills`), `plan` writes one variant per item with that item absent, and
 // `report` compares the replay benchmark's cards (DH-1412, hb bench-replay run) for the full set and for each variant.
 // Read only toward the project; no model call. Nothing is removed: proposals are for the coordinator to file as tasks.
 import fs from 'node:fs';
 import path from 'node:path';
+import { manifestPath } from './names.mjs';
 import { exists, readJson, walk, writeFile, writeJson } from './util.mjs';
 
 const SURFACES = ['.claude/skills', '.agents/skills'];
@@ -40,14 +41,26 @@ function agentsSections(text) {
   return sections;
 }
 
-// Every installed copy of each hb-* skill, by name: { name: ['.claude/skills/hb-x', '.agents/skills/hb-x'] }.
+// The project's own skills (DH-1658): `ablate.skills` in its manifest lists names or `<prefix>*` patterns. Only declared
+// ones count, since outside components such as Ponytail install skills on the same surfaces.
+function ownSkill(project) {
+  const skills = readJson(manifestPath(project), {})?.ablate?.skills;
+  if (skills === undefined) return () => false;
+  if (!Array.isArray(skills) || !skills.every((s) => typeof s === 'string' && /^[A-Za-z0-9._-]+\*?$/.test(s))) {
+    throw new Error(`${path.basename(manifestPath(project))} ablate.skills must be a list of skill names or <prefix>* patterns (letters, digits, ., _, -)`);
+  }
+  return (name) => skills.some((s) => (s.endsWith('*') ? name.startsWith(s.slice(0, -1)) : name === s));
+}
+
+// Every installed copy of each hb-* or own skill, by name: { name: ['.claude/skills/hb-x', '.agents/skills/hb-x'] }.
 function skillCopies(project) {
+  const own = ownSkill(project);
   const copies = new Map();
   for (const surface of SURFACES) {
     const dir = path.join(project, surface);
     if (!exists(dir)) continue;
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.name.startsWith('hb-') && (e.isDirectory() || e.isSymbolicLink() && fs.statSync(path.join(dir, e.name)).isDirectory())) {
+      if ((e.name.startsWith('hb-') || own(e.name)) && (e.isDirectory() || e.isSymbolicLink() && fs.statSync(path.join(dir, e.name)).isDirectory())) {
         copies.set(e.name, [...(copies.get(e.name) ?? []), `${surface}/${e.name}`]);
       }
     }
@@ -118,17 +131,17 @@ export function writeVariants(projectDir, outDir) {
   return { out, variants };
 }
 
-// The harness arm's cards of a replay work folder: the direct arm reads no project instructions.
-function readCards(work) {
+// One arm's cards of a replay work folder (default harness: the direct arm reads no project instructions).
+function readCards(work, arm) {
   const dir = path.join(work, 'cards');
   if (!exists(dir)) return null;
   return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => {
     try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { throw new Error(`ablate report: cannot read the card ${path.join(dir, f)}: ${e.message}`); }
-  }).filter((c) => typeof c?.task === 'string' && c.arm !== 'direct');
+  }).filter((c) => typeof c?.task === 'string' && c.arm === arm);
 }
 
-// Cards of another model or effort are not compared with each other (DH-1150).
-const key = (c) => JSON.stringify([c.task, c.model ?? null, c.effort ?? null]);
+// Cards of another model, effort (DH-1150) or grader (DH-1656, tests by default) are not compared with each other.
+const key = (c) => JSON.stringify([c.task, c.model ?? null, c.effort ?? null, c.grader ?? 'tests']);
 const round = (x) => (x === null ? null : Math.round(x * 1e6) / 1e6);
 const mean = (values) => {
   const v = values.filter((x) => typeof x === 'number');
@@ -155,10 +168,10 @@ function row(workKind, pairs) {
 
 // Per variant folder (variant.json names its item, else the folder name does), the tasks replayed in both the full set and
 // the variant, compared overall and per kind of work the cards name.
-export function ablationReport({ full: fullDir, variants: variantsDir } = {}) {
+export function ablationReport({ full: fullDir, variants: variantsDir, arm = 'harness' } = {}) {
   if (!fullDir || !variantsDir) throw new Error('ablate report needs --full <work> and --variants <dir>');
-  const fullCards = readCards(path.resolve(fullDir));
-  if (!fullCards?.length) throw new Error(`ablate report: ${fullDir} holds no cards folder with a harness card; it is the replay work folder of the full set`);
+  const fullCards = readCards(path.resolve(fullDir), arm);
+  if (!fullCards?.length) throw new Error(`ablate report: ${fullDir} holds no cards folder with a card of the arm ${arm}; it is the replay work folder of the full set`);
   const fullBy = new Map(fullCards.map((c) => [key(c), c]));
   const root = path.resolve(variantsDir);
   if (!exists(root)) throw new Error(`ablate report: ${variantsDir} does not exist`);
@@ -166,7 +179,7 @@ export function ablationReport({ full: fullDir, variants: variantsDir } = {}) {
   for (const folder of fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
     const dir = path.join(root, folder);
     const meta = readJson(path.join(dir, 'variant.json'), null);
-    const cards = readCards(dir);
+    const cards = readCards(dir, arm);
     if (!meta && !cards) continue;
     const pairs = (cards ?? []).filter((c) => fullBy.has(key(c))).map((c) => ({ full: fullBy.get(key(c)), variant: c }));
     pairs.forEach((p) => { p.kind = p.full.kind ?? p.variant.kind ?? null; });
@@ -182,7 +195,7 @@ const signed = (x, unit = '') => (x === null ? 'n/a' : `${x > 0 ? '+' : ''}${x}$
 const pp = (x) => (x === null ? 'n/a' : `${x > 0 ? '+' : ''}${Math.round(x * 1000) / 10} pp`);
 
 export function ablationListText(items) {
-  if (!items.length) return 'No removable items: no `##` section in AGENTS.md and no hb-* skill installed.';
+  if (!items.length) return 'No removable items: no `##` section in AGENTS.md and no hb-* skill or skill named by ablate.skills installed.';
   return items.map((i) => `${i.id}  ${i.kind}  ${i.size} characters`).join('\n');
 }
 

@@ -105,7 +105,7 @@ test('start state: each arm starts at the baseline without the held-back changes
   assert.ok(calls.every((c) => c.cwd.includes(`${path.sep}DH-1${path.sep}`)), JSON.stringify(calls.map((c) => c.cwd)));
 });
 
-const FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds'];
+const FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds', 'grader', 'score'];
 test('cards: one card per arm with exactly the card fields, graded, with each arm\'s cost and review rounds', () => {
   const { work } = firstRun();
   assert.deepEqual(fs.readdirSync(path.join(work, 'cards')).sort(), ['DH-1-direct.json', 'DH-1-harness.json']);
@@ -118,8 +118,8 @@ test('cards: one card per arm with exactly the card fields, graded, with each ar
   const { wallSeconds: _h, ...h } = harness;
   const { wallSeconds: _d, ...d } = direct;
   // The harness stand-in applied the accepted fix; the claude stand-in changed nothing.
-  assert.deepEqual(h, { task: 'DH-1', arm: 'harness', sizeClass: 'M', kind: 'code', model: 'claude/replay-model', effort: 'high', solved: true, regressed: false, costUsd: 2, reviewRounds: 2 });
-  assert.deepEqual(d, { task: 'DH-1', arm: 'direct', sizeClass: 'M', kind: 'code', model: 'claude/replay-model', effort: 'high', solved: false, regressed: false, costUsd: 0.25, reviewRounds: 0 });
+  assert.deepEqual(h, { task: 'DH-1', arm: 'harness', sizeClass: 'M', kind: 'code', model: 'claude/replay-model', effort: 'high', solved: true, regressed: false, costUsd: 2, reviewRounds: 2, grader: 'tests', score: null });
+  assert.deepEqual(d, { task: 'DH-1', arm: 'direct', sizeClass: 'M', kind: 'code', model: 'claude/replay-model', effort: 'high', solved: false, regressed: false, costUsd: 0.25, reviewRounds: 0, grader: 'tests', score: null });
 });
 
 test('same cohort: both arms run one model and effort; another provider or no resolvable model is refused before any stand-in', () => {

@@ -6,8 +6,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
@@ -1609,6 +1611,17 @@ test('a waiter keeps waiting while a live holder occupies the slot, however long
 
 // DH-1484: waiting checks take a freed slot in the order they arrived. One slot, in-process waiters with a log callback.
 const lineEnv = (home) => ({ HB_HOME: home, HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000' });
+// Stress option (DH-1755): HB_TEST_LINE_STRESS=<runs> repeats each line case that many times in a row while one worker
+// thread per core spins, for example
+//   HB_TEST_LINE_STRESS=20 node --test --test-name-pattern='arrival order|place in line|clock step' test/check-limit.test.mjs
+// Off by default and never part of npm test: the burner loads the whole machine, so only an operator runs it.
+const LINE_STRESS_RUNS = /^[1-9]\d*$/.test(process.env.HB_TEST_LINE_STRESS ?? '') ? Number(process.env.HB_TEST_LINE_STRESS) : 0;
+async function lineCase(body) {
+  if (!LINE_STRESS_RUNS) return body();
+  const burners = Array.from({ length: os.availableParallelism() }, () => new Worker('for (;;);', { eval: true }));
+  try { for (let run = 0; run < LINE_STRESS_RUNS; run++) await body(); }
+  finally { await Promise.all(burners.map((w) => w.terminate())); }
+}
 const settle = (promise, ms, label) => Promise.race([promise, new Promise((resolve, reject) => setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms).unref())]);
 
 // After a failed assertion, empties the slot folder until every waiter is admitted and releases them all, so no wait
@@ -1623,7 +1636,7 @@ async function drain(home, waiters) {
   if (done) for (const r of await all) if (r.status === 'fulfilled') r.value.releaseSync();
 }
 
-test('arrival order: three waiters take the freed slot in the order they began waiting', async () => {
+test('arrival order: three waiters take the freed slot in the order they began waiting', () => lineCase(async () => {
   const home = heavyHome('arrival-order');
   const holder = holdSlot(home);
   const admitted = [];
@@ -1646,7 +1659,7 @@ test('arrival order: three waiters take the freed slot in the order they began w
     }
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
   } finally { await drain(home, waiters); }
-});
+}));
 
 test('dead waiter: a gone waiter recorded ahead of a live one does not hold the line, and its record is removed', async () => {
   const home = heavyHome('dead-waiter');
@@ -1669,7 +1682,7 @@ test('dead waiter: a gone waiter recorded ahead of a live one does not hold the 
   } finally { await drain(home, waiters); }
 });
 
-test('place in line: the waiting messages of the second of two waiters name the one waiter ahead of it', async () => {
+test('place in line: the waiting messages of the second of two waiters name the one waiter ahead of it', () => lineCase(async () => {
   const home = heavyHome('place-in-line');
   const holder = holdSlot(home);
   const first = [], second = [];
@@ -1687,5 +1700,99 @@ test('place in line: the waiting messages of the second of two waiters name the 
     const b = await settle(waiters[1], 10000, 'the second waiter');
     assert.equal(await b.release(), true);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { await drain(home, waiters); }
+}));
+
+// DH-1755: the wall clock can repeat a millisecond or step back between two arrivals, as it does under heavy load. The
+// clock is injected: each waiter reads a later arrival as no later than the one before it, and the line keeps the order.
+test('clock step: waiters that read the same or an earlier millisecond still queue behind the earlier arrivals', () => lineCase(async () => {
+  const home = heavyHome('clock-step');
+  const holder = holdSlot(home);
+  const logs = [[], [], []];
+  const waiters = [];
+  const now = Date.now;
+  try {
+    for (const [n, at] of [1000000, 1000000, 999950].entries()) {
+      Date.now = () => at;
+      try { waiters.push(acquireHeavyCheck({ project: `/work/w${n}`, run: `w${n}`, env: lineEnv(home), pollMs: 20, waitLimitMs: 600000, log: (t) => logs[n].push(t) })); }
+      finally { Date.now = now; }
+    }
+    assert.deepEqual(logs.map((log) => log[0]), [
+      'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free',
+      'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free; 1 waiter ahead in line',
+      'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free; 2 waiters ahead in line',
+    ]);
+    fs.rmSync(holder);
+    for (const waiter of waiters) assert.equal(await (await settle(waiter, 10000, 'a waiter')).release(), true);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { Date.now = now; await drain(home, waiters); }
+}));
+
+// DH-1673: a waiter may take a free slot numbered above the limit of every earlier live waiter, so a project's higher
+// limit is not wasted behind lower-limit waiters; for lower slots arrival order holds. A record without a limit counts
+// as the machine limit. The earlier waiter is a wait record naming this live test process.
+function holdSlots(home, ...slots) {
+  fs.mkdirSync(lockDir(home), { recursive: true });
+  return slots.map((n) => {
+    const file = path.join(lockDir(home), slotName(n));
+    fs.writeFileSync(file, JSON.stringify({ version: 1, slot: n, pid: process.pid, start: processStart(process.pid), project: `/work/holder-${n}`, run: `holder-${n}`, at: new Date().toISOString() }));
+    return file;
+  });
+}
+function earlierWaiter(home, extra) {
+  fs.mkdirSync(lockDir(home), { recursive: true });
+  const at = Date.now() - 60000;
+  const file = path.join(lockDir(home), `wait-${at}-${process.pid}-0123456789ab.json`);
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, start: processStart(process.pid), project: '/work/earlier', run: 'earlier', at, ...extra }));
+  return file;
+}
+const limitEnv = (home, limit) => ({ HB_HOME: home, HB_HEAVY_CHECKS: String(limit), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000' });
+
+test('higher limit: with slots 1 and 2 held and an earlier limit-2 waiter waiting, a limit-3 waiter takes slot 3 at once', async () => {
+  const home = heavyHome('higher-limit-free');
+  holdSlots(home, 1, 2);
+  earlierWaiter(home, { limit: 2 });
+  const log = [];
+  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 600000, log: (t) => log.push(t) })];
+  try {
+    const h = await settle(waiters[0], 10000, 'the limit-3 waiter to take slot 3');
+    assert.equal(h.slot, 3);
+    assert.deepEqual(log, [], 'admitted at once, without waiting');
+    assert.equal(await h.release(), true);
+  } finally { await drain(home, waiters); }
+});
+
+test('higher limit: with slot 2 free and an earlier limit-2 waiter waiting, a limit-3 waiter does not take slot 2', async () => {
+  const home = heavyHome('higher-limit-order');
+  holdSlots(home, 1, 3);
+  const earlier = earlierWaiter(home, { limit: 2 });
+  const log = [];
+  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 100, log: (t) => log.push(t) })];
+  try {
+    await waitFor(() => log.some((t) => t.startsWith('still waiting after')), 'the limit-3 waiter to report again');
+    assert.equal(fs.existsSync(path.join(lockDir(home), slotName(2))), false, 'slot 2 stays free for the earlier waiter');
+    assert.match(log[0], /1 waiter ahead in line$/);
+    fs.rmSync(earlier);
+    const h = await settle(waiters[0], 10000, 'the limit-3 waiter once the line is empty');
+    assert.equal(h.slot, 2);
+    assert.equal(await h.release(), true);
+  } finally { await drain(home, waiters); }
+});
+
+test('higher limit: an earlier record without a limit counts as the machine limit 2, so it holds slot 2 but not slot 3', async () => {
+  const home = heavyHome('higher-limit-legacy');
+  fs.mkdirSync(path.join(home, '.hornbook'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.hornbook/machine.json'), JSON.stringify({ heavyChecks: 2 }));
+  const [, third] = holdSlots(home, 1, 3);
+  earlierWaiter(home, {});
+  const log = [];
+  const waiters = [acquireHeavyCheck({ project: '/work/later', run: 'later', env: limitEnv(home, 3), pollMs: 20, waitLimitMs: 100, log: (t) => log.push(t) })];
+  try {
+    await waitFor(() => log.some((t) => t.startsWith('still waiting after')), 'the limit-3 waiter to report again');
+    assert.equal(fs.existsSync(path.join(lockDir(home), slotName(2))), false, 'slot 2 stays free for the earlier waiter');
+    fs.rmSync(third);
+    const h = await settle(waiters[0], 10000, 'the limit-3 waiter to take slot 3');
+    assert.equal(h.slot, 3);
+    assert.equal(await h.release(), true);
   } finally { await drain(home, waiters); }
 });

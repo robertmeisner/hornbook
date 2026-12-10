@@ -43,7 +43,7 @@ export function personNameRefusal({ actor, command, name, session, project, env 
   let selected;
   const args = task >= 0 ? command.slice(task + 1).filter((_, i, all) => all[i - 1] !== '--project' && all[i] !== '--project') : command;
   if (task >= 0) {
-    const boolean = new Set(['json', 'no-fetch', 'adopt', 'regrill', 'decline', 'dry-run', 'judge', 'short', 'help', 'full', 'no-push', 'clear', 'closed', 'all']);
+    const boolean = new Set(['json', 'no-fetch', 'adopt', 'regrill', 'decline', 'dry-run', 'judge', 'short', 'help', 'full', 'no-push', 'clear', 'closed', 'all', 'drift']);
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
       if (!a.startsWith('--') || boolean.has(a.slice(2))) continue;
@@ -418,7 +418,7 @@ const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom',
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {
     const [sub, ...rest] = args;
-    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && rest.includes('--example')) || (sub === 'next' && rest.includes('--parallel')) || rest.includes('--dry-run');
+    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && rest.includes('--example')) || (sub === 'next' && rest.includes('--parallel')) || (sub === 'evidence' && !rest.includes('--file')) || rest.includes('--dry-run');
   }
   if (READS.has(cmd) || opts.help || opts.version) return true;
   if (cmd === 'run') return !!opts.preflight || opts.wait !== undefined || opts.cancel !== undefined || (opts.check !== undefined && !opts.digest && !opts.reconcile && !opts.close);
@@ -438,7 +438,7 @@ export const activatedAt = (active) => (Array.isArray(active?.history) ? active.
 // is oriented on this hb and release, or not an agent's, or a workflow step's. A pair counts only when it was marked
 // after the release's last activation (activated): after a rollback to a release the session knew, it learnt newer
 // rules since, so it reads this release's again.
-export function orientation({ project, release, hb, reads, activated = null, env = process.env, session = agentSession({ env }) }) {
+export function orientation({ project, release, hb, reads, as, activated = null, env = process.env, session = agentSession({ env }) }) {
   if (!release || !session || workflowStep(project, env)) return { state: 'exempt', lines: [] };
   const steps = (who) => [
     `  1. hb start --as ${who}: your role card, what changed for agents and your next command; it marks this session as knowing this release`,
@@ -458,7 +458,8 @@ export function orientation({ project, release, hb, reads, activated = null, env
   const why = here?.hb === hb ? `${release} was made active again, by a rollback or an activation, after this session's hb start on it`
     : here ? `hb changed from ${here.hb}`
       : !mark ? 'it has not run hb start here' : mark.hb !== hb ? `hb changed from ${mark.hb}` : `the active release changed from ${mark.release}`;
-  const who = mark?.actor ?? '<host>:<name>';
+  // The caller's own actor, as the release gate takes it: a shared session's earlier mark may be another agent's (DH-1628).
+  const who = [as, env.HB_ACTOR].find((a) => /^[a-z]+:\S+$/.test(a ?? '')) ?? '<host>:<name>';
   const notice = [`hb: this agent session does not know this project's harness at ${release} with hb ${hb} (${why}); what you remember about hb may be out of date. Before you go on:`, ...steps(who)];
   if (reads) return { state: 'stale', lines: [...notice, '  until step 1, commands that write refuse'] };
   if (!recordable(env)) return { state: 'unrecordable', lines: [...notice, `  hb cannot record hb start in ${dirOf(env)}, so this write is not refused`] };

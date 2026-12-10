@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import { answerAccount, answerRun, preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
 import { continuationProfile, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -58,15 +59,13 @@ function project({ runtime = 'profile-selection', capable = true } = {}) {
   return { root, p, rel, subFolder, roster, sub, work };
 }
 
-// The Archon stand-in: a copy of this node binary that prints the JSON a launch preparation reads, logging each call.
+// The Archon stand-in: this node binary, placed by placeStandIn, that prints the JSON a launch preparation reads, logging each call.
 function standIn(root) {
   const home = path.join(root, 'home');
   process.env.HB_HOME = home;
   process.env.ARCHON_HOME = path.join(root, 'archon-home');
   const tool = toolPath('archon', ARCHON);
-  fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
-  fs.chmodSync(tool, 0o755);
+  placeStandIn(tool);
   const log = path.join(root, 'archon-calls.jsonl');
   const shim = path.join(root, 'archon-shim.cjs');
   // Node executes its first argument as a script path, so the Archon subcommand lands in process.argv[2].
@@ -164,8 +163,7 @@ function verifySetup(root, p, detail, runLines) {
   process.env.HB_HOME = path.join(root, 'home');
   process.env.ARCHON_HOME = path.join(root, 'archon-home');
   const tool = toolPath('archon', ARCHON);
-  fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   const detailFile = path.join(root, 'detail.json');
   writeJson(detailFile, detail);
   const shim = path.join(root, 'verify-shim.cjs');

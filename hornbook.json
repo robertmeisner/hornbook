@@ -163,13 +163,23 @@
             }
           }
         }
+      },
+      "codex": {
+        "modelSet": "codex-sol",
+        "modelClass": "frontier",
+        "accounts": {
+          "codex": {
+            "codexHome": "/home/user/.codex"
+          }
+        }
       }
     },
     "allowed": [
       "claude-personal",
       "claude-subscription",
       "claude-api",
-      "pi"
+      "pi",
+      "codex"
     ],
     "failover": false
   }

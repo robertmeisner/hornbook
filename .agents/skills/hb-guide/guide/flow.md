@@ -20,10 +20,10 @@ flow
 ```
 
 - `landing behind starts` is added when fewer tasks landed than started in the newest window.
-- The estimate is an estimate: open work divided by the slower of the two rates, rounded up to whole days. When that rate is 0 there is none, and the line says which rate, for example `estimate: none (nothing landed in 3 days)`.
+- The estimate is an estimate: open work divided by the slower of the two rates, rounded up to whole days. An estimate under a day is given in whole hours, rounded up, for example `estimate: about 1 hour for 3 open tasks at 95/day`. When that rate is 0 there is none, and the line says which rate, for example `estimate: none (nothing landed in 3 days)`.
 - The `bottleneck: landing` line appears only when fewer landed than started in each of the two newest windows and VERIFY holds more tasks than the landed rate per day. It names the two levers: land more tasks per lane (`pump.lane`) or start fewer builds (`hb pump --builds`).
 
-**Under `--json`.** The same facts are the `flow` part: `started` and `landed` each with `perDay`, `total` and `windows` (newest first), `stages` (the open stages' counts), `open`, `verify`, `behind`, `bottleneck` and `estimate` (`days`, `open`, `perDay` and `rate`, or `none` with the reason).
+**Under `--json`.** The same facts are the `flow` part: `started` and `landed` each with `perDay`, `total` and `windows` (newest first), `stages` (the open stages' counts), `open`, `verify`, `behind`, `bottleneck` and `estimate` (`days`, `hours` when the estimate is under a day, `open`, `perDay` and `rate`, or `none` with the reason).
 
 **When it cannot be read.** A ledger history that cannot be read prints `unavailable: <reason>` under `flow`, and the rest of the brief still prints.
 

@@ -162,13 +162,14 @@ describe('acceptance on the task page', () => {
 
     const paused = leafVerify();
     task(paused.project, ['pause', 'DH-1', '--reason', 'away'], { as: CO });
-    task(paused.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    // Each receipt is written, and the accept fails because it leaves the task short of DONE (DH-1864).
+    assert.match(task(paused.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT, fail: true }), /DH-1 is at ACCEPTANCE, not DONE: no owner acceptance/);
     assert.equal(lastOf(paused.project, 'DH-1', 'owner-decision').outcome, 'accept');
     assert.ok(unticked(onLedger(paused, 'DH-1')));
     assert.equal(status(paused.project).stage, 'ACCEPTANCE');
 
     const stranger = leafVerify();
-    task(stranger.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'claude:stranger' });
+    assert.match(task(stranger.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'claude:stranger', fail: true }), /not DONE: claude:stranger is not the owner/);
     assert.equal(lastOf(stranger.project, 'DH-1', 'owner-decision').actor.id, 'claude:stranger');
     assert.ok(unticked(onLedger(stranger, 'DH-1')));
     assert.equal(status(stranger.project).stage, 'ACCEPTANCE');
@@ -522,7 +523,7 @@ describe('the outstanding rejection', () => {
     const p = leafVerify();
     reject(p, 'ACCEPTANCE', '--reason', 'Fix the header');
     // A stranger's acceptance is recorded but cannot finish the task, so it cannot clear the rejection either.
-    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'claude:stranger' });
+    assert.match(task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'claude:stranger', fail: true }), /not DONE: claude:stranger is not the owner/);
     assert.equal(status(p.project).stage, 'ACCEPTANCE');
     assert.equal(rejectNote(p).reason, 'Fix the header');
     task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });

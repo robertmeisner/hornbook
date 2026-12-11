@@ -9,7 +9,7 @@ test('an accept whose receipt does not count exits 1 and names the DONE gate\'s 
   const p = fixtures.at('ACCEPTANCE');
   const res = accept(p, 'claude:stranger');
   assert.equal(res.status, 1, res.stdout + res.stderr);
-  assert.match(res.stderr, /DH-1 is at ACCEPTANCE, not DONE: no owner acceptance/);
+  assert.match(res.stderr, /DH-1 is at ACCEPTANCE, not DONE: claude:stranger is not the owner \(human:robert\)/);
   assert.match(res.stdout, /^DH-1 ACCEPTANCE/m);
   // The receipt stays written.
   assert.ok(task(p.project, ['history', '--task', 'DH-1', '--json', '--no-fetch']).history.some((r) => r.type === 'owner-decision'));

@@ -155,23 +155,25 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .menu{display:flex;flex-direction:column;gap:2px}
 .menu-link{padding:6px 10px;border-radius:8px;color:var(--accent);text-decoration:none;word-break:break-word}
 .menu-link:hover{background:var(--panel-2)}
-.side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--glass-line);display:flex;flex-direction:column;gap:2px;font-size:13px}
+/* DH-1844: the footer stays pinned to the bottom of the sidebar while the views above it scroll. */
+.side-foot{position:sticky;bottom:0;z-index:1;margin-top:auto;padding-top:12px;border-top:1px solid var(--glass-line);background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass));backdrop-filter:blur(var(--blur-glass));display:flex;flex-direction:column;gap:2px;font-size:13px}
+.foot-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
 .address{padding:4px 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .foot-link,.console-link{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
 .foot-link:hover,.console-link:hover{background:var(--panel-2);color:var(--text)}
-.console-link{flex-wrap:wrap}
-.link-hint{flex:1 1 100%;padding-left:23px;font-size:12px;font-weight:400}
+.ext{font-size:12px}
 .foot-link.on{background:var(--accent-soft);color:var(--accent)}
 .content{display:flex;flex-direction:column;min-width:0}
-.topbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px clamp(20px,3vw,32px);background:var(--glass);border-bottom:1px solid var(--glass-line);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}
-.breadcrumb{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.topbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:12px clamp(20px,3vw,32px);background:var(--glass);border-bottom:1px solid var(--glass-line);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}
+.breadcrumb{margin:0 auto 0 0;color:var(--muted);overflow-wrap:anywhere}
 .breadcrumb a{color:var(--muted);text-decoration:none}
 .breadcrumb [aria-current]{color:var(--text);font-weight:600}
 .counters{display:flex;flex-wrap:wrap;gap:8px}
 .counter-link{display:inline-flex;border-radius:999px;text-decoration:none}
 .counter-link:hover .counter{border-color:var(--accent)}
-.theme-switch{display:inline-flex;align-self:flex-start;margin:8px 10px 0;padding:2px;border:1px solid var(--glass-line);border-radius:999px;background:var(--glass-2)}
-.theme-switch button{padding:2px 8px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.theme-switch{display:flex;margin:8px 0 0;padding:2px;border:1px solid var(--glass-line);border-radius:999px;background:var(--glass-2)}
+.theme-switch button{flex:1 1 0;min-width:0;padding:2px 4px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .theme-switch button:hover{color:var(--text)}
 .theme-switch button[aria-pressed=true]{background:var(--chroma-soft),var(--panel);color:var(--text);box-shadow:var(--shadow)}
 .theme-switch button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:999px}
@@ -186,7 +188,8 @@ details.more[open]>summary{margin-bottom:6px}
 .release-banner{margin:0;padding:10px clamp(20px,3vw,32px);background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--line);font-weight:600}
 .release-banner code{font:13px var(--font-mono);overflow-wrap:anywhere}
 .release-banner .control{margin-left:4px}
-.side-foot .stop-button{align-self:flex-start;margin:8px 10px 0}
+.stop-button{padding:4px 10px;border:0;border-radius:8px;background:none;color:var(--muted);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.stop-button:hover{background:var(--panel-2);color:var(--text)}
 .stop-status{padding:0 10px;color:var(--muted)}
 .stop-status:empty{display:none}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
@@ -293,7 +296,10 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr;align-content:start}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.project-switcher{flex:1 1 120px;min-width:0;padding:0}.project-switcher>span{display:none}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:nowrap;padding:10px 14px}.breadcrumb{min-width:0}.counters{flex:none;flex-wrap:nowrap;gap:6px}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:color-mix(in srgb,var(--bg) 50%,transparent)}.help-inner{padding:16px}.doc{padding:16px}}
+/* DH-1844: below 760 px the sidebar (only the menu button there) and the top bar share one sticky header row; the menu
+   opens over the page. The sidebar's glass is on ::before, as a backdrop-filter or overflow on the sidebar itself would
+   hold the fixed menu inside it. */
+@media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:var(--panel)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:color-mix(in srgb,var(--bg) 50%,transparent)}.help-inner{padding:16px}.doc{padding:16px}}
 /* DH-1859: Green stays as it was. Each shared rule the Chromatic look restyled gets its earlier values back under Green;
    :where() keeps the specificity of the rule it restores, so a view's own style still wins as before. */
 :where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px;text-shadow:none}
@@ -395,7 +401,8 @@ function runningCounter(running, to) {
 }
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
-// sidebar lays out as before. DH-1604: the project switcher stays outside it, in the header row beside the button.
+// sidebar lays out as before. DH-1844: on a phone the button and the top bar share one header row and the brand, the
+// project switcher and the views open over the page; the button reads Close while the menu is open.
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
 // ({ token, command }) renders the footer's Turn off button, its status line and script.
@@ -405,11 +412,19 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const live = isLive(content);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs. DH-1737: its
-  // visible text says so and names the new tab, so it is the link's whole name and needs no aria-label.
-  const consoleLink = `<a class="console-link" href="/p/${key}/open/console" target="_blank" rel="noopener noreferrer">${ICONS.console} Archon console <span class="link-hint">Starts it if needed, opens a new tab</span></a>`;
+  // text says so and names the new tab, so it is the link's whole name and needs no aria-label. DH-1844: those words are
+  // visually hidden and the hover title; the link shows a ↗ mark.
+  const hinted = (hint) => ` <span class="ext" aria-hidden="true">↗</span> <span class="sr-only">${hint}</span>`;
+  const [newTab, thisTab] = ['Starts it if needed, opens a new tab', 'Starts it if needed, opens in this tab'];
+  const consoleLink = `<a class="console-link" title="${newTab}" href="/p/${key}/open/console" target="_blank" rel="noopener noreferrer">${ICONS.console} Archon console${hinted(newTab)}</a>`;
   // DH-1336: the board's open route starts the project's Backlog.md board on a scratch copy of its pinned ledger.
-  const boardLink = `<a class="console-link" href="/p/${key}/open/board">${ICONS.board} Backlog board <span class="link-hint">Starts it if needed, opens in this tab</span></a>`;
+  const boardLink = `<a class="console-link" title="${thisTab}" href="/p/${key}/open/board">${ICONS.board} Backlog board${hinted(thisTab)}</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
+  // DH-1844: a record page's content starts with its own crumb line, its one breadcrumb, so the top bar shows no trail;
+  // the record, the text after the line's last " / " without its How this works link, names the tab. The views escaped it.
+  const crumb = /^\s*<p class="crumb">([\s\S]*?)<\/p>/.exec(content)?.[1];
+  const record = crumb?.replace(/<a class="how-link"[\s\S]*?<\/a>/g, '').split(' / ').at(-1).replace(/<[^>]*>/g, '').trim();
+  const place = all ? 'All projects' : escape(current.name);
   // DH-1604: the counters count the page's project, or every named one on All projects, and their title says which.
   // DH-1653: on All projects a backlog two checkouts read counts once.
   const needYou = (all ? projects.filter((p) => !repeatsBacklog(p, projects)) : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
@@ -423,7 +438,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Hornbook — ${all ? 'All projects' : escape(current.name)}</title>
+<title>${record ? `${record} · ` : ''}${escape(here)} · ${place} — Hornbook</title>
 <link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
 ${THEME_SCRIPT}
@@ -432,27 +447,27 @@ ${THEME_SCRIPT}
 <div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
 <div class="app">
 <aside class="sidebar">
+<button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o);this.querySelector('.menu-label').textContent=o?'Close':'Menu'">${ICONS.menu} <span class="menu-label">Menu</span></button>
+<div class="side-body" id="side-body">
 ${BRAND}
 ${switcher(projects, current, view, views, all)}
-<button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="this.setAttribute('aria-expanded',this.parentNode.classList.toggle('open'))">${ICONS.menu} Menu</button>
-<div class="side-body" id="side-body">
 <nav class="sections" aria-label="Views">
 ${nav(views, view, key, all)}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 <footer class="side-foot">
-<span class="address">127.0.0.1:${pagePort}</span>
 <a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
 <a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${consoleLink}
 ${boardLink}
 ${THEME_SWITCH}
-${stop ? `<button type="button" class="control stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button><span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}
+<div class="foot-row"><span class="address">127.0.0.1:${pagePort}</span>${stop ? `<button type="button" class="stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button>` : ''}</div>
+${stop ? `<span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}
 </footer>
 </div>
 </aside>
 <div class="content">
-<header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/tasks">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p>${live ? LIVE_STATUS : ''}${counters}</header>
+<header class="topbar">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${counters}</header>
 ${notice ? releaseBanner(notice, boot) : ''}<main class="main">${viewPhoto(family)}${content}</main>
 </div>
 </div>

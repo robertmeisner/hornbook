@@ -1141,6 +1141,38 @@ for (const remaining of [0.5, 0]) {
   });
 }
 
+// DH-1582: the supervisor's line lands between the launcher's record read and its deadline check. The launcher's first
+// read that holds the line is shown without it, and from then on the clock says deadline: the run is still named.
+test("a run named after the launcher's last record read before its deadline is reported named and unconfirmed", async (t) => {
+  t.after(cleanup);
+  const runsFile = path.join(p, '.harness/runs.jsonl');
+  const read = fs.readFileSync;
+  let hidden = false;
+  t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    const text = read.call(fs, file, ...rest);
+    if (hidden || typeof text !== 'string' || path.resolve(String(file)) !== runsFile) return text;
+    const named = (l) => { try { const r = JSON.parse(l); return r?.launch && r.run === UUID; } catch { return false; } };
+    const lines = text.split('\n');
+    if (!lines.some(named)) return text;
+    hidden = true;
+    return lines.filter((l) => !named(l)).join('\n');
+  });
+  const actualNow = performance.now.bind(performance);
+  let start;
+  t.mock.method(performance, 'now', () => {
+    if (start === undefined) return (start = actualNow());
+    return hidden ? start + FAST.confirmMs : start;
+  });
+  const r = await launch();
+  assert.ok(hidden, 'the launcher read the record after the supervisor named the run');
+  assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+  assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
+  assert.equal(launcherGets().length, 0);
+  assert.equal(calls('run').length, 1);
+  assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
+  assert.ok(alive(r.supervisorPid));
+});
+
 // DH-1493 AC1: the printed summary of a detached launch says where its time went; only the shape is checked, never a time.
 test('the printed detached summary carries the time of each launch phase', async (t) => {
   t.after(cleanup);

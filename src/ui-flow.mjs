@@ -5,17 +5,10 @@
 // definition page) is one column of step cards instead (renderPlan). It reads the step model buildGraph returns
 // (src/ui-workflows.mjs) and imports nothing from that file, which imports its helpers from here.
 import { bar as fillBar, escapeHtml as esc, newTab, sign, signIcon, signOf } from './ui-components.mjs';
+import { duration, money, percent, tokens as tokenCount } from './ui-numbers.mjs';
 
-// DH-1766: one duration form on every page: '45 s', '9 min 35 s', '1 h 05 min'. The page's counting clock (src/ui-shell.mjs)
-// runs this function's own source, so it stays self-contained.
-export function duration(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
-}
-export const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
+// DH-1836: the shared number forms (src/ui-numbers.mjs), re-exported so this file's importers keep their imports.
+export { duration, money };
 
 export const SCRIPT = new Set(['exec', 'script', 'bash']);
 export const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
@@ -360,7 +353,6 @@ export function renderPlan(graph) {
   return `<div class="plan">${seq(block(list, frames))}</div>`;
 }
 
-const count = (x) => Number(x).toLocaleString('en-US');
 const total = (values) => values.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
 const isAi = (n) => !SCRIPT.has(n.kind) && (n.kind === 'agent' || Boolean(n.model));
 const facts = (rows, cls) => `<dl class="${cls}">${rows.filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
@@ -369,7 +361,7 @@ const unknown = (why = 'not recorded') => `<span class="dash" title="${esc(why)}
 
 // DH-1425: a step's card: what it is, who ran it, when and for how long, its cost and tokens, the steps it waited for,
 // ran beside (its Flow level) and led to, and its transcript and run-detail links. DH-1794: it is `card-<id>`, the link
-// target of its bar, with a close link; `open` shows it while no card is targeted (an old `?step=` address).
+// target of its bar, with a close link; `open` shows it while no element on the page is targeted (an old `?step=` address).
 export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null, open = false } = {}) {
   const all = graph?.nodes ?? [];
   const n = all.find((x) => x.id === id);
@@ -381,13 +373,13 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
   const runner = SCRIPT.has(n.kind) ? 'script' : n.model ? `${n.model}${n.effort ? `, effort ${n.effort}` : ''}` : KIND(n);
   const start = Number.isFinite(n.startedAt) ? new Date(n.startedAt).toISOString() : null;
   const t = n.tokens;
-  const tokens = t ? `${count((t.input ?? 0) + (t.output ?? 0))} (${count(t.input ?? 0)} in, ${count(t.output ?? 0)} out)` : null;
+  const tokens = t ? `${tokenCount((t.input ?? 0) + (t.output ?? 0))} (${tokenCount(t.input ?? 0)} in, ${tokenCount(t.output ?? 0)} out)` : null;
   const transcript = transcriptOf(consoleUrl, runId, id);
   return `<aside class="step-card" data-card="${esc(id)}" id="card-${esc(id)}"${open ? ' data-open' : ''}><a class="card-close" href="#close">Close</a><h3>${stateIcon(n.state)}<span class="name">${esc(id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</h3>
 <p class="card-about">${n.about ? esc(n.about) : `${esc(id)}: <span class="muted">no description</span>`}</p>${facts([
     ['State', `${esc(stateWord(n.state))}${n.reason ? `: ${esc(n.reason)}` : ''}`], ['Runner', runner ? esc(runner) : unknown()],
     ['Start', start ? `<time datetime="${start}">${start.slice(0, 19).replace('T', ' ')} UTC</time>` : unknown()],
-    ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ? esc(tokens) : unknown()],
+    ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ?? unknown()],
     ['Waited for', list('waited', n.deps)], ['Ran beside', list('beside', pool.filter((x) => x.id !== id && level.get(x.id) === level.get(id)).map((x) => x.id))],
     ['Led to', list('led', all.filter((x) => x.deps.includes(id)).map((x) => x.id))],
   ], 'card-facts')}
@@ -398,7 +390,7 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
 // window (CSS :target), so a click neither loads nor scrolls the page. The close link targets `close`, an element with no
 // box, which clears the open card and scrolls nothing (an empty `#` scrolls to the top). One rule per step outlines its
 // Flow and Time bars and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no
-// card is targeted.
+// element on the page is targeted.
 const cssId = (s) => String(s).replace(/[^\w-]/g, (c) => `\\${c.codePointAt(0).toString(16)} `);
 export function renderStepPanel(graph, { current = null, ...links } = {}) {
   const all = graph?.nodes ?? [];
@@ -420,7 +412,7 @@ export function renderTimeBlock(graph, { wallMs = null } = {}) {
   if (!sum) return `${head}<p class="muted">No step reported a duration.</p></div>`;
   const { nodes } = drawnOf(all);
   const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
-  const share = (ms) => `${Math.round((100 * ms) / sum)}%`;
+  const share = (ms) => percent((100 * ms) / sum);
   const top = lanes.reduce((a, b) => (b.ms > a.ms ? b : a));
   const figures = facts([['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))],
     sum > wall && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(sum - wall))}</span>`]], 'run-figures');
@@ -520,7 +512,7 @@ body:has(.step-panel :target) :is(.flow-bar,.time-bar,.fl-step)[aria-current]{ou
 .card-links{display:flex;flex-wrap:wrap;gap:12px;margin:0;font-size:13px;font-weight:600}
 .card-close{float:right;margin:0 0 4px 12px;font-size:13px;font-weight:600}
 .step-panel>.step-card{display:none;position:fixed;z-index:30;top:72px;right:16px;width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 88px);overflow:auto;box-sizing:border-box;box-shadow:var(--elev-3),var(--glow)}
-.step-panel>.step-card:target,.step-panel:not(:has(:target))>.step-card[data-open]{display:block}
+.step-panel>.step-card:target,body:not(:has(:target)) .step-panel>.step-card[data-open]{display:block}
 @media (max-width:760px){.step-panel>.step-card{top:auto;left:0;right:0;bottom:0;width:auto;max-height:60vh;border-radius:var(--radius-lg) var(--radius-lg) 0 0}}
 @keyframes hb-wf-streak{0%{transform:translate3d(-100%,0,0)}60%,100%{transform:translate3d(100%,0,0)}}
 @keyframes hb-wf-grow{from{transform:scaleX(0)}}

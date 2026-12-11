@@ -71,14 +71,14 @@ const marked = (body) => stageCols(body).flatMap((c) => [...c.html.matchAll(/<li
 const boardOf = (body) => part(body, /<div class="stage-board[^"]*">([\s\S]*?)<\/div><\/div>(?:<\/div>)?\n?(?:<article|<\/main>|$)/, 'a stage board');
 // DH-1441: a link's address as the browser reads it, and the Board and List switch as { label: [href, current] }.
 const hrefs = (html) => [...html.matchAll(/class="task-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
-const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="layout-switch" aria-label="Layout">([\s\S]*?)<\/nav>/, 'a Board, List and Links switch')
-  .matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]+)<\/a>/g)].map(([, href, on, label]) => [label, [decode(href), Boolean(on)]]));
+const switchOf = (body) => Object.fromEntries([...part(body, /<nav class="tabs" aria-label="Layout">([\s\S]*?)<\/nav>/, 'a Board, List and Links switch')
+  .matchAll(/<a class="tab" href="([^"]*)"( aria-current="page")?>([^<]+)<\/a>/g)].map(([, href, on, label]) => [label, [decode(href), Boolean(on)]]));
 // DH-1750: the List's waiting groups, ahead of its stage groups.
 const WAITS = ['needs-you', 'with-agents'];
 const BOARD_ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 // DH-1749: the Find form, and the Find results as [id, address].
 const findOf = (body) => part(body, /<form class="task-find"[^>]*>([\s\S]*?)<\/form>/, 'a Find field');
-const findLinks = (body) => [...body.matchAll(/<a class="find-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
+const findLinks = (body) => [...body.matchAll(/<a class="task-link find-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
 const navEntry = (body, label) => part(body, new RegExp(`(<(?:a|span) class="section-link[^"]*"[^>]*>(?:(?!<\\/?(?:a|span) class="section-link)[\\s\\S])*?${label}<\\/(?:a|span)>)`), `a ${label} nav entry`);
 
 test('the Tasks list layout lists tasks by stage with links and cut waiting reasons, and pairs each task with its detail pane', async (t) => {
@@ -205,7 +205,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
 
   // DH-1749 criterion 3: the Find field sits beside the switch, and an exact id in any case opens its task as ?task= does.
   const opened = await at('/p/shop/tasks?find=dh-2');
-  assert.match(opened, /<div class="tasks-bar"><nav class="layout-switch" aria-label="Layout">[\s\S]*?<\/nav><form class="task-find"/, 'the Find field sits beside the switch');
+  assert.match(opened, /<div class="tasks-bar"><nav class="tabs" aria-label="Layout">[\s\S]*?<\/nav><form class="task-find"/, 'the Find field sits beside the switch');
   assert.match(findOf(opened), /<input type="search" name="find" value="dh-2"/, 'the field keeps the text');
   assert.equal(paneOf(opened), paneOf(await at('/p/shop/tasks?task=DH-2')), "DH-2's pane, as ?task=DH-2 shows it");
   assert.deepEqual(marked(opened), [['IMPLEMENTING', 'DH-2']], "DH-2's card is marked current");

@@ -125,6 +125,17 @@ test('4: a new drop naming a hornbook workflow writes one public draft outside h
   assert.equal(fs.existsSync(statePath(own.project, 'upstream', 'optimisation-O1.md')), false);
 });
 
+test('the records are read once per review', (t) => {
+  // DH-1878: the default comparison measured every due entry on its own read of the project's records (358 s each here).
+  const p = fresh();
+  for (const option of ['Batch the builds', 'Cut suite time', 'Run fewer reviews']) add(p, option, ['--date', '2026-11-01']);
+  const journal = statePath(p.project, 'runs.jsonl');
+  const read = t.mock.method(fs, 'readFileSync');
+  const r = review(p, { now: at('2026-11-15T12:00:00Z') });
+  assert.deepEqual(r.entries.map((e) => [e.id, e.status]), [['O1', 'unclear'], ['O2', 'unclear'], ['O3', 'unclear']]);
+  assert.equal(read.mock.calls.filter((c) => c.arguments[0] === journal).length, 1);
+});
+
 test('hb help optimise names the review command', () => {
   const res = spawnSync(process.execPath, [CLI, 'help', 'optimise'], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr);

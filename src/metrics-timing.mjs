@@ -198,6 +198,8 @@ const sum = (v) => v.reduce((a, b) => a + b, 0);
 const spread = (v) => ({ medianMs: median(v), minMs: v.length ? Math.min(...v) : null, maxMs: v.length ? Math.max(...v) : null });
 const percent = (a, b) => Math.round(a / b * 1000) / 10;
 const orderKeys = (a, b) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1);
+// Adds v to the list under key in place: copying the list for every added item made a large report quadratic (DH-1923).
+const addTo = (map, key, v) => { const list = map.get(key); if (list) list.push(v); else map.set(key, [v]); };
 const sortBy = (list, ...fns) => list.sort((a, b) => { for (const f of fns) { const r = orderKeys(f(a), f(b)); if (r) return r; } return 0; });
 
 // The same window, grouping and release attribution as the run counts: a build or step follows its run's start and starting
@@ -222,7 +224,7 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
   const cohorts = new Map();
   for (const c of checks.filter((x) => x.tier)) {
     const key = `${c.tier}\0${c.check}`;
-    cohorts.set(key, [...(cohorts.get(key) ?? []), c]);
+    addTo(cohorts, key, c);
   }
   for (const key of [...cohorts.keys()].sort()) {
     const [tier, check] = key.split('\0');
@@ -248,7 +250,7 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
   const phases = [];
   for (const [dimensions, items] of scopes(runs)) {
     const byPhase = new Map();
-    for (const r of items) for (const e of r.timing.executions) byPhase.set(`${e.phase}\0${e.tier ?? ''}`, [...(byPhase.get(`${e.phase}\0${e.tier ?? ''}`) ?? []), e.durationMs]);
+    for (const r of items) for (const e of r.timing.executions) addTo(byPhase, `${e.phase}\0${e.tier ?? ''}`, e.durationMs);
     for (const key of [...byPhase.keys()].sort()) {
       const [phase, tier] = key.split('\0');
       phases.push({ phase, tier: tier || null, dimensions, executions: byPhase.get(key).length, totalMs: sum(byPhase.get(key)), medianMs: median(byPhase.get(key)) });
@@ -265,11 +267,11 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
   const files = [];
   const FILE_LIMIT = 50;
   const fileCohorts = new Map();
-  for (const o of fileObs) fileCohorts.set(`${o.tier}\0${o.source}`, [...(fileCohorts.get(`${o.tier}\0${o.source}`) ?? []), o]);
+  for (const o of fileObs) addTo(fileCohorts, `${o.tier}\0${o.source}`, o);
   for (const key of [...fileCohorts.keys()].sort()) {
     const [tier, source] = key.split('\0');
     const byFile = new Map();
-    for (const o of fileCohorts.get(key)) byFile.set(o.file, [...(byFile.get(o.file) ?? []), o]);
+    for (const o of fileCohorts.get(key)) addTo(byFile, o.file, o);
     const ranked = [...byFile].map(([file, list]) => {
       const timed = list.filter((o) => o.value !== null).map((o) => o.value);
       const trend = by ? scopes(list).slice(1).map(([dimensions, items]) => ({ dimensions, samples: items.length, medianMs: median(items.filter((o) => o.value !== null).map((o) => o.value)) })) : [];
@@ -302,7 +304,7 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
   const stepObs = runs.flatMap((r) => r.steps.map((s) => ({ ...s, workflow: r.workflow, wallMs: r.wallMs, startedAt: r.startedAt, release: r.release })));
   const steps = [];
   const byStep = new Map();
-  for (const o of stepObs) byStep.set(`${o.workflow}\0${o.node}`, [...(byStep.get(`${o.workflow}\0${o.node}`) ?? []), o]);
+  for (const o of stepObs) addTo(byStep, `${o.workflow}\0${o.node}`, o);
   for (const key of [...byStep.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
     const [workflow, node] = key.split('\0');
     for (const [dimensions, items] of scopes(byStep.get(key))) {

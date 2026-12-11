@@ -809,6 +809,23 @@ test('dashboard questions: the cohort panel bars each cohort by its own runs and
   });
 });
 
+// DH-1883: the dashboard's panels and the tab row are the shared parts, and the current tab is marked for screen readers.
+test('shared parts: every dashboard panel is a shared panel and the tab row the shared tabs with its current tab marked', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    const top = dash(body);
+    const panels = [...top.matchAll(/<section class="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(panels.length >= 4, `the dashboard draws its panels: ${panels}`);
+    for (const cls of panels) assert.match(cls, /^panel\b/, `each dashboard panel is a shared panel: ${cls}`);
+    assert.ok(!body.includes('dash-panel') && !body.includes('metric-tabs'), 'no view-own panel or tab row is left');
+    const row = body.match(/<nav class="tabs" aria-label="Metrics views">([\s\S]*?)<\/nav>/)?.[1];
+    assert.ok(row, 'the tab row is the shared tabs');
+    assert.deepEqual([...row.matchAll(/<a class="tab" [^>]*aria-current="page"[^>]*>([^<]+)<\/a>/g)].map((m) => m[1]), ['By model cohort'], 'only the current tab is marked');
+    const provider = (await ready(at('/p/shop/metrics/provider'))).body;
+    assert.match(provider, /<nav class="tabs" aria-label="Metrics views">[\s\S]*?<a class="tab" href="\/p\/shop\/metrics\/provider" aria-current="page">Provider within a class<\/a>/);
+  });
+});
+
 // ---- DH-1431: each dashboard tile carries a trend line of six weekly values ------------------------------------------
 
 const LABELS = ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Suite time'];

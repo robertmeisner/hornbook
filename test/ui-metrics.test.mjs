@@ -1098,7 +1098,7 @@ test('dashboard charts: with 99 releases in the period the legend lists the five
 // DH-1903: the Metrics style is served on every page, so its chart sizing must not reach the step graph's edge layer,
 // which sits in a shared panel on a run's page and a workflow's page.
 test('metrics style: the chart sizing reaches only the Metrics chart panels, never every svg in a shared panel', () => {
-  const rules = [...METRICS_VIEW.style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()), body: m[2] }));
+  const rules = [...METRICS_VIEW.style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1].split(/,(?![^(]*\))/).map((s) => s.trim()), body: m[2] }));
   const bare = rules.flatMap((r) => r.selectors).filter((s) => /(^|\s)\.panel\s+svg\b/.test(s));
   assert.deepEqual(bare, [], 'no rule selects every svg inside any .panel');
   const line = rules.find((r) => r.selectors.some((s) => /\bsvg\b/.test(s) && /\.line(?![\w-])/.test(s)));

@@ -37,11 +37,12 @@ exports.preloadArgs = function preloadArgs(file) {
   return file.endsWith('.mjs') ? ['--import', pathToFileURL(file).href] : ['--require', file];
 };
 
-// The program a stand-in tool is a copy of: this Node, or under Bun the node on PATH, because a copy of Bun reads no
-// preload before it takes its first argument as a script name, so it cannot answer for another tool.
-exports.standInSource = function standInSource() {
+// A Node program for a process a NODE_OPTIONS preload must reach, such as a stand-in tool: this Node, or under Bun the
+// node on PATH, because Bun reads no NODE_OPTIONS, and a copy of Bun takes its first argument as a script name before any
+// preload runs, so it cannot stand in for another tool.
+exports.nodeProgram = function nodeProgram() {
   if (!BUN) return process.execPath;
   const node = globalThis.Bun.which('node');
-  if (!node) throw new Error('a stand-in tool under Bun is a copy of Node, and no node is on PATH');
+  if (!node) throw new Error('under Bun a process with a NODE_OPTIONS preload is started with Node, and no node is on PATH');
   return node;
 };

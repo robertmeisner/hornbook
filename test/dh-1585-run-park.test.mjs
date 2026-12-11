@@ -16,6 +16,7 @@ import { waitingItemsOf, watchAll } from '../src/waiting.mjs';
 import { activeRow } from '../src/brief.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 import { makeProject, snapshot } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -33,7 +34,7 @@ describe('hb run --park', () => {
   const p = path.join(root, 'project');
   const STATE = path.join(root, 'state');
   const plat = `${process.platform}-${process.arch}`;
-  placeStandIn(path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath)));
+  placeStandIn(path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath)), { source: nodeProgram() });
   const rel = path.join(p, '.harness/releases/test');
   fs.mkdirSync(rel, { recursive: true });
   fs.mkdirSync(STATE, { recursive: true });

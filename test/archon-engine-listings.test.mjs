@@ -2,8 +2,8 @@
 // engine's home (and the background server its binary starts) is read once, not on every listing. The selected home,
 // a home whose run-start marks moved, and a saved listing with an unfinished run are read live.
 //
-// Fake engines: this Node executable placed in the tool store per version, with a --require shim that answers
-// `workflow runs` from a file and counts each call per version.
+// Fake engines: this Node executable (under Bun the node on PATH) placed in the tool store per version, with a --require
+// shim that answers `workflow runs` from a file and counts each call per version.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -14,6 +14,7 @@ import { engineListings, forgetSavedListing, startRunsListing } from '../src/arc
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const EXE = path.basename(process.execPath);
@@ -55,10 +56,10 @@ function fixture({ aStatus = 'completed', third = false, aTotal = 1 } = {}) {
   fs.mkdirSync(path.join(runs, 'a-1'), { recursive: true });
   const past = new Date('2026-01-01T00:00:00Z');
   fs.utimesSync(runs, past, past);
-  for (const v of [A, B]) placeStandIn(path.join(store, 'tools/archon', v, EXE));
+  for (const v of [A, B]) placeStandIn(path.join(store, 'tools/archon', v, EXE), { source: nodeProgram() });
   if (third) {
     fs.mkdirSync(engineHome(C, { ARCHON_HOME: base }), { recursive: true });
-    placeStandIn(path.join(store, 'tools/archon', C, EXE));
+    placeStandIn(path.join(store, 'tools/archon', C, EXE), { source: nodeProgram() });
   }
   const pin = (version) => {
     const release = `project-${version}`;

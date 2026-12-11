@@ -15,6 +15,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -26,7 +27,7 @@ const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(pr
 const plat = `${process.platform}-${process.arch}`;
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-placeStandIn(bin);
+placeStandIn(bin, { source: nodeProgram() });
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });

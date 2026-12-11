@@ -9,6 +9,7 @@ import { compareReport, formatChange, parseChange } from '../src/metrics-compare
 import { metricsReport, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { buildMapping, retainRelease } from './metrics-cohort-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { preloadEnv } from './runtime-fakes.cjs';
 
 const CLI = path.resolve('bin/hb.mjs');
 const NOW = Date.parse('2026-11-30T00:00:00Z');
@@ -244,7 +245,7 @@ test('CLI prints the same rows as text and JSON, takes an explicit window length
   f.run('a2', '2026-11-16T00:00:00Z');
   const clock = path.join(TEST_TMP, 'compare-clock.cjs');
   fs.writeFileSync(clock, `Object.defineProperty(performance, 'timeOrigin', { value: ${NOW} });`);
-  const env = { NODE_OPTIONS: `--require ${JSON.stringify(clock)}` };
+  const env = preloadEnv(clock);
   const args = ['--change', 'release:rel-1', '--window-days', '3', '--project', f.project, '--project', other.project];
   const json = invoke(f.project, [...args, '--json'], env);
   assert.equal(json.status, 0, json.stderr);

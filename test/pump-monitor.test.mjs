@@ -15,6 +15,7 @@ import { askMonitor, classifyPump, monitorAddress, monitorLoop, probePump, readS
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -342,7 +343,7 @@ function engineFixture() {
   git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
   fs.mkdirSync(engineHome(ENGINE, { ARCHON_HOME: base }), { recursive: true });
   fs.mkdirSync(path.join(base, 'workspaces', 'owner', 'repo', 'artifacts', 'runs', 'old-1'), { recursive: true });
-  for (const v of [OLD_ENGINE, ENGINE]) placeStandIn(path.join(store, 'tools/archon', v, EXE));
+  for (const v of [OLD_ENGINE, ENGINE]) placeStandIn(path.join(store, 'tools/archon', v, EXE), { source: nodeProgram() });
   const release = `project-${ENGINE}`;
   const tool = { version: ENGINE, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: 'unused', sha256: 'x' } } };
   writeJson(path.join(dir, '.harness/releases', release, 'release.json'), { id: release, gates: {}, tools: { archon: tool }, archon: { provider: 'claude' }, components: { archon: { enabled: true } } });

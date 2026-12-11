@@ -14,6 +14,7 @@ import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, c
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
+import { inspectCommand } from '../src/ui-inspect.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
 import { LANE_MAX, laneSizeOk, listRuns } from '../src/pump.mjs';
 import { observePump } from '../src/pump-status.mjs';
@@ -336,6 +337,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     checks and tool-call time by kind; --since gives per-stage medians over tasks first DONE since then; read only
   guide                                 print the hb-guide skill for the active release
   ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
+  ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]
+    draw one page of a running hb ui at 1440 and 390 px in Light, Dark and Green, save a screenshot of each and list
+    what is cut off, scrolls sideways, overlaps or lies under another element; exit 1 with any finding; read only
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
@@ -570,7 +574,7 @@ const HELP = {
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
-  ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
+  ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console] | hb ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   watch: 'hb watch --as host:name [--all] [--max <minutes>] [--every <seconds>]',
   events: 'hb events read --consumer host:name [--json] | hb events wait --consumer host:name [--max <minutes>] [--every <seconds>]',
@@ -628,7 +632,7 @@ const EXAMPLE = {
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1; a route held after a credits error is cleared with hb run --clear-route-hold claude/claude-sonnet-5-5 --as claude:coordinator',
   guide: 'hb guide',
-  ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
+  ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090; hb ui inspect /p/shop/tasks --tap ".step"',
   brief: 'hb brief --as claude:coordinator',
   watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits); hb watch --all --as claude:coordinator --max 120 waits on every run in flight',
   events: 'hb events wait --consumer claude:chat-2 (run it in the background; it exits on new output), then hb events read --consumer claude:chat-2 for more',
@@ -674,7 +678,7 @@ try {
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
     into: { type: 'string' }, component: { type: 'string', multiple: true }, key: { type: 'string', multiple: true }, policy: { type: 'boolean' },
-    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, arm: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, tap: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, arm: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -689,6 +693,7 @@ try {
   if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  if (opts.tap !== undefined && (positionals[0] !== 'ui' || positionals[1] !== 'inspect')) throw new Error("unknown option '--tap'");
   if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
   if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
   const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
@@ -706,6 +711,17 @@ const [cmd, ...args] = positionals;
 // `--project` repeats for `hb ui` and `hb metrics`; other commands use the last one given.
 const namedProjects = opts.project === undefined ? [] : Array.isArray(opts.project) ? opts.project : [opts.project];
 const project = path.resolve(namedProjects.at(-1) ?? '.');
+// hb ui inspect reads no project, page server or ledger, so it runs in any folder (DH-1943).
+if (!opts.help && cmd === 'ui' && args[0] === 'inspect') {
+  const port = opts.port ?? '3090';
+  if (args.length !== 2 || !/^\d+$/.test(port) || !(Number(port) >= 1 && Number(port) <= 65535) || opts.project !== undefined || opts['legacy-console']) {
+    console.error('hb: usage: hb ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json], <n> a port from 1 to 65535');
+    process.exit(2);
+  }
+  const code = await inspectCommand(args[1], { port: Number(port), out: opts.out, tap: opts.tap, json: Boolean(opts.json) });
+  await new Promise((resolve) => process.stdout.write('', resolve));
+  process.exit(code);
+}
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help', 'trust'].includes(cmd);
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.

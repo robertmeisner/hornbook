@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, gone, isOperatorStop, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, engineOf, gone, isOperatorStop, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -736,6 +736,21 @@ function abandonRun(project, id, dir) {
   return { ok: true, stdout: r.stdout, stderr: r.stderr, status: r.status };
 }
 
+// DH-1934: archon complete, through the engine whose home holds the worktree (Archon finds a branch only in its own
+// home's records). When that engine left it (with no record Archon prints `Not found` and exits 0) or is not installed
+// here, git removes it, never forced, and the branch goes only at the listed commit. A worktree in no known home keeps
+// the active engine. A non-zero complete stays the item's failure.
+function completeWorktree(project, item) {
+  const engine = engineOf(project, item.path);
+  if (!engine) return run(archonBin(project), ['complete', item.branch], { env: archonEnv(activeRelease(project)), cwd: project, allowFail: true });
+  if (engine.bin) {
+    const r = run(engine.bin, ['complete', item.branch], { env: { ...archonEnv(engine.version), ARCHON_HOME: engine.home }, cwd: project, allowFail: true });
+    if (!r.ok || !exists(item.path)) return r;
+  }
+  const removed = git(project, 'worktree', 'remove', item.path);
+  return removed.ok ? git(project, 'update-ref', '-d', `refs/heads/${item.branch}`, item.sha) : removed;
+}
+
 // Why an item may no longer be removed as planned, or null. Re-read before each removal: checkouts, run records and
 // origins change too.
 function changed(project, item) {
@@ -1017,7 +1032,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
           ? (retire?.mode === 'archive' ? archiveWorktree(project, item, retire.tips, now)
             : retire?.mode === 'abandon' ? abandonRun(project, retire.run, item.path)
             : retire?.mode === 'integration' || retire?.mode === 'refused' || !item.branch ? git(project, 'worktree', 'remove', item.path)
-              : run(archonBin(project), ['complete', item.branch], { env: archonEnv(activeRelease(project)), cwd: project, allowFail: true }))
+              : completeWorktree(project, item))
           : item.kind === 'baseline-checkout' || item.kind === 'temp-worktree' ? git(project, 'worktree', 'remove', item.path)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);

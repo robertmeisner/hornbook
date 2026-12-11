@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { shell } from '../src/ui-shell.mjs';
+import { allDoneLink } from '../src/ui-board.mjs';
 import { parse } from './ui-live-dom.mjs';
 
 const project = { key: 'shop', name: 'Shop', needsYou: [{ id: 'DH-1' }] };
@@ -20,7 +21,7 @@ const markup = (html) => parse(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, 
 function live(content, { answer = '', status = 200, fail = false, href = 'http://127.0.0.1:4000/p/shop/overview' } = {}) {
   const html = page(content);
   const doc = markup(html);
-  const timers = [], calls = { fetched: [], reloads: 0, cleared: [], scrolled: [] };
+  const timers = [], calls = { fetched: [], reloads: 0, cleared: [], scrolled: [], replaced: [] };
   const clock = { now: Date.parse('2026-12-10T10:00:00.000Z') };
   const win = {
     document: doc, selection: '', scrollX: 0, scrollY: 120,
@@ -32,13 +33,20 @@ function live(content, { answer = '', status = 200, fail = false, href = 'http:/
     Date: { now: () => clock.now, parse: Date.parse },
     scrollTo: (x, y) => calls.scrolled.push([x, y]),
     getSelection: () => ({ toString: () => win.selection }),
+    history: { replaceState: (state, title, url) => { calls.replaced.push(url); win.location.href = new URL(url, win.location.href).href; } },
   };
   vm.runInNewContext(scriptOf(html), win);
   const every = (ms) => timers.find((t) => t.ms === ms);
   const tick = () => every(15000).fn();
   const line = () => doc.getElementById('live-status').textContent;
   const counters = () => doc.querySelector('.counters').textContent;
-  return { doc, win, timers, calls, clock, every, tick, status: line, counters };
+  // A click on `target` with `opts` (button, modifier keys) through the document's click listener; returns the event.
+  const click = (target, opts = {}) => {
+    const e = { target, button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false, ...opts, preventDefault() { e.defaultPrevented = true; } };
+    doc.listeners.click?.(e);
+    return e;
+  };
+  return { doc, win, timers, calls, clock, every, tick, click, status: line, counters };
 }
 
 const OVERVIEW = (cards) => `<div data-live="overview"><h1>Overview</h1><ul class="ov-cards">${cards}</ul></div>`;
@@ -176,4 +184,55 @@ test('DH-1900 criterion 1: on a phone the status pill has an opaque theme backgr
   };
   assert.ok(values(name).length >= 4, `${name} is defined by the light, dark and green themes`);
   assert.ok(opaque(name), `every definition of ${name} is opaque: ${values(name).join(', ')}`);
+});
+
+// DH-1940: a plain click on Show all N done tasks fills the Done column in place from the link's address.
+const TASKS = 'http://127.0.0.1:4000/p/shop/tasks';
+const DONE_BOARD = (ids, link = '') => `<div class="stage-scroll"><div data-live="board"><div class="stage-board"><section class="stage-col" data-stage="DONE" data-key="col:DONE"><ul class="stage-cards">${ids.map((id) => `<li class="stage-card" data-key="DONE:${id}">${id}</li>`).join('')}${link}</ul></section></div></div></div>`;
+const EIGHT = Array.from({ length: 8 }, (_, i) => `DH-${20 - i}`), ALL = Array.from({ length: 20 }, (_, i) => `DH-${20 - i}`);
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test('DH-1940 criterion 1: a plain click on Show all done tasks fills the Done column in place from its address', async () => {
+  const p = live(DONE_BOARD(EIGHT, allDoneLink('?done=all', 20)), { href: TASKS, answer: answer(DONE_BOARD(ALL)) });
+  const link = p.doc.querySelector('a.stage-all');
+  const e = p.click(link);
+  assert.equal(e.defaultPrevented, true, 'the page is not loaded anew');
+  assert.deepEqual(p.calls.replaced, ['?done=all'], "the address bar takes the link's address");
+  assert.equal(p.win.location.href, `${TASKS}?done=all`);
+  assert.equal(link.textContent, 'Loading all done tasks…', 'the link says it is loading until the answer comes');
+  assert.deepEqual(p.calls.fetched, [`${TASKS}?done=all`], 'that address is asked for at once');
+  await flush();
+  assert.deepEqual(p.calls.fetched, [`${TASKS}?done=all`], 'once');
+  assert.equal(p.doc.querySelectorAll('.stage-card').length, 20, 'the Done column holds every done task');
+  assert.equal(p.doc.querySelector('a.stage-all'), null);
+  assert.deepEqual(p.calls.scrolled, [[0, 120]], 'the window keeps its scroll');
+  assert.equal(p.calls.reloads, 0);
+});
+
+test('DH-1940 criterion 1: the click updates even while text is selected, and right after an update in flight', async () => {
+  const p = live(DONE_BOARD(EIGHT, allDoneLink('?done=all', 20)), { href: TASKS, answer: answer(DONE_BOARD(EIGHT, allDoneLink('?done=all', 20))) });
+  p.win.selection = 'DH-1';
+  p.click(p.doc.querySelector('a.stage-all'));
+  await flush();
+  assert.deepEqual(p.calls.fetched, [`${TASKS}?done=all`], 'a selection holds the timed update only');
+  p.win.selection = '';
+  p.win.location.href = TASKS;
+  const inFlight = p.tick();
+  p.click(p.doc.querySelector('a.stage-all'));
+  assert.deepEqual(p.calls.fetched.slice(1), [TASKS], 'the update in flight is not asked twice');
+  await inFlight;
+  await flush();
+  assert.deepEqual(p.calls.fetched.slice(1), [TASKS, `${TASKS}?done=all`], "the click's address is asked for as soon as it ends");
+});
+
+test('DH-1940 criterion 2: a click with a modifier key or the middle button opens the link the browser way', async () => {
+  for (const opts of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+    const p = live(DONE_BOARD(EIGHT, allDoneLink('?done=all', 20)), { href: TASKS, answer: answer(DONE_BOARD(ALL)) });
+    const e = p.click(p.doc.querySelector('a.stage-all'), opts);
+    await flush();
+    assert.equal(e.defaultPrevented, false, JSON.stringify(opts));
+    assert.deepEqual(p.calls.fetched, [], JSON.stringify(opts));
+    assert.deepEqual(p.calls.replaced, [], JSON.stringify(opts));
+    assert.equal(p.win.location.href, TASKS);
+  }
 });

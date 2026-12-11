@@ -47,7 +47,7 @@ export function folds(part) {
 export const LIVE_SCRIPT = `(() => {
   const DRIFT = ${JSON.stringify(DRIFT)}, FIELD = 'input,select,textarea,[contenteditable]', FOCUS = 'a,summary,button', duration = ${duration}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
   const status = document.getElementById('live-status');
-  let last = Date.now(), reason = '', busy = false, timer = null;
+  let last = Date.now(), reason = '', busy = false, again = false, timer = null;
   const show = () => { if (status) status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago'; };
   // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.
   // A focused link or summary (a click focuses it) does not hold the update; the swap puts its focus back.
@@ -80,15 +80,17 @@ export const LIVE_SCRIPT = `(() => {
     if (box) box.scrollLeft = left;
     scrollTo(x, y);
   };
-  const update = async () => {
+  // now === true: a person asked for it (DH-1940), so it neither waits for a selection nor is dropped while one is in flight.
+  const update = async (now) => {
     if (document.hidden) return show();
-    if (busy || waits()) return;
+    if (busy) { again = again || now === true; return; }
+    if (now !== true && waits()) return;
     busy = true;
     try {
       const res = await fetch(location.href, { headers: { accept: 'text/html' } });
       if (!res.ok) { reason = String(res.status); return; }
       const next = new DOMParser().parseFromString(await res.text(), 'text/html');
-      if (waits()) return;
+      if (now !== true && waits()) return;
       const parts = [...document.querySelectorAll('[data-live]')];
       const found = parts.map((p) => next.querySelector('[data-live="' + p.getAttribute('data-live') + '"]'));
       // An answer without the page's live parts is another page: read it whole, once, and stop.
@@ -109,8 +111,18 @@ export const LIVE_SCRIPT = `(() => {
     } finally {
       busy = false;
       show();
+      if (again) { again = false; update(true); }
     }
   };
+  // DH-1940: a plain click on Show all done tasks fills the page in place from the link's address, which the address bar keeps.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a.stage-all');
+    if (!a || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    history.replaceState(null, '', a.getAttribute('href'));
+    a.textContent = 'Loading all done tasks\u2026';
+    update(true);
+  });
   document.addEventListener('visibilitychange', () => (document.hidden ? show() : update()));
   timer = setInterval(update, ${LIVE_MS});
   setInterval(show, 1000);

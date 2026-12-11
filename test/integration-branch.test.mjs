@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import test from 'node:test';
 import * as reports from '../src/doctor.mjs';
@@ -158,8 +158,8 @@ function withRemoteReads(fn) {
     if (command === 'git' && args[0] === 'ls-remote') calls.push(args);
     return originalSpawn.call(this, command, args, options);
   };
-  syncBuiltinESMExports();
-  try { return fn(calls); } finally { cp.spawnSync = originalSpawn; syncBuiltinESMExports(); }
+  syncBuiltins();
+  try { return fn(calls); } finally { cp.spawnSync = originalSpawn; syncBuiltins(); }
 }
 
 test('doctor reads configured origin afresh before its no-release return and leaves refs unchanged', () => {

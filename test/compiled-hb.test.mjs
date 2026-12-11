@@ -22,8 +22,8 @@ test('under Node the helper adds nothing, so a start keeps its own options', () 
   assert.deepEqual(startEnv(env, { bun: false }), {});
   assert.deepEqual(startEnv(env, { script: false, bun: false }), {});
   assert.deepEqual({ cwd: '.', env, ...startEnv(env, { bun: false }), windowsHide: true }, { cwd: '.', env, windowsHide: true });
-  // Without the option the runtime decides: this test runs on Node.
-  assert.deepEqual(startEnv(env), {});
+  // Without the option the runtime decides: under Node nothing, under Bun the switch a started script needs.
+  assert.deepEqual(startEnv(env), process.versions.bun ? { env: { PATH: '/bin', BUN_BE_BUN: '1' } } : {});
 });
 
 test('a Bun-compiled module URL is recognised on Linux and on Windows, the tilde encoded or not, and a source URL is not', () => {

@@ -7,6 +7,7 @@ import { installTools } from '../src/archon.mjs';
 import { sha256, writeFile, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { preloadEnv } from './runtime-fakes.cjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const plat = `${process.platform}-${process.arch}`;
@@ -64,10 +65,9 @@ test('AC 5, AC 6: hb tools announces each missing tool on stderr before download
   const shim = path.join(w.root, 'fetch-shim.cjs');
   const log = path.join(w.root, 'fetch.log');
   writeFile(shim, SHIM);
-  const nodeOptions = [process.env.NODE_OPTIONS, `--require "${shim.replaceAll('\\', '/')}"`].filter(Boolean).join(' ');
   const result = spawnSync(process.execPath, [CLI, 'tools', '--project', w.project], {
     cwd: TEST_TMP, encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, HB_HOME: w.home, HB_FETCH_LOG: log, NODE_OPTIONS: nodeOptions },
+    env: { ...process.env, HB_HOME: w.home, HB_FETCH_LOG: log, ...preloadEnv(shim, process.env) },
   });
   assert.equal(result.status, 0, result.stderr);
 

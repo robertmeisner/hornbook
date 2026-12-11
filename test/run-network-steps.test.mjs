@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import cp, { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import test from 'node:test';
 import { archonTry, fetchBranch } from '../src/archon.mjs';
@@ -35,8 +35,8 @@ function gitCalls(fn, cwd = project) {
     if (command === 'git' && options?.cwd === cwd) calls.push(args[0]);
     return originalSpawn.call(this, command, args, options);
   };
-  syncBuiltinESMExports();
-  try { return { result: fn(), calls }; } finally { cp.spawnSync = originalSpawn; syncBuiltinESMExports(); }
+  syncBuiltins();
+  try { return { result: fn(), calls }; } finally { cp.spawnSync = originalSpawn; syncBuiltins(); }
 }
 
 test('a branch origin has takes one git fetch and no ls-remote, and gives its tracking ref', () => {

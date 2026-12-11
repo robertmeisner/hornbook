@@ -3,15 +3,15 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import cp, { spawn } from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
+import { preloadArgs, syncBuiltins } from './runtime-fakes.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { isLockRace } from '../components/backlog/lib/ledger.mjs';
 import { clone, git, ledgerTip, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
-const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
+const COUNTER = preloadArgs(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs'));
 const REF = 'refs/remotes/origin/hb/backlog';
 // The fetch's private copy of the ledger, which the fetch itself writes; hb then moves REF from it (DH-1864).
 const FETCHED = 'refs/hb/fetched/origin/hb/backlog';
@@ -57,10 +57,10 @@ const counted = (project, args, env = {}, as) => {
     if (command === 'git') rows.push(JSON.stringify({ args: a, status: result.status, ms: Math.round(performance.now() - start) }));
     return result;
   };
-  syncBuiltinESMExports();
+  syncBuiltins();
   let res;
   // The cases here read after another clone changed the ledger or hold a lock, so no read may reuse a fetch (DH-1251).
-  try { res = run(project, args, { as, env: { HB_FETCH_WINDOW: '0', ...env } }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  try { res = run(project, args, { as, env: { HB_FETCH_WINDOW: '0', ...env } }); } finally { cp.spawnSync = original; syncBuiltins(); }
   fs.writeFileSync(log, rows.length ? `${rows.join('\n')}\n` : '');
   return { ...res, log };
 };

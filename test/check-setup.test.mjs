@@ -12,6 +12,8 @@ import { keptSetup } from '../src/integrate.mjs';
 import { sha256 } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { guideText } from './guide-text.mjs';
+import { preloadEnv } from './runtime-fakes.cjs';
+const FAKES = path.join(import.meta.dirname, 'runtime-fakes.cjs');
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const gate = path.join(root, 'components/workflows/.shared/gate.mjs');
@@ -212,8 +214,8 @@ test('DH-870 controlled checks, reuse and baseline records keep their literal by
   const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const preload = path.join(dir, 'inputs.cjs'), uuid = '00000000-0000-4000-8000-000000000001';
-  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:crypto").randomUUID=()=>"' + uuid + '";require("node:module").syncBuiltinESMExports();}');
-  const env = { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:crypto").randomUUID=()=>"' + uuid + '";require(' + JSON.stringify(FAKES) + ').syncBuiltins();}');
+  const env = { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...preloadEnv(preload, process.env) };
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\n');

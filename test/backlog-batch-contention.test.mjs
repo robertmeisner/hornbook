@@ -2,9 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import cp from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
+import { preloadArgs, syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { casWrite, setGitEnv, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { ledgerPush, lostLock, withFirstPush } from './lock-race.mjs';
@@ -26,10 +25,10 @@ test('batch creation validates all entries and writes ordered IDs in one commit'
     if (command === 'git' && options?.cwd === project && args[0] === 'push') pushes++;
     return originalSpawn.call(this, command, args, options);
   };
-  syncBuiltinESMExports();
+  syncBuiltins();
   let r;
   try { r = ok(run(project, ['new', '--batch', file, '--json'], { as: 'claude:coord' })); }
-  finally { cp.spawnSync = originalSpawn; syncBuiltinESMExports(); }
+  finally { cp.spawnSync = originalSpawn; syncBuiltins(); }
   assert.equal(pushes, 1);
   assert.deepEqual(JSON.parse(r.stdout), { ids: ['DH-2', 'DH-3'] });
   assert.equal(git(project, 'rev-parse', `${tipOf(project)}^`), before);
@@ -128,7 +127,7 @@ test('hb task record-batch records its receipts once when another writer moves t
   const file = writeJsonFile(tmp(), 'b.json', { receipts: [grill] });
   const before = tipOf(project);
   const receipts = (ref) => git(project, 'ls-tree', '-r', '--name-only', ref, 'receipts/DH-1').split('\n').filter((f) => f.includes('-grill-')).length;
-  const race = (mode) => ({ nodeArgs: ['--import', pathToFileURL(path.join(import.meta.dirname, 'lock-race.mjs')).href], cli: true, as: 'claude:coord',
+  const race = (mode) => ({ nodeArgs: preloadArgs(path.join(import.meta.dirname, 'lock-race.mjs')), cli: true, as: 'claude:coord',
     env: { HB_TEST_RACE: mode, HB_TEST_RACE_OTHER: other, HB_TEST_LEDGER_WAIT_MS: '1' } });
   const r = run(project, ['record-batch', '--file', file], race('once'));
   assert.equal(r.status, 0, r.stderr);

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import cp, { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -478,11 +478,11 @@ async function childCalls(fn) {
   const originalSpawnSync = cp.spawnSync;
   cp.spawn = function spawn(command, args, options) { calls.push({ kind: 'spawn', command, args, options }); return originalSpawn.call(this, command, args, options); };
   cp.spawnSync = function spawnSync(command, args, options) { calls.push({ kind: 'spawnSync', command, args, options }); return originalSpawnSync.call(this, command, args, options); };
-  syncBuiltinESMExports();
+  syncBuiltins();
   try { return { result: await fn(), calls }; } finally {
     cp.spawn = originalSpawn;
     cp.spawnSync = originalSpawnSync;
-    syncBuiltinESMExports();
+    syncBuiltins();
   }
 }
 

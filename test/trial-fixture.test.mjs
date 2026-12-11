@@ -9,6 +9,7 @@ import { storeDir } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { spawnSync } from 'node:child_process';
 import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 
 const root = new URL('../fixtures/shop-api/', import.meta.url);
 const read = name => readFileSync(new URL(name, root), 'utf8');
@@ -44,10 +45,11 @@ test('seeded gate rejects valid input', () => {
   const command = read('workflows/planted-gate.yaml.template').match(/      (test .*)/)[1];
   assert.equal(spawnSync('bash', ['-c', command], { env: { ...process.env, ARGUMENTS: 'valid' }, windowsHide: true }).status, 1);
 });
+// The fixture's regression is a Node test file, run with node --test under both runtimes.
 test('seeded price regression fails', () => {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, ['--test', new URL('regression.test.mjs', root).pathname], { encoding: 'utf8', env, windowsHide: true });
+  const result = spawnSync(nodeProgram(), ['--test', new URL('regression.test.mjs', root).pathname], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /10 !== 20/);
 });
@@ -57,7 +59,7 @@ test('a corrected copy passes the regression', () => {
   fs.writeFileSync(path.join(dir, 'api.mjs'), read('api.mjs').replace('return unitPrice;', 'return unitPrice * quantity;'));
   fs.writeFileSync(path.join(dir, 'regression.test.mjs'), read('regression.test.mjs'));
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, ['--test', path.join(dir, 'regression.test.mjs')], { encoding: 'utf8', env, windowsHide: true });
+  const result = spawnSync(nodeProgram(), ['--test', path.join(dir, 'regression.test.mjs')], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 

@@ -6,8 +6,8 @@
 // Without them, and when node --test loads this file, it does nothing.
 import cp from 'node:child_process';
 import path from 'node:path';
-import { syncBuiltinESMExports } from 'node:module';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { syncBuiltins } from './runtime-fakes.cjs';
 
 const LEDGER = 'refs/heads/hb/backlog';
 // The `<commit>:refs/heads/hb/backlog` argument of a ledger push, else undefined.
@@ -66,5 +66,5 @@ if (mode) {
     raced++;
     return lostLock(process.env.HB_TEST_RACE_OTHER, spec, process.env.HB_TEST_RACE_FILE);
   };
-  syncBuiltinESMExports();
+  syncBuiltins();
 }

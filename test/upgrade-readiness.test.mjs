@@ -12,6 +12,7 @@ import { localRemotePath } from '../src/edit.mjs';
 import { manifestName, manifestPath, statePath } from '../src/names.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { buildRelease } from '../src/build.mjs';
 
@@ -251,7 +252,7 @@ async function sweepOnce() {
   saveSetup(dir, (await upgrade(dir, pass)).setup);
   const base = process.env.ARCHON_HOME;
   const other = path.join(base, 'hornbook-engines', '0.17.2');
-  for (const version of ['0.14.0', '0.17.2']) placeStandIn(path.join(storeDir(), 'tools/archon', version, 'archon-stand-in'));
+  for (const version of ['0.14.0', '0.17.2']) placeStandIn(path.join(storeDir(), 'tools/archon', version, 'archon-stand-in'), { source: nodeProgram() });
   writeJson(path.join(base, 'runs.json'), {});
   const run = (id, status) => ({ id, status, workflow_name: 'hornbook-integrate' });
   writeJson(path.join(other, 'runs.json'), { a1: run('a1', 'completed'), l1: run('l1', 'completed'), l2: run('l2', 'running'), l4: run('l4', 'completed'), l5: run('l5', 'completed') });

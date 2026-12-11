@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeProject, tmp } from './backlog-helpers.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../scripts/profile-backlog.mjs');
 const { project } = makeProject();
@@ -16,7 +17,8 @@ function profile(args, { env = {}, temp = tmp() } = {}) {
   const res = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp, ...env }, windowsHide: true });
   return { ...res, temp, json: res.stdout.trim() ? JSON.parse(res.stdout) : null };
 }
-const node = (code) => [process.execPath, '-e', code];
+// The command is Node under both runtimes: the counter reaches it through NODE_OPTIONS.
+const node = (code) => [nodeProgram(), '-e', code];
 
 describe('profile-backlog', () => {
   test('a command that starts a known set of git processes is counted by subcommand and as network (AC1)', () => {

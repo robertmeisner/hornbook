@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { ledgerTip, run, setup } from './backlog-helpers.mjs';
@@ -16,13 +16,13 @@ function fetches(project, args, window, as) {
     if (command === 'git' && a[0] === 'fetch') count++;
     return original.call(this, command, a, options);
   };
-  syncBuiltinESMExports();
+  syncBuiltins();
   try {
     const res = run(project, args, { as, env: { HB_FETCH_WINDOW: window } });
     assert.equal(res.status, 0, res.stderr);
   } finally {
     cp.spawnSync = original;
-    syncBuiltinESMExports();
+    syncBuiltins();
   }
   return count;
 }

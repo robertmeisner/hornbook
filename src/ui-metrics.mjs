@@ -594,18 +594,24 @@ function lineChart(p, key, how = '') {
   const xLabels = days.map((d, i) => (i % every ? '' : `<span class="axis x${(i / every) % 2 ? ' alt' : ''}" style="left:${pct(x(i), W)};top:${pct(H - B, H)}">${esc(dayLabel(d.day))}</span>`)).join('');
   const yLabels = [0, max / 2, max].map((v) => `<span class="axis y" style="right:${pct(W - L + 6, W)};top:${pct(y(v), H)}">${esc(duration(v))}</span>`).join('');
   const grid = [0, max / 2, max].map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`).join('');
-  // Releases of the current window: one marker line per day of the five newest, named in a list under the chart (in-chart
-  // labels collide), the older ones counted.
+  // DH-1939: releases of the current window, grouped by drawn day: one marker line per release day, its title naming the
+  // releases, its count an HTML label over the line (hidden on every second day on a narrow screen past 8 days), and the
+  // names by day in one closed fold under the chart (in-chart names collide).
   const [since, until] = [Date.parse(p.current.since), Date.parse(p.current.until)];
   const releases = (p.releases ?? []).filter((r) => Date.parse(r.at) >= since && Date.parse(r.at) < until);
   const first = days.length ? Date.parse(`${days[0].day}T00:00:00Z`) : since;
-  const newest = releases.slice(-5);
-  const marks = [...new Set(newest.map((r) => Math.min(days.length - 1, Math.floor((Date.parse(r.at) - first) / DAY_MS))))]
-    .map((i) => `<line class="release" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/>`).join('');
-  const list = newest.length ? `<ul class="release-list">${newest.map((r) => `<li>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(new Date(r.at).toISOString().slice(0, 10)))}</li>`).join('')}</ul>` : '';
-  const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} more in this period</p>` : '';
-  const svg = `<div class="line-plot"><svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${grid}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg><div class="axes" aria-hidden="true">${yLabels}${xLabels}</div></div>`;
-  return panel('Median build time per day', `${how}${legend}${svg}${list}${earlier}`, 'line');
+  const byDay = new Map();
+  for (const r of releases) {
+    const i = Math.min(days.length - 1, Math.floor((Date.parse(r.at) - first) / DAY_MS));
+    byDay.set(i, [...(byDay.get(i) ?? []), r.release.replace(/^hornbook-/, '')]);
+  }
+  const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const groups = [...byDay].sort((a, b) => a[0] - b[0]).map(([i, names]) => ({ i, names, day: dayLabel(utcDate(first + i * DAY_MS)) }));
+  const marks = groups.map(({ i, names, day }) => `<line class="release" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"><title>${esc(`${day} · ${plural(names.length, 'release')}: ${names.join(', ')}`)}</title></line>`).join('');
+  const counts = groups.map(({ i, names }) => `<span class="axis count${days.length > 8 && i % 2 ? ' alt' : ''}" style="left:${pct(x(i), W)};top:${pct(T, H)}">${esc(names.length)}</span>`).join('');
+  const list = groups.length ? details(`${plural(releases.length, 'release')} on ${plural(groups.length, 'day')}`, `<ul class="release-days">${groups.map(({ names, day }) => `<li>${esc(`${day} · ${names.join(', ')}`)}</li>`).join('')}</ul>`) : '';
+  const svg = `<div class="line-plot"><svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${grid}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg><div class="axes" aria-hidden="true">${yLabels}${xLabels}${counts}</div></div>`;
+  return panel('Median build time per day', `${how}${legend}${svg}${list}`, 'line');
 }
 
 // DH-1483: a bar is HTML whose width is its share of the row less the value's room, so its text keeps its CSS size.
@@ -836,8 +842,8 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .line-chart path.series.previous{fill:none}
 .line-chart .grid{stroke:var(--glass-line)}
 .line-chart .release{stroke:var(--warn)}
-.release-list{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0;padding:0;list-style:none;font-size:var(--text-xs);color:var(--muted)}
-.release-list li::before{content:"";display:inline-block;width:12px;margin-right:6px;vertical-align:middle;border-top:2px dashed var(--warn)}
+.line-plot .axis.count{transform:translate(-50%,-100%);font-weight:600;color:var(--warn);font-variant-numeric:tabular-nums}
+.release-days{display:flex;flex-direction:column;gap:4px;margin:6px 0 0;padding:0;list-style:none;font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
 .all-measures{margin:28px 0 12px;font-size:var(--text-lg)}
 .measures-fold>.stable{margin:0 0 14px;padding:12px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius)}
 .measures-fold>summary{cursor:pointer;margin:0 0 12px;padding:10px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi);font-weight:600;transition:box-shadow .25s var(--ease)}

@@ -1096,11 +1096,12 @@ test('dashboard charts: with 99 releases in the period every day is marked with 
     return report;
   });
   await withPage(t, reader, async ({ at }) => {
-    const panel = lineOf(dash((await settled(at('/p/shop/metrics'))).body));
-    assert.deepEqual(countsOf(panel), ['16', '16', '16', '16', '16', '16', '3'], 'each day says how many releases it had');
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const panel = lineOf(top);
+    assert.deepEqual(countsOf(top), ['16', '16', '16', '16', '16', '16', '3'], 'each day says how many releases it had');
     assert.ok(!/class="axis count alt"/.test(panel), 'with 8 days or fewer no count is hidden on a narrow screen');
     assert.match(panel, /<line class="release"[^>]*><title>Nov 30 · 3 releases: 0\.12\.296, 0\.12\.297, 0\.12\.298<\/title><\/line>/);
-    const fold = foldOf(panel);
+    const fold = foldOf(top);
     assert.equal(fold.open, false, 'the fold is closed');
     assert.equal(fold.summary, '99 releases on 7 days');
     assert.equal(fold.lines.length, 7, 'one line per release day');

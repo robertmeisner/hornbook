@@ -49,7 +49,7 @@ A command that fails is named in the file's `sources` with its error, and the co
 | `tasks.accepted` | tasks first done in the period | `hb metrics` `flow.throughput` |
 | `tasks.rejected` | tasks the owner rejected | `quality.owner_rejections` |
 | `tasks.paused`, `tasks.stalled` | run pauses, not paused tasks (those are `now.pausedTasks`), and runs stopped before they ended | `reliability.incidents` |
-| `runs.total`, `runs.passed`, `runs.failed` | runs started in the period and how they ended | `hb runs report` |
+| `runs.total`, `runs.passed`, `runs.failed`, `runs.probeBlocks` | runs started in the period and how they ended; `runs.probeBlocks` counts self-test runs blocked as designed (also on the hornbook-selftest line of `runs.byWorkflow`), which are not failures and are left out of `runs.failed` | `hb runs report` (Selftest probe blocks) |
 | `runs.repeated` | runs beyond a task's first in the period, any workflow, counting runs with a recorded cost; `runs.mostRuns` lists the tasks with the most | `hb metrics` `task.usd` |
 | `needsCoordinator` | `decisionWaitMs`: time tasks waited on a decision while a person alone holds the role that makes it, so 0 where agents hold PO and owner, paused tasks included; `coordinatorStops`: runs the coordinator stopped | `flow.human_decision_wait`, `reliability.causes` |
 | `rechecks` | recheck receipts recorded | `quality.recheck_receipts` |

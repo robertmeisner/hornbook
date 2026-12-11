@@ -64,14 +64,14 @@ test('narrow shell: a menu button before the navigation opens the sidebar conten
   assert.match(wide, /\.side-body\{display:contents\}/, 'and lays the sidebar out as before');
 });
 
-// DH-1604: a phone keeps the project switcher in the sidebar's header row, so changing project takes no Menu tap.
-test('narrow shell: the project switcher sits in the sidebar, outside the folded content, and no narrow rule hides it', () => {
+// DH-1604, DH-1844: a phone keeps one header row, so the project switcher sits in the menu content, after the button.
+test('narrow shell: the project switcher sits in the menu content, and no narrow rule hides it', () => {
   const html = page();
   const aside = html.slice(html.indexOf('<aside class="sidebar">'), html.indexOf('</aside>'));
   const at = aside.indexOf('<label class="project-switcher">');
   const body = aside.indexOf('<div class="side-body" id="side-body">');
   assert.ok(at > 0 && body > 0, 'the sidebar holds the switcher and the folded content');
-  assert.ok(at < body || at > aside.lastIndexOf('</div>'), 'the switcher is outside the folded content');
+  assert.ok(body < at && at < aside.indexOf('<nav class="sections"'), 'the switcher is in the menu content, before the views');
   const hides = rules(narrow(styleOf(html))).filter(([sels, decl]) => sels.some((s) => /(?:^|[\s>])(?:\.project-switcher|#project-switcher)$/.test(s))
     && /(?:^|;)(?:display:none|visibility:hidden)(?:;|$)/.test(decl));
   assert.deepEqual(hides, [], 'below 760px no rule hides the switcher');
@@ -173,8 +173,8 @@ test('tasks pane: beside the board with a sticky pane, one column at 1100px, and
   assert.deepEqual(values(pane[0].body, '.tasks-view.on-board>.task-pane', 'position'), ['static'], 'a static pane at 1100px');
 });
 
-// DH-1471: a phone header is about 120 px: the Theme switch lives in the sidebar content behind the Menu button, at every
-// width, and below 760 px the top bar keeps its breadcrumb and counters on one row.
+// DH-1471, DH-1844: a phone header is one row: the Theme switch lives in the sidebar content behind the Menu button, at
+// every width, and below 760 px the top bar keeps the menu button and the counters on one row.
 test('compact header: the Theme group sits in the sidebar content, not the top bar, and a narrow top bar does not wrap', () => {
   const html = page();
   const group = '<div class="theme-switch" role="group" aria-label="Theme">';

@@ -9,7 +9,7 @@
 // of the board, from the kept `list --all` read and the Workflows run states.
 import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
+import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, tabs, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { findTasks } from './ui-find.mjs';
 import { historyCard, historyRuns } from './ui-history.mjs';
@@ -36,24 +36,21 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .board-col{min-width:0}
 .tasks-view.on-board>.task-pane{position:sticky;top:72px;max-height:calc(100vh - 160px);overflow:auto}
 .tasks-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
-.layout-switch{display:inline-flex;gap:4px;margin:0;padding:3px;background:var(--glass);border:1px solid var(--glass-line);border-radius:999px;box-shadow:var(--shadow),var(--glass-hi)}
-.layout-switch a{display:inline-flex;align-items:center;min-height:32px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--muted);text-decoration:none;transition:color .2s}
-.layout-switch a:hover{color:var(--text)}
-.layout-switch a[aria-current=page]{background:var(--chroma-soft),var(--panel);color:var(--text);font-weight:600;box-shadow:var(--shadow)}
+.tasks-bar>.tabs{margin:0}
 .task-find{display:flex;gap:6px;flex:1 1 220px;max-width:380px}
-.task-find input{flex:1;min-width:0;border-radius:999px;padding:5px 14px}
-.task-find button{border-radius:999px}
+.task-find input{flex:1;min-width:0;border-radius:var(--radius-pill);padding:5px 14px}
+.task-find button{border-radius:var(--radius-pill)}
 .find-results{margin:0 0 16px;padding:10px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.find-count{margin:0 0 6px;padding:0 8px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.find-count{margin:0 0 6px;padding:0 8px;font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
 .find-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-.find-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border-radius:10px;font-size:13px;line-height:1.35}
+.find-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border-radius:var(--radius);font-size:var(--text-sm);line-height:1.35}
 .find-list li:hover{background:var(--glass-2)}
-.find-link{font-weight:650;text-decoration:none}
+.find-link{text-decoration:none}
 .find-title{overflow-wrap:anywhere}
 .find-none{margin:0 0 12px;overflow-wrap:anywhere}
 .task-list{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .stage-group[data-stage=needs-you]{--dot:var(--warn)}.stage-group[data-stage=with-agents]{--dot:var(--chroma-2)}
-.stage-group>summary{display:flex;align-items:center;gap:8px;padding:4px 8px;cursor:pointer;list-style:none;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.stage-group>summary{display:flex;align-items:center;gap:8px;padding:4px 8px;cursor:pointer;list-style:none;font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .stage-group>summary::-webkit-details-marker{display:none}
 .stage-group>summary::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--dot);box-shadow:0 0 8px var(--dot)}
 .stage-group:not([open])>summary::before{background:transparent;box-shadow:inset 0 0 0 1.5px var(--dot)}
@@ -61,43 +58,42 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .stage-group>summary .badge{margin-left:auto;background:var(--glass-2);color:var(--muted);border:1px solid var(--glass-line);font-variant-numeric:tabular-nums}
 .stage-group .fold>summary{padding:0 10px}
 .task-rows{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column}
-.task-row{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:8px 10px;border-radius:10px;font-size:13px;line-height:1.35;transition:background .2s}
+.task-row{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:8px 10px;border-radius:var(--radius);font-size:var(--text-sm);line-height:1.35;transition:background .2s}
 .task-row+.task-row::before{content:"";position:absolute;top:0;left:10px;right:10px;border-top:1px solid var(--glass-line)}
 .task-row:hover{background:var(--glass-2)}
 .task-row.selected{background:var(--chroma-soft);box-shadow:inset 3px 0 0 var(--accent)}
-.task-row .task-link{font-weight:650}
-.task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:10px}
+.task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:var(--radius)}
 .row-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.row-reason{grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-.stage-chip{display:inline-flex;align-items:center;gap:6px;padding:0 9px;border:1px solid color-mix(in srgb,var(--dot) 30%,transparent);border-radius:999px;background:color-mix(in srgb,var(--dot) 13%,transparent);font-size:12px;font-weight:600;color:var(--text);white-space:nowrap}
+.row-reason{grid-column:2/-1;color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere}
+.stage-chip{display:inline-flex;align-items:center;gap:6px;padding:0 9px;border:1px solid color-mix(in srgb,var(--dot) 30%,transparent);border-radius:var(--radius-pill);background:color-mix(in srgb,var(--dot) 13%,transparent);font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--text);white-space:nowrap}
 .stage-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot);box-shadow:0 0 6px var(--dot)}
 .task-pane{min-width:0;padding:clamp(14px,2.4vw,22px);background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .task-pane .detail{max-width:none}
 .task-pane .detail section{padding:16px 0 0;background:none;border:0;border-top:1px solid var(--glass-line);border-radius:0;box-shadow:none}
 .task-text>:first-child{margin-top:0}.task-text p,.task-text ul,.task-text ol,.task-text pre,.task-text blockquote{margin:8px 0 0}
 .task-text ul,.task-text ol{padding-left:22px}.task-text li+li{margin-top:4px}
-.task-pane .detail code{background:var(--glass-2);border:1px solid var(--glass-line);border-radius:6px;padding:1px 5px;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
-.task-text pre{overflow:auto;padding:10px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:10px}.task-text pre code{background:none;border:0;padding:0}
+.task-pane .detail code{background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);padding:1px 5px;font:var(--text-sm) var(--font-mono)}
+.task-text pre{overflow:auto;padding:10px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius)}.task-text pre code{background:none;border:0;padding:0}
 .task-pane .doc-unlinked{color:var(--muted)}
 .pane-head{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
-.pane-title{margin:0;font-size:22px;line-height:1.3;overflow-wrap:anywhere;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
-.parent-note{margin:0;font-size:13px}
+.pane-title{margin:0;font-size:var(--text-xl);line-height:1.3;overflow-wrap:anywhere;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
+.parent-note{margin:0;font-size:var(--text-sm)}
 .pane-chips{display:flex;flex-wrap:wrap;gap:6px}
-.cond-chip{display:inline-flex;align-items:center;padding:0 9px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);border-radius:999px;background:var(--accent-soft);font-size:12px;font-weight:600;white-space:nowrap}
+.cond-chip{display:inline-flex;align-items:center;padding:0 9px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);border-radius:var(--radius-pill);background:var(--accent-soft);font-size:var(--text-xs);font-weight:var(--weight-strong);white-space:nowrap}
 .timeline .tl-stage{border-image:linear-gradient(180deg,var(--dot),color-mix(in srgb,var(--dot) 12%,transparent)) 1}
 .timeline .tl-stage::before{box-shadow:0 0 0 3px var(--panel),0 0 12px var(--dot)}
 .timeline .tl-heading{color:var(--text);letter-spacing:.08em}
 .tl-entry.mark{background:var(--chroma-soft),var(--glass-2)}
 @keyframes hb-trail{from{opacity:0;transform:translate3d(-14px,0,0);filter:blur(5px)}}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.timeline .tl-stage{animation:hb-trail linear both;animation-timeline:view();animation-range:entry 0% entry min(120px,100%)}}}
-.pane-facts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
+.pane-facts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:var(--text-sm)}
 .fact-label{color:var(--muted)}
-.pane-actions{display:flex;gap:14px;margin:0;font-size:13px}
+.pane-actions{display:flex;gap:14px;margin:0;font-size:var(--text-sm)}
 .pane-actions .pane-close{margin-left:auto}
-.pane-head .card-live{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:13px;text-decoration:none;overflow-wrap:anywhere}
+.pane-head .card-live{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:var(--text-sm);text-decoration:none;overflow-wrap:anywhere}
 .pane-head .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
-.advice-source{font-size:12px;white-space:nowrap}
-.empty-sections,.answered-mark{color:var(--muted);font-size:13px}
+.advice-source{font-size:var(--text-xs);white-space:nowrap}
+.empty-sections,.answered-mark{color:var(--muted);font-size:var(--text-sm)}
 .questions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 details.question>summary{cursor:pointer}
 details.item-more{margin:2px 0 0}
@@ -309,8 +305,11 @@ const idLink = (href, id) => `<a class="task-link" href="${esc(href({ task: id }
 
 // The Board, List and Links switch: plain links to this page's address in each layout, the current one marked; Board and
 // List leave the links diagram (DH-1442).
-const layoutSwitch = (href, list, links) => `<nav class="layout-switch" aria-label="Layout">${[['Board', { list: false, links: null }, !list && !links], ['List', { list: true, links: null }, list && !links], ['Links', { list: false, links: '1' }, links]]
-  .map(([label, over, on]) => `<a href="${esc(href(over))}"${on ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+// DH-1881: the shared tab row.
+const layoutSwitch = (href, list, links) => {
+  const items = [['Board', { list: false, links: null }, !list && !links], ['List', { list: true, links: null }, list && !links], ['Links', { list: false, links: '1' }, links]];
+  return tabs('Layout', items.map(([text, over]) => [href(over), text]), href(items.find(([, , on]) => on)[1]));
+};
 
 // DH-1749: the Find field beside the switch: a plain GET form that keeps the layout, a Links value and the Done choice.
 const findForm = (key, text, { list, links, allDone }) => `<form class="task-find" method="get" action="/p/${encodeURIComponent(key)}/tasks" role="search"><input type="search" name="find" value="${esc(text)}" maxlength="${FIND_MAX}" placeholder="Find id or title" aria-label="Find a task by id or title" class="control">${[['layout', list ? 'list' : null], ['links', links], ['done', allDone ? 'all' : null]]
@@ -321,7 +320,7 @@ function findResults(text, found, href) {
   if (!found.length) return `<p class="empty find-none">No task matches “${esc(text)}”.</p>\n`;
   const n = found.length;
   const count = n > FIND_SHOWN ? `The first ${FIND_SHOWN} of ${n} tasks that match` : n === 1 ? '1 task matches' : `${n} tasks match`;
-  const items = found.slice(0, FIND_SHOWN).map((t) => `<li><a class="find-link" href="${esc(href({ task: t.id }))}">${esc(t.id)}</a><span class="find-title">${esc(t.title ?? '')}</span>${stageChip(t.stage)}</li>`);
+  const items = found.slice(0, FIND_SHOWN).map((t) => `<li><a class="task-link find-link" href="${esc(href({ task: t.id }))}">${esc(t.id)}</a><span class="find-title">${esc(t.title ?? '')}</span>${stageChip(t.stage)}</li>`);
   return `<section class="find-results" aria-label="Find results"><p class="find-count">${count} “${esc(text)}”</p><ul class="find-list">${items.join('')}</ul></section>\n`;
 }
 
@@ -437,7 +436,7 @@ export const PANE_SCRIPT = `(() => {
     if (pane && fresh) pane.replaceWith(document.importNode(fresh, true));
     else if (!(fresh ? wrap(next) : next.querySelector('.stage-scroll') && unwrap())) return false;
     if (scroll) { scroll.scrollLeft = left; scroll.scrollTop = top; }
-    const nav = document.querySelector('.layout-switch'), freshNav = next.querySelector('.layout-switch');
+    const nav = document.querySelector('.tabs'), freshNav = next.querySelector('.tabs');
     if (nav && freshNav) nav.replaceWith(document.importNode(freshNav, true));
     const all = next.querySelector('.stage-all');
     if (all) for (const a of document.querySelectorAll('.stage-all')) a.setAttribute('href', all.getAttribute('href'));

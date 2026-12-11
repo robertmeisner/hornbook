@@ -72,10 +72,6 @@ test('the token check refuses the badge rule as it was before the shared parts',
 // its group's entries; a file without an entry may hold none.
 const RAW_SIZE = /font-size:[^;}"]*[0-9]px/g;
 const CEILING = {
-  // Tasks, Pipeline and Overview (DH-1881)
-  'ui-tasks.mjs': 15, 'ui-board.mjs': 11, 'ui-connections.mjs': 8, 'ui-pipeline.mjs': 10, 'ui-overview.mjs': 14,
-  'ui-overview-tracks.mjs': 1,
-  //
   // Workflows and run pages (DH-1882)
   'ui-workflows.mjs': 28, 'ui-flow.mjs': 22, 'ui-run-detail.mjs': 14, 'ui-run-now.mjs': 5, 'ui-live.mjs': 1,
   //

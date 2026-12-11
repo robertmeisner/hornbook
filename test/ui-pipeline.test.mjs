@@ -32,8 +32,10 @@ const project = (dir) => ({ key: 'shop', name: 'shop', ledger: 'abc', dir });
 const render = (dir, tasks) => PIPELINE_VIEW.route({ project: project(dir), parts: ['p', 'shop', 'pipeline'], query: new URLSearchParams(), ctx: { now: NOW }, read: async () => ({ tasks }) });
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const panel = (body, title) => {
-  const found = body.split(/(?=<section class="pl-panel">)/).find((s) => s.includes(`<h2>${title}</h2>`));
+  const found = body.split(/(?=<section class="panel pl-panel">)/).find((s) => s.includes(`<h2>${title}</h2>`));
   assert.ok(found, `the page has the ${title} panel`);
+  // DH-1881: every panel is the shared panel.
+  assert.ok(found.startsWith('<section class="panel'), `the ${title} panel is the shared panel`);
   return found.trim();
 };
 const task = (id, stage, priority = null) => ({ id, title: `Title ${id}`, stage, priority });
@@ -123,7 +125,7 @@ test('empty', async () => {
   const body = await render(fixture(), [task('DH-1', 'READY')]);
   for (const title of ['Open lane', 'Waiting at VERIFY']) {
     const html = panel(body, title);
-    assert.match(html, /^<section class="pl-panel"><div class="pl-line"><h2>[^<]+<\/h2><a class="how-link"[^>]*>How this works<\/a><span class="pl-none">[^<]+<\/span><\/div><\/section>$/, `${title} is its title and one line: ${html}`);
+    assert.match(html, /^<section class="panel pl-panel"><div class="pl-line"><h2>[^<]+<\/h2><a class="how-link"[^>]*>How this works<\/a><span class="pl-none">[^<]+<\/span><\/div><\/section>$/, `${title} is its title and one line: ${html}`);
   }
 });
 

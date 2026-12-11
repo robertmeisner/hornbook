@@ -406,16 +406,16 @@ export const LINKS_STYLE = `
 .links-view{min-width:0;max-width:100%;overflow-x:clip}
 .conn-note{margin:0 0 8px}
 .conn-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:0 0 10px}
-.conn-legend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;font-size:13px;color:var(--muted)}
+.conn-legend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;font-size:var(--text-sm);color:var(--muted)}
 .conn-legend li{display:flex;align-items:center;gap:8px}
 .conn-scroll{overflow:auto;padding:16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
 .conn-graph{display:block}
-.conn-graph text{fill:var(--text);font-size:12px}
-.conn-graph .column-head{fill:var(--muted);font-size:12px;font-weight:650;letter-spacing:.06em}
+.conn-graph text{fill:var(--text);font-size:var(--text-xs)}
+.conn-graph .column-head{fill:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:.06em}
 .node-box{fill:var(--panel);stroke:var(--line)}
 .node-mark{fill:var(--dot)}
 .conn-graph .node-id{font-weight:700}
-.conn-graph .node-stage{font-size:12px;font-weight:650;letter-spacing:.04em}
+.conn-graph .node-stage{font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:.04em}
 .conn-graph .node-condition{fill:var(--muted)}
 .conn-graph .node-run{fill:var(--accent);font-weight:600}
 .node:hover .node-box,.node:focus-visible .node-box{stroke:var(--accent);stroke-width:2}
@@ -430,19 +430,19 @@ export const LINKS_STYLE = `
 .conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .conn-scroll.pannable:active{cursor:grabbing}
 .conn-scroll.pannable .conn-graph{overflow:visible}
-.conn-more{margin:8px 0 0;font-size:13px;color:var(--muted)}.conn-more[hidden]{display:none}
+.conn-more{margin:8px 0 0;font-size:var(--text-sm);color:var(--muted)}.conn-more[hidden]{display:none}
 .conn-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .conn-bar[hidden],.conn-selection[hidden]{display:none}
-.conn-zoom{padding:3px 12px;border:1px solid var(--glass-line);border-radius:999px;background:var(--glass-2);color:var(--text);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
+.conn-zoom{padding:3px 12px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:var(--weight-strong);cursor:pointer}
 .conn-zoom:hover{border-color:var(--accent);color:var(--accent)}
 .conn-zoom:focus-visible,.conn-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.conn-selection{margin:0;font-size:13px;color:var(--muted)}
+.conn-selection{margin:0;font-size:var(--text-sm);color:var(--muted)}
 .conn-open{font-weight:600;color:var(--accent)}
 .edge path,.conn-legend line{fill:none;stroke-width:1.6}
 .edge-parent path,line.edge-parent{stroke:var(--muted)}
 .edge-dependency path,line.edge-dependency{stroke:var(--text);stroke-dasharray:7 4}
 .edge-related path,line.edge-related{stroke:var(--accent);stroke-dasharray:2 4}
 .arrow-parent{fill:var(--muted)}.arrow-dependency{fill:var(--text)}.arrow-related{fill:var(--accent)}
-.conn-graph .edge-end{fill:var(--text);font-size:12px;paint-order:stroke;stroke:var(--panel);stroke-width:4;stroke-linejoin:round;display:none}
+.conn-graph .edge-end{fill:var(--text);font-size:var(--text-xs);paint-order:stroke;stroke:var(--panel);stroke-width:4;stroke-linejoin:round;display:none}
 .conn-graph.has-selection .edge:not(.faded) .edge-end{display:inline}
 `;

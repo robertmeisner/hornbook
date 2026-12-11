@@ -24,14 +24,21 @@ export function landingBatch(tasks, size) {
 const pumpStartsBuilds = (read) => ['working', 'idle'].includes(read?.pump?.state)
   && typeof read.settings?.builds === 'number' && read.settings.builds > 0;
 
+// A pump read of a pump that runs but was started without --land (settings.land false), so it leaves VERIFY alone;
+// unknown settings or a pump that is not working or idle get no move.
+const pumpRunsWithoutLanding = (read) => ['working', 'idle'].includes(read?.pump?.state) && read.settings?.land === false;
+// How long the oldest finished task waits at VERIFY before the brief says to land it (DH-1933).
+const VERIFY_WAIT = 2 * 3600 * 1000;
+
 // The command the brief prints as the task's next action (the `you` part), else the PO's approval line.
 const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
   || `hb task ready ${id} --channel "<the PO's words and where they said them>" --as <po>`;
 
-// Every applicable move in the Scope order: landing when it is the bottleneck, runs to record (oldest first), groomed
-// tasks waiting for hb task split (DH-1909), tasks waiting only for PO approval, then READY builds; while a pump starts
-// builds (`pump`, briefMonitor's read), the build move says the pump starts them and offers the watch (DH-1919).
-// `age(since)` says how long a run waits, or null.
+// Every applicable move in the Scope order: landing when it is the bottleneck or when a pump that does not land has
+// left a task at VERIFY 2 hours or more (DH-1933), runs to record (oldest first), groomed tasks waiting for hb task
+// split (DH-1909), tasks waiting only for PO approval, then READY builds; while a pump starts builds (`pump`,
+// briefMonitor's read), the build move says the pump starts them and offers the watch (DH-1919).
+// `age(since)` says how long a run or task waits, or null.
 export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
@@ -42,6 +49,18 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
     if (ids.length) {
       moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`,
         reason: `landing is the bottleneck: started ${flow.started.perDay}/day, landed ${flow.landed.perDay}/day, VERIFY ${flow.verify}; a lane takes up to ${size} (pump.lane)`,
+        command: `hb lane prep ${ids.join(' ')}` });
+    }
+  }
+  // DH-1933: a running pump that does not land leaves finished tasks at VERIFY; past VERIFY_WAIT the batch is landed.
+  const since = flow?.oldestVerify?.since;
+  if (!moves.length && !lane?.lane && Array.isArray(tasks) && pumpRunsWithoutLanding(pump)
+    && Date.parse(flow.now) - Date.parse(since) >= VERIFY_WAIT) {
+    const ids = landingBatch(tasks, laneSize(laneSetting));
+    const waited = age(since);
+    if (ids.length) {
+      moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`,
+        reason: `${flow.oldestVerify.task} has waited ${waited ?? since} at VERIFY and the pump is ${pump.pump.state} without landing; hb pump --land lands such tasks itself`,
         command: `hb lane prep ${ids.join(' ')}` });
     }
   }

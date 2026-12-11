@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
-import { builderRoot, compiled, startEnv } from './identity.mjs';
+import { builderRoot, compareVersions, compiled, startEnv } from './identity.mjs';
 
 const CLI = path.join(builderRoot, 'bin/hb.mjs');
 export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
@@ -84,9 +84,9 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
   };
 }
 
-// The Claude Code executable Archon's provider starts, in the 0.17.2 order: a non-empty CLAUDE_BIN_PATH, then
-// `assistants.claude.claudeBinaryPath` in its config, then <home>/.local/bin/claude. It never reads PATH; the pinned
-// 0.18.0 also tries the `claude` on PATH after those, which this check does not follow yet (a DH-1802 follow-up). A config file
+// The Claude Code executable Archon's provider starts before its PATH step: a non-empty CLAUDE_BIN_PATH, then
+// `assistants.claude.claudeBinaryPath` in its config, then <home>/.local/bin/claude. That is the whole 0.17.2 order;
+// from 0.18.0 Archon then tries the first `claude` on PATH, which agentCliProblem adds for such an engine. A config file
 // or Archon .env line that names one gives 'configured': only its presence is noticed, as hb has no YAML parser. With
 // nothing found the result is the home file, which the check finds missing.
 export function claudeBinary(env, configFiles = []) {
@@ -102,29 +102,41 @@ export function claudeBinary(env, configFiles = []) {
 }
 
 // Why the Claude Code CLI cannot start a step, or null. Asked before a run starts when one of its steps runs on Claude
-// Code, for the executable Archon will start (claudeBinary). A run is refused when there is none, or on a plain failure
+// Code, for the executable the run's Archon `engine` will start: claudeBinary, and for 0.18.0 and later, when nothing is
+// pinned and the home file is not a regular file, the first `claude` on the given env's PATH (with no engine, or one
+// before 0.18.0, PATH only suggests the value to set). A run is refused when there is none, or on a plain failure
 // of it: its file cannot be started (a half-finished update leaves a stub that is not executable, or a link to a file
 // that is gone), or it exits non-zero at once. Anything less clear (a timeout, an exit by signal, output with no
 // version) is one warning line and the run starts. One named only in Archon's config is not judged. Only a probe that
 // passed is remembered, per executable, so a repaired CLI is seen by the next launch.
 const probedOk = new Set();
-export function agentCliProblem(steps, { spawn, env = process.env, configFiles = [], warn = (line) => console.error(line) } = {}) {
+export function agentCliProblem(steps, { spawn, env = process.env, configFiles = [], engine, warn = (line) => console.error(line) } = {}) {
   if (!steps.some((s) => s.provider === 'claude')) return null;
-  const target = claudeBinary(env, configFiles);
-  if (target === 'configured' || (!spawn && probedOk.has(target))) return null;
+  const home = claudeBinary(env, configFiles);
+  if (home === 'configured') return null;
   const ask = spawn ?? ((command, args, options) => spawnSync(command, args, { ...options, windowsHide: true }));
+  const claudeOnPath = () => {
+    const found = ask(process.platform === 'win32' ? 'where' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true, env });
+    const lines = found.status === 0 ? String(found.stdout ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+    // shortcut: on Windows only a claude.exe is taken, as Archon does; a .cmd shim is not, upgrade if Windows runs return.
+    return process.platform === 'win32' ? lines.find((l) => /\.exe$/i.test(l)) : lines[0];
+  };
+  const pathLast = engine != null && compareVersions(engine, '0.18.0') >= 0;
+  const missing = !env.CLAUDE_BIN_PATH && !fs.statSync(home, { throwIfNoEntry: false })?.isFile();
+  const target = (pathLast && missing && claudeOnPath()) || home;
+  if (!spawn && probedOk.has(target)) return null;
   const repair = 'An unfinished update can leave it like this. Repair it: npm install -g @anthropic-ai/claude-code (or restore the previous version\'s folder next to it), then check that claude --version prints a version';
   const refused = (at, why) => `the Claude Code CLI at ${at} ${why}, so every model step of this run would fail; nothing launched. ${repair}`;
   let link;
   try { if (fs.lstatSync(target).isSymbolicLink()) link = fs.readlinkSync(target); } catch { /* missing: judged below */ }
   if (link !== undefined && !fs.existsSync(target)) return refused(target, `cannot be started (it is a link to ${link}, which does not exist)`);
-  if (!env.CLAUDE_BIN_PATH && !fs.statSync(target, { throwIfNoEntry: false })?.isFile()) {
-    // The PATH lookup only suggests the value to set: Archon would not start it.
-    const found = ask(process.platform === 'win32' ? 'where' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true, env });
-    const lines = found.status === 0 ? String(found.stdout ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
-    // shortcut: on Windows only a claude.exe is suggested; a .cmd shim is not, upgrade if Windows runs return.
-    const onPath = process.platform === 'win32' ? lines.find((l) => /\.exe$/i.test(l)) : lines[0];
-    return `Archon cannot find the Claude Code executable: CLAUDE_BIN_PATH is not set, no assistants.claude.claudeBinaryPath is in Archon's config and ${target} does not exist (Archon does not look on PATH), so every model step of this run would fail; nothing launched. `
+  if (missing && target === home) {
+    const unset = 'Archon cannot find the Claude Code executable: CLAUDE_BIN_PATH is not set, no assistants.claude.claudeBinaryPath is in Archon\'s config and';
+    const lost = 'so every model step of this run would fail; nothing launched.';
+    if (pathLast) return `${unset} Archon looked at ${home} and on PATH and found no claude, ${lost} Install Claude Code, then set CLAUDE_BIN_PATH to its executable or put it on PATH in the environment that starts hb`;
+    // The PATH lookup only suggests the value to set: an engine before 0.18.0 would not start it.
+    const onPath = claudeOnPath();
+    return `${unset} ${home} does not exist (Archon does not look on PATH), ${lost} `
       + (onPath ? `Set CLAUDE_BIN_PATH=${onPath} (the claude found on PATH) in the environment that starts hb` : 'Install Claude Code, then set CLAUDE_BIN_PATH to its executable in the environment that starts hb');
   }
   const r = ask(target, ['--version'], { encoding: 'utf8', windowsHide: true, env: { ...env, DISABLE_AUTOUPDATER: '1' }, timeout: 30000, killSignal: 'SIGKILL' });

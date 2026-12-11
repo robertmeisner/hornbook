@@ -3030,9 +3030,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
   const quotaDomain = launchHoldDomain(aiSteps, env);
   const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
-  // The run's own environment and the files where Archon may name the Claude Code executable (DH-1626).
+  // The run's own environment, the files where Archon may name the Claude Code executable (DH-1626) and the pinned
+  // Archon version, whose order the check follows (DH-1806).
   const archonHomeDir = env.ARCHON_HOME || archonBase(env);
-  const brokenCli = agentCliProblem(aiSteps, { env, configFiles: [path.join(archonHomeDir, 'config.yaml'), path.join(archonHomeDir, '.env'), path.join(project, '.archon', 'config.yaml'), path.join(project, '.archon', 'config.yml')] });
+  const brokenCli = agentCliProblem(aiSteps, { env, engine: release.tools?.archon?.version, configFiles: [path.join(archonHomeDir, 'config.yaml'), path.join(archonHomeDir, '.env'), path.join(project, '.archon', 'config.yaml'), path.join(project, '.archon', 'config.yml')] });
   if (brokenCli) throw new Error(brokenCli);
   // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
   // instead of asking Archon again (DH-1493).

@@ -161,3 +161,44 @@ test('criterion 4: the Links layout has one name, Links, at its old address', ()
   assert.ok(!manual('index').includes('Connections'), 'index.md never says Connections');
   assert.match(manual('index'), /^- \[Links\]\(connections\.md\)/m, 'index.md names the page Links');
 });
+
+// DH-1915: on a phone a heading that takes two lines kept the whole width of its wrapping flex line, so its "?" dropped
+// to a line of its own. The shell style caps such a heading's width below the line's by at least the mark (1.6em of
+// 12px text), the margin before it (8px) and the widest flex gap it sits in (Overview's 12px).
+const PAGE = (() => {
+  const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], agentQueue: [] };
+  return shell([p], p, 'overview', '', { views: REGISTERED, pagePort: 1, running: 0 });
+})();
+const rule = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join(';');
+
+test('DH-1915 criterion 1: a heading a "?" follows leaves room on its line for the mark', () => {
+  const body = rule(PAGE, ':is(h1,h2,h3):not(.pane-title):has(+.how-link)');
+  assert.ok(body, 'the shell style has the rule for a heading a mark follows');
+  const room = body.match(/max-width:calc\(100% - (\d+(?:\.\d+)?)px\)/);
+  assert.ok(room, `the heading's max-width is below 100%: ${body}`);
+  assert.ok(Number(room[1]) >= 1.6 * 12 + 8 + 12, `the room left (${room[1]}px) holds the mark, its margin and the gap`);
+});
+
+// A Metrics report of one cohort with no measures, enough for the dashboard to draw its tiles and their how line.
+const KEY = 'hornbook-task.implement=claude/claude-opus-5-5 high';
+const windowOf = (since, until) => ({ since, until, rows: [{ measureId: 'runs.count', cohort: KEY, dimensions: {}, value: 5, sampleSize: 5, eligibleCount: 5, sourceCoverage: 'complete' }], headline: {} });
+const report = () => ({
+  schemaVersion: 2, measures: { 'runs.count': { name: 'Runs', definition: 'd', unit: 'runs', source: 's' } },
+  projects: [{
+    project: '/p', coverage: {}, cohortChange: { onlyCurrent: [], onlyPrevious: [] },
+    cohorts: [{ key: KEY, workflow: 'hornbook-task', steps: [{ step: 'implement', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' }] }],
+    current: windowOf('2026-12-04T00:00:00.000Z', '2026-12-11T00:00:00.000Z'), previous: windowOf('2026-11-27T00:00:00.000Z', '2026-12-04T00:00:00.000Z'),
+  }],
+});
+
+test('DH-1915 criterion 1: the Metrics how line keeps each label with its "?" in one group that does not wrap inside', async () => {
+  // Its own project key, so the view's kept report of the other cases never answers this one.
+  const project = { key: 'tiles', name: 'tiles', dir: '/nowhere' };
+  const metrics = await settled(() => METRICS_VIEW.route({ project, parts: ['p', 'tiles', 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: async () => report() }));
+  const line = metrics.match(/<p class="dash-how">([\s\S]*?)<\/p>/);
+  assert.ok(line, 'Metrics draws its how line');
+  const groups = [...line[1].matchAll(/<span class="how-pair">([^<]+)(<a class="how-link"[^>]*>\?<\/a>)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(groups, ['Headline tiles', 'Six-week trend and release ticks'], 'each label and its mark share one group');
+  assert.equal(anchors(line[1]).length, 2, 'no mark sits outside a group');
+  assert.match(rule(PAGE, '.dash-how .how-pair'), /white-space:nowrap/, 'a group never breaks inside');
+});

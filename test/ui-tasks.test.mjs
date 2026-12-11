@@ -59,7 +59,7 @@ const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&qu
 const part = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
 // DH-1687: the list's rows sit in its live part.
 const listOf = (body) => part(body, /<nav class="task-list"[^>]*><div data-live="rows">([\s\S]*?)<\/div><\/nav>/, 'a task list');
-const paneOf = (body) => part(body, /<article class="task-pane">([\s\S]*?)<\/article>/, 'a detail pane');
+const paneOf = (body) => part(body, /<article class="task-pane[^"]*">([\s\S]*?)<\/article>/, 'a detail pane');
 const groups = (list) => [...list.matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>([^<]*) <span class="badge">(\d+)<\/span><\/summary><ul class="task-rows">([\s\S]*?)<\/ul><\/details>/g)]
   .map(([, stage, label, count, rows]) => ({ stage, label, count: Number(count), rows }));
 const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span>(?:<span class="cond-chip">([^<]+)<\/span>)?(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
@@ -273,7 +273,40 @@ test('the List leads with a Needs you group and a With agents group, and a row t
   assert.ok(!title.includes('white-space:nowrap'), 'and wraps rather than cutting to one line');
 });
 
-// DH-1342: the Tasks route in-process over a fake pinned read; the pane reads find nothing, so it stays small.
+// DH-1890: whether a compound selector such as `.a.b:not(.c)` matches an element with `classes`.
+const compoundMatches = (sel, classes) => [...sel.replace(/:not\([^)]*\)/g, '').matchAll(/\.([\w-]+)/g)].every((m) => classes.includes(m[1]))
+  && ![...sel.matchAll(/:not\(\.([\w-]+)\)/g)].some((m) => classes.includes(m[1]));
+// Whether the served style's narrow-width rules move the tasks view's pane in `body` before the list: an `order:-1`
+// rule under `max-width:1100px` whose `view>pane` selector matches the view's and the pane's classes.
+function paneFirst(body) {
+  const narrow = /@media \(max-width:1100px\)\{(.*)\}$/m.exec(TASKS_VIEW.style)?.[1] ?? assert.fail('a narrow-width block');
+  const view = part(body, /<div class="(tasks-view[^"]*)">/, 'a tasks view').split(' ');
+  const pane = part(body, /<article class="(task-pane[^"]*)">/, 'a task pane').split(' ');
+  return [...narrow.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , decl]) => /(^|;)order:-1(;|$)/.test(decl))
+    .flatMap(([, sels]) => sels.split(',')).some((sel) => {
+      const [parent, child] = sel.trim().split('>');
+      return child !== undefined && compoundMatches(parent, view) && compoundMatches(child, pane);
+    });
+}
+
+// DH-1890 criterion 1: on a narrow screen the pane the list opened by itself follows the list; a chosen task's comes first.
+// Criterion 2: a waiting row's muted line names whom it waits on and for what, without repeating the title.
+test('on a narrow screen the list comes first unless a task is chosen, and a waiting row names its title once', () => {
+  const tasks = [{ id: 'DH-1', title: 'Task 1', stage: 'REFINING' }, { id: 'DH-2', title: 'Task 2', stage: 'READY' }];
+  const waiting = [{ id: 'DH-1', outcome: 'PO approval', result: 'Task 1', waitsOn: 'claude:coord', person: false }];
+  const read = (args) => (args[0] === 'show' ? { id: args[1], meta: { title: tasks.find((t) => t.id === args[1]).title } } : { tasks });
+  const view = (selected) => tasksView({ key: 'shop', name: 'shop', ledger: 'abc', ...splitWaiting(waiting) }, { read, selected, ctx: {} });
+  const auto = view(null);
+  assert.match(paneOf(auto), /<h2 class="pane-title" title="DH-1 Task 1">/, 'with no task chosen the first waiting item opens');
+  assert.equal(paneFirst(auto), false, 'with no task chosen the list stays first on a narrow screen');
+  const chosen = view('DH-2');
+  assert.match(paneOf(chosen), /<h2 class="pane-title" title="DH-2 Task 2">/, "the chosen task's pane");
+  assert.equal(paneFirst(chosen), true, "a chosen task's pane still comes first on a narrow screen");
+  const wait = groups(listOf(auto)).find((g) => g.stage === 'with-agents');
+  assert.deepEqual(rows(wait.rows).map((r) => [r.id, r.title, r.reason]), [['DH-1', 'Task 1', 'waits on claude:coord for PO approval']], 'the muted line leaves out the title');
+});
+
+// DH-1342:the Tasks route in-process over a fake pinned read; the pane reads find nothing, so it stays small.
 const SHOP = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], dir: TEST_TMP };
 const route = (tasks, parts, q = 'layout=list') => TASKS_VIEW.route({ project: SHOP, parts: ['p', 'shop', ...parts], query: new URLSearchParams(q), ctx: {},
   read: async (_, args) => (args[0] === 'list' ? { tasks } : args[0] === 'show' ? { id: args[1], meta: { title: `Shown ${args[1]}` } } : {}) });

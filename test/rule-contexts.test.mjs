@@ -310,7 +310,8 @@ async function renderedWorkflows() {
     },
   });
   const dir = path.join((await buildRelease(project)).dir, 'archon/hornbook');
-  const names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, `${d.name}.yaml`))).map((d) => d.name);
+  // Sorted: Node lists a folder in name order, Bun in the order the filesystem returns, and the cells keep this order.
+  const names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, `${d.name}.yaml`))).map((d) => d.name).sort();
   return Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name, `${name}.yaml`), 'utf8')]));
 }
 

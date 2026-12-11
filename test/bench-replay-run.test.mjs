@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, task, tmp } from './backlog-helpers.mjs';
 import { standInBin } from './bench-replay-standins.mjs';
+import runtimeFakes from './runtime-fakes.cjs';
 
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
 
@@ -57,7 +58,8 @@ const fixture = () => shared ??= (() => {
   return { project, baseline, two: setOf(['DH-1', 'DH-2']), three: setOf(['DH-1', 'DH-2', 'DH-3']) };
 })();
 
-const PATH = [BIN, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter);
+// The stand-ins start with `#!/usr/bin/env node`; under Bun process.execPath is Bun, whose folder holds no node.
+const PATH = [BIN, path.dirname(runtimeFakes.nodeProgram()), '/usr/bin', '/bin'].join(path.delimiter);
 function hb(args, { out = tmp(), fix = { harness: { 'src/add.mjs': ADD_FIX } } } = {}) {
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', 'run', '--project', fixture().project, ...args], {
     encoding: 'utf8', windowsHide: true,

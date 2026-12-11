@@ -182,7 +182,8 @@ test('checks the rendered nodes including an explicit override and refuses a fal
       writeFileSync(databaseFile, '');
       assert.throws(() => makePlan(project, config, env), /Cannot verify the registered Archon project environment/);
     }
-    rmSync(databaseFile);
+    // Under Bun, closing the writer after makePlan's read-only connection leaves the -wal and -shm files behind.
+    for (const file of [databaseFile, `${databaseFile}-wal`, `${databaseFile}-shm`]) rmSync(file, { force: true });
 
     const taskRef = 'refs/heads/hb/task/BENCH-1';
     git('push', 'origin', `HEAD:${taskRef}`);

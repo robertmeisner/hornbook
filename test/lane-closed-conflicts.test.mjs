@@ -13,6 +13,7 @@ const at = (minutesAgo) => new Date(NOW - minutesAgo * 60000).toISOString();
 const conflict = (task, minutesAgo) => ({ task, files: ['app.mjs'], record: `/lanes/conflict-${task}.md`, at: at(minutesAgo) });
 
 // DH-1856: a landed lane's conflict carries that lane's landing time (its closed time); a dropped lane's carries none.
+// DH-1897: each carries the files its lane recorded, and none when the lane recorded none.
 test('closed lanes: the newest conflict per task from landed lanes and dropped lanes with no steps, nothing from the rest', () => {
   const project = path.join(TEST_TMP, 'project');
   fs.mkdirSync(path.join(project, '.hornbook'), { recursive: true });
@@ -24,7 +25,7 @@ test('closed lanes: the newest conflict per task from landed lanes and dropped l
   const step = { task: 'DH-1', merge: 'm1' };
   write('lane-a', { id: 'lane-a', outcome: 'landed', closed: at(25), steps: [step], conflicts: [conflict('DH-5', 90), conflict('DH-6', 30)] });
   write('lane-b', { id: 'lane-b', outcome: 'landed', closed: at(15), steps: [step], conflicts: [conflict('DH-5', 20)] });
-  write('lane-c', { id: 'lane-c', outcome: 'dropped', closed: at(35), steps: [], conflicts: [conflict('DH-7', 40)] });
+  write('lane-c', { id: 'lane-c', outcome: 'dropped', closed: at(35), steps: [], conflicts: [{ ...conflict('DH-7', 40), files: undefined }] });
   // A lane dropped after its checks failed never reached origin; a landing in part and an old conflict count as nothing.
   write('lane-d', { id: 'lane-d', outcome: 'dropped', steps: [step], conflicts: [conflict('DH-8', 10)] });
   write('lane-e', { id: 'lane-e', outcome: 'landed in part', steps: [step], conflicts: [conflict('DH-9', 10)] });
@@ -33,7 +34,11 @@ test('closed lanes: the newest conflict per task from landed lanes and dropped l
   fs.writeFileSync(path.join(lanes, 'current.json'), JSON.stringify({ id: 'open', steps: [], conflicts: [conflict('DH-11', 1)] }));
 
   const found = closedLaneConflicts(project, { now: NOW }).sort((a, b) => a.task.localeCompare(b.task));
-  assert.deepEqual(found, [{ task: 'DH-5', at: at(20), landed: at(15) }, { task: 'DH-6', at: at(30), landed: at(25) }, { task: 'DH-7', at: at(40) }]);
+  assert.deepEqual(found, [
+    { task: 'DH-5', at: at(20), landed: at(15), files: ['app.mjs'] },
+    { task: 'DH-6', at: at(30), landed: at(25), files: ['app.mjs'] },
+    { task: 'DH-7', at: at(40) },
+  ]);
 });
 
 test('closed lanes: a project with no lane folder has no conflicts', () => {
@@ -65,7 +70,7 @@ test('split: a task the first prep left out on a conflict is returned once the r
   assert.deepEqual(split.steps.map((s) => s.task), ['DH-1']);
   const carried = laneStatus(p.project).conflicts;
   assert.deepEqual(land(p).tasks, ['DH-1']);
-  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: prep.conflicts[0].at, landed: closedAt(p, split.lane) }]);
+  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: prep.conflicts[0].at, landed: closedAt(p, split.lane), files: ['app.mjs'] }]);
   // The rebuilt lane holds the conflict as the first prep recorded it: files, hand-off, time and withIntegration alike.
   assert.deepEqual(carried, prep.conflicts);
 });
@@ -79,7 +84,7 @@ test('split: a conflict of the task the split names is not carried', () => {
   fs.writeFileSync(state, JSON.stringify(lane));
   const split = laneSplit(p.project, ['DH-3']);
   land(p);
-  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: prep.conflicts[0].at, landed: closedAt(p, split.lane) }]);
+  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: prep.conflicts[0].at, landed: closedAt(p, split.lane), files: ['app.mjs'] }]);
 });
 
 test('split: a task the rebuilt lane\'s prep records again appears once, with the newer time', () => {
@@ -91,5 +96,5 @@ test('split: a task the rebuilt lane\'s prep records again appears once, with th
   assert.ok(Date.parse(again[0].at) >= Date.parse(first.at));
   assert.deepEqual(laneStatus(p.project).conflicts, again);
   land(p);
-  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: again[0].at, landed: closedAt(p, split.lane) }]);
+  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: again[0].at, landed: closedAt(p, split.lane), files: ['app.mjs'] }]);
 });

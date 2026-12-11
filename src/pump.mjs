@@ -60,6 +60,10 @@ const REGRILL_WAIT_MS = 10 * 60 * 1000;
 const LAUNCH_HOLD_MS = 5 * 60000;
 // Under pump.release a landed lane's conflict repairs wait at most this long for the release after the landing (DH-1856).
 const RELEASE_WAIT_MS = 20 * 60000;
+// DH-1897: the files a release writes. Only a landed lane's clash in one of them, or one recorded without files, waits for it.
+const RELEASE_FILES = new Set(['hornbook.lock.json', 'hornbook.json', 'package.json', 'docs/guide.md']);
+const RELEASE_DIRS = ['.hornbook/', '.claude/skills/', '.agents/skills/', '.archon/workflows/'];
+const releaseWrites = (files) => !files?.length || files.some((f) => RELEASE_FILES.has(f) || RELEASE_DIRS.some((d) => f.startsWith(d)));
 export const GROOMS = 2;
 // A lane under --land takes at most this many tasks unless --lane or the project's pump.lane names another size from 1
 // to LANE_MAX (DH-1725).
@@ -164,7 +168,7 @@ export function launchOutcomes(project) {
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
 //   order, each with its priority; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
-//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed? }] the closed lanes recorded
+//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed?, files? }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; activated?() -> the time of the newest activation commit on origin's
 //   integration branch, null when none (DH-1856), optional, and without it only this pump's own release or the 20-minute limit ends a repair's wait; openConflicts?() -> [{ task, at, withIntegration }] the open lane
 //   recorded (openLaneConflicts), optional and none without it; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
@@ -985,7 +989,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         const t = Date.parse(c.at) || now;
         if ((verify.has(c.task) || repaired(c.task, t)) && !(memo.conflicts?.get(c.task) >= t)) {
           (memo.conflicts ??= new Map()).set(c.task, t);
-          landedAt(c.task, Date.parse(c.landed));
+          landedAt(c.task, releaseWrites(c.files) && Date.parse(c.landed));
         }
       }
     } catch (e) { tell(`conflicts:read:${e.message}`, `the conflicts the lanes recorded could not be read (${String(e.message).slice(0, 300)}); this pump starts no repair for them until a later cycle reads them`); }
@@ -1011,8 +1015,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   }
 
   // DH-1856: under pump.release a release follows each landing and regenerates files such as hornbook.lock.json, so a
-  // repair started before it conflicts again. A landed lane's conflict waits until origin's integration branch holds an
-  // activation made after the landing, this pump's own release after it ended without failing, or RELEASE_WAIT_MS passed.
+  // repair started before it conflicts again. A landed lane's conflict in a file a release writes, or recorded without files
+  // (releaseWrites, DH-1897), waits until origin's integration branch holds an activation made after the landing, this
+  // pump's own release after it ended without failing, or RELEASE_WAIT_MS passed.
   function landedAt(task, landing) {
     if (landing) (memo.landed ??= new Map()).set(task, landing);
     else memo.landed?.delete(task);

@@ -122,3 +122,29 @@ test('pump.release: a release that has not reached origin 20 minutes after the l
   assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
   assert.equal(p.lines.filter((l) => l.includes('DH-11') && l.includes('20 minutes')).length, 1, p.lines.join('\n'));
 });
+
+// DH-1897: only a clash in a file a release writes, or one recorded without files, waits for the release.
+test('pump.release: a landed lane\'s clash in ordinary files is repaired in the first cycle, with no wait line', async () => {
+  const p = pumpFake({ releaseOn: true, activated: () => at(10), verify: ['DH-11'], closed: () => [{ task: 'DH-11', at: at(6), landed: at(5), files: ['src/x.mjs'] }] });
+  await p.cycle();
+  assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
+  assert.equal(p.lines.filter((l) => /wait.*release/.test(l)).length, 0, p.lines.join('\n'));
+  await p.cycle();
+  assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
+});
+
+for (const [name, files] of [['a clash that includes hornbook.lock.json', ['src/x.mjs', 'hornbook.lock.json']], ['a clash recorded without files', []]]) {
+  test(`pump.release: ${name} waits, with one line, for an activation on origin after the landing, then is repaired once`, async () => {
+    let activation = at(10);
+    const p = pumpFake({ releaseOn: true, activated: () => activation, verify: ['DH-11'], closed: () => [{ task: 'DH-11', at: at(6), landed: at(5), files }] });
+    await p.cycle();
+    await p.cycle();
+    assert.equal(p.repairs('DH-11').length, 0, p.lines.join('\n'));
+    const told = p.lines.filter((l) => l.includes('DH-11'));
+    assert.equal(told.length, 1, p.lines.join('\n'));
+    assert.match(told[0], /wait.*release/);
+    activation = at(1);
+    await p.cycle();
+    assert.equal(p.repairs('DH-11').length, 1, p.lines.join('\n'));
+  });
+}

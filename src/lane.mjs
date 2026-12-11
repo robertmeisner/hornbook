@@ -970,7 +970,7 @@ function laneLanded(project, state) {
   }));
 }
 
-// The conflicts hb pump repairs, read in every cycle (DH-1365, DH-1849): [{ task, at, landed? }], the newest per task no older than windowMs,
+// The conflicts hb pump repairs, read in every cycle (DH-1365, DH-1849): [{ task, at, landed?, files? }], the newest per task no older than windowMs,
 // from the closed lanes whose conflicts the live pump acts on: landed ones, and dropped ones no task joined.
 export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 60 * 1000 } = {}) {
   const newest = new Map();
@@ -980,7 +980,12 @@ export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 *
       const t = Date.parse(c?.at);
       if (typeof c?.task === 'string' && now - t <= windowMs && !(Date.parse(newest.get(c.task)?.at) >= t)) {
         // DH-1856: a landed lane's conflict carries its landing time, so a pump under pump.release can wait for the release after it.
-        newest.set(c.task, { task: c.task, at: c.at, ...(l.outcome === 'landed' && typeof l.closed === 'string' && { landed: l.closed }) });
+        // DH-1897: and the files the lane recorded for it, so only a clash in a file a release writes waits for the release.
+        newest.set(c.task, {
+          task: c.task, at: c.at,
+          ...(l.outcome === 'landed' && typeof l.closed === 'string' && { landed: l.closed }),
+          ...(Array.isArray(c.files) && { files: c.files.map(String) }),
+        });
       }
     }
   }

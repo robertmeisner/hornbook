@@ -8,18 +8,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { git } from './backlog-helpers.mjs';
 import { deliverProject, writeDeliveryArchonShim } from './deliver-fixture.mjs';
-import { releaseContent } from './release-fixture.mjs';
+import { gateWorkflow, releaseContent } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
-// Profiles of one class, each with a model-free build variant, so the roster verifies from its own files and a later
-// profile can continue a build: custody is claimed only for a run a successor can take over (DH-1255).
-export const VARIANT = 'name: hornbook-task\n';
+// Profiles of one class, each with a model-free build variant (one gate, no AI step) whose recorded facts match it, so the
+// roster verifies from its own files and a later profile can continue a build: custody is claimed only for a run a
+// successor can take over (DH-1255).
+export const VARIANT = gateWorkflow(['x'], { name: 'hornbook-task' });
 export const roster = (failover, ids = ['first', 'second']) => ({
   runtime: 'profile-selection', failover,
-  profiles: ids.map((id) => ({ id, modelClass: 'frontier', accounts: {}, providers: [], efforts: { 'hornbook-task': {} }, models: {}, gates: {}, sessions: {}, stepCaps: {}, variants: { 'hornbook-task': sha(VARIANT) } })),
+  profiles: ids.map((id) => ({ id, modelClass: 'frontier', accounts: {}, providers: [], efforts: { 'hornbook-task': {} }, models: {}, gates: { 'hornbook-task': ['x'] }, sessions: {}, stepCaps: {}, variants: { 'hornbook-task': sha(VARIANT) } })),
 });
 
 // Writes the roster and its variant files into the release folder `rel` and re-seals the release and its activation file.

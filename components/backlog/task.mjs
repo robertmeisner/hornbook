@@ -1131,12 +1131,15 @@ function chatResume(model, id) {
 // findings, which keep the adjudication route alone (DH-1705).
 const repairBuild = (d) => d.stage === 'REVIEW' ? `, repair it with hb run hornbook-task --task ${d.id} --as <claimant>; if its repair is not code` : ' whose repair is not code';
 
+// The counted checkpoint that paused a task last.
+const latestPause = (model, id) => countedReceipts(model, id).valid.filter((r) => r.type === 'checkpoint' && r.condition === 'PAUSED').at(-1);
+
 function actionableTask(model, d) {
   const receipts = model.receipts.get(d.id) ?? [];
   const ref = (file) => model.files.has(file) ? [{ kind: 'ledger', value: `${model.commit}:${file}` }] : [];
   const blockers = [];
   if (d.condition === 'PAUSED') {
-    const pause = countedReceipts(model, d.id).valid.filter((r) => r.type === 'checkpoint' && r.condition === 'PAUSED').at(-1);
+    const pause = latestPause(model, d.id);
     blockers.push({ message: `Task ${d.id} is paused${pause?.reason ? `: ${pause.reason}` : ''}`, references: pause ? ref(pause.file) : [] });
   }
   if (d.children.length) {
@@ -4096,7 +4099,7 @@ const commands = {
     try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }
     try { parallelMax = parallelSettings(model.hb).max; } catch (e) { parallelError = e.message; }
     const lease = model.lease(d.id);
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, dependencyWaits: dependencyWaits(model, d.id), lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.fastLane?.next ? `\n  fast lane: ${d.fastLane.reason}; inspect the diff and attest it with ${d.fastLane.next}` : ''}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, dependencyWaits: dependencyWaits(model, d.id), lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}${d.condition === 'PAUSED' ? `\npaused: ${latestPause(model, d.id)?.reason || 'no reason recorded'}` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.fastLane?.next ? `\n  fast lane: ${d.fastLane.reason}; inspect the diff and attest it with ${d.fastLane.next}` : ''}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
     // The one clock the output reads: a stored result is stale once the lease could expire (DH-1272).
     return lease && !lease.expired ? lease.expires : null;
   },
@@ -4129,7 +4132,7 @@ const commands = {
     // aside), computed for that task alone so an unfiltered read keeps its cost (DH-811).
     const counted = only && only !== '*' ? new Set(countedReceipts(model, only).valid.map((r) => r.file)) : null;
     const adjudication = (r) => r.type === 'adjudication' && { run: r.run ?? null, ...(counted && { counted: counted.has(r.file) }) };
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...adjudication(r) })))
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...(r.reason != null && { reason: r.reason }), ...(r.type === 'owner-decision' && r.outcome === 'reject' && { returnTo: r.returnTo ?? null }), ...adjudication(r) })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
     print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');

@@ -42,10 +42,12 @@ const TEXT_WIDTH = 6.7; // px, one character of the 12 px text beside it (pass, 
 const up2 = (x) => Math.ceil(x * 100 + 1e-6) / 100; // up to the next hundredth, so a rounded width never falls short
 const passOf = (n) => (n.pass ? `pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : n.kind === 'loop' ? 'loop' : '');
 const MARK = 20; // px, a bookkeeping step's mark, which shows no name (DH-1793)
+// DH-1839: a step drawn small: a bookkeeping step, or a skipped step of any kind. Flow marks it, Time leaves it out.
+const small = (n) => n.bookkeeping || n.state === 'skipped';
 const GAP = 24; // px, between two Flow columns, where the lines turn
 // The px a bar needs to show its name in full: padding, border (an AI or person step's left edge 3 px wider), icon,
 // name, then a 4 px gap and each other part (with `words`, a Flow bar's model and state word, DH-1767, DH-1794).
-const minOf = (n, squeezed, words) => (n.bookkeeping ? MARK : Math.ceil(32 + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+const minOf = (n, squeezed, words) => (small(n) ? MARK : Math.ceil(32 + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
   + [words ? modelOf(n) : '', passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
@@ -136,12 +138,12 @@ function roundsOf(nodes) {
   });
 }
 
-// A round that was not needed draws no step; with `fold` (a run's Time chart, DH-1584) neither does a bookkeeping step. An
-// edge through them runs from their nearest drawn ancestors.
+// A round that was not needed draws no step; with `fold` (a run's Time chart, DH-1584) neither does a small step. An edge
+// through them runs from their nearest drawn ancestors.
 function drawnOf(all, { fold = false } = {}) {
   const rounds = roundsOf(all);
   const hidden = new Map(rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])));
-  if (fold) for (const n of all) if (n.bookkeeping && !hidden.has(n.id)) hidden.set(n.id, n);
+  if (fold) for (const n of all) if (small(n) && !hidden.has(n.id)) hidden.set(n.id, n);
   const drawnDeps = (deps, seen = new Set()) => [...new Set(deps.flatMap((d) => {
     if (!hidden.has(d)) return [d];
     if (seen.has(d)) return [];
@@ -152,6 +154,9 @@ function drawnOf(all, { fold = false } = {}) {
 }
 const wordOf = (n) => `<span class="st-word">${esc(stateWord(n.state))}</span>`;
 const laneOf = (n) => n.lane || 'Steps';
+// DH-1839: the lanes in the run's step order, each with its index, which gives its one hue on the page.
+const laneOrder = (all) => new Map([...new Set(all.map(laneOf))].map((name, i) => [name, i]));
+const hue = (i) => `--lane:var(--chroma-${(i % 4) + 1})`;
 const modelSpan = (n) => (modelOf(n) ? `<span class="model">${esc(modelOf(n))}</span>` : '');
 const transcriptOf = (consoleUrl, runId, id) => (consoleUrl && runId ? new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(id)}`, consoleUrl) : null);
 // A link to a step: its card when `stepHref` is given (the run page), else its transcript in a new tab, else none.
@@ -168,8 +173,9 @@ const linkTo = (n, attrs, body, { consoleUrl, runId, stepHref, current }) => {
 export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = null, chips = new Map(), stepHref = null, current = null } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  // DH-1793: Flow draws every step of a round that ran, its bookkeeping steps as marks; Time leaves them out (DH-1584).
+  // DH-1793: Flow draws every step of a round that ran, its small steps as marks; Time leaves them out (DH-1584).
   const { rounds, nodes } = drawnOf(all);
+  const order = laneOrder(all);
   const quiet = drawnOf(all, { fold: true }).nodes;
   const links = { consoleUrl, runId, stepHref, current };
   const level = levels(nodes);
@@ -185,7 +191,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     const { pos, cols, squeezed, track } = layout;
     const modes = [kind === 'time' ? 't' : 'f'];
     const data = kind === 'time' ? 'data-time-' : 'data-';
-    const lanes = [...new Set(list.map(laneOf))].map((name) => ({ name, steps: list.filter((n) => laneOf(n) === name) }));
+    const lanes = [...order.keys()].map((name) => ({ name, steps: list.filter((n) => laneOf(n) === name) })).filter((l) => l.steps.length);
     // Each lane stacks a step, per mode, on the first row where it overlaps no other step in that mode.
     const row = new Map();
     let total = 0;
@@ -210,16 +216,15 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const pass = passOf(n) ? `<span class="pass">${passOf(n)}</span>` : '';
       const cut = n.id === squeezed && kind !== 'flow' ? '<span class="axis-break" title="drawn shorter than it ran: the time axis is broken here">≈</span>' : '';
       const rows = modes.map((m) => `--r${m}:${row.get(n.id)[m]}`).join(';');
-      // DH-1793: a bookkeeping step is a small box showing its state's sign, its name and state in its hover text.
-      const mark = n.bookkeeping && kind === 'flow';
+      // DH-1793: a small step is a small box showing its state's sign, its name and state in its hover text.
+      const mark = small(n) && kind === 'flow';
       const title = mark ? `${n.id}, ${stateWord(n.state)} · ${hoverOf(n)}` : hoverOf(n);
       const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w ${kindOf(n)} sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${mark ? ' mark' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
       const word = kind === 'flow' ? wordOf(n) : '';
       const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${kind === 'flow' ? modelSpan(n) : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
-      // The selected step is marked on its Flow bar only.
-      return linkTo(n, attrs, body, kind === 'time' ? { ...links, current: null } : links);
+      return linkTo(n, attrs, body, links);
     };
-    const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
+    const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows};${hue(order.get(l.name))}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
     // One connector per dependency edge: from the end of the step waited for to the start of the step that waited.
     const y = (id, m) => row.get(id).lane + row.get(id)[m] + 0.5;
     const path = (a, b, m) => { const { x, w } = MODE[m], x1 = a[x] + a[w], x2 = b[x]; return `M${round2(x1)} ${y(a.id, m)}H${round2((x1 + x2) / 2)}V${y(b.id, m)}H${round2(x2)}`; };
@@ -384,12 +389,13 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
 // DH-1794: every step's card on a run's page, hidden until its bar's `#card-<id>` link targets it, then pinned to the
 // window (CSS :target), so a click neither loads nor scrolls the page. The close link targets `close`, an element with no
 // box, which clears the open card and scrolls nothing (an empty `#` scrolls to the top). One rule per step outlines its
-// bar and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no element on the page is targeted.
+// Flow and Time bars and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no
+// element on the page is targeted.
 const cssId = (s) => String(s).replace(/[^\w-]/g, (c) => `\\${c.codePointAt(0).toString(16)} `);
 export function renderStepPanel(graph, { current = null, ...links } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  const rules = drawnOf(all).nodes.map((n) => { const k = cssId(n.id); return `body:has([id="card-${k}"]:target) :is(.flow-bar[data-node="${k}"],.fl-step[data-phone="${k}"])`; }).join(',');
+  const rules = drawnOf(all).nodes.map((n) => { const k = cssId(n.id); return `body:has([id="card-${k}"]:target) :is(.flow-bar[data-node="${k}"],.time-bar[data-time-node="${k}"],.fl-step[data-phone="${k}"])`; }).join(',');
   return `<div class="step-panel"><i id="close" hidden></i>${all.map((n) => renderStepCard(graph, n.id, { ...links, open: n.id === current })).join('\n')}
 <style>${rules}{outline:2px solid var(--accent);outline-offset:1px}</style></div><!--step-panel-->`;
 }
@@ -400,7 +406,7 @@ export function renderStepPanel(graph, { current = null, ...links } = {}) {
 export function renderTimeBlock(graph, { wallMs = null } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  const lanes = [...new Set(all.map(laneOf))].map((name) => ({ name, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) })).filter((l) => l.ms > 0);
+  const lanes = [...laneOrder(all)].map(([name, i]) => ({ name, i, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) })).filter((l) => l.ms > 0);
   const sum = total(lanes.map((l) => l.ms));
   const head = '<div class="time-block"><h3>Where the time went</h3>';
   if (!sum) return `${head}<p class="muted">No step reported a duration.</p></div>`;
@@ -410,11 +416,12 @@ export function renderTimeBlock(graph, { wallMs = null } = {}) {
   const top = lanes.reduce((a, b) => (b.ms > a.ms ? b : a));
   const figures = facts([['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))],
     sum > wall && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(sum - wall))}</span>`]], 'run-figures');
-  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p>${figures}<ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
+  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p>${figures}<ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}" style="${hue(l.i)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
 }
 
 // Theme tokens only (`var(--...)`), so the light, dark, system and green themes all apply. DH-1857: Chromatic Motion.
-// Each lane has its own hue (--lane), on its name, its bars' edge and its share in Where the time went; the connectors are
+// Each lane has its own hue (--lane, set per lane from its place in the run's step order, DH-1839), on its name, its bars'
+// edge and its share in Where the time went; a lane's name stays at the chart's left edge as it scrolls; the connectors are
 // soft light trails; a running step carries a slow light streak (hb-wf-streak, also used by the Workflows style), and the
 // plan's cards and the time shares come into view as they scroll in. Reduced motion leaves every animation out. An AI or
 // person step's left edge (DH-1767) comes after the state colours, so it stays on a run.
@@ -434,9 +441,8 @@ export const FLOW_STYLE = `
 .flow-cycles{position:relative;height:var(--row);margin-left:var(--label)}
 .flow-over{position:absolute;top:var(--row);bottom:0;left:var(--label);right:0}
 .flow-lanes{position:relative;margin-top:var(--row)}
-.lane{--lane:var(--chroma-1);display:flex;height:calc(var(--rows) * var(--row));box-shadow:inset 0 1px 0 var(--glass-line)}
-:is(.lane,.lane-times li):nth-child(4n+2){--lane:var(--chroma-2)}:is(.lane,.lane-times li):nth-child(4n+3){--lane:var(--chroma-3)}:is(.lane,.lane-times li):nth-child(4n){--lane:var(--chroma-4)}
-.lane-name{flex:none;width:var(--label);padding:6px 8px 0 0;box-sizing:border-box;font-size:12px;font-weight:650;color:var(--muted);overflow-wrap:anywhere}
+.lane{display:flex;height:calc(var(--rows) * var(--row));box-shadow:inset 0 1px 0 var(--glass-line)}
+.lane-name{position:sticky;left:0;z-index:2;background:linear-gradient(var(--glass),var(--glass)),var(--bg);box-shadow:inset 0 1px 0 var(--glass-line);flex:none;width:var(--label);padding:6px 8px 0 0;box-sizing:border-box;font-size:12px;font-weight:650;color:var(--muted);overflow-wrap:anywhere}
 .lane-name::before,.lt-name::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--lane);vertical-align:1px}
 .lane-track{position:relative;flex:1}
 .flow .pos{position:absolute;left:var(--fx)}.flow .w{width:var(--fw)}
@@ -462,8 +468,8 @@ export const FLOW_STYLE = `
 .flow-edges path{fill:none;stroke:var(--chroma-2);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .flow-edges .e-time{display:none;stroke:var(--chroma-3)}.time-chart .e-time{display:inline}
 .round-skip{margin:6px 0 0}
-.flow-bar[aria-current],.fl-step[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
-body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none}
+:is(.flow-bar,.time-bar,.fl-step)[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
+body:has(.step-panel :target) :is(.flow-bar,.time-bar,.fl-step)[aria-current]{outline:none}
 .st-word{color:var(--muted)}
 .flow-list{display:none;list-style:none;margin:8px 0 0;padding:0}
 .fl-level{margin:0 0 8px}.fl-bracket{padding:2px 0 2px 10px;border-left:2px solid;border-image:linear-gradient(to bottom,var(--chroma-1),var(--chroma-3)) 1}
@@ -495,7 +501,7 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .run-figures{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;font-size:14px}.run-figures div{display:flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}.run-figures dt{color:var(--muted);font-size:13px}.run-figures dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 .time-block{margin:0 0 16px}.time-block h3{margin:0 0 6px;font-size:15px}.time-lead{margin:0 0 8px;font-size:14px}
 .lane-times{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px}
-.lane-times li{--lane:var(--chroma-1);display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:10px;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}
+.lane-times li{display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:10px;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}
 .lane-times .fill{background:linear-gradient(90deg,color-mix(in srgb,var(--lane) 35%,transparent),var(--lane))}
 .graph-body{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}.graph-body>.flow{flex:1 1 480px;min-width:0}
 .step-card{flex:0 1 300px;padding:14px 16px;border:1px solid transparent;border-radius:var(--radius-lg);background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--chroma) border-box}

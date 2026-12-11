@@ -47,15 +47,18 @@ test('dense time', () => {
   assert.ok(html.includes('<div class="time-chart"') && !time.includes('class="flow-chart"'), 'one Time chart, after the Flow chart');
   const bars = [...time.matchAll(/<(?:a|div) class="time-bar [^"]*" data-time-node="[^"]+"[^>]*>/g)].map((m) => m[0]);
   assert.equal(bars.length, drawn.length, 'one Time bar per drawn step');
-  for (const bar of bars) assert.ok(/--tx:[\d.]+%/.test(bar) && /--tw:[\d.]+%/.test(bar) && !bar.includes('aria-current'), bar);
+  for (const bar of bars) assert.ok(/--tx:[\d.]+%/.test(bar) && /--tw:[\d.]+%/.test(bar), bar);
+  // DH-1839: Time marks the selected step too.
+  assert.deepEqual(bars.filter((b) => b.includes('aria-current="step"')).map((b) => b.match(/data-time-node="([^"]+)"/)[1]), [SELECTED], 'the selected step is marked');
   assert.deepEqual(ids(html, 'data-node').sort(), every.slice().sort(), 'the Flow bar stays the one flow-bar per step');
 });
 
 // DH-1795: a running run, implement at 41 s and every later step not started: the waiting steps follow in flow order
-// and implement leaves them room.
+// and implement leaves them room. DH-1839: the gate `provenance` is drawn in Time now; at 0 s implement stays the only
+// step with a time.
 test('dense time waiting', () => {
   const before = new Set(['provenance']);
-  const running = { nodes: graph.nodes.map((n) => (before.has(n.id) ? { ...n, durationMs: 1000 }
+  const running = { nodes: graph.nodes.map((n) => (before.has(n.id) ? { ...n, durationMs: 0 }
     : n.id === 'implement' ? { ...n, state: 'running', durationMs: 41_000 } : { ...n, state: 'pending', durationMs: null })) };
   const html = renderFlow(running, 'run');
   const time = html.slice(html.indexOf('<div class="time-chart"'));

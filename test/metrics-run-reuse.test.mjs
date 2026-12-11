@@ -28,7 +28,7 @@ function fixture(name, { late = null } = {}) {
   const workingPath = path.join(workspace, 'worktrees', run);
   const artifacts = path.join(workspace, 'artifacts', 'runs', run);
   fs.mkdirSync(project, { recursive: true });
-  assert.equal(spawnSync('git', ['init', '-q', project]).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', project], { windowsHide: true }).status, 0);
   write(path.join(project, '.hornbook', 'active.json'), JSON.stringify({ release: 'hornbook-0.12.271', history: [{ release: 'hornbook-0.12.271', at: '2026-10-01T00:00:00.000Z' }] }));
   const sessions = ['SID_A', ...(late ? [late] : [])];
   write(path.join(artifacts, 'run-record.json'), JSON.stringify({

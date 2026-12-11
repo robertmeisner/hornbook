@@ -3,7 +3,9 @@
 // page may add cells after them (the Workflows list adds Tokens and Cost) or beside the task (the Overview's Title).
 // When is relative ('9 min ago'): an active run's start, a settled run's end, the exact UTC time on hover; durations use
 // the shared form ('9 min 35 s', src/ui-flow.mjs).
-import { ago, dash, escapeHtml as esc, sign, table, taskLink } from './ui-components.mjs';
+// DH-1837: every run list is a `run-list` table whose lead cells (Task, and Title where it has one) are `run-lead`; on a
+// phone each run reads as two lines (RUN_LIST_STYLE), and rows past the first 8 sit hidden in the same table.
+import { ago, dash, escapeHtml as esc, sign, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 
 export const RUN_HEADERS = ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed'];
@@ -11,6 +13,10 @@ const TASK = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const runHref = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;
 // DH-1472: the run id, its attempt and, where Archon lists the run, its own status are the workflow link's tooltip.
 export const idTitle = (id, attempt, status) => `Run ${id}${attempt ? ` attempt ${attempt}` : ''}${status ? ` · Archon status: ${status}` : ''}`;
+// DH-1837: a workflow as a run list names it, without the shared `hornbook-` prefix (hornbook-task reads `task`).
+export const workflowName = (name) => (typeof name === 'string' && name.startsWith('hornbook-') && name.length > 9 ? name.slice(9) : name);
+// A run's workflow link: the short name, the full name first in its hover text, then `more` (the run id, DH-1472).
+export const workflowLink = (href, workflow, more = '') => `<a class="run-link" href="${href}" title="${esc([workflow, more].filter(Boolean).join(' · '))}">${esc(workflowName(workflow) ?? 'unnamed workflow')}</a>`;
 // A run in progress whose time counts: Archon has a start for it and it is not paused.
 export const counts = (r) => Boolean(r?.active) && Number.isFinite(r.started) && r.verdict !== 'paused';
 // DH-1682: a running run's step follows the shared pulsing dot.
@@ -44,8 +50,8 @@ export function runCells(project, r, now) {
   const elapsed = timed ? `<time class="ticking" datetime="${new Date(r.started).toISOString()}">${esc(duration(Math.max(0, now - r.started)))}</time>${usualBar(now - r.started, r.usualMs)}`
     : r.elapsed ? esc(r.elapsed) : dash(r.elapsedWhy ?? 'no start or end time recorded');
   return [
-    `<td>${typeof r.task === 'string' && TASK.test(r.task) ? taskLink(project.key, r.task) : dash('no task recorded')}</td>`,
-    `<td><a class="run-link" href="${runHref(project, r.run)}" title="${esc(idTitle(r.run, r.attempt, r.status))}">${esc(r.workflow ?? 'unnamed workflow')}</a></td>`,
+    `<td class="run-lead">${typeof r.task === 'string' && TASK.test(r.task) ? taskLink(project.key, r.task) : dash('no task recorded')}</td>`,
+    `<td>${workflowLink(runHref(project, r.run), r.workflow, idTitle(r.run, r.attempt, r.status))}</td>`,
     `<td>${r.verdict ? sign(r.verdict) : dash('no verdict recorded yet')}</td>`,
     `<td class="run-step">${step}</td>`,
     `<td class="when">${ago(r.at, now, r.active ? 'Started' : 'Ended')}</td>`,
@@ -53,7 +59,41 @@ export function runCells(project, r, now) {
   ];
 }
 
+// A run list: a `run-list` table in its scroll box (`box`), its rows past the first `limit` in a second body hidden behind
+// "Show N more" after the table, so the columns stay aligned. The toggle carries `key` for the live update (src/ui-live.mjs
+// keeps a details element's open state by key) and opens when `open`; without :has() every row shows.
+export const FOLD_AT = 8;
+export function runList(cls, headers, rows, { box, key, open = false, limit = FOLD_AT }) {
+  const rest = rows.slice(limit);
+  const tbody = (part, c = '') => `<tbody${c}>${part.join('')}</tbody>`;
+  const boxed = `<div class="${box}"><table class="${esc(`${cls} run-list`)}"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>${tbody(rows.slice(0, limit))}${rest.length ? tbody(rest, ' class="run-rest"') : ''}</table></div>`;
+  return rest.length ? `<div class="run-fold">${boxed}<details class="fold run-more" data-key="${esc(key)}"${open ? ' open' : ''}><summary>Show ${rest.length} more</summary></details></div>` : boxed;
+}
+
 // A task page's Workflow runs: the task's settled runs as a table of the six cells, newest first, or one empty line.
 export const taskRunsTable = (project, rows, now) => (rows.length
-  ? `<div class="runs-scroll">${table('runs task-runs', RUN_HEADERS, rows.map((r) => `<tr data-run="${esc(r.run)}">${runCells(project, r, now).join('')}</tr>`).join(''))}</div>`
+  ? runList('runs task-runs', RUN_HEADERS, rows.map((r) => `<tr data-run="${esc(r.run)}">${runCells(project, r, now).join('')}</tr>`), { box: 'runs-scroll', key: 'fold:task-runs', limit: Infinity })
   : '<p class="empty">No recorded runs for this task.</p>');
+
+// DH-1837: the one style of every run list, in the page style once (WORKFLOWS_VIEW). At 760 px or less a row is two lines:
+// its lead cells, then the other cells muted and joined by " · ", a cell holding only a dash left out; no header and no
+// sideways scroll. Wider, every cell but Title and Reason stays on one line.
+export const RUN_LIST_STYLE = `
+.run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}
+details.run-more>summary{margin:8px 0 0}
+@media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason){white-space:nowrap}}
+@media (max-width:760px){
+table.run-list,table.run-list tbody,table.run-list tr{display:block}
+table.run-list thead{display:none}
+table.run-list tr{padding:10px 14px;border-top:1px solid var(--glass-line)}
+table.run-list tbody:first-of-type>tr:first-child{border-top:0}
+table.run-list td,table.run-list tr.selected>td:first-child{display:inline;padding:0;border:0;white-space:normal;min-width:0;box-shadow:none}
+table.run-list tr.selected{box-shadow:inset 3px 0 0 var(--accent)}
+table.run-list td.run-lead+td.run-lead{margin-left:.5em}
+table.run-list td.run-lead:not(:has(+td.run-lead))::after{content:"\\A";white-space:pre}
+table.run-list td:not(.run-lead){font-size:var(--text-sm);color:var(--muted)}
+table.run-list td:not(.run-lead):has(>.dash:only-child){display:none}
+table.run-list td:not(.run-lead):not(:has(>.dash:only-child))~td:not(.run-lead):not(:has(>.dash:only-child))::before{content:" · "}
+table.run-list .ov-usual{display:inline-flex;margin:0 0 0 6px;vertical-align:middle}
+}
+`;

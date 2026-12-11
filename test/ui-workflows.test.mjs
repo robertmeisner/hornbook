@@ -79,7 +79,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.match(row(ID(1)), /<td class="run-step"><span class="live-dot" aria-hidden="true"><\/span>Round 2 · review-r2<\/td>/, 'the row names its round and current step');
   assert.ok(row(ID(1)).includes(RUNNING));
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
-  assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="Run ${ID(1)} · Archon status: running">hornbook-task<`), 'the Workflow cell links the run page, its id and status on hover');
+  assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="hornbook-task · Run ${ID(1)} · Archon status: running">task<`), 'the Workflow cell links the run page, its full name, id and status on hover');
   assert.match(body, /class="flow-bar pos w kind-ai sign-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
   assert.match(body, /Workflows<\/a>/, 'the sidebar links the view');
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
@@ -106,7 +106,7 @@ test('settled: recorded rows match the journal and records, name unknown cost, a
   assert.match(row(ID(1)), /25 min 00 s/);
   assert.match(row(ID(1)), /\$2\.50/);
   assert.match(row(ID(1)), /<td class="when"><time datetime="2026-12-01T10:30:00\.000Z" title="Ended 1 Dec 2026, 10:30 UTC">just now<\/time><\/td>/, 'the When cell keeps the settled time, relative, with the full time on hover');
-  assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
+  assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="hornbook-task · Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
   assert.match(row(ID(2)), /Blocked/);
   assert.match(row(ID(2)), /1 min 00 s/);
   assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/, 'a recorded zero is not a measured cost');
@@ -131,7 +131,7 @@ test('runs table: one row per active run and journal row, with the mockup column
     { run: ID(54), task: 'DH-1', verdict: 'passed', at: iso(3 * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 0, usd: 0 },
   ]);
   const body = await page(s.url, '/p/shop/workflows');
-  const head = body.slice(body.indexOf('<table class="runs">')).split('</thead>')[0];
+  const head = body.slice(body.indexOf('<table class="runs run-list">')).split('</thead>')[0];
   assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost']);
   const order = [ID(51), ID(52), ID(53), ID(54)].map((id) => body.indexOf(`data-run="${id}"`));
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'active rows first by start, then journal rows newest first');
@@ -461,9 +461,9 @@ test('run page order: the header card leads, the chart follows at full width, th
   assert.ok(header < chart, 'the header card comes before the chart');
   assert.ok(!body.includes('<aside class="run-panel"'), 'the run page has no run panel');
   assert.ok(chart < cards && !body.slice(0, cards).includes('<aside class="step-card"'), 'the step cards follow it, in the pinned panel, not above the chart');
-  assert.ok(!body.includes('<table class="runs"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
+  assert.ok(!body.includes('<table class="runs run-list"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
   const list = await page(s.url, '/p/shop/workflows');
-  const [listTable, listGraph, listPanel] = where(list, '<table class="runs"', '<section class="graph-section">', '<aside class="run-panel"');
+  const [listTable, listGraph, listPanel] = where(list, '<table class="runs run-list"', '<section class="graph-section">', '<aside class="run-panel"');
   assert.ok(listTable < listGraph && listTable < listPanel, 'the Workflows list page keeps the table first');
 });
 
@@ -935,7 +935,7 @@ test('glance: plain status words, empty token, duration and cost cells as dashes
     assert.match(cells(ID(2))[6], dash, `${where}: an empty token cell is a dash with its reason`);
     assert.match(cells(ID(2))[7], dash, `${where}: an empty cost cell is a dash with its reason`);
     assert.match(cells(ID(3))[5], dash, `${where}: an empty duration cell is a dash with its reason`);
-    for (const id of [ID(1), ID(2), ID(3)]) assert.ok(row(id).includes(`title="Run ${id}`), `${where}: the full run id is in its workflow link's tooltip`);
+    for (const id of [ID(1), ID(2), ID(3)]) assert.ok(row(id).includes(`title="hornbook-task · Run ${id}`), `${where}: the full run id is in its workflow link's tooltip`);
   }
 });
 
@@ -945,21 +945,24 @@ test('glance: a list of 30 runs shows 8 rows and folds the rest under "Show N mo
   writeJournal(s.dir, s.b, rows);
   const body = await page(s.url, '/p/shop/workflows');
   assert.equal((body.match(/<tr data-run=/g) ?? []).length, 25, 'the newest 25 recorded runs are listed');
-  assert.equal((outsideDetails(body).match(/<tr data-run=/g) ?? []).length, 8, 'at most 8 rows outside a details element');
-  assert.match(body, /<details class="fold"><summary>Show 17 more<\/summary>/, 'the rest fold under one toggle');
+  // DH-1837: the rest sit hidden in the same table, behind one toggle after it.
+  assert.equal((body.split('<tbody class="run-rest">')[0].match(/<tr data-run=/g) ?? []).length, 8, 'at most 8 rows show');
+  assert.equal((body.split('<tbody class="run-rest">')[1].split('</tbody>')[0].match(/<tr data-run=/g) ?? []).length, 17, 'the other 17 are hidden in the same table');
+  assert.match(body, /<details class="fold run-more" data-key="fold:runs"><summary>Show 17 more<\/summary><\/details>/, 'the rest fold under one toggle');
   const late = await page(s.url, `/p/shop/workflows/run/${ID(120)}`);
   assert.ok(!late.includes('<tr data-run=') && !late.includes('Show 17 more'), 'the run page lists no runs (DH-1473)');
 });
 
-// DH-1372: on a narrow screen the wide runs table scrolls sideways in its own box, so the page itself never does.
-test('narrow screens: every runs table, the fold included, sits directly in a sideways-scrolling box', async (t) => {
+// DH-1372: on a narrow screen the wide runs table scrolls sideways in its own box, so the page itself never does. DH-1837:
+// the fold is in the same table, and on a phone the rows are two lines (test/ui-run-lists.test.mjs).
+test('narrow screens: the runs table, the fold included, sits directly in a sideways-scrolling box', async (t) => {
   const s = await start(t);
   writeJournal(s.dir, s.b, Array.from({ length: 10 }, (_, i) => ({ run: ID(200 + i), task: 'DH-1', verdict: 'passed', at: iso((20 - i) * MIN), cost: 1, usd: 1 })));
   const body = await page(s.url, '/p/shop/workflows');
-  assert.match(body, /<details class="fold">/, 'nine or more rows show the fold');
-  const tables = body.split('<table class="runs">').length - 1;
-  assert.equal(tables, 2, 'the first rows and the fold each draw a runs table');
-  assert.equal(body.split('<div class="runs-scroll"><table class="runs">').length - 1, tables, 'each runs table is the direct child of the scroll box');
+  assert.match(body, /<details class="fold run-more"/, 'nine or more rows show the fold');
+  const tables = body.split('<table class="runs run-list">').length - 1;
+  assert.equal(tables, 1, 'the first rows and the fold share one runs table');
+  assert.equal(body.split('<div class="runs-scroll"><table class="runs run-list">').length - 1, tables, 'the runs table is the direct child of the scroll box');
   const style = [...body.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('');
   assert.match(style, /\.runs-scroll\{[^}]*overflow-x:auto/, 'the scroll box scrolls sideways');
 });
@@ -1005,23 +1008,24 @@ test('filters: task, workflow and verdict each alone and together show only matc
     const all = spec.filter(keep).map((r) => r.run);
     const body = await page(s.url, `/p/shop/workflows?${q}`);
     assert.deepEqual(runIds(body), [...(active ? [ID(51)] : []), ...all.slice(0, 5)], `${q}: only matching rows, the active run when it matches`);
-    assert.match(body, new RegExp(`Runs 1–${Math.min(5, all.length)} of ${all.length}, filtered from 24\\.`), `${q}: the filtered total`);
+    // DH-1837: the range counts the shown run in progress, and the total counts runs in progress too.
+    assert.match(body, new RegExp(`Runs 1–${Math.min(5, all.length) + (active ? 1 : 0)} of ${all.length + (active ? 1 : 0)}, filtered from 25\\.`), `${q}: the filtered total`);
     assert.equal(body.includes('<aside class="run-panel"'), active, `${q}: the panel follows the shown active run`);
   }
   const running = await page(s.url, '/p/shop/workflows?verdict=running');
   assert.deepEqual(runIds(running), [ID(51)], 'an active run matches on its Archon status');
-  assert.match(running, /No recorded runs match these filters, filtered from 24\./);
+  assert.match(running, /Runs 1–1 of 1, filtered from 25\./, 'the range counts the run in progress it shows (DH-1837)');
   const first = await page(s.url, '/p/shop/workflows?task=DH-9&verdict=passed');
-  assert.match(first, /Runs 1–5 of 8, filtered from 24\./);
+  assert.match(first, /Runs 1–5 of 8, filtered from 25\./);
   assert.match(first, /<a rel="next" href="\/p\/shop\/workflows\?task=DH-9&amp;verdict=passed&amp;page=2">Next<\/a>/, 'Next keeps both filters');
   const second = await page(s.url, '/p/shop/workflows?task=DH-9&verdict=passed&page=2');
   assert.deepEqual(runIds(second), spec.filter((r) => r.task === 'DH-9' && r.verdict === 'passed').slice(5).map((r) => r.run));
-  assert.match(second, /Runs 6–8 of 8, filtered from 24\./);
+  assert.match(second, /Runs 6–8 of 8, filtered from 25\./);
   assert.match(second, /<a rel="prev" href="\/p\/shop\/workflows\?task=DH-9&amp;verdict=passed&amp;page=1">Previous<\/a>/, 'Previous keeps both filters');
   const later = await page(s.url, '/p/shop/workflows?page=2');
   assert.ok(!later.includes(`data-run="${ID(51)}"`) && !later.includes('<aside class="run-panel"'), 'active runs and their panel are on page 1 only');
   const none = await page(s.url, '/p/shop/workflows?task=DH-77');
-  assert.match(none, /<p class="empty">No runs match these filters\. <a href="\/p\/shop\/workflows">Show all runs<\/a><\/p>/);
+  assert.match(none, /<div data-live="runs"><p class="empty">No runs match these filters\. <a href="\/p\/shop\/workflows">Show all runs<\/a><\/p><\/div>/, 'the one line alone (DH-1837)');
 });
 
 test('filter form and bad input: a GET task box carrying the other filters; invalid values give page 1 unfiltered with nothing unescaped', async (t) => {
@@ -1037,10 +1041,10 @@ test('filter form and bad input: a GET task box carrying the other filters; inva
   assert.ok(!form.includes('<select'), 'no drop-down is left');
   assert.match(form, /<a href="\/p\/shop\/workflows">Clear filters<\/a>/);
   // DH-1472: the chips, each keeping the other two filters.
-  const chips = (label) => [...body.split(`<div class="fchips" role="group" aria-label="${label}">`)[1].split('</div>')[0].matchAll(/<a class="fchip" href="([^"]*)"( aria-current="true")?>([^<]*)<\/a>/g)]
+  const chips = (label) => [...body.split(`<div class="fchips" role="group" aria-label="${label}">`)[1].split('</div>')[0].matchAll(/<a class="fchip" href="([^"]*)"(?: title="[^"]*")?( aria-current="true")?>([^<]*)<\/a>/g)]
     .map((m) => ({ query: new URLSearchParams(m[1].replaceAll('&amp;', '&').split('?')[1] ?? ''), current: Boolean(m[2]), text: m[3] }));
   const workflows = chips('Workflow');
-  assert.deepEqual(workflows.map((c) => c.text), ['All', 'hornbook-groom', 'hornbook-task'], 'All, then the journal\'s workflows');
+  assert.deepEqual(workflows.map((c) => c.text), ['All', 'groom', 'task'], 'All, then the journal\'s workflows without hornbook- (DH-1837)');
   const verdicts = chips('Status');
   assert.deepEqual(verdicts.map((c) => c.text), ['All', 'Passed', 'Blocked', 'Failed', 'Paused', 'Interrupted', 'Retired', 'Running', 'Queued', 'Pending']);
   for (const [key, group] of [['workflow', workflows], ['verdict', verdicts]]) {
@@ -1048,10 +1052,10 @@ test('filter form and bad input: a GET task box carrying the other filters; inva
       const other = key === 'workflow' ? 'verdict' : 'workflow';
       assert.equal(c.query.get('task'), 'DH-1', `${c.text}: keeps the task`);
       assert.equal(c.query.get(other), key === 'workflow' ? 'blocked' : 'hornbook-groom', `${c.text}: keeps the other group's value`);
-      assert.equal(c.query.get(key), c.text === 'All' ? null : key === 'verdict' ? c.text.toLowerCase() : c.text, `${c.text}: sets its own value, All drops it`);
+      assert.equal(c.query.get(key), c.text === 'All' ? null : key === 'verdict' ? c.text.toLowerCase() : `hornbook-${c.text}`, `${c.text}: sets its own value, All drops it`);
       assert.equal(c.query.get('page'), null, `${c.text}: back to page 1`);
     }
-    assert.deepEqual(group.filter((c) => c.current).map((c) => c.text), [key === 'workflow' ? 'hornbook-groom' : 'Blocked'], `${key}: only the chosen chip is current`);
+    assert.deepEqual(group.filter((c) => c.current).map((c) => c.text), [key === 'workflow' ? 'groom' : 'Blocked'], `${key}: only the chosen chip is current`);
   }
   const unfiltered = await page(s.url, '/p/shop/workflows');
   assert.match(unfiltered, /<a class="fchip" href="\/p\/shop\/workflows" aria-current="true">All<\/a>/, 'with no filter the All chip is current');
@@ -1075,7 +1079,7 @@ test('renamed workflows: one chip per workflow under its current name, listing r
     { run: ID(561), task: 'DH-1', workflow: 'harness-groom', verdict: 'passed', at: iso(10 * MIN), cost: 1, usd: 1 },
   ]);
   const chipTexts = (body) => [...body.split('<div class="fchips" role="group" aria-label="Workflow">')[1].split('</div>')[0].matchAll(/<a class="fchip"[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
-  assert.deepEqual(chipTexts(await page(s.url, '/p/shop/workflows')), ['All', 'hornbook-groom'], 'one chip under the current name, none for the old one');
+  assert.deepEqual(chipTexts(await page(s.url, '/p/shop/workflows')), ['All', 'groom'], 'one chip under the current name, none for the old one');
   const chosen = await page(s.url, '/p/shop/workflows?workflow=hornbook-groom');
   assert.deepEqual(runIds(chosen), [ID(560), ID(561)], 'choosing the chip lists the runs of both names');
   const row = chosen.slice(chosen.indexOf(`<tr data-run="${ID(561)}"`)).split('</tr>')[0];
@@ -1085,7 +1089,7 @@ test('renamed workflows: one chip per workflow under its current name, listing r
 // ---- DH-1472: one line per run, the Round / step column only with a run in progress, and today's strip ----
 
 const headers = (html) => [...html.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]);
-const tables = (body) => body.split('<table class="runs">').slice(1).map((t) => t.split('</thead>')[0]);
+const tables = (body) => body.split('<table class="runs run-list">').slice(1).map((t) => t.split('</thead>')[0]);
 
 test('one line: 25 runs give 25 rows, none holding a Run id toggle or a details element, each id in its workflow link\'s title', async (t) => {
   const s = await start(t);
@@ -1099,7 +1103,7 @@ test('one line: 25 runs give 25 rows, none holding a Run id toggle or a details 
     const title = /<a class="run-link" href="[^"]*" title="([^"]*)">/.exec(row)?.[1];
     assert.ok(title?.includes(id), `row ${i}: the workflow link's title holds the full run id`);
   }
-  assert.match(rows[3], /title="Run [^"]* attempt 2">/, 'the attempt shares the tooltip; a run Archon does not list adds no status');
+  assert.match(rows[3], /title="hornbook-task · Run [^"]* attempt 2">/, 'the attempt shares the tooltip; a run Archon does not list adds no status');
 });
 
 // DH-1766: the shared run row always has its Step cell; a settled row's is a dash saying why.
@@ -1107,12 +1111,12 @@ test('step: both tables keep the six shared columns, with or without a run in pr
   const s = await start(t);
   writeJournal(s.dir, s.b, [{ run: ID(51), task: 'DH-1' }, ...Array.from({ length: 10 }, (_, i) => ({ run: ID(800 + i), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), cost: 1, usd: 1 }))]);
   const settled = tables(await page(s.url, '/p/shop/workflows'));
-  assert.equal(settled.length, 2, 'the visible and the folded table');
+  assert.equal(settled.length, 1, 'one table holds the visible and the folded rows (DH-1837)');
   for (const head of settled) assert.deepEqual(headers(head), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost']);
   s.add(runObject({ id: ID(51), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 2 * MIN, nodeIds: ['a'] }), eventsFor({ a: { state: 'running' } }), definition('hornbook-task', [['a']]));
   const active = tables(await page(s.url, '/p/shop/workflows'));
-  assert.equal(active.length, 2);
-  for (const head of active) assert.deepEqual(headers(head), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost'], 'the fold has the same columns, so they line up');
+  assert.equal(active.length, 1);
+  for (const head of active) assert.deepEqual(headers(head), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost'], 'the folded rows share its columns, so they line up');
 });
 
 test('today: runs settled today, pass rate and medians with their counts; earlier days change nothing; an empty day is one line', async (t) => {
@@ -1150,7 +1154,7 @@ test('links: page 2 rows link their tasks, and a task\'s "All workflow runs" ope
   for (const [i, id] of ids.entries()) {
     const row = body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
     const task = (25 + i) % 2 ? 'DH-9' : 'DH-1';
-    assert.match(row, new RegExp(`<td><a class="task-link" href="/p/shop/task/${task}">${task}</a></td>`), `row ${id.slice(0, 8)} links its task`);
+    assert.match(row, new RegExp(`<td class="run-lead"><a class="task-link" href="/p/shop/task/${task}">${task}</a></td>`), `row ${id.slice(0, 8)} links its task`);
   }
   const task = await page(s.url, '/p/shop/task/DH-1');
   assert.match(task, /<a href="\/p\/shop\/workflows\?task=DH-1">All workflow runs<\/a>/);
@@ -1233,7 +1237,7 @@ test('available workflows', async (t) => {
   assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, String(GROOM_IDS.length), 'not measured yet']);
   assert.ok(!catalogueRow(section, 'hornbook-groom').join('').includes('Hornbook'), 'a Hornbook workflow names no source');
   assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a> <span class="chip">This project</span>', '<span class="muted">no description</span>', '1', 'not measured yet']);
-  assert.ok(body.indexOf('<table class="runs"') < 0 || body.indexOf('<table class="runs"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
+  assert.ok(body.indexOf('<table class="runs run-list"') < 0 || body.indexOf('<table class="runs run-list"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
 

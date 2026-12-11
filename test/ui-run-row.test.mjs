@@ -49,7 +49,7 @@ const cellsOf = (html, id) => {
   const at = html.indexOf(`/workflows/run/${id}"`);
   assert.ok(at > 0, `the page lists run ${id}`);
   const row = html.slice(html.lastIndexOf('<tr', at), html.indexOf('</tr>', at));
-  return [...row.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)].map((m) => m[0]).filter((c) => !c.startsWith('<td class="ov-title"'));
+  return [...row.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)].map((m) => m[0]).filter((c) => !c.startsWith('<td class="ov-title'));
 };
 const text = (html) => html.replace(/<[^>]+>/g, '');
 
@@ -60,7 +60,8 @@ test('the shared row draws a run as six cells, its run id in the workflow link\'
   assert.deepEqual(RUN_HEADERS, ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed']);
   assert.equal(cells.length, 6);
   assert.match(cells[0], /href="\/p\/shop\/task\/DH-7">DH-7<\/a>/, 'Task links the task');
-  assert.ok(cells[1].includes(`href="/p/shop/workflows/run/${ACTIVE}" title="Run ${ACTIVE} attempt 2 · Archon status: running">hornbook-task</a>`), 'Workflow links the run page, the run id and attempt on hover');
+  // DH-1837: the workflow reads without `hornbook-`, its full name first on hover.
+  assert.ok(cells[1].includes(`href="/p/shop/workflows/run/${ACTIVE}" title="hornbook-task · Run ${ACTIVE} attempt 2 · Archon status: running">task</a>`), 'Workflow links the run page, the run id and attempt on hover');
   assert.match(cells[2], /<span class="sign sign-running">.*Running<\/span>/, 'State is the shared sign');
   assert.match(cells[3], /<span class="live-dot" aria-hidden="true"><\/span>implement<\/td>$/, 'Step names the current step');
   assert.match(cells[4], /^<td class="when"><time [^>]*>9 min ago<\/time><\/td>$/, 'When is relative');
@@ -74,7 +75,7 @@ test('the Overview, the Workflows list and a task page draw the same run with th
   const settled = cellsOf(got.workflows, SETTLED);
   assert.deepEqual(cellsOf(got.task, SETTLED).slice(0, 6), settled.slice(0, 6), 'the task page and the Workflows list draw the settled run alike');
   assert.equal(settled.length, 8, 'the Workflows list adds Tokens and Cost after the six cells');
-  assert.match(got.task, /<table class="runs task-runs"><thead><tr><th>Task<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th><\/tr>/, 'the task page lists its runs as a table');
+  assert.match(got.task, /<table class="runs task-runs run-list"><thead><tr><th>Task<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th><\/tr>/, 'the task page lists its runs as a table');
   assert.match(got.overview, /<th>Task<\/th><th>Title<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th>/, 'Running now keeps the task title beside Task');
   // The same run through the task page's own path: the History's runs as settled rows.
   const project = { key: 'shop' };
@@ -97,4 +98,18 @@ test('on an injected clock When reads 9 min ago with the exact UTC time on hover
     assert.ok(!shown.includes(id.slice(0, 8)), `${page}: no 8-character run id shows: ${shown}`);
     assert.ok(cells[5].includes('9 min 35 s'), `${page}: Elapsed reads 9 min 35 s`);
   }
+});
+
+// DH-1837: a run list folds its rows past eight into the same table; the toggle carries its own key so the live
+// update keeps it open, opens itself when asked, and a list drawn without a limit has no toggle at all.
+test('runList folds rows past eight into one table behind a keyed toggle that can start open', async () => {
+  const { runList } = await import('../src/ui-run-row.mjs');
+  const rows = Array.from({ length: 11 }, (_, i) => `<tr><td class="run-lead">T${i}</td></tr>`);
+  const closed = runList('runs', ['Task'], rows, { box: 'runs-scroll', key: 'fold:runs' });
+  assert.equal((closed.match(/<table\b/g) || []).length, 1, 'one table holds every row');
+  assert.equal((closed.split('<tbody class="run-rest">')[0].match(/<tr><td/g) || []).length, 8, 'eight rows before the folded part');
+  assert.match(closed, /<details class="fold run-more" data-key="fold:runs"><summary>Show 3 more<\/summary><\/details>/, 'the toggle is closed, keyed and names the rest');
+  assert.match(runList('runs', ['Task'], rows, { box: 'runs-scroll', key: 'fold:runs', open: true }), /<details class="fold run-more" data-key="fold:runs" open>/, 'the toggle opens when the selected run is folded');
+  const whole = runList('runs', ['Task'], rows, { box: 'runs-scroll', key: 'fold:running', limit: Infinity });
+  assert.ok(!whole.includes('<details') && !whole.includes('run-rest'), 'a list without a limit draws no toggle');
 });

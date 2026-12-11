@@ -8,7 +8,7 @@ A continuous pump ends in one of three ways, and its status file (`monitor/pump-
 
 To stop a continuous pump, end its process: Ctrl-C in its terminal before it has handed over, or `kill` of its process id, which a second `hb pump`'s refusal names. The pump adds no signal handler, so a stop ends the process at once and no successor starts; nothing starts a pump a person stopped. A cycle's runs keep going without it, as with a finite pump.
 
-The pump remembers some things once per process: after a build fails to start it claims no further task, and a `NEEDS COORDINATOR:` or other alert line is printed only once. A continuous pump keeps that memory for as long as it runs, so after a failed build start it claims nothing more until it restarts; a restart, by hand or by a hand-over, clears the memory, so it claims tasks again and prints each alert again.
+The pump remembers some things once per process: after a build fails to start it claims no further task, and a `NEEDS COORDINATOR:` or other alert line is printed only once while its request stays open; a request read from the ledger's brief is printed again after its [`HANDLED:` line](pump-handled.md) if it comes back. A continuous pump keeps that memory for as long as it runs, so after a failed build start it claims nothing more until it restarts; a restart, by hand or by a hand-over, clears the memory, so it claims tasks again and prints each alert again.
 
 ## Hand-over
 

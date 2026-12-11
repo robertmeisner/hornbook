@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import { escapeHtml as esc } from '../src/ui-components.mjs';
-import { CHAR_WIDTH, FLOW_STYLE, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderTimeBlock } from '../src/ui-flow.mjs';
+import { CHAR_WIDTH, FLOW_STYLE, renderFlow, renderPlan, renderStepCard, renderTimeBlock } from '../src/ui-flow.mjs';
 import { buildGraph } from '../src/ui-workflows.mjs';
 import { parseDefinition } from '../src/workflow-definitions.mjs';
 
@@ -318,21 +318,14 @@ const settledRun = () => ({ nodes: [
   step('left-r3', ['left-r2', 'right-r2'], { state: 'skipped', durationMs: null }),
 ] });
 
-test('header', () => {
-  const t = text(renderRunHeader(settledRun(), { wallMs: 21 * MIN }));
-  assert.ok(t.startsWith('settled in round 2'), t);
-  const at = ['Wall time 21 min 00 s', 'Model time 30 min 00 s', 'Cost $2.00', 'Time saved 10 min 00 s'].map((s) => t.indexOf(s));
-  assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `wall time, model time, cost and time saved in order: ${t}`);
-  const own = text(renderRunHeader(settledRun()));
-  assert.ok(own.includes('Wall time 16 min 00 s') && own.includes('Time saved 15 min 00 s'), 'with no wallMs the chart wall time counts');
-  const failed = settledRun();
-  Object.assign(failed.nodes[4], { state: 'failed', reason: 'GATE FAILED: no criteria' });
-  const f = text(renderRunHeader(failed, { wallMs: 40 * MIN }));
-  assert.ok(f.startsWith('failed at right-r2: GATE FAILED: no criteria'), f);
-  assert.ok(!f.includes('Time saved'), 'no time saved when the steps took no longer than the wall time');
-  const running = settledRun();
-  running.nodes[4].state = 'running';
-  assert.ok(text(renderRunHeader(running)).startsWith('running right-r2'));
+// DH-1838: the run header's figures that show nowhere else, model time and time saved, lead the time block.
+test('time figures', () => {
+  const t = text(renderTimeBlock(settledRun(), { wallMs: 21 * MIN }));
+  const at = ['Model time 30 min 00 s', 'Time saved 10 min 00 s'].map((s) => t.indexOf(s));
+  assert.ok(at[0] > 0 && at[1] > at[0], `model time, then time saved: ${t}`);
+  assert.ok(!/Wall time|Cost|settled/.test(t), 'the wall time, cost and state are the header card\'s');
+  assert.ok(text(renderTimeBlock(settledRun())).includes('Time saved 15 min 00 s'), 'with no wallMs the chart wall time counts');
+  assert.ok(!text(renderTimeBlock(settledRun(), { wallMs: 40 * MIN })).includes('Time saved'), 'no time saved when the steps took no longer than the wall time');
 });
 
 test('time block', () => {

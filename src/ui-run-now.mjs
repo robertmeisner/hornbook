@@ -1,4 +1,4 @@
-// DH-1764: the Now and next block that opens a run in progress's page: its current step against that step's usual time,
+// DH-1764: the Now and next block of a run in progress's page (DH-1838: the lower part of its header card): its current step against that step's usual time,
 // its round, its next two steps, its last activity, one health word, and the hb commands that act on the run, to copy.
 // It reads only what the run page has already read (the step graph, the definition, the journal and its run records).
 import { decisionWaitOf } from './archon.mjs';
@@ -41,7 +41,9 @@ export function nowNext({ id, status, workflow, drawn, summary, journal, readRec
   const health = status === 'paused' ? 'paused' : usual === null || elapsed === null ? null
     : quiet > 2 * usual ? `quiet for ${Math.floor(quiet / MIN)} min` : elapsed > usual ? 'slow' : 'on track';
   const time = elapsed === null ? dash('Archon records no start time for this step') : `${esc(duration(elapsed))}${usual === null ? ', usual time not measured yet' : ` of usual ${esc(duration(usual))}`}`;
-  const stepText = step ? `<code class="now-step">${esc(step.id)}</code> · ${time}${step.round !== null && rounds ? ` · round ${step.round} of ${rounds}` : ''}` : 'no step has started yet';
+  // DH-1838: with no step running or waiting, whether none has started, some are still to run, or none is left.
+  const idle = nodes.every((n) => n.state === 'pending') ? 'no step has started yet' : nodes.some((n) => n.state === 'pending') ? 'between steps' : 'every step has run';
+  const stepText = step ? `<code class="now-step">${esc(step.id)}</code> · ${time}${step.round !== null && rounds ? ` · round ${step.round} of ${rounds}` : ''}` : idle;
   const next = nodes.filter((n) => n.state === 'pending').slice(0, 2).map((n) => esc(n.id)).join(', ') || 'no steps left';
   const answer = status === 'paused' && currentWorkflow(workflow ?? '') === 'hornbook-task' && decisionWaitOf({ metadata: objectMeta(drawn.run) });
   const commands = [`hb run --wait ${id} --as <you>`, `hb run --cancel ${id}`, ...(answer ? [`hb run --answer ${id} --as <you>`] : [])];
@@ -57,8 +59,8 @@ const COPY = `document.querySelectorAll('.now-copy').forEach(function(b){b.oncli
 (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied'},function(){b.textContent='Select and copy'});setTimeout(function(){b.textContent='Copy'},1500)}})`;
 
 // The block's own style, so the view's style (read when src/ui-workflows.mjs loads) needs nothing from this module.
-const STYLE = `.run-now{margin:0 0 12px;padding:12px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
-.run-now h2{margin:0 0 8px;font-size:16px}
+const STYLE = `.run-now{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}
+.run-now h2{margin:0 0 8px;font-size:15px}
 .now-facts{display:grid;gap:6px;margin:0;font-size:14px}.now-facts div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:0 10px}
 .now-facts dt{color:var(--muted);font-weight:650}.now-facts dd{margin:0;overflow-wrap:anywhere}
 .now-health{display:inline-block;padding:1px 10px;border-radius:7px;font-size:12px;font-weight:650}

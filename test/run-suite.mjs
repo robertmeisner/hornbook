@@ -191,6 +191,7 @@ const TEXT_READERS = [
   [/^docs\/assets\/readme-(?:architecture|workflow)\.svg$/, 'readme-quickstart'],
   ['scripts/readme-graphics.mjs', 'readme-quickstart'],
   [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],
+  ['components/delivery/skills/hb-testing/SKILL.md', 'run-suite-changed'],
   [/^fixtures\/(?:go-checks|python-checks)(?:\/|$)/, 'guide-links'],
   // hornbook-text checks the legacy state/store spelling in these docs and in shipped text families.
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
@@ -214,6 +215,8 @@ const TEXT_READERS = [
   ['docs/guide/parallel.md', 'dh-1293-doc-lines'],
   ['docs/guide/runs.md', 'dh-1293-doc-lines step-cap'],
   [/^docs\/guide\/ui-[^/]+\.md$/, 'dh-1293-doc-lines'],
+  // DH-1949: these guard tests read every src/ui-*.mjs file through a folder walk or the view registry, importing none directly.
+  [/^src\/ui-[^/]+\.mjs$/, 'ui-shared-parts ui-theme ui-view-styles'],
   ['docs/guide/ui-tasks.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],

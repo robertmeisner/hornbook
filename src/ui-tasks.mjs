@@ -7,7 +7,7 @@
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399). DH-1442: `?links=1` draws the tasks with their links (src/ui-connections.mjs) in place
 // of the board, from the kept `list --all` read and the Workflows run states.
-import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runsByTask } from './ui-board.mjs';
+import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
@@ -522,7 +522,7 @@ export const TASKS_VIEW = {
     const live = own ? runsByTask((await own).runs, readJournal(project.dir)) : undefined;
     const options = { read: memory, selected: shown, ctx, allDone, href, runs, dates: () => readCreated(project), loading, live };
     const bar = `<div class="tasks-bar">${layoutSwitch(href, list, links)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href) : ''}`;
-    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}`;
+    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
     try {
       return render();
     } catch (e) {

@@ -14,8 +14,16 @@ import { runHref } from './ui-workflows.mjs';
 
 // DH-1371: below 760 px one stage at a time: a stage chip marks itself current and its column `shown`, with no jump.
 // DH-1480: the board, marked `picked`, opens with its start stage so marked (boardView). DH-1750: on a wider window a
-// chip is a plain link to its column's id, so the browser brings that column into view.
-const PICK = "const a=event.target.closest('a');if(!a||!matchMedia('(max-width:760px)').matches)return;event.preventDefault();for(const t of this.querySelectorAll('a'))if(t===a)t.setAttribute('aria-current','true');else t.removeAttribute('aria-current');const s=this.nextElementSibling.querySelector('.stage-board');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===a.dataset.stage)";
+// chip is a plain link to its column's id, so the browser brings that column into view. DH-1886: at phone width an
+// address `#stage-<STAGE>` naming a column picks it once when the page opens, and a tapped chip puts its own in the
+// address without a reload, so a stage strip link opens its column and a reload keeps the tapped one. The Tasks page runs
+// it after the board, outside the nodes its pane script moves (src/ui-tasks.mjs).
+export const PICK_SCRIPT = `(function(){var n=document.querySelector('.stage-tabs');if(!n)return;
+var phone=function(){return matchMedia('(max-width:760px)').matches};
+var pick=function(a){for(var t of n.querySelectorAll('a'))if(t===a)t.setAttribute('aria-current','true');else t.removeAttribute('aria-current');
+var b=document.querySelector('.stage-board');if(b)for(var c of b.children)c.classList.toggle('shown',c.getAttribute('data-stage')===a.getAttribute('data-stage'))};
+n.addEventListener('click',function(e){var a=e.target.closest('.stage-tabs a');if(!a||!phone())return;e.preventDefault();pick(a);history.replaceState(null,'',a.getAttribute('href'))});
+var m=/^#stage-([\\w-]+)$/.exec(location.hash),a=m&&n.querySelector('a[data-stage="'+m[1]+'"]');if(a&&phone())pick(a)})()`;
 
 // The board's own class names, apart from the shared `.card` rules. DH-1857: Chromatic Motion: glass columns in a
 // faint tray, each header tinted by its stage colour (--dot) with a glowing dot and a light streak under it; the chips
@@ -162,6 +170,6 @@ export function boardView(project, { read, now, dates, allDone = false, selected
 ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 ${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
-<nav class="stage-tabs" aria-label="Stages" onclick="${PICK}">${tabs.join('')}</nav>
+<nav class="stage-tabs" aria-label="Stages">${tabs.join('')}</nav>
 <div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board"><p class="stage-hint">Scroll sideways for more stages</p><div class="stage-board picked">${columns.join('')}</div></div></div>`;
 }

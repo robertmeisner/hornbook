@@ -38,6 +38,7 @@ export function element(tag, attrs = {}, parent = null) {
     get textContent() { return e.childNodes.map((n) => n.textContent).join(''); },
     set textContent(v) { e.childNodes = [text(String(v), e)]; },
     getAttribute: (n) => (n in e.attrs ? e.attrs[n] : null),
+    hasAttribute: (n) => n in e.attrs,
     setAttribute: (n, v) => { e.attrs[n] = String(v); },
     removeAttribute: (n) => { delete e.attrs[n]; },
     listeners: {},
@@ -67,6 +68,7 @@ export function parse(html) {
     if (!VOID.has(tag) && !rest.endsWith('/')) stack.push(e);
   }
   root.getElementById = (id) => root.querySelector(`#${id}`);
+  root.documentElement = root.querySelector('html') ?? root;
   root.importNode = (node) => node;
   root.listeners = {};
   root.addEventListener = (type, fn) => { root.listeners[type] = fn; };

@@ -68,6 +68,19 @@ test('2: comparisons settle as works, fails or unclear', () => {
   assert.equal(settle([fp(0.2, 0.1, { n: 1, eligible: 10 })], '2026-11-15', 7).status, 'fails');
 });
 
+test('cycle time alone settles nothing', () => {
+  // DH-1874: cycle time moves with how much work is in flight, so a slower period must not fail an option.
+  const r = settle([row('flow.cycle_time', 10 * HOUR, 15 * HOUR)], '2026-12-11', 14);
+  assert.equal(r.status, 'unclear');
+  assert.equal(r.line, 'review 2026-12-11: first-pass rate n/a; cycle time 10.0h -> 15.0h (14 days each side)');
+});
+
+test('first-pass rate settles beside cycle time', () => {
+  const ct = (b, a) => row('flow.cycle_time', b * HOUR, a * HOUR);
+  assert.equal(settle([row('quality.first_pass_builds', 0.5, 0.4), ct(10, 7)], '2026-12-11', 14).status, 'fails');
+  assert.equal(settle([row('quality.first_pass_builds', 0.5, 0.6), ct(10, 13)], '2026-12-11', 14).status, 'works');
+});
+
 test('3: a new drop files one improvement, and a later drop of the same entry files nothing more', () => {
   const p = fresh();
   add(p, 'Run the suite twice', ['--date', '2026-11-01']);

@@ -227,6 +227,8 @@ test('Running now: a pulsing dot, a counting clock and a bar against the usual t
   assert.equal(byTask['DH-2'][6], `${clock(-60 * MIN, '1 h 30 min')}<span class="ov-usual over" title="usual 1 h 00 min, over usual by 30 min 00 s"><span class="ov-bar" role="img" aria-label="usual 1 h 00 min"><span style="width:100.0%"></span></span><span class="ov-over">over usual by 30 min 00 s</span></span>`, 'a full bar, over usual by 30 min');
   assert.match(text(byTask['DH-2'][6]), /over usual by 30 min 00 s/);
   assert.match(OVERVIEW_VIEW.style, /^\.ov-usual\.over \.ov-bar>span\{(?:[^}]*;)?background:var\(--warn\)[;}]/m, 'past the usual time the bar is amber');
+  // DH-1945: the note's rule is scoped by the bar it follows, so it still reaches the note in every run list.
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-bar\+\.ov-over\{(?:[^}]*;)?color:var\(--warn\)[;}]/m, 'the note after the bar is amber');
   // A workflow with no usual time: the dot and the clock, no bar.
   assert.equal(byTask['DH-3'][4], `${dot}grill-risk`);
   assert.equal(byTask['DH-3'][6], clock(0, '30 min 00 s'), 'no bar without a usual time');

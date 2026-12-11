@@ -85,7 +85,7 @@ export async function openBrowser(binary, { commandMs = 30000 } = {}) {
   const close = async () => {
     process.off('exit', onExit);
     if (!exited) {
-      process.kill(child.pid, 'SIGTERM');
+      try { process.kill(child.pid, 'SIGTERM'); } catch {}
       const late = setTimeout(() => { try { process.kill(child.pid, 'SIGKILL'); } catch {} }, 5000);
       await exit;
       clearTimeout(late);
@@ -93,14 +93,14 @@ export async function openBrowser(binary, { commandMs = 30000 } = {}) {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10 });
   };
   try { await send('Browser.getVersion'); } catch (e) { await close(); throw e; }
-  const browser = { pid: child.pid, profile, send, on, close };
+  const browser = { pid: child.pid, profile, send, on, close, commandMs };
   browser.measure = (url, options) => measure(browser, url, options);
   return browser;
 }
 
 // Draws url in a new tab at `width` (390 as a phone, else a desktop window) in the `scheme` colour scheme with reduced
 // motion, waits for its load and fonts, and returns the defects the three rules find in the drawn page.
-export async function measure({ send, on }, url, { width, scheme }) {
+export async function measure({ send, on, commandMs }, url, { width, scheme }) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   try {
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
@@ -108,12 +108,17 @@ export async function measure({ send, on }, url, { width, scheme }) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: phone ? 844 : 900, deviceScaleFactor: phone ? 3 : 1, mobile: phone }, sessionId);
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, sessionId);
     await send('Page.enable', {}, sessionId);
-    let off;
-    const loaded = new Promise((resolve) => { off = on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') resolve(); }); });
-    const { errorText } = await send('Page.navigate', { url }, sessionId);
-    if (errorText) throw new Error(`${url}: ${errorText}`);
-    await loaded;
-    off();
+    let off, timer;
+    const loaded = new Promise((resolve, reject) => {
+      off = on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') resolve(); });
+      timer = setTimeout(() => reject(new Error(`${url}: not loaded within ${commandMs} ms`)), commandMs);
+    });
+    loaded.catch(() => {});
+    try {
+      const { errorText } = await send('Page.navigate', { url }, sessionId);
+      if (errorText) throw new Error(`${url}: ${errorText}`);
+      await loaded;
+    } finally { off(); clearTimeout(timer); }
     const expression = `document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => (${defects})())`;
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
     if (exceptionDetails) throw new Error(`measuring ${url}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);

@@ -156,6 +156,15 @@ describe('every view, drawn', { skip }, () => {
   });
 });
 
+test('a browser the helper started is ended by its own process id and its profile folder is removed', { skip }, async () => {
+  if (lookup.error) throw lookup.error;
+  const own = await openBrowser(lookup.binary);
+  assert.ok(fs.existsSync(own.profile), 'the profile is under the test temp folder while it runs');
+  await own.close();
+  assert.throws(() => process.kill(own.pid, 0), { code: 'ESRCH' }, 'the browser process is gone');
+  assert.equal(fs.existsSync(own.profile), false, 'the profile folder is removed');
+});
+
 test('the browser lookup finds none, with a reason, on a machine without one, and throws when HB_TEST_UI_BROWSER names a missing file', () => {
   const empty = fs.mkdtempSync(path.join(TEST_TMP, 'ui-drawn-empty-'));
   const none = findBrowser({ PATH: empty, HB_TEST_REAL_HOME: empty });

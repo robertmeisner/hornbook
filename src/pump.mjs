@@ -186,7 +186,8 @@ export function launchOutcomes(project) {
 //   adjudication is started or confirmed
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
-// memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once.
+// memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once, and memo.open
+// holds each request said from the ledger's brief, so the cycle whose brief no longer lists it says it handled once.
 export async function pumpCycle({ actor, builds, grooms, total, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
@@ -197,6 +198,14 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   const need = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(`NEEDS COORDINATOR: ${text}`); } };
   const once = (key) => !memo.tried.has(key) && !!memo.tried.add(key);
   const tell = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(text); } };
+  // A request read from the brief, by what it waits for (id), with the keys said for it (DH-1920).
+  const open = (memo.open ??= new Map());
+  const ask = (id, task, what, key, text) => {
+    need(key, text);
+    const o = open.get(id) ?? { task, what, keys: new Set() };
+    o.keys.add(key);
+    open.set(id, o);
+  };
   // The provider-route holds of one workflow, read once per cycle and said once per route per cycle: a held route keeps
   // this pump from starting any run that uses it, while work on the other routes goes on as before. Without the optional
   // io.holds fact the pump behaves as it did.
@@ -519,6 +528,15 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
 
   // The decisions only a coordinator may take, from the ledger's own brief, read after the recording above.
   const brief = io.brief();
+  // A request this pump said from the brief that the brief no longer lists has been handled: said once, then forgotten,
+  // so a request that comes back is said again.
+  const listed = new Set([...(brief.decisions ?? []).map((d) => `${d.kind}:${d.task}`), ...(brief.next ?? []).map((n) => `next:${n.stage}:${n.id}`)]);
+  for (const [id, o] of open) {
+    if (listed.has(id)) continue;
+    open.delete(id);
+    for (const key of o.keys) memo.said.delete(key);
+    say(`HANDLED: ${o.task} no longer waits for ${o.what}`);
+  }
   const holders = new Map((brief.claims ?? []).map((c) => [c.task, c.actor?.id ?? null]));
   const claims = new Map((brief.claims ?? []).map((c) => [c.task, c]));
   const waits = new Set();
@@ -548,12 +566,13 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   };
   for (const d of brief.decisions ?? []) {
     // A waiting split is the coordinator's write (DH-1909); it is no wait, so a passed groom is adjudicated as before.
-    if (d.kind === 'split') { need(`split:${d.task}:${d.run}`, `split ${d.task} into its ${d.count} children: hb task split ${d.task} --run ${d.run} --as <coordinator>`); continue; }
+    if (d.kind === 'split') { ask(`split:${d.task}`, d.task, 'its split', `split:${d.task}:${d.run}`, `split ${d.task} into its ${d.count} children: hb task split ${d.task} --run ${d.run} --as <coordinator>`); continue; }
     const why = d.kind === 'po-approval' ? approved(d.task) : false;
     if (why === null) continue;
     if (d.kind !== 'acceptance') waits.add(d.task);
     if (why === true) continue;
-    need(`${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>${why ? ` (not approved by the pump: ${why})` : ''}`
+    const what = d.kind === 'po-approval' ? 'READY approval' : d.kind === 'acceptance' ? 'acceptance' : 'an owner answer';
+    ask(`${d.kind}:${d.task}`, d.task, what, `${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>${why ? ` (not approved by the pump: ${why})` : ''}`
       : d.kind === 'acceptance' ? `${d.task} waits for acceptance: ${d.text}` : `${d.task} has an open question for the owner: ${d.text}`);
   }
   // The pump's own claim that waits for a build and has been quiet for IDLE_MS: at IMPLEMENTING, or at REVIEW for want of
@@ -748,7 +767,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
     const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
     if (build && await retryClassified(n, build)) continue;
-    need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
+    ask(`next:${n.stage}:${n.id}`, n.id, `the coordinator at ${n.stage}`, `${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
 
   // Under the ledger setting pumpConfirm, an adjudication that accepts and defers no finding needs no judgement: when

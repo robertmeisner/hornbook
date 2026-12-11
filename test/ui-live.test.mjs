@@ -138,6 +138,21 @@ test('criterion 3: a changed and a new item are highlighted, an unchanged one is
   assert.match(style, /@media \(prefers-reduced-motion: reduce\)\{\.live-changed\{animation:none;outline-color:var\(--accent\)\}\}/, 'reduced motion: a static outline');
 });
 
+// DH-1941: while the page rests its animations stand still, so a highlight lit during the rest must outlast the next
+// update in which the item does not change, and fade only once the page is awake.
+test('a highlight added while the page rests stays through a later unchanged update until the page wakes', async () => {
+  const p = live(OVERVIEW(card('DH-2', 'Approve READY')), { answer: answer(OVERVIEW(card('DH-2', 'Answer groom question'))) });
+  const lit = () => keyed(p.doc, 'need:shop:DH-2').classList.contains('live-changed');
+  p.doc.documentElement.setAttribute('data-rest', '');
+  await p.tick();
+  assert.equal(lit(), true, 'the item changed during the rest is highlighted');
+  await p.tick();
+  assert.equal(lit(), true, 'an update in which it did not change keeps it lit while the page rests');
+  p.doc.documentElement.removeAttribute('data-rest');
+  await p.tick();
+  assert.equal(lit(), false, 'once awake, an unchanged update leaves it unlit as before');
+});
+
 test('criterion 4: the status line says Paused with nothing asked while hidden, and Not updated after a failed answer, keeping the page', async () => {
   const p = live(OVERVIEW(card('DH-1', 'Accept result')), { status: 503, answer: 'down' });
   p.doc.hidden = true;

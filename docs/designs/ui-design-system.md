@@ -50,11 +50,17 @@ Each palette has one working colour, and a status colour marks only its status.
   | horizon | `horizon-light.webp`, `horizon-dark.webp` | Setup, All projects | 60deg |
 
 - **Motion.** The colour fields drift by the clock from `--drift-at`, which the head script sets, so a reload keeps
-  their place. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
+  their place unless the page rested. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
   the photo sinks and blurs away, the title splits into colour fringes as it leaves, the hue travels the spectrum, the
   colour fields rise at their own speeds, the streaks stretch, and cards and `.reveal` blocks come into focus as they
   enter. All scroll motion sits inside `prefers-reduced-motion: no-preference` and `@supports (animation-timeline:
-  scroll())`, and reduced motion stops the drift, streaks, pulse and loading bars.
+  scroll())`, and reduced motion stops the drift, streaks, pulse and loading bars. The page rests (DH-1941,
+  `src/ui-rest.mjs`): the head script `page-rest` sets the rest mark `data-rest` on the root after 60 seconds without a
+  pointer move or press, key, wheel or touch, or at once when the window itself loses focus or the tab is hidden, and
+  removes it at the next such input, the window's own focus or the tab shown again; scroll does not count. While the mark
+  is set, one rule, `:root[data-rest] *,:root[data-rest] *::before,:root[data-rest] *::after{animation-play-state:paused!important}`,
+  pauses every animation, scroll-driven ones and the live highlight included, so the browser draws no new frames and
+  does not re-blur the glass; a paused animation goes on from where it stood.
 - **Scroll bars** are thin and take the theme's colours: every box sets `scrollbar-width:thin` and a thumb mixed from its own `--muted` on a transparent track (DH-1936).
 - **Light** is the lilac dawn: a pale lilac ground (`--bg`, `#f6f2fb`) with white glass, ink-violet text (`#1a1430`),
   violet links and actions (`--accent`, `#6b2bd9`), the plum brand word (`#3a1670`, drawn in the chroma gradient),

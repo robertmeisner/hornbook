@@ -8,6 +8,7 @@ import { HELP_VIEW } from './ui-help.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { SCENES, viewPhoto } from './ui-photos.mjs';
+import { REST_SCRIPT, REST_STYLE } from './ui-rest.mjs';
 import { restartScript } from './ui-restart.mjs';
 import { STAGE_STRIP_STYLE } from './ui-stage-strip.mjs';
 import { stopScript } from './ui-stop.mjs';
@@ -360,6 +361,7 @@ h3{font-size:var(--text-md)}
 :where(:root[data-theme=green]) .criteria li,:where(:root[data-theme=green]) .history li,:where(:root[data-theme=green]) .finding,:where(:root[data-theme=green]) .advice-item,:where(:root[data-theme=green]) .tl-entry,:where(:root[data-theme=green]) .evidence li{background:var(--panel-2)}
 :where(:root[data-theme=green]) .entry{background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow)}
 @media (max-width:760px){:where(:root[data-theme=green]) .main{padding:18px}}
+${REST_STYLE}
 `;
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only.
@@ -483,6 +485,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
 ${THEME_SCRIPT}
+${REST_SCRIPT}
 <style>${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
 <body>
 <div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>

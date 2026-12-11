@@ -64,7 +64,7 @@ test('each fact once', async () => {
 });
 
 test('no empty lanes', () => {
-  const step = (id, lane, durationMs) => ({ id, depends: [], kind: 'exec', state: 'completed', round: null, lane, durationMs });
+  const step = (id, lane, durationMs) => ({ id, deps: [], kind: 'exec', state: 'completed', round: null, bookkeeping: false, lane, durationMs });
   const html = renderTimeBlock({ nodes: [step('a', 'Prepare', 0), step('b', 'Prepare', 0), step('c', 'Build', 3 * MIN), step('d', 'Check', MIN)] });
   assert.ok(!html.includes('data-lane="Prepare"'), `no row for a lane that took no time: ${html}`);
   const shares = [...html.matchAll(/<span class="lt-share">(\d+)%<\/span>/g)].map((m) => Number(m[1]));

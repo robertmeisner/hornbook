@@ -402,39 +402,23 @@ export function renderStepPanel(graph, { current = null, ...links } = {}) {
 <style>${rules}{outline:2px solid var(--accent);outline-offset:1px}</style></div><!--step-panel-->`;
 }
 
-// DH-1425: how the run ended, first, then its wall time (`wallMs`, the run's recorded elapsed time, else the chart's),
-// the time its AI steps took, its cost and the time its parallel steps saved. A run that took time but whose steps hold no
-// state is not called not started (DH-1739).
-export function renderRunHeader(graph, { wallMs = null } = {}) {
+// DH-1425: the time per lane (its steps' durations added up) and the lane with the largest share of all step time; DH-1838:
+// only lanes whose steps ran more than 0 s, then the time its AI steps took and the time its parallel steps saved against
+// the run's wall time (`wallMs`, its recorded elapsed time, else the chart's).
+export function renderTimeBlock(graph, { wallMs = null } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  const { rounds, nodes } = drawnOf(all);
-  const stop = all.find((n) => n.state === 'failed') ?? all.find((n) => n.state === 'stopped');
-  const running = all.filter((n) => n.state === 'running').map((n) => n.id);
-  const waiting = all.find((n) => n.state === 'waiting');
-  const round = rounds.filter((r) => r.ran).at(-1)?.round;
-  const outcome = stop ? `${stop.state} at ${stop.id}${stop.reason ? `: ${stop.reason}` : ''}` : running.length ? `running ${running.join(', ')}`
-    : waiting ? `waiting for an answer at ${waiting.id}` : all.every((n) => n.state === 'pending') ? (wallMs > 0 ? 'no step recorded its state' : 'not started') : round ? `settled in round ${round}` : 'settled';
-  const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
-  const saved = total(all.map((n) => n.durationMs)) - wall;
-  const cost = all.some((n) => typeof n.cost === 'number') ? money(total(all.map((n) => n.cost))) : null;
-  return `<div class="run-header"><p class="run-outcome${stop ? ' bad' : ''}">${esc(outcome)}</p>${facts([
-    ['Wall time', esc(duration(wall))], ['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))], ['Cost', cost ? esc(cost) : unknown()],
-    saved > 0 && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(saved))}</span>`],
-  ], 'run-figures')}</div>`;
-}
-
-// DH-1425: the time per lane (its steps' durations added up) and the lane with the largest share of all step time.
-export function renderTimeBlock(graph) {
-  const all = graph?.nodes ?? [];
-  if (!all.length) return '';
-  const lanes = [...new Set(all.map(laneOf))].map((name) => ({ name, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) }));
+  const lanes = [...new Set(all.map(laneOf))].map((name) => ({ name, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) })).filter((l) => l.ms > 0);
   const sum = total(lanes.map((l) => l.ms));
   const head = '<div class="time-block"><h3>Where the time went</h3>';
   if (!sum) return `${head}<p class="muted">No step reported a duration.</p></div>`;
+  const { nodes } = drawnOf(all);
+  const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
   const share = (ms) => `${Math.round((100 * ms) / sum)}%`;
   const top = lanes.reduce((a, b) => (b.ms > a.ms ? b : a));
-  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p><ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
+  const figures = facts([['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))],
+    sum > wall && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(sum - wall))}</span>`]], 'run-figures');
+  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p>${figures}<ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
 }
 
 // Theme tokens only (`var(--...)`), so the light, dark, system and green themes all apply. DH-1857: Chromatic Motion.
@@ -517,8 +501,7 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .pf-frame{padding:10px 12px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-lg);background:var(--chroma-soft)}.pf-frame .pf-frame{border-style:dashed;background:none}
 .pf-label{margin:0 0 12px;font-size:13px;font-weight:650;color:var(--muted)}
 @media (max-width:760px){.pf-frame{padding:8px 8px 10px}}
-.run-header{margin:0 0 16px}.run-outcome{margin:0 0 8px;font-size:16px;font-weight:650}.run-outcome.bad{color:var(--bad)}
-.run-figures{display:flex;flex-wrap:wrap;gap:8px;margin:0;font-size:14px}.run-figures div{display:flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}.run-figures dt{color:var(--muted);font-size:13px}.run-figures dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
+.run-figures{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;font-size:14px}.run-figures div{display:flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}.run-figures dt{color:var(--muted);font-size:13px}.run-figures dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 .time-block{margin:0 0 16px}.time-block h3{margin:0 0 6px;font-size:15px}.time-lead{margin:0 0 8px;font-size:14px}
 .lane-times{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px}
 .lane-times li{--lane:var(--chroma-1);display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:10px;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}

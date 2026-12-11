@@ -258,3 +258,28 @@ test('Green keeps its earlier shape, buttons, stage dots, titles and focus ring,
   const inside = style.slice(style.indexOf(guard) + guard.length, style.indexOf('}}', style.indexOf('hb-reveal linear both', style.indexOf(guard))) + 1);
   for (const [selectors] of rules(inside)) for (const s of selectors) assert.ok(s.startsWith(':where(:root:not([data-theme=green])) '), `scroll motion skips Green: ${s}`);
 });
+
+// DH-1947: while the page is awake, the colour fields and the streaks change at most once a second, since each move
+// redraws, recolours and blurs the whole backdrop under the glass; the pulse and the running step's flow stay smooth.
+test('the colour fields and streaks move in steps of a second or more, and the signs of running work stay smooth', async () => {
+  const { TRACK_STYLE } = await import('../src/ui-overview-tracks.mjs');
+  const items = (css, name) => rules(css).flatMap(([selectors, body]) => (/(?:^|;)animation:([^;]*)/.exec(body)?.[1] ?? '')
+    .split(/,(?![^(]*\))/).filter((item) => item.trim().startsWith(`${name} `)).map((item) => [selectors.join(','), item.trim()]));
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) {
+    for (const keyframes of ['hb-drift', 'hb-streak']) {
+      const found = items(style, keyframes);
+      assert.ok(found.length >= 2, `${keyframes} runs in the style`);
+      for (const [selectors, item] of found) {
+        const time = /\s(var\(--[\w-]+\)|\d*\.?\d+s)(?=\s|$)/.exec(item)[1];
+        const seconds = parseFloat(time.startsWith('var(') ? set[time.slice(4, -1)] : time);
+        const steps = Number(/\ssteps\((\d+)(?:,\s*[\w-]+)?\)(?=\s|$)/.exec(item)?.[1]);
+        assert.ok(steps > 0 && seconds / steps >= 1, `${name} ${selectors}: ${item} moves in steps of a second or more`);
+      }
+    }
+  }
+  for (const [css, keyframes] of [[style, 'hb-pulse'], [TRACK_STYLE, 'ov-flow']]) {
+    const found = items(css, keyframes);
+    assert.ok(found.length >= 1, `${keyframes} runs`);
+    for (const [selectors, item] of found) assert.doesNotMatch(item, /steps\(|step-start|step-end/, `${selectors}: ${item} stays smooth`);
+  }
+});

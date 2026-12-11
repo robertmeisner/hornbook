@@ -1,16 +1,15 @@
-// DH-1775: the read-only Pipeline view of hb ui at `/p/<project>/pipeline`: one picture of where the tasks stand (a block
-// per stage with its count and where work piles up), the open lane (its tasks on one track, the tasks it left out beside
+// DH-1775: the read-only Pipeline view of hb ui at `/p/<project>/pipeline`: one picture of where the tasks stand (the
+// shared stage strip, DH-1886), the open lane (its tasks on one track, the tasks it left out beside
 // it, its check and next step) and the reviewed tasks waiting at VERIFY, ready for the next lane or grouped by the files
 // their recorded conflicts share. It reads the page's kept task list and the lane state files under the project's state
 // folder (laneState, laneConflicts); it starts no process and offers no action: decisions are made in chat.
 import { age, listArgs, errorView } from './ui-backlog.mjs';
-import { STAGES, dateText, escapeHtml as esc, howLink, taskLink } from './ui-components.mjs';
+import { dateText, escapeHtml as esc, howLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
+import { stageStrip } from './ui-stage-strip.mjs';
 import { laneConflicts, laneState } from './lane.mjs';
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
 
-// The stages between an idea and done, where work is in flight; only these get a bar and can pile up.
-const OPEN = STAGES.slice(1, -1);
 export const LEAD = 'See where the tasks stand, what the open lane holds and which reviewed tasks wait to land.';
 
 const idNumber = (id) => Number(/(\d+)$/.exec(id)?.[1] ?? Infinity);
@@ -27,19 +26,8 @@ const MARK = {
   warn: '<svg class="pl-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="var(--panel)" stroke="var(--warn)" stroke-width="1.6"/><path d="M8 4.6v4.2M8 11.2v.1" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
 
-// One block per stage from IDEA to DONE with its count; the open stages' bars scale to the largest open count, and the
-// open stage holding the most tasks (the later one on a tie) piles up.
-function stagesPanel(key, tasks) {
-  const count = new Map(STAGES.map((s) => [s, 0]));
-  for (const t of tasks) if (count.has(t.stage)) count.set(t.stage, count.get(t.stage) + 1);
-  const max = Math.max(0, ...OPEN.map((s) => count.get(s)));
-  const pile = max ? OPEN.findLast((s) => count.get(s) === max) : null;
-  const blocks = STAGES.map((s) => {
-    const n = count.get(s), bar = OPEN.includes(s) ? `<span class="pl-bar"><span style="width:${max ? Math.round((n / max) * 100) : 0}%"></span></span>` : '';
-    return `<li class="pl-stage${s === pile ? ' pl-pile' : ''}" data-stage="${s}"><span class="pl-stage-name">${s}</span><span class="pl-count">${n}</span>${bar}${s === pile ? '<span class="pl-pile-note">piles up here</span>' : ''}</li>`;
-  });
-  return panel(key, 'Stages', 'stages', `<ol class="pl-stages" aria-label="Tasks per stage">${blocks.join('')}</ol>`);
-}
+// DH-1886: the shared stage strip, IDEA to ACCEPTANCE, under the panel's Stages heading.
+const stagesPanel = (key, tasks) => panel(key, 'Stages', 'stages', stageStrip(key, { tasks }));
 
 // The open lane's steps on one track in lane order, the tasks it left out beside it, its check and its next step.
 function lanePanel(key, state) {
@@ -80,18 +68,12 @@ function verifyPanel(key, tasks, state, conflicts, now) {
   return panel(key, 'Waiting at VERIFY', 'waiting-at-verify', `${readyHtml}${groupHtml ? `<div class="pl-groups">${groupHtml}</div>` : ''}`);
 }
 
-// DH-1857: Chromatic Motion. The stage strip is a light trail: one hairline runs through the open stages' glass blocks
-// (each bar's track reaches half the gap past its block, so neighbours meet) and each count is a streak that fades in
-// from its tail; the lane's steps are joined by chroma links. The pile-up, the open lane's conflicts and the task to repair
-// first keep the warning colour (DH-1887: a waiting conflict group's card does not).
+// DH-1857: Chromatic Motion. The stage strip's light trail is the shared strip's (src/ui-stage-strip.mjs); the lane's
+// steps are joined by chroma links. The open lane's conflicts and the task to repair first keep the warning colour
+// (DH-1887: a waiting conflict group's card does not).
 export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .pl-head,.pl-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.pl-head{margin:0 0 12px}.pl-panel h2{margin:0;font-size:var(--text-lg)}
 .pl-none,.pl-sub{color:var(--muted);font-size:14px}.pl-sub{margin:0 0 8px}
-.pl-stages{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.pl-stage{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);flex:1 1 0;min-width:max-content}
-.pl-stage-name{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}.pl-count{font-family:var(--font-title);font-size:26px;font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.pl-bar{display:block;height:4px;margin:2px -17px 0;padding:0 17px;background:linear-gradient(var(--glass-line),var(--glass-line)) 0 50%/100% 2px no-repeat}.pl-bar>span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,transparent,var(--chroma-1) 35%,var(--chroma-2) 70%,var(--chroma-3));box-shadow:0 0 10px color-mix(in srgb,var(--chroma-3) 70%,transparent)}
-.pl-pile{border-color:var(--warn);box-shadow:inset 0 -3px 0 var(--warn),0 10px 28px -14px var(--warn)}.pl-pile .pl-bar>span{background:linear-gradient(90deg,transparent,var(--warn) 60%);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 70%,transparent)}.pl-pile-note{font-size:12px;font-weight:650;color:var(--warn)}
 .pl-panel .task-link{white-space:nowrap;overflow-wrap:normal;flex:none}
 .pl-track{list-style:none;margin:0;padding:4px 0;display:flex;flex-wrap:wrap;gap:0}
 .pl-node{display:flex;align-items:center;gap:6px;font-size:14px}.pl-node .pl-state{min-width:0}.pl-offs .pl-node{align-items:flex-start}
@@ -125,7 +107,7 @@ ${verifyPanel(project.key, tasks, state, conflicts, now)}`;
 export const PIPELINE_VIEW = {
   id: 'pipeline', label: 'Pipeline', manual: 'pipeline', style: PIPELINE_STYLE, lead: LEAD, keepOnSwitch: true,
   icon: '<svg class="icon pipeline" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3" cy="8" r="1.8"/><circle cx="8" cy="8" r="1.8"/><circle cx="13" cy="8" r="1.8"/><path d="M4.8 8h1.4M9.8 8h1.4"/></svg>',
-  help: '<strong>Pipeline</strong> draws where the tasks stand: a block per stage with its count and where work piles up, '
+  help: '<strong>Pipeline</strong> draws where the tasks stand: the Overview\'s stage strip, each count linking its Tasks column, '
     + "the open lane's tasks on one track with those it left out beside it, and the reviewed tasks waiting at VERIFY, ready or grouped by the files they conflict on. "
     + 'It reads only the task list and the recorded lane state and runs nothing; a conflict shown is one the open lane or a lane of the last 24 hours recorded.',
   route: async ({ project, parts, read, ctx }) => {

@@ -101,11 +101,12 @@ test('the sidebar holds a Theme group with exactly Auto, Light, Dark and Green, 
   assert.equal(blocked.theme(), null);
 });
 
-test('in Green, links in the page content are underlined and the sidebar links are not', () => {
+// DH-1845: DH-1737's Green underline of every content link is gone, as it outranked each view's own link rules.
+test('in Green, no rule underlines every link in the page content or a sidebar link', () => {
   const css = /<style>([\s\S]*?)<\/style>/.exec(page)[1];
   const rules = [...css.matchAll(/(^|\})([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[2].trim(), m[3]]);
   const underlined = rules.filter(([sel, decls]) => sel.startsWith(':root[data-theme=green]') && /text-decoration:underline/.test(decls)).map(([sel]) => sel);
-  assert.ok(underlined.some((sel) => sel.split(',').some((s) => /^:root\[data-theme=green\] \.main a\b/.test(s.trim()))), `a Green rule underlines the content links: ${underlined}`);
+  assert.ok(!underlined.some((sel) => sel.split(',').some((s) => /^:root\[data-theme=green\] \.main a\b/.test(s.trim()))), `no Green rule underlines the content links: ${underlined}`);
   assert.ok(!underlined.some((sel) => /sidebar|side-|section-link|console-link|foot-link|menu-link/.test(sel)), `no Green rule underlines a sidebar link: ${underlined}`);
 });
 

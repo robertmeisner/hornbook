@@ -7,7 +7,7 @@
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399). DH-1442: `?links=1` draws the tasks with their links (src/ui-connections.mjs) in place
 // of the board, from the kept `list --all` read and the Workflows run states.
-import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runsByTask } from './ui-board.mjs';
+import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
@@ -65,7 +65,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-row+.task-row::before{content:"";position:absolute;top:0;left:10px;right:10px;border-top:1px solid var(--glass-line)}
 .task-row:hover{background:var(--glass-2)}
 .task-row.selected{background:var(--chroma-soft);box-shadow:inset 3px 0 0 var(--accent)}
-.task-row .task-link{font-weight:650;text-decoration:none}
+.task-row .task-link{font-weight:650}
 .task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:10px}
 .row-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .row-reason{grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
@@ -529,7 +529,7 @@ export const TASKS_VIEW = {
     const live = own ? runsByTask((await own).runs, readJournal(project.dir)) : undefined;
     const options = { read: memory, selected: id, ctx, allDone, href, runs, dates: () => readCreated(project), loading, live };
     const bar = `<div class="tasks-bar">${layoutSwitch(href, list, links)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href) : ''}`;
-    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}`;
+    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
     try {
       return render();
     } catch (e) {

@@ -8,10 +8,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { errorView, listArgs } from './ui-backlog.mjs';
-import { MONTHS, STAGES, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
+import { MONTHS, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
+import { stageStrip } from './ui-stage-strip.mjs';
 import { flowFacts, flowLines } from './flow-pace.mjs';
 import { runRecordReader } from './runs.mjs';
 import { RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
@@ -86,14 +87,8 @@ async function tasksOf(p, read, running, all) {
   }
 }
 
-// DH-1737: a project's tasks per open stage, each count linking its Tasks board; an unreadable list is missing, never 0.
-const OPEN = STAGES.filter((s) => s !== 'DONE');
-function stageRow(p, list) {
-  if (list.error) return `<section class="ov-panel ov-stages"><p class="ov-none">Tasks per stage: ${MISSING} (the task list cannot be read: ${esc(list.error)})</p></section>`;
-  const href = `/p/${encodeURIComponent(p.key)}/tasks`;
-  const count = (stage) => list.tasks.filter((t) => t.stage === stage).length;
-  return `<section class="ov-panel ov-stages" aria-label="Tasks per stage"><ul class="ov-stage-row">${OPEN.map((s) => `<li data-stage="${s}"${keyOf('stage', p.key, s)}><a class="ov-stage" href="${href}"><span class="ov-stage-count">${count(s)}</span><span class="ov-stage-name">${s}</span></a></li>`).join('')}</ul></section>`;
-}
+// DH-1737, DH-1886: a project's tasks per open stage, the shared stage strip; an unreadable list is missing, never 0.
+const stageRow = (p, list) => `<section class="ov-panel ov-stages">${stageStrip(p.key, list)}</section>`;
 
 // DH-1760: a project's flow, hb brief's flow facts (DH-1757), from one kept history read of the page's ledger revision and
 // the kept task list, which holds every open stage; one line saying why when either cannot be read.
@@ -256,8 +251,8 @@ ${quiet ? '' : `<section class="ov-panel ov-running" id="running-now">${rowsNow.
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div>`;
 }
 
-// DH-1857: Chromatic Motion. Panels are glass; each stage tile carries its stage's colour as a glowing top line over a
-// large tabular count; the usual-time bar is the chroma; table headers stay in sentence case (DH-1834). Running now, the
+// DH-1857: Chromatic Motion. Panels are glass; the stage row is the shared stage strip (src/ui-stage-strip.mjs); the
+// usual-time bar is the chroma; table headers stay in sentence case (DH-1834). Running now, the
 // project summary and Quality and cost come into focus as they scroll in, within their first 180 px or their own height
 // when shorter, so the last panel finishes at the page end.
 const OVERVIEW_STYLE = `
@@ -271,18 +266,10 @@ table.ov-table .ov-project{color:inherit;font-weight:650;text-decoration:none}
 table.ov-table .ov-project:hover{color:var(--accent)}
 table.ov-table td.ov-num a{color:var(--accent);font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;text-decoration:none}
 table.ov-table td.ov-num a:hover{text-decoration:underline}
-.ov-stage-row{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:8px}
-.ov-stage{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px 10px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);text-decoration:none;transition:border-color .25s,box-shadow .25s}
-.ov-stage::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--dot),transparent);box-shadow:0 0 12px var(--dot)}
-.ov-stage:hover{border-color:color-mix(in srgb,var(--dot) 55%,transparent);box-shadow:var(--glow)}
-:root[data-theme=green] .ov-stage::before{box-shadow:none}
-.ov-stage-count{color:var(--accent);font-family:var(--font-title);font-size:28px;font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.ov-stage-name{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--muted);overflow-wrap:normal}
 .ov-flow p{margin:0;overflow-wrap:anywhere}
 .ov-flow p+p{margin-top:6px}
 .ov-flow p::first-letter{text-transform:uppercase}
 .ov-flow .ov-bottleneck{color:var(--warn);font-weight:600}
-.ov-stage-name::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
 .ov-trend-wait{height:96px;margin:0 0 8px}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
 .ov-line h2{margin:0}
@@ -306,7 +293,7 @@ table.ov-table th{padding-top:4px;font-size:12px;font-weight:600;color:var(--mut
 table.ov-table tbody tr{transition:background-color .2s}
 table.ov-table tbody tr:hover{background:var(--glass-2)}
 table.ov-table tbody tr:last-child>td{border-bottom:0}
-table.ov-table .task-link{font-weight:650;text-decoration:none}
+table.ov-table .task-link{font-weight:650}
 table.ov-table td.ov-title{min-width:9em}
 @media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:12px}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .badge.ov-failed-badge{background:var(--trouble-bg);color:var(--trouble-text)}
@@ -336,7 +323,7 @@ ${TRACK_STYLE}`;
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', manual: 'overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them, on All projects, one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value a link to its view. On a project\'s own Overview a row counts its tasks at each open stage, IDEA to ACCEPTANCE, each count a link to its Tasks board (missing when the task list cannot be read). Under it a Flow row gives hb brief\'s flow facts: tasks started and landed per day over 3 days, the VERIFY count, an estimate of the days the open work takes, and a bottleneck line when landing falls behind. The top bar\'s need you and running counters link the Needs you and Running now panels. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked) in the same row as the Workflows list: Task, Title, Workflow, State, Step, When (as \'9 min ago\'; hover it for the exact start time) and Elapsed, each panel one line when empty. A workflow shows without its leading hornbook-; hover it for the full name. On a phone each run row reads as two lines: the task and title first, then the other cells, muted and joined by \' · \', a dash-only cell left out. A running build\'s step has a pulsing dot, its Elapsed clock keeps counting, and a thin bar beneath it measures the time against the workflow\'s usual time (hover it for the usual time); past the usual time the bar is amber and says by how much, and a workflow with no usual time yet has no bar. Under each run a track shows its steps in order with their state signs, the line into the running step flowing; a faded step\'s state was not read (only the newest 5 runs a console draws have every step\'s state). A run with no task shows what its workflow is for as its Title. An open lane has its own row: its tasks in lane order, its stage, a clock since that stage and a link to the Pipeline page. The Needs you cards pulse once when the page opens. <strong>Done, last 24 hours</strong> lists the tasks accepted in that window in the same columns: the workflow of the task\'s last build run, how it ended, when that run started, and the time from its first build start to its acceptance (a dash when the run journal does not hold it), the first 8 shown. The rest fold behind Show N more in the same table, which opens without a reload and stays open as the page updates. Under them, marked red, come the <strong>failed attempts</strong> of the same 24 hours: every run that ended failed, blocked or interrupted, as Task, Title, Workflow (with how it ended), Step (where it stopped), Started and Reason (the first problem the run recorded, else its coordinator item, else "no reason recorded"; a long reason shows one line and opens in full on a click), counted apart in the heading. On a phone the reason comes last. A task that failed and later passed shows in both lists. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks; a value still being read shows a grey placeholder of its size.',
+  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them, on All projects, one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value a link to its view. On a project\'s own Overview the stage strip, the same as on Pipeline, counts its tasks at each open stage, IDEA to ACCEPTANCE, marks where work piles up, and links each stage to its column on the Tasks board (missing when the task list cannot be read). Under it a Flow row gives hb brief\'s flow facts: tasks started and landed per day over 3 days, the VERIFY count, an estimate of the days the open work takes, and a bottleneck line when landing falls behind. The top bar\'s need you and running counters link the Needs you and Running now panels. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked) in the same row as the Workflows list: Task, Title, Workflow, State, Step, When (as \'9 min ago\'; hover it for the exact start time) and Elapsed, each panel one line when empty. A workflow shows without its leading hornbook-; hover it for the full name. On a phone each run row reads as two lines: the task and title first, then the other cells, muted and joined by \' · \', a dash-only cell left out. A running build\'s step has a pulsing dot, its Elapsed clock keeps counting, and a thin bar beneath it measures the time against the workflow\'s usual time (hover it for the usual time); past the usual time the bar is amber and says by how much, and a workflow with no usual time yet has no bar. Under each run a track shows its steps in order with their state signs, the line into the running step flowing; a faded step\'s state was not read (only the newest 5 runs a console draws have every step\'s state). A run with no task shows what its workflow is for as its Title. An open lane has its own row: its tasks in lane order, its stage, a clock since that stage and a link to the Pipeline page. The Needs you cards pulse once when the page opens. <strong>Done, last 24 hours</strong> lists the tasks accepted in that window in the same columns: the workflow of the task\'s last build run, how it ended, when that run started, and the time from its first build start to its acceptance (a dash when the run journal does not hold it), the first 8 shown. The rest fold behind Show N more in the same table, which opens without a reload and stays open as the page updates. Under them, marked red, come the <strong>failed attempts</strong> of the same 24 hours: every run that ended failed, blocked or interrupted, as Task, Title, Workflow (with how it ended), Step (where it stopped), Started and Reason (the first problem the run recorded, else its coordinator item, else "no reason recorded"; a long reason shows one line and opens in full on a click), counted apart in the heading. On a phone the reason comes last. A task that failed and later passed shows in both lists. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks; a value still being read shows a grey placeholder of its size.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
   route: ({ project, parts, query, ctx, projects, read, metrics, signal }) => {
     if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal, query);

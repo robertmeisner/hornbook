@@ -54,9 +54,10 @@ test('stages', async () => {
   const tasks = Object.entries(counts).flatMap(([stage, k]) => Array.from({ length: k }, (_, i) => task(`${stage}-${i + 1}`, stage)));
   const body = await render(fixture(), tasks);
   const stages = panel(body, 'Stages');
-  const blocks = [...stages.matchAll(/<li class="pl-stage[^"]*" data-stage="([A-Z]+)">([\s\S]*?)<\/li>/g)].map(([, stage, inner]) => ({ stage, inner }));
-  assert.deepEqual(blocks.map((b) => b.stage), ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'], 'one block per stage from IDEA to DONE, no CLOSED');
-  for (const b of blocks) assert.match(b.inner, new RegExp(`<span class="pl-count">${counts[b.stage]}</span>`), `${b.stage} shows its count`);
+  // DH-1886: the shared stage strip, IDEA to ACCEPTANCE; Pipeline's DONE block went.
+  const blocks = [...stages.matchAll(/<li data-stage="([A-Z]+)"[^>]*>([\s\S]*?)<\/li>/g)].map(([, stage, inner]) => ({ stage, inner }));
+  assert.deepEqual(blocks.map((b) => b.stage), ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'], 'one tile per open stage, no DONE or CLOSED');
+  for (const b of blocks) assert.match(b.inner, new RegExp(`<span class="strip-count">${counts[b.stage]}</span>`), `${b.stage} shows its count`);
   // READY and IMPLEMENTING tie at 3: the later stage piles up; DONE holds more but is no open stage.
   assert.deepEqual(blocks.filter((b) => b.inner.includes('piles up here')).map((b) => b.stage), ['IMPLEMENTING'], 'the fullest open stage only');
   assert.equal(body.split('piles up here').length - 1, 1, 'said once');
@@ -179,11 +180,7 @@ test('task ids stay on one line', () => {
   assert.deepEqual(decl(wide, '.pl-panel .task-link', 'overflow-wrap'), ['normal'], 'nor breaks anywhere, whatever the shell sets');
 });
 
-test('stage names never break inside a word', () => {
-  assert.deepEqual(decl(wide, '.pl-stage-name', 'white-space'), ['nowrap'], 'a stage name stays whole');
-  assert.deepEqual(decl(wide, '.pl-stage', 'min-width'), ['max-content'], 'a stage block is never narrower than its name');
-  assert.ok(![wide, phone].some((css) => /\.pl-stages\{[^}]*grid-template-columns/.test(css)), 'no fixed column narrower than a stage name');
-});
+// DH-1886: 'stage names never break inside a word' moved to test/ui-stage-strip.test.mjs with the strip's style.
 
 test('every lane step reads without a sideways scroll', async () => {
   const body = await render(fixture({ lane: openLane() }), [task('DH-1', 'VERIFY'), task('DH-2', 'VERIFY'), task('DH-3', 'VERIFY')]);

@@ -75,12 +75,13 @@ test('a paused run is counted apart: Running 1 and Paused 1, and Running now sti
 
 // DH-1737: a project's own Overview counts its tasks per open stage, each count linking Tasks, in place of the summary.
 const STAGES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
-const stageRow = (body) => [...body.matchAll(/<a class="ov-stage" href="([^"]*)"><span class="ov-stage-count">(\d+)<\/span><span class="ov-stage-name">(\w+)<\/span><\/a>/g)].map((m) => [m[3], m[2], m[1]]);
+// DH-1886: the row is the shared stage strip, each tile linking its stage's column.
+const stageRow = (body) => [...body.matchAll(/<a class="strip-tile[^"]*" href="([^"]*)"><span class="strip-name">(\w+)<\/span><span class="strip-count">(\d+)<\/span>/g)].map((m) => [m[2], m[3], m[1]]);
 
 test('a project Overview shows a count per open stage, each linking its Tasks board, and no summary table; All projects keeps the summary', async () => {
   const tasks = [{ id: 'DH-10', title: 'Ten', stage: 'READY' }, { id: 'DH-11', title: 'Eleven', stage: 'VERIFY' }, { id: 'DH-12', title: 'Twelve', stage: 'DONE' }];
   const body = await render([shop()], { one: true, read: async () => ({ tasks }) });
-  assert.deepEqual(stageRow(body), STAGES.map((s) => [s, s === 'READY' || s === 'VERIFY' ? '1' : '0', '/p/shop/tasks']), 'the seven open stages in order, READY 1 and VERIFY 1');
+  assert.deepEqual(stageRow(body), STAGES.map((s) => [s, s === 'READY' || s === 'VERIFY' ? '1' : '0', `/p/shop/tasks#stage-${s}`]), 'the seven open stages in order, READY 1 and VERIFY 1');
   assert.ok(!body.includes('ov-summary'), 'no summary table on a project page');
   const all = await render([shop(), laboratory()]);
   assert.equal(summary(all).rows.length, 2, 'All projects keeps the summary table');
@@ -95,9 +96,10 @@ test('a project whose task list cannot be read says so in place of the stage row
   assert.match(body, /<section class="ov-panel ov-running" id="running-now">/, 'Running now is drawn');
 });
 
-test('the summary numbers and the stage counts are drawn in the link colour', () => {
+test('the summary numbers are drawn in the link colour', () => {
   const rule = (selector) => [...OVERVIEW_VIEW.style.matchAll(/^([^{@]+)\{([^}]*)\}$/gm)].filter(([, sel]) => sel.split(',').includes(selector)).map((m) => m[2]);
-  for (const selector of ['table.ov-table td.ov-num a', '.ov-stage-count']) {
+  // DH-1886: the stage counts' link colour is checked on the strip's style in test/ui-stage-strip.test.mjs.
+  for (const selector of ['table.ov-table td.ov-num a']) {
     const decls = rule(selector);
     assert.ok(decls.length, `${selector} has a rule`);
     assert.ok(decls.some((d) => d.includes('color:var(--accent)')), `${selector} takes the link colour: ${decls}`);
@@ -105,25 +107,7 @@ test('the summary numbers and the stage counts are drawn in the link colour', ()
   }
 });
 
-// DH-1737 repair: at 390 px the stage labels broke inside a word (IMPLEME/NTING) because tiles were narrower than the label.
-test('a stage tile is never narrower than its longest stage name, and the name never breaks inside the word', () => {
-  const rule = (selector) => [...OVERVIEW_VIEW.style.matchAll(/^([^{@]+)\{([^}]*)\}$/gm)].filter(([, sel]) => sel.split(',').includes(selector)).map((m) => m[2]).join(';');
-  const name = rule('.ov-stage-name');
-  // A stage name is one word: overflow-wrap:normal undoes main's overflow-wrap:anywhere, so it never breaks inside.
-  assert.match(name, /(?:^|;)overflow-wrap:normal(?:;|$)/, `the stage name keeps its word whole: ${name}`);
-  const px = (decls, prop) => Number((decls.match(new RegExp(`(?:^|;)${prop}:([\\d.]+)px`)) || [])[1]);
-  const tile = Number((rule('.ov-stage-row').match(/minmax\(([\d.]+)px,1fr\)/) || [])[1]);
-  const [padY, padX] = (rule('.ov-stage').match(/padding:([\d.]+)px ([\d.]+)px/) || []).slice(1).map(Number);
-  assert.ok(tile && padY >= 0 && padX >= 0, 'the row has a minimum tile width and the tile a padding');
-  const size = px(name, 'font-size');
-  const spacing = Number((name.match(/letter-spacing:([\d.]+)em/) || [0, 0])[1]);
-  const longest = Math.max(...STAGES.map((s) => s.length));
-  // shortcut: 0.72em per upper-case letter is a conservative sans-serif width at weight 600; measure in a browser if the font changes.
-  const label = longest * size * (0.72 + spacing) + px(rule('.ov-stage-name::before'), 'width') + px(name, 'gap');
-  const needed = label + 2 * padX + 2;
-  assert.ok(tile >= needed, `minimum tile ${tile}px fits the longest stage name (${needed.toFixed(1)}px)`);
-  assert.ok(2 * tile + 8 <= 390 - 2 * 18 - 2 * 18 - 2, 'two tiles still fit side by side on a 390 px phone');
-});
+// DH-1737 repair (stage names never break, tiles never narrower than their name) moved to test/ui-stage-strip.test.mjs.
 
 test('Quality and cost is read only on demand: a default request calls no metrics read and draws no placeholder, ?quality=1 reads', async () => {
   const calls = [];

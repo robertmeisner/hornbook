@@ -1,20 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 631" width="740" height="631" role="img" aria-labelledby="title">
   <title id="title">Hornbook task stages: IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. The full route drafts and grills in REFINING; the fast lane records its selection there instead. Both need the same product owner approval into READY, and the fast lane needs a reviewed-diff attestation before landing.</title>
   <style>
-    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1b2a41 }
+    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1a1430 }
     .heading { font-size: 17px; font-weight: 700 }
-    .stage, .node { fill: #1b2a41; stroke: #7a4e22; stroke-width: 2 }
-    .stage-label, .node-label { fill: #f8f1e1; font-weight: 700; text-anchor: middle }
+    .stage, .node { fill: #6b2bd9; stroke: #6b2bd9; stroke-width: 2 }
+    .stage-label, .node-label { fill: #ffffff; font-weight: 700; text-anchor: middle }
     .stage-label { font-size: 13px; letter-spacing: 0.5px }
     .node-label { font-size: 15px }
-    .shared, .full { fill: #efe3c6; stroke: #b08d57; stroke-width: 1.5 }
-    .fast { fill: #f8f1e1; stroke: #7a4e22; stroke-width: 1.5; stroke-dasharray: 5 3 }
-    .tag { font-weight: 700; fill: #7a4e22 }
-    .gate { font-style: italic; fill: #7a4e22; font-weight: 600 }
-    .link { stroke: #7a4e22; stroke-width: 2; fill: none }
+    .shared, .full { fill: #f2ecf9; stroke: #a78acb; stroke-width: 1.5 }
+    .fast { fill: #ffffff; stroke: #6b2bd9; stroke-width: 1.5; stroke-dasharray: 5 3 }
+    .tag { font-weight: 700; fill: #6b2bd9 }
+    .gate { font-style: italic; fill: #6b2bd9; font-weight: 600 }
+    .link { stroke: #6b2bd9; stroke-width: 2; fill: none }
   </style>
-  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7a4e22"/></marker></defs>
-  <rect x="1" y="1" width="738" height="629" rx="14" fill="#f8f1e1" stroke="#b08d57" stroke-width="2"/>
+  <defs>
+    <linearGradient id="chroma" x2="100%" y2="100%"><stop stop-color="#ff2e88"/><stop offset="48%" stop-color="#7c5cff"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b2bd9"/></marker>
+  </defs>
+  <rect x="1" y="1" width="738" height="629" rx="14" fill="#f6f2fb" stroke="url(#chroma)" stroke-width="2"/>
   <text x="20" y="34" class="heading"><tspan x="20" dy="0">How a task moves from an idea to an accepted change</tspan></text>
   <text x="202" y="62" class="tag"><tspan x="202" dy="0">Full route</tspan></text>
   <text x="466" y="62" class="tag"><tspan x="466" dy="0">Fast lane, for an eligible small fix</tspan></text>

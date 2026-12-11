@@ -19,7 +19,8 @@ const RULES = {
 };
 
 // One count per lane, task and file: the closed lanes the pump acts on (landed, or dropped with no step, as
-// closedLaneConflicts in src/lane.mjs reads them) and the open lane, each conflict dated within the window.
+// closedLaneConflicts in src/lane.mjs reads them) and the open lane, each conflict dated within the window; `last` is
+// the time of the file's newest counted conflict, so a file a fix calmed shows it.
 export function conflictHotspots(project, { now = Date.now() } = {}) {
   const home = statePath(project, 'integration/lane');
   // An unreadable lane record counts as nothing.
@@ -38,11 +39,12 @@ export function conflictHotspots(project, { now = Date.now() } = {}) {
         const key = `${c.task}\0${file}`;
         if (typeof file !== 'string' || seen.has(key)) continue;
         seen.add(key);
-        counts.set(file, (counts.get(file) ?? 0) + 1);
+        const was = counts.get(file);
+        counts.set(file, { conflicts: (was?.conflicts ?? 0) + 1, last: Math.max(was?.last ?? at, at) });
       }
     }
   }
-  return [...counts].map(([file, conflicts]) => ({ file, conflicts })).sort((a, b) => b.conflicts - a.conflicts || a.file.localeCompare(b.file));
+  return [...counts].map(([file, { conflicts, last }]) => ({ file, conflicts, last: new Date(last).toISOString() })).sort((a, b) => b.conflicts - a.conflicts || a.file.localeCompare(b.file));
 }
 
 // Files over 1,500 lines that three or more distinct tasks changed, from the first-parent history of HEAD: an
@@ -103,7 +105,7 @@ const capped = (list, line) => [...list.slice(0, LIST_LIMIT).flatMap(line), ...(
 export function formatShape(r) {
   const lines = [`hb shape: what keeps agents from working at once here, from the last 30 days (since ${r.since.slice(0, 10)})`, ''];
   lines.push(r.conflicts.length ? 'Conflict hotspots (files named in lane conflicts):' : 'Conflict hotspots: no lane conflict in the last 30 days.');
-  lines.push(...capped(r.conflicts, (c) => problem(`${c.file}: ${plural(c.conflicts, 'conflict')}`, 'central')));
+  lines.push(...capped(r.conflicts, (c) => problem(`${c.file}: ${plural(c.conflicts, 'conflict')}, the last on ${c.last.slice(0, 10)}`, 'central')));
   lines.push('');
   if (r.long.error) lines.push(`Long shared files: git history unreadable (${r.long.error}).`);
   else if (!r.long.files.length) lines.push(`Long shared files: no file over 1,500 lines changed by ${MIN_TASKS} or more tasks in the last 30 days.`);

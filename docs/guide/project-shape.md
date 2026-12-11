@@ -10,7 +10,7 @@ hb shape
 
 `hb shape` reads the last 30 days of the project's local records and prints three groups, in this order, each worst first:
 
-- **Conflict hotspots:** each file named in a conflict of a lane record (the closed lanes that landed or were dropped with no task, and the open lane), with its conflict count. One task's conflict in one lane counts once.
+- **Conflict hotspots:** each file named in a conflict of a lane record (the closed lanes that landed or were dropped with no task, and the open lane), with its conflict count and the date of its last conflict, so a file that stopped conflicting after a fix shows it. One task's conflict in one lane counts once.
 - **Long shared files:** each file of more than 1,500 lines that three or more distinct tasks changed, with its line and task counts. Tasks are counted from the task IDs in the commit subjects of the checkout's first-parent history, so an `Integrate <ID>` merge counts with its own files and a `Merge ...` commit is skipped.
 - **Slow checks:** the three slowest test files with their median times and the whole suite's median time, from the figures `hb metrics` computes: the full tier where it has figures, a file's gate-reporter time before its durations-sidecar subtotal (marked partial). When no test-file times are recorded, one line says so and names `testBudget.fileSeconds` in `hornbook.json` as the way to record them.
 

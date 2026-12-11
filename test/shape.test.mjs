@@ -85,9 +85,17 @@ const group = (heading) => {
 test('AC 1: hb shape lists the conflict hotspots of the lane records worst first, each with its rule and one action', () => {
   assert.equal(cli.status, 0, cli.stderr);
   const g = group('Conflict hotspots');
-  assert.deepEqual(g.filter((l) => /^ {2}\S/.test(l)), ['  docs/guide.md: 3 conflicts', '  src/a.mjs: 1 conflict']);
+  assert.deepEqual(g.filter((l) => /^ {2}\S/.test(l)), [`  docs/guide.md: 3 conflicts, the last on ${ago(0.5).slice(0, 10)}`, `  src/a.mjs: 1 conflict, the last on ${ago(2).slice(0, 10)}`]);
   assert.equal(g.filter((l) => l.startsWith('    rule (hb-project-shape): "One file per unit of work"')).length, 2);
   assert.equal(g.filter((l) => l.startsWith('    action: split it by unit of work')).length, 2);
+});
+
+test('DH-1902: each conflict hotspot shows the date of its last conflict', () => {
+  const home = path.join(TEST_TMP, 'last-conflict');
+  write(path.join(home, '.hornbook/integration/lane/lane-1/lane.json'), { outcome: 'landed', steps: [{ task: 'T-1' }], conflicts: [
+    { task: 'T-2', files: ['test/guide-links.test.mjs'], at: '2026-12-10T14:37:00Z' }, { task: 'T-3', files: ['test/guide-links.test.mjs'], at: '2026-12-09T09:00:00Z' }] });
+  const text = formatShape(shapeReport(home, { now: Date.parse('2026-12-11T12:00:00Z') })).split('\n');
+  assert.ok(text.includes('  test/guide-links.test.mjs: 2 conflicts, the last on 2026-12-10'), text.join('\n'));
 });
 
 test('AC 2: hb shape lists a long file many tasks changed, with its line and task counts, and not a short one', () => {

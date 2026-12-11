@@ -14,21 +14,30 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
-// One profile with no variant file (so the roster verifies from provider-profiles.json alone) and the failover choice.
+// Profiles of one class, each with a model-free build variant, so the roster verifies from its own files and a later
+// profile can continue a build: custody is claimed only for a run a successor can take over (DH-1255).
+export const VARIANT = 'name: hornbook-task\n';
 export const roster = (failover, ids = ['first', 'second']) => ({
   runtime: 'profile-selection', failover,
-  profiles: ids.map((id) => ({ id, modelClass: 'frontier', accounts: {}, providers: [], efforts: {}, models: {}, gates: {}, sessions: {}, stepCaps: {}, variants: {} })),
+  profiles: ids.map((id) => ({ id, modelClass: 'frontier', accounts: {}, providers: [], efforts: { 'hornbook-task': {} }, models: {}, gates: {}, sessions: {}, stepCaps: {}, variants: { 'hornbook-task': sha(VARIANT) } })),
 });
 
-// Writes the roster into the active release and re-seals the release, as a build with that policy would have.
-export function writeRoster(p, value) {
-  const rel = path.join(p, '.harness/releases/test');
+// Writes the roster and its variant files into the release folder `rel` and re-seals the release and its activation file.
+export function placeRoster(rel, active, value) {
   fs.writeFileSync(path.join(rel, 'provider-profiles.json'), JSON.stringify(value));
+  for (const profile of value.profiles) {
+    fs.mkdirSync(path.join(rel, 'provider-profiles', profile.id), { recursive: true });
+    for (const workflow of Object.keys(profile.variants)) fs.writeFileSync(path.join(rel, 'provider-profiles', profile.id, `${workflow}.yaml`), VARIANT);
+  }
   const content = releaseContent(rel);
   const file = path.join(rel, 'release.json');
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), content, providerProfiles: value }));
-  const active = path.join(p, '.harness/active.json');
   fs.writeFileSync(active, JSON.stringify({ ...JSON.parse(fs.readFileSync(active, 'utf8')), content }));
+}
+
+// Writes the roster into the active release and re-seals the release, as a build with that policy would have.
+export function writeRoster(p, value) {
+  placeRoster(path.join(p, '.harness/releases/test'), path.join(p, '.harness/active.json'), value);
   git(p, 'add', '-f', '.harness/active.json');
   git(p, 'commit', '-qm', 'roster');
   git(p, 'push', '-q', 'origin', 'main');

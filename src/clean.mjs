@@ -357,7 +357,7 @@ function backlog(project, L, { cachedTasks = false } = {}) {
   return { stages, files: taskFiles(project, L), refs: receiptRefs(all), receipts: all };
 }
 
-// Each task's stage at ledger commit L, from the task script; throws when it cannot be read.
+// Each task's stage at ledger commit L, CLOSED tasks included (--all), from the task script; throws when it cannot be read.
 function stagesAt(project, L, cachedTasks) {
   const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) throw new Error(`hb/backlog is fetched but ${stateRel(project, 'bin/task.mjs')} is missing: refusing to clean without the task script`);
@@ -371,7 +371,7 @@ function stagesAt(project, L, cachedTasks) {
     cwd = path.dirname(script);
     Object.assign(env, { HB_PROJECT: cwd, GIT_DIR: must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim() });
   }
-  const r = run(process.execPath, [script, 'list', '--json', '--ref', L], { cwd, env, ...startEnv(env), allowFail: true });
+  const r = run(process.execPath, [script, 'list', '--all', '--json', '--ref', L], { cwd, env, ...startEnv(env), allowFail: true });
   if (!r.ok) throw new Error(`task list failed: ${tail(r)}`);
   let list;
   try { list = JSON.parse(r.stdout); } catch { throw new Error('task list did not print JSON'); }

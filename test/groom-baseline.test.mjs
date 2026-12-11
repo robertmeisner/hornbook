@@ -12,6 +12,8 @@ import {
   run, record, recordFile, execution, journalFile, clearIntegration, integrationJournal, saveJournal, saveLedger, receiptOf,
   integrationDir, laneRecord, saveLedgers, laneReceipt, groom,
 } from './groom-baseline-fixture.mjs';
+import { preloadEnv } from './runtime-fakes.cjs';
+const FAKES = path.join(import.meta.dirname, 'runtime-fakes.cjs');
 
 test('runs configured checks at baseline, records red and permits only an explicitly evidenced repair', () => {
   const marker = path.join(tmp, 'other-fails');
@@ -246,8 +248,8 @@ test('DH-869 integration and lane setup copies survive a groom reuse chain', () 
 
 test('DH-870 controlled groom and all adoption records keep literal bytes', async () => {
   const preload = path.join(tmp, 'record-inputs.cjs');
-  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:module").syncBuiltinESMExports();}');
-  const env = { NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require(' + JSON.stringify(FAKES) + ').syncBuiltins();}');
+  const env = preloadEnv(preload, process.env);
   const argv = text => [process.execPath, '-e', 'process.stdout.write(' + JSON.stringify(text) + ')'];
   const checkSetup = argv('setup\n'), config = { bytes: argv('check\n') };
   const tiers = { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: argv('baseline\n') };

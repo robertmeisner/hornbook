@@ -20,5 +20,6 @@ These rules apply to code and tests; text or data work gives an observable resul
 - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup.
 - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
 - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+- A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
 - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
 - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.

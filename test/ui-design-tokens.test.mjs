@@ -9,45 +9,15 @@ import test from 'node:test';
 import { CREDITS, SCENES } from '../src/ui-photos.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
+import { HEX, contrast, palettes, rules } from './ui-palette.mjs';
 
 const DOC = new URL('../docs/designs/ui-design-system.md', import.meta.url);
 const project = { key: 'p', name: 'P' };
 const page = shell([project], project, 'backlog', '', { views: [], pagePort: 1, running: 0 });
 const style = page.slice(page.indexOf('<style>') + 7, page.indexOf('</style>'));
 
-// `--name:value` declarations of the first block that `head` opens.
-function tokens(head) {
-  const at = style.indexOf(head);
-  if (at < 0) return {};
-  const body = style.slice(at + head.length, style.indexOf('}', at));
-  return Object.fromEntries(body.split(';').map((d) => d.trim()).filter((d) => d.startsWith('--'))
-    .map((d) => [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1).trim()]));
-}
-const light = tokens(':root{');
-const lightChosen = tokens(':root[data-theme=light]{');
-const darkChosen = tokens(':root[data-theme=dark]{');
-const darkSystem = tokens('@media (prefers-color-scheme: dark){:root:not([data-theme]){');
-const greenChosen = tokens(':root[data-theme=green]{');
-const greenDarkSystem = tokens('@media (prefers-color-scheme: dark){:root[data-theme=green]{');
-// A token a later block does not set keeps its earlier value.
-const dark = { ...light, ...darkChosen };
-const green = { ...light, ...greenChosen };
-const greenDark = { ...green, ...greenDarkSystem };
-const PALETTES = [['Light', light], ['Dark', dark], ['Green', green], ['Green dark', greenDark]];
+const { light, lightChosen, darkChosen, darkSystem, greenChosen, greenDarkSystem, dark, green, greenDark, PALETTES } = palettes(style);
 
-// WCAG 2 relative luminance and contrast ratio of two #rgb or #rrggbb colours.
-function luminance(hex) {
-  let h = hex.slice(1);
-  if (h.length === 3) h = [...h].map((c) => c + c).join('');
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
-    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-const contrast = (a, b) => {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-};
-const HEX = /^#[0-9a-f]{3}([0-9a-f]{3})?$/;
 // Text pairs that must reach 4.5:1, and the trouble mark that must reach 3:1 as a non-text colour. The neutral sidebar
 // is the panel, so the brand word sits on --panel there; Green's sidebar is the band.
 const TEXT_PAIRS = [
@@ -217,11 +187,6 @@ test('every Light and Dark text colour reaches WCAG AA on the glass over each ba
     }
   }
 });
-
-// The style's rules outside the scroll guard, each as [selectors, declarations], selectors split at top-level commas.
-function rules(css) {
-  return [...css.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim().split(/,(?![^(]*\))/).map((s) => s.trim()), m[2]]);
-}
 
 test('the backdrop moves slowly, and reduced motion stops every animation the style declares', () => {
   const guard = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';

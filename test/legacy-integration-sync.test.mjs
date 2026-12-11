@@ -36,7 +36,8 @@ const commitOn = (remote, branch, message) => {
   return commit;
 };
 const originRefs = (remote) => git(remote, 'for-each-ref', '--format=%(refname) %(objectname)');
-const localRefs = (project) => git(project, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((l) => !l.startsWith('refs/remotes/origin/hb/')).join('\n');
+// Fetch bookkeeping: the tracking refs and hb's private fetch copy under refs/hb/fetched/ (DH-1864) move on every ledger fetch.
+const localRefs = (project) => git(project, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((l) => !l.startsWith('refs/remotes/origin/hb/') && !l.startsWith('refs/hb/fetched/')).join('\n');
 const lockDirOf = (project) => path.dirname(targetLock(project, MAIN));
 
 const sync = (project, args = []) => {

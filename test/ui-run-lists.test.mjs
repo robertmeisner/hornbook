@@ -67,7 +67,7 @@ const declarations = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g
 
 const FIVE = async (t) => {
   const f = fixture(t, {
-    running: [{ run: ID(1), workflow: 'hornbook-task', task: 'DH-7' }],
+    running: [{ run: ID(1), workflow: 'hornbook-task', task: 'DH-7' }, { run: ID(9), workflow: 'hornbook-land' }],
     recorded: [{ run: ID(2), task: 'DH-7', workflow: 'hornbook-task', verdict: 'passed', minutesAgo: 30 }, { run: ID(3), task: 'DH-8', workflow: 'hornbook-groom', verdict: 'failed', minutesAgo: 40 }],
     done: [{ id: 'DH-7', outcome: 'accepted', at: iso(NOW - 10 * MIN) }],
   });

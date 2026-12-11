@@ -387,6 +387,8 @@ const FORMATS = {
 const known = (v) => typeof v === 'number' && Number.isFinite(v);
 const html = (v, format) => (format === 'tokens' ? tokenCount(v) : esc(FORMATS[format](v)));
 const shown = (v, format) => (known(v) ? html(v, format) : '<span class="gap">missing</span>');
+// DH-1905: a headline figure joins each number to the unit after it with a no-break space, so it wraps only between parts.
+const figure = (v, format) => shown(v, format).replace(/(\d) (?=[^\d\s<])/g, '$1\u00a0');
 const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === undefined;
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 // `how` is the panel's "How this works" link, right after its heading (DH-1464).
@@ -452,7 +454,7 @@ function tiles(p, key, trend, how) {
     const compared = t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : null;
     // DH-1852: the question, finding, sample and six-week caption are the tile's hover text, one per line.
     const title = [t.question && esc(t.question), compared?.detail, esc(note), trend.read && plain(trendFinding(trendValues(t, trend, key), t.better))].filter(Boolean).join('\n');
-    return `<div class="tile" title="${title}">${label(t.label)}<span class="tile-value">${shown(stat?.value, t.format)}</span>${compared?.line ?? ''}${trend.read ? trendLine(t, trend, key, false) : ''}</div>`;
+    return `<div class="tile" title="${title}">${label(t.label)}<span class="tile-value">${figure(stat?.value, t.format)}</span>${compared?.line ?? ''}${trend.read ? trendLine(t, trend, key, false) : ''}</div>`;
   }).join('')}</div>${trend.note}`);
 }
 
@@ -560,7 +562,7 @@ export function overviewHeadline(project, read, now, signal) {
   if (!entry.done) return { pending: true };
   const p = entry.error ? null : entry.value?.projects?.[0];
   const key = p ? dashCohort(p) : null;
-  const [rate, cost] = HEADLINE_TILES.map((t) => shown(key ? t.get(p.current, key)?.value : null, t.format));
+  const [rate, cost] = HEADLINE_TILES.map((t) => figure(key ? t.get(p.current, key)?.value : null, t.format));
   return { rate, cost };
 }
 

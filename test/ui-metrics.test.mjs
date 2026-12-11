@@ -469,12 +469,12 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
     // DH-1747: the Spend tile joins the five, before Suite time.
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
     const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span>(?:<span class="tile-change">|<figure|$)/)[1];
-    assert.equal(value('Median lead time'), '2 h 30 min');
+    assert.equal(value('Median lead time'), '2\u00a0h 30\u00a0min');
     assert.equal(value('First-pass build rate'), '64%', 'the whole-cohort row, not the release row');
     assert.equal(value('Median review rounds'), '1.1');
     assert.equal(value('Cost per task'), '$7.10');
     assert.equal(value('Spend'), '$35.50', "the cohort's whole task.usd row, not a node row");
-    assert.equal(value('Suite time'), '7 min 30 s', "the project's full-suite row, not the cohort's build-side one");
+    assert.equal(value('Suite time'), '7\u00a0min 30\u00a0s', "the project's full-suite row, not the cohort's build-side one");
     assert.match(tile(top, 'Suite time'), /the project&#39;s full-suite time/);
 
     const other = dash((await settled(at(`/p/shop/metrics?cohort=${encodeURIComponent(SONNET)}`))).body);

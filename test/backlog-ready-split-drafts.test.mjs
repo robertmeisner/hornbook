@@ -1,57 +1,14 @@
 // hb task ready refuses a task whose last groom run left split drafts at its current version (DH-1274).
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { ledgerTip, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { parseTask, renderTask, sha256 } from '../components/backlog/lib/format.mjs';
-import { statePath } from '../src/names.mjs';
+import { groomRun } from './groom-split-fixture.mjs';
 
 const PO = 'human:robert';
 const COORD = 'claude:coord';
-const hash32 = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
-const gateSplitHash = (dir, names) => sha256(names.map((f) => `${f}\0${hash32(fs.readFileSync(path.join(dir, f)))}\n`).join('')).slice(0, 32);
 const status = (project, id = 'DH-1') => task(project, ['status', id, '--json']);
-
-let seq = 0;
-// A settled groom run of DH-1 at its current version, as hb run --check leaves it: the artifacts with `drafts` split
-// drafts in round 1, a launch line and a settled line in runs.jsonl, and the run's draft and grill node receipts.
-function groomRun(project, { drafts = 2 } = {}) {
-  const id = 'DH-1';
-  const run = `0000000${++seq}-1111-2222-3333-444444444444`;
-  const artifacts = tmp();
-  const round = path.join(artifacts, 'rounds', '1');
-  const split = path.join(round, 'split');
-  fs.mkdirSync(split, { recursive: true });
-  const raw = fs.readFileSync(taskPath(project, id), 'utf8');
-  const parent = parseTask(raw);
-  const version = status(project).version;
-  fs.writeFileSync(path.join(round, 'proposal.md'), raw);
-  const names = Array.from({ length: drafts }, (_, i) => `${i + 1}.md`);
-  names.forEach((name, i) => fs.writeFileSync(path.join(split, name), renderTask({ ...parent.meta, id: `${id}.${i + 1}`, title: `Child ${i + 1}`, status: 'TO DO', dependencies: [] }, parent.sections)));
-  writeJsonFile(round, 'round.json', { n: 1, version });
-  for (const reviewer of ['grill-structure', 'grill-risk']) writeJsonFile(round, `${reviewer}.json`, { node: reviewer, round: 1, version, findings: [] });
-  writeJsonFile(artifacts, 'task.json', { id, version });
-  writeJsonFile(artifacts, 'run-record.json', {
-    run, workflow: 'hornbook-groom', status: 'completed', verdict: 'passed', problems: [], artifacts,
-    outputs: {
-      'check-proposal-r1': `round 1: proposal version ${version} sha256 ${hash32(fs.readFileSync(path.join(round, 'proposal.md')))}${drafts ? `\nround 1: split ${drafts} sha256 ${gateSplitHash(split, names)}` : ''}`,
-      'save-grills-r1': ['grill-structure', 'grill-risk'].map((r) => `${r} round 1 sha256 ${hash32(fs.readFileSync(path.join(round, `${r}.json`)))}`).join('\n'),
-    },
-    provenance: { provider: 'stub', requestedModel: 'stub' },
-  });
-  const runs = statePath(project, 'runs.jsonl');
-  fs.appendFileSync(runs, `${JSON.stringify({ launch: true, run, workflow: 'hornbook-groom', task: id, at: '2026-12-01T00:00:00Z' })}\n`);
-  fs.appendFileSync(runs, `${JSON.stringify({ run, workflow: 'hornbook-groom', verdict: 'passed', artifacts, at: '2026-12-01T00:01:00Z' })}\n`);
-  const actor = (node) => ({ id: `archon:${run}:${node}`, kind: 'workflow-node', host: 'stub', model: 'stub', session: `${run}:${node}` });
-  const receipts = [
-    { task: id, type: 'draft', run, node: 'draft-r1', role: 'drafter', taskVersion: version, actor: actor('draft-r1') },
-    ...['grill-structure', 'grill-risk'].map((r) => ({ task: id, type: 'grill', run, node: `${r}-r1`, role: 'reviewer', taskVersion: version, findings: [], round: 1, actor: actor(`${r}-r1`) })),
-  ];
-  task(project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', { receipts })], { as: COORD });
-  return { run, artifacts };
-}
 
 test('ready refuses a task whose last groom left split drafts', () => {
   const p = setup(1);

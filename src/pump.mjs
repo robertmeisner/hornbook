@@ -547,6 +547,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     return true;
   };
   for (const d of brief.decisions ?? []) {
+    // A waiting split is the coordinator's write (DH-1909); it is no wait, so a passed groom is adjudicated as before.
+    if (d.kind === 'split') { need(`split:${d.task}:${d.run}`, `split ${d.task} into its ${d.count} children: hb task split ${d.task} --run ${d.run} --as <coordinator>`); continue; }
     const why = d.kind === 'po-approval' ? approved(d.task) : false;
     if (why === null) continue;
     if (d.kind !== 'acceptance') waits.add(d.task);

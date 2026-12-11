@@ -59,8 +59,9 @@ Best next moves
 
 1. Landing is the bottleneck (the `bottleneck: landing` line above) and no lane is open: `hb lane prep <ids>` with the tasks at VERIFY the pump's lane would take: highest priority first, ledger order within a priority, paused tasks skipped, up to `pump.lane` in `hornbook.json` (default 5).
 2. Finished runs wait to be recorded: `hb run --check <run id> --as <you>`, one move per run, oldest first.
-3. A groomed task waits only for PO approval: the command the brief prints as that task's next action (the `you` section's `next` line), else the PO's `hb task ready` line.
-4. READY tasks can be built together now: `hb task next --parallel <n>`, where `n` counts the READY tasks the backlog's plan can run at once.
+3. A groom left split drafts on a task that waits for its children (the ledger brief's `split` decision, see [Splitting a task](tasks.md#splitting-a-task)): `split <id> into its <n> children` with `hb task split <id> --run <run> --as <you>`, one move per task.
+4. A groomed task waits only for PO approval: the command the brief prints as that task's next action (the `you` section's `next` line), else the PO's `hb task ready` line.
+5. READY tasks can be built together now: `hb task next --parallel <n>`, where `n` counts the READY tasks the backlog's plan can run at once.
 
 With no applicable move the section is the one line `Best next moves: none`. The moves come only from parts the brief already reads.
 

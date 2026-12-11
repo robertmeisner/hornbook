@@ -23,8 +23,9 @@ export function landingBatch(tasks, size) {
 const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
   || `hb task ready ${id} --channel "<the PO's words and where they said them>" --as <po>`;
 
-// Every applicable move in the Scope order: landing when it is the bottleneck, runs to record (oldest first), tasks
-// waiting only for PO approval, then READY builds. `age(since)` says how long a run waits, or null.
+// Every applicable move in the Scope order: landing when it is the bottleneck, runs to record (oldest first), groomed
+// tasks waiting for hb task split (DH-1909), tasks waiting only for PO approval, then READY builds.
+// `age(since)` says how long a run waits, or null.
 export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
@@ -46,7 +47,14 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
       reason: `${plural(runs.length, 'finished run')} wait${runs.length === 1 ? 's' : ''} to be recorded; this ${r.workflow} run ended ${r.status}${waited ? ` ${waited} ago` : ''}`,
       command: `hb run --check ${r.run} --as ${who}` });
   }
-  const approvals = (Array.isArray(backlog?.decisions) ? backlog.decisions : []).filter((d) => d.kind === 'po-approval');
+  const decisions = Array.isArray(backlog?.decisions) ? backlog.decisions : [];
+  const splits = decisions.filter((d) => d.kind === 'split');
+  for (const d of splits) {
+    moves.push({ action: `split ${d.task} into its ${d.count} children`,
+      reason: `groom run ${String(d.run).slice(0, 8)} of ${d.task} left ${plural(d.count, 'child draft')}; nothing moves until the children exist, ${plural(splits.length, 'task')} wait${splits.length === 1 ? 's' : ''} so`,
+      command: `hb task split ${d.task} --run ${d.run} --as ${who}` });
+  }
+  const approvals = decisions.filter((d) => d.kind === 'po-approval');
   for (const [i, d] of approvals.entries()) {
     moves.push({ action: `approve ${d.task} READY`,
       reason: `${d.task} is groomed and waits only for PO approval, ${i + 1} of ${approvals.length} such tasks`,

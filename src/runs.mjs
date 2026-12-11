@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readJson, writeJsonAtomic } from './util.mjs';
 import { stepTotalsOf } from './costs.mjs';
+import { activeWallMs } from './run-wall.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
 export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}, { latest, unreadableLines } = latestVerdicts(content)) {
@@ -91,7 +92,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
       return step ? { input: step.input, cacheRead: step.cacheRead, output: step.output, usd: step.costUsd ?? r.costUsd } : { ...r.tokens?.run, usd: r.costUsd };
     };
     return { runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => firstTime(workflow, e)).length,
-      wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => totalsOf(r).usd), input: vals(r => totalsOf(r).input), cached: vals(r => totalsOf(r).cacheRead), nonCached: vals(r => { const t = totalsOf(r); return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => totalsOf(r).output) };
+      wallMs: vals(activeWallMs, true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => totalsOf(r).usd), input: vals(r => totalsOf(r).input), cached: vals(r => totalsOf(r).cacheRead), nonCached: vals(r => { const t = totalsOf(r); return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => totalsOf(r).output) };
   };
   const rows = [...groups].map(([key, entries]) => {
     const [day, workflow] = JSON.parse(key);

@@ -332,3 +332,26 @@ test('runs by recorded profile: a journal alias of another run record on disk is
     assert.deepEqual(data.profiles.map((p) => [p.profile, p.runs, p.input.value]), [['sub', 1, 100]]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// DH-1908: a run that waited days for a usage limit to reset counts only its working time.
+const QUOTA_RUN = {
+  workflow: 'hornbook-task', startedAt: '2026-11-07T00:00:00Z', completedAt: '2026-11-10T00:02:00Z',
+  quotaStops: [{ state: 'paused', pause: { waitingSince: '2026-11-07T00:05:00Z', resumeAt: '2026-11-09T23:59:00Z' } }],
+  stepTimings: [{ node: 'implement', startedAt: '2026-11-07T00:00:00Z', durationMs: 300000, state: 'completed' }, { node: 'review-r1', startedAt: '2026-11-10T00:00:00Z', durationMs: 120000, state: 'completed' }],
+};
+const quotaRow = async (record) => {
+  const { calculateReport } = await import('../src/runs.mjs');
+  const content = JSON.stringify({ run: 'q', workflow: 'hornbook-task', verdict: 'passed' });
+  return calculateReport(content, new Map([['q', record]]), { days: '1', end: '2026-11-07' }).rows.find((r) => r.workflow === 'hornbook-task');
+};
+
+test('hb runs report leaves a recorded usage-limit wait out of wall time', async () => {
+  assert.deepEqual((await quotaRow(QUOTA_RUN)).wallMs, { value: 420000, count: 1 });
+});
+
+test('a failed-state stop and a run without stops keep their full wall time', async () => {
+  const failed = { ...QUOTA_RUN, quotaStops: [{ state: 'failed', pause: null }] };
+  assert.deepEqual((await quotaRow(failed)).wallMs, { value: 259320000, count: 1 });
+  const { quotaStops, ...none } = QUOTA_RUN;
+  assert.deepEqual((await quotaRow(none)).wallMs, { value: 259320000, count: 1 });
+});

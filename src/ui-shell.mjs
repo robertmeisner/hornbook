@@ -139,7 +139,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 }}
 .app{position:relative;z-index:1;display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--glass);border-right:1px solid var(--glass-line);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
-:root[data-theme=green] .sidebar{background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--glass:var(--band);--glass-2:var(--band-soft);--glass-line:var(--band-line);--chroma-soft:var(--band-soft);--line:var(--band-line)}
+:root[data-theme=green] .sidebar{background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--glass:var(--band);--glass-2:var(--band-soft);--glass-line:var(--band-line);--chroma-soft:var(--band-soft);--line:var(--band-line);--badge-bg:var(--band-line)}
 .brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand);background:var(--brand-text);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 @media (forced-colors: active){.brand{background:none;-webkit-text-fill-color:currentColor}}
 .brand-mark{flex:none;width:24px;height:24px}
@@ -153,6 +153,9 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .section-link.on{background:var(--chroma-soft);color:var(--text);font-weight:var(--weight-strong);box-shadow:inset 2px 0 0 var(--chroma-2)}
 .section-link.on .icon{color:var(--accent)}
+/* DH-1929: a menu entry's cue sits at the row's end: a count pill in the shared badge fill, or the shared live dot. */
+.nav-cue{margin-left:auto;padding:calc(var(--space-1) / 2) var(--space-2);border-radius:var(--radius-pill);background:var(--badge-bg);color:var(--accent);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
+.nav-cue-dot{display:inline-flex;background:none}
 .side-heading{margin:0 0 6px;padding:0 10px;font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .menu{display:flex;flex-direction:column;gap:2px}
 .menu-link{padding:6px 10px;border-radius:var(--radius-sm);color:var(--accent);text-decoration:none;word-break:break-word}
@@ -373,11 +376,26 @@ function switcher(projects, current, view, views, all) {
 // On All projects the Overview links `/overview` and every other entry the first named project.
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
-function nav(views, view, key, all) {
+function nav(views, view, key, all, cues = {}) {
   const listed = views.filter((v) => v.label && v.id !== 'help' && v.id !== 'manual');
   const byId = new Map(listed.map((v) => [v.id, v]));
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
-  return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}</a>`).join('\n');
+  return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
+}
+
+// DH-1929: the small cues beside Tasks, Decisions and Workflows, from the project's waiting items (people's and agents')
+// and the top bar's running count; a cue only where something waits or runs. Each count is of distinct tasks, as the
+// views list them; the Workflows dot carries no number, so no total of the top bar is repeated.
+const cue = (shown, said, cls = '') => `<span class="nav-cue${cls}" title="${said}"><span aria-hidden="true">${shown}</span><span class="sr-only">${said}</span></span>`;
+export function navCues(project, running) {
+  const tasks = (outcomes) => new Set([...(project.needsYou ?? []), ...(project.agentQueue ?? [])].filter((i) => outcomes.includes(i.outcome)).map((i) => i.id)).size;
+  const [ready, decide] = [tasks(['PO approval', 'Acceptance']), tasks(['Decision'])];
+  const { count } = typeof running === 'number' ? { count: running } : running ?? {};
+  return {
+    ...(ready > 0 && { tasks: cue(ready, `${ready} ${ready === 1 ? 'task waits' : 'tasks wait'} for approval or acceptance`) }),
+    ...(decide > 0 && { decisions: cue(decide, `${decide} ${decide === 1 ? 'task waits' : 'tasks wait'} for a decision`) }),
+    ...(Number.isInteger(count) && count > 0 && { workflows: cue('<span class="live-dot"></span>', 'Runs in progress', ' nav-cue-dot') }),
+  };
 }
 
 // DH-1430: polls the page's release route every 10 seconds and reloads once when the server has restarted (another boot
@@ -474,7 +492,7 @@ ${THEME_SCRIPT}
 ${BRAND}
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
-${nav(views, view, key, all)}
+${nav(views, view, key, all, all ? {} : navCues(current, running))}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 <footer class="side-foot">

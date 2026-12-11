@@ -2,7 +2,7 @@
 // with `data-live="<name>"` and marks each item in it with a unique `data-key`; the page frame (src/ui-shell.mjs) adds
 // LIVE_STYLE, LIVE_STATUS and LIVE_SCRIPT only to a page holding such a part. While the tab is visible the script asks for
 // the page's current address every LIVE_MS, puts each answer part in place of its own and the answer's top-bar counters
-// in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
+// and menu cues in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
 // the items that are new or whose text changed. It runs no script that arrives in an answer.
 import { duration } from './ui-flow.mjs';
 
@@ -96,6 +96,12 @@ export const LIVE_SCRIPT = `(() => {
       parts.forEach((p, i) => swap(p, found[i]));
       const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
       if (bar && nextBar) bar.replaceChildren(...fresh(nextBar));
+      // DH-1929: each menu entry takes its cue from the answer's entry of the same address; the links stay, so focus stays.
+      const links = [...next.querySelectorAll('nav.sections a.section-link')];
+      for (const a of document.querySelectorAll('nav.sections a.section-link')) {
+        const b = links.find((l) => l.getAttribute('href') === a.getAttribute('href')), cue = b && b.querySelector('.nav-cue');
+        a.replaceChildren(...[...a.childNodes].filter((n) => !(n.nodeType === 1 && n.matches('.nav-cue'))), ...(cue ? [document.importNode(cue, true)] : []));
+      }
       reason = '';
       last = Date.now();
     } catch {

@@ -79,7 +79,7 @@ const BOARD_ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'I
 // DH-1749: the Find form, and the Find results as [id, address].
 const findOf = (body) => part(body, /<form class="task-find"[^>]*>([\s\S]*?)<\/form>/, 'a Find field');
 const findLinks = (body) => [...body.matchAll(/<a class="task-link find-link" href="([^"]*)">([^<]+)<\/a>/g)].map(([, href, id]) => [id, decode(href)]);
-const navEntry = (body, label) => part(body, new RegExp(`(<(?:a|span) class="section-link[^"]*"[^>]*>(?:(?!<\\/?(?:a|span) class="section-link)[\\s\\S])*?${label}<\\/(?:a|span)>)`), `a ${label} nav entry`);
+const navEntry = (body, label) => part(body, new RegExp(`(<(?:a|span) class="section-link[^"]*"[^>]*>(?:(?!<\\/?(?:a|span) class="section-link)[\\s\\S])*?${label}(?:<span class="nav-cue[\\s\\S]*?<\\/span><\\/span>)?<\\/(?:a|span)>)`), `a ${label} nav entry`);
 
 test('the Tasks list layout lists tasks by stage with links and cut waiting reasons, and pairs each task with its detail pane', async (t) => {
   const box = boxFor('tasks');

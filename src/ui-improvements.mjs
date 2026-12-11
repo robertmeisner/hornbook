@@ -340,31 +340,40 @@ function lessonsCard(project, ctx, list) {
 // its links or next check sit on the right and its detail line under it takes the full width; a suggestion's evidence and a
 // row's latest evidence keep to one line, cut with '…', the full text on the card or run page. On a phone the right-hand
 // part moves under the title and a row's latest evidence is left out when there is none (the card says so).
+// DH-1857: Chromatic Motion. The counts sit on a glass strip with a soft chroma edge and large tabular figures; each
+// decision group opens with a chroma dash, an opened entry and every card carry a soft chroma edge, and decisions keep
+// their status colours. Group headings sweep in and the cards come into focus as they scroll in.
 const IMPROVEMENTS_STYLE = `
-.imp-summary{margin:0 0 4px;font-size:15px}.imp-summary strong{font-size:18px}
+.imp-summary{margin:0;padding:10px 18px 10px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);font-size:15px;line-height:1.85;color:var(--muted)}.imp-summary strong{font-family:var(--font-title);font-size:20px;font-weight:700;line-height:1;color:var(--text);font-variant-numeric:tabular-nums}
 .imp-failures{margin:4px 0;font-size:13px}.imp-failures>summary{cursor:pointer}.imp-failures ul{margin:4px 0 0;padding-left:18px}
 .imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:4px 0 0;font-size:12px;overflow-wrap:anywhere}
-.opt-group{margin:14px 0 4px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.opt-row{border-bottom:1px solid var(--line)}.opt-row>.imp-row{padding:5px 4px;cursor:pointer}
+.opt-group{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.opt-group::before{content:"";flex:none;width:18px;height:2px;border-radius:2px;background:var(--chroma)}.opt-group::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--glass-line),transparent)}
+.opt-row{border-bottom:1px solid var(--glass-line)}.opt-row>.imp-row{margin:0 -10px;padding:5px 10px;border-radius:var(--radius-sm);cursor:pointer;transition:background-color .2s}.opt-row>.imp-row:hover{background:var(--glass-2)}
 .opt-short,.imp-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.opt-pairs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-next{white-space:nowrap}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
-.opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:13px}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--line)}.opt-row>.opt-entry{margin:10px 0 14px}
-.opt-entry{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:13px}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--glass-line)}.opt-row>.opt-entry{margin:10px 0 14px}
+.opt-entry{padding:16px 18px 16px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glow)}
 .opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
 .opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:14px}.opt-facts dt{color:var(--muted);font-size:13px;white-space:nowrap}.opt-facts dd{margin:0}
 .opt-evidence summary{cursor:pointer;color:var(--muted);font-size:13px}.opt-evidence .evidence{font-size:13px}
-.opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
+.opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:var(--radius-pill);font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:var(--ok-bg);color:var(--ok)}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:var(--bad-bg);color:var(--bad)}
 .ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
 .opt-evidence{margin:0;color:var(--muted);font-size:13px}
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
-.imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.imp-card{position:relative;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}.imp-card::before{content:"";position:absolute;top:-1px;left:24px;right:24px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--chroma-1),var(--chroma-2),var(--chroma-3),transparent)}
 .imp-items{list-style:none;margin:0;padding:0}
 .imp-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:baseline}.imp-row>.imp-ref{grid-column:2;grid-row:1}.imp-row>:not(.imp-ref):not(:first-child){grid-column:1/-1}
-.imp-items>.imp-row{padding:7px 0;border-bottom:1px solid var(--line)}.imp-items>.imp-row:last-child{border-bottom:0}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
+.imp-items>.imp-row{padding:7px 0;border-bottom:1px solid var(--glass-line)}.imp-items>.imp-row:last-child{border-bottom:0}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
 .imp-cards>:first-child .imp-why{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .imp-ref{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
+@keyframes imp-sweep{from{opacity:0;transform:translate3d(-24px,0,0);filter:blur(3px)}}
+@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
+.opt-group{animation:imp-sweep linear both;animation-timeline:view();animation-range:entry 0px entry min(120px,100%)}
+.imp-card{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(160px,100%)}
+.imp-cards>.imp-card+.imp-card{animation-range:entry min(50px,25%) entry min(210px,100%)}
+}}
 @media (max-width:900px){.imp-cards{grid-template-columns:1fr}}
-@media (max-width:600px){.opt-row>.imp-row{padding:5px 0}.opt-pairs:has(>.none){display:none}.imp-row{grid-template-columns:minmax(0,1fr)}.imp-row>.imp-ref{grid-column:1;grid-row:auto}}
+@media (max-width:600px){.opt-row>.imp-row{margin:0 -8px;padding:5px 8px}.opt-pairs:has(>.none){display:none}.imp-row{grid-template-columns:minmax(0,1fr)}.imp-row>.imp-ref{grid-column:1;grid-row:auto}}
 `;
 
 // One read of everything the view and the run detail share.

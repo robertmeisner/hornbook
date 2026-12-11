@@ -4,7 +4,9 @@
 // READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The
 // exceptions are on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
 // rejects every finding and records READY, and under --land the task's coordinator confirms a lane recheck that has no
-// selected and no new finding.
+// selected and no new finding. For a repaired task at REVIEW the task's coordinator also confirms the repair recheck with
+// no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
+// confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -32,6 +34,7 @@ import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneCo
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
+import { flowLines, flowPart } from './flow-pace.mjs';
 import { optimiseReview } from './optimise-review.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
@@ -41,6 +44,9 @@ const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-conflict', RETRO];
 // The delivery retrospective's cadence is read at most this often: its ledger read takes seconds, and its thresholds are hours.
 const RETRO_LOOK_MS = 15 * 60000;
+// DH-1758: the landing-bottleneck warning is said at most once a day, and its flow facts are read at most once an hour.
+const FLOW_WARN_MS = 24 * 3600000;
+const FLOW_LOOK_MS = 3600000;
 // shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
 // not record its whole history; make it an option when a project needs another window.
 const RECENT_MS = 24 * 60 * 60 * 1000;
@@ -55,7 +61,7 @@ const REGRILL_WAIT_MS = 10 * 60 * 1000;
 const LAUNCH_HOLD_MS = 5 * 60000;
 // Under pump.release a landed lane's conflict repairs wait at most this long for the release after the landing (DH-1856).
 const RELEASE_WAIT_MS = 20 * 60000;
-const GROOMS = 2;
+export const GROOMS = 2;
 // A lane under --land takes at most this many tasks unless --lane or the project's pump.lane names another size from 1
 // to LANE_MAX (DH-1725).
 const LANE = 5;
@@ -142,7 +148,7 @@ export function launchOutcomes(project) {
 //   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired' | 'interrupted')
 //   interruptedAt?() -> Map(run id -> the ms time of its journal's interrupted line); optional, and without it every
 //   interrupted run is checked as before (DH-1866)
-//   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?) -> { run } | { noWork } | refusal
+//   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
@@ -170,6 +176,8 @@ export function launchOutcomes(project) {
 //   optimiseReview?() -> { counts, needsCoordinator } of hb optimise review (DH-1742), or throws; optional, and without it
 //   the pump reviews nothing
 //   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
+//   history?(id) -> the task's receipt rows in the ledger's order (hb task history); optional, and without it no code
+//   adjudication is started or confirmed
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
 // memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once.
@@ -389,12 +397,12 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   let deferredReason = null, startError = null;
   // A start that fails is tried once more when retry() says so; the other results are final. `quiet` suppresses the
   // generic NEEDS COORDINATOR line: a refused retry of a deferred build is recorded and named once, in a later cycle.
-  const started = async (what, workflow, task, retry, receipt, quiet = false) => {
+  const started = async (what, workflow, task, retry, receipt, quiet = false, subject) => {
     deferredReason = null;
     startError = null;
     if (placeTaken()) return FULL;
     if (quotaBlocked(workflow)) return QUOTA;
-    const start = () => io.start(workflow, task, receipt, profile);
+    const start = () => io.start(workflow, task, receipt, profile, subject);
     let s = await start();
     if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`);
     if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
@@ -560,6 +568,20 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     return unlisted(n.id);
   };
   const readStatus = (id) => { try { return io.status(id); } catch { return null; } };
+  const quote = (e) => String(e.message).slice(0, 400);
+  // The role confirm-recheck takes, and the ledger counts a code adjudication from: the task's coordinator or a delegate.
+  const coordinates = (roles) => roles?.coordinator === actor || (roles?.coordinators ?? []).includes(actor);
+  // The adjudication receipt the ledger holds for a run, or null: an io without the fact, or a failed read, finds none.
+  // A found receipt stays found for the life of the pump, so each run's receipt is read until it is found.
+  const adjudications = (memo.adjudicated ??= new Map());
+  const adjudicatedIn = (id, runId) => {
+    if (!adjudications.has(runId)) {
+      let found = null;
+      try { found = io.adjudicated?.(id, runId)?.receipt ?? null; } catch { /* unreadable: no receipt, as before */ }
+      if (found) adjudications.set(runId, found);
+    }
+    return adjudications.get(runId) ?? null;
+  };
   // A deferred launch this project's journal records is pending again for a new pump process; a build run of the task
   // started since the record supersedes it. The same claim, stage and place checks below decide whether it starts.
   const outcomes = io.outcomes?.() ?? new Map();
@@ -689,6 +711,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         once(`idle:${n.id}`);
       }
     }
+    if (n.stage === 'REVIEW' && await weighRecheck(n)) continue;
     // A claim of the pump's actor that owes only repair evidence for accepted findings gets its repair build, once per
     // pump, within the build limit and only when no build of it started since its last adjudication (DH-1705). A repair
     // build that ended keeps the last-build line below, the existing failure handling.
@@ -745,18 +768,6 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     say(`confirmed adjudication ${run.id.slice(0, 8)} of ${id} (${findings.length} findings rejected, none accepted or deferred) and recorded READY under pumpConfirm`);
     memo.tried.add(`confirmed:${run.id}`);
     return true;
-  };
-
-  // The adjudication receipt the ledger holds for a run, or null: an io without the fact, or a failed read, finds none.
-  // A found receipt stays found for the life of the pump, so each run's receipt is read until it is found.
-  const adjudications = (memo.adjudicated ??= new Map());
-  const adjudicatedIn = (id, runId) => {
-    if (!adjudications.has(runId)) {
-      let found = null;
-      try { found = io.adjudicated?.(id, runId)?.receipt ?? null; } catch { /* unreadable: no receipt, as before */ }
-      if (found) adjudications.set(runId, found);
-    }
-    return adjudications.get(runId) ?? null;
   };
 
   // (b) A groom that passed is followed by its adjudication; an adjudication that ended waits for the coordinator.
@@ -868,25 +879,26 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (result === WAITING || result === FULL) memo.tried.delete(key);
   }
 
-  const quote = (e) => String(e.message).slice(0, 400);
   // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none but should, nit or advice
   // findings needs no judgement (DH-1282, DH-1437): when this pump's actor is the task's coordinator or a coordinator
   // delegate (the role confirm-recheck takes), it confirms the proposal by the digest of the read just made and names each
-  // new finding once in a follow-up: line; the findings stay on their receipts. True when confirmed; otherwise why not.
-  const confirmRecheck = async ({ task, run }) => {
+  // new finding once in a follow-up: line; the findings stay on their receipts. With `blockers` (a repair's recheck only,
+  // DH-1865) new blockers are confirmed too, for their adjudication. True when confirmed; otherwise why not.
+  const confirmRecheck = async ({ task, run, blockers = false }) => {
     if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
     let roles;
     try { roles = io.roles(task); } catch (e) { return `its roles could not be read: ${quote(e)}`; }
-    if (roles?.coordinator !== actor && !(roles?.coordinators ?? []).includes(actor)) return `${actor} is neither the coordinator of ${task} (${roles?.coordinator || 'none'}) nor a coordinator delegate`;
+    if (!coordinates(roles)) return `${actor} is neither the coordinator of ${task} (${roles?.coordinator || 'none'}) nor a coordinator delegate`;
     let out, proposal;
     try { out = await io.check(run); } catch (e) { return `it could not be read: ${quote(e)}`; }
     try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
     if (out.verdict !== 'passed' || proposal?.subject !== 'code' || !Array.isArray(proposal.selected) || !Array.isArray(proposal.newFindings)) return 'it has no passed proposal on code';
-    const found = proposal.newFindings;
-    if (proposal.selected.length || found.some((f) => !NON_BLOCKING.has(f?.severity))) return `it has ${proposal.selected.length} selected and ${found.length} new finding(s), which needs judgement`;
+    const found = proposal.newFindings, advice = found.filter((f) => NON_BLOCKING.has(f?.severity)), blocking = found.length - advice.length;
+    if (proposal.selected.length || (blocking && !blockers)) return `it has ${proposal.selected.length} selected and ${found.length} new finding(s), which needs judgement`;
     try { await io.confirm(run, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${quote(e)}`; }
-    say(`confirmed recheck ${run} of ${task} under pumpConfirm: it has no selected finding and ${found.length ? `${found.length} new should, nit or advice finding(s), named below for a follow-up` : 'no new finding'}`);
-    for (const f of found) tell(`follow-up:${run}:${f.id}`, `follow-up: ${task} ${run} ${f.id} [${f.severity}]: ${String(f.text ?? '').slice(0, 300)}`);
+    const added = [...(blocking ? [`${blocking} new blocker(s), recorded for their adjudication`] : []), ...(advice.length ? [`${advice.length} new should, nit or advice finding(s), named below for a follow-up`] : [])];
+    say(`confirmed recheck ${run} of ${task} under pumpConfirm: it has no selected finding and ${added.join(' and ') || 'no new finding'}`);
+    for (const f of advice) tell(`follow-up:${run}:${f.id}`, `follow-up: ${task} ${run} ${f.id} [${f.severity}]: ${String(f.text ?? '').slice(0, 300)}`);
     return true;
   };
   // (f) The delivery retrospective (DH-1459): one hornbook-retro run, with no task, when the project's deliveryRetro cadence
@@ -922,6 +934,22 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       for (const line of needsCoordinator) say(line);
     } catch (e) {
       need(`optimise-review:${e.message}`, `the optimisation review failed: ${String(e.message).slice(0, 300)}; run hb optimise review --as ${actor} once the cause is fixed`);
+    }
+  }
+
+  // (h) DH-1758: when DH-1757's flow facts name landing as the bottleneck, one NEEDS COORDINATOR line at most once per 24
+  // hours. Advice only: it stops nothing. The last warning's time comes from io.flowWarnedAt (the status file, so a
+  // restarted pump keeps it) or this pump's memo, and is handed to io.flowWarned.
+  const warnedAt = memo.flowWarnedAt ?? Date.parse(io.flowWarnedAt?.() ?? '');
+  if (io.flow && !(now - warnedAt < FLOW_WARN_MS) && !(now - (memo.flowLooked ?? -Infinity) < FLOW_LOOK_MS)) {
+    memo.flowLooked = now;
+    const at = new Date(now).toISOString();
+    const f = io.flow(at);
+    if (f.unavailable) tell(`flow:${f.unavailable}`, `the flow facts could not be read (${f.unavailable}); the landing-bottleneck warning waits until they can`);
+    else if (f.bottleneck) {
+      say(`NEEDS COORDINATOR: landing is the bottleneck: ${flowLines(f).find((l) => l.startsWith('bottleneck: ')).replace(/^bottleneck: landing /, '')}`);
+      memo.flowWarnedAt = now;
+      io.flowWarned?.(at);
     }
   }
 
@@ -1032,8 +1060,69 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     else if (result !== true) need(key, `the build of ${task} did not start (${failing}): ${String(startError ?? 'no work').slice(0, 300)}; start it with ${next}`);
   }
 
+  // DH-1865: under pumpConfirm, for a task at REVIEW whose newest run among builds, code rechecks and code adjudications
+  // is a completed code recheck, and whose open code findings all name that recorded recheck's receipt, the task's
+  // coordinator or a coordinator delegate starts one code adjudication; a completed one after it that accepts every
+  // finding of that receipt is confirmed by its digest, and the repair build (DH-1705) follows. True when it started,
+  // confirmed or named something; false leaves the task to the lines below.
+  async function weighRecheck(n) {
+    if (brief.settings?.pumpConfirm?.value !== true || n.action?.startsWith('repair:') || !io.history) return false;
+    const code = (r) => r.task === n.id && r.status !== 'cancelled' && (r.workflow === 'hornbook-task' || (['hornbook-recheck', 'hornbook-adjudicate'].includes(r.workflow) && r.subject === 'code'));
+    const [newest, prior] = runs.filter(code).sort((a, b) => b.started - a.started);
+    const done = (r, workflow) => r?.workflow === workflow && r.status === 'completed';
+    const weighing = done(newest, 'hornbook-adjudicate') && done(prior, 'hornbook-recheck') ? newest : null;
+    const rc = weighing ? prior : done(newest, 'hornbook-recheck') ? newest : null;
+    const key = weighing ? `confirm-code:${weighing.id}` : `adjudicate-code:${rc?.id}`;
+    if (!rc || memo.tried.has(key) || (weighing && adjudicatedIn(n.id, weighing.id))) return false;
+    let roles;
+    try { roles = io.roles(n.id); } catch { return false; }
+    if (!coordinates(roles)) return false;
+    const receipt = recheckReceipt(n.id);
+    if (!weighing) {
+      if (!receipt || held(n.id, 'adjudication') || heldRoutes('hornbook-adjudicate').length) return false;
+      once(key);
+      const result = await started('adjudication', 'hornbook-adjudicate', n.id, undefined, undefined, false, 'code');
+      if (result === WAITING || result === QUOTA || result === FULL) memo.tried.delete(key);
+      return true;
+    }
+    once(key);
+    const why = receipt ? await confirmCode(n.id, weighing.id, receipt) : 'its open code findings are not all of one recorded recheck that no review or adjudication follows';
+    if (why !== true) need(key, `the code adjudication of ${n.id} ended (run ${weighing.id}); hb run --check ${weighing.id} --as ${actor} prints the proposal and its digest, and --digest confirms it (not confirmed by the pump: ${why})`);
+    return true;
+  }
+
+  // The one receipt every open code finding of a task at REVIEW names, when the task's history shows it is a recheck
+  // receipt that no review or adjudication receipt follows; null otherwise, or when a read fails.
+  function recheckReceipt(id) {
+    const status = readStatus(id), open = status?.open?.code ?? [];
+    const receipts = new Set(open.map((f) => f?.receipt));
+    if (status?.stage !== 'REVIEW' || !open.length || receipts.size !== 1) return null;
+    const [receipt] = receipts;
+    let rows;
+    try { rows = io.history(id) ?? []; } catch { return null; }
+    const at = rows.findIndex((h) => h?.receipt === receipt);
+    return at >= 0 && rows[at].type === 'recheck' && !rows.slice(at + 1).some((h) => ['review', 'adjudication'].includes(h?.type)) ? receipt : null;
+  }
+
+  // A code adjudication needs no judgement when its passed proposal accepts every finding and names only the recheck
+  // receipt: accepting a finding only adds work. Confirmed by the digest of the read just made; true, or why not.
+  async function confirmCode(id, run, receipt) {
+    let out, proposal;
+    try { out = await io.check(run); } catch (e) { return `it could not be read: ${quote(e)}`; }
+    try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
+    const findings = Array.isArray(proposal?.findings) ? proposal.findings : [];
+    if (out.verdict !== 'passed' || proposal.subject !== 'code' || !findings.length) return 'it has no passed proposal on code findings';
+    const kept = findings.filter((f) => f?.disposition !== 'accepted');
+    if (kept.length) return `it ${[...new Set(kept.map((f) => f?.disposition))].join(' and ')} ${kept.length} of ${findings.length} findings, which needs judgement`;
+    if (findings.some((f) => f?.receipt !== receipt)) return `it weighs findings of receipts other than the recheck's ${receipt}, which needs judgement`;
+    try { await io.confirm(run, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${quote(e)}`; }
+    say(`confirmed adjudication ${run.slice(0, 8)} of ${id} under pumpConfirm: it accepts all ${findings.length} finding(s) of the recheck ${receipt}; the repair build follows`);
+    return true;
+  }
+
   // The repaired head gets one code recheck per repair run, unless a recheck of the task started after the repair ended;
-  // under pumpConfirm a clean one is confirmed by the lane rechecks' rule, and anything else is the coordinator's.
+  // under pumpConfirm one with no selected finding is confirmed, new blockers and all (DH-1865), and anything else is the
+  // coordinator's.
   async function recheckRepaired(task, r) {
     const rc = last('hornbook-recheck', task), key = `repair-recheck:${r.id}`;
     if (!rc || rc.started < r.ended) {
@@ -1050,7 +1139,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     const stage = readStatus(task)?.stage;
     if (stage && stage !== 'REVIEW') { memo.conflicts.delete(task); return; }
     once(confirmKey);
-    const why = await confirmRecheck({ task, run: rc.id });
+    const why = await confirmRecheck({ task, run: rc.id, blockers: true });
     if (why === true) memo.conflicts.delete(task);
     else need(confirmKey, `the recheck ${rc.id} of ${task} is not confirmed by this pump: ${why}`);
   }
@@ -1320,7 +1409,7 @@ export function decisionOf(detail, id, interpretations = []) {
 }
 
 // The hb run a fresh start is: an explicit profile is its own option, so the run selects it exactly as a hand launch would.
-export const startArgs = (workflow, task, actor, profile) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
+export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
@@ -1392,9 +1481,9 @@ export function projectIo(project, actor) {
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
-    start(workflow, task, receipt, profile) {
+    start(workflow, task, receipt, profile, subject) {
       const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
-      const r = hb(startArgs(workflow, task, actor, profile), 10 * 60000, env);
+      const r = hb(startArgs(workflow, task, actor, profile, subject), 10 * 60000, env);
       return pumpStartResult(r);
     },
     propose(n) {
@@ -1465,7 +1554,10 @@ export function projectIo(project, actor) {
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
+    // DH-1757's flow facts at the given time, or { unavailable }.
+    flow: (now) => flowPart((args) => taskScript(project, args), now),
     adjudicated: (id, run) => adjudicationReceipt(project, id, run, { fetch: false }),
+    history: (id) => taskScript(project, ['history', '--task', id, '--no-fetch', '--json']).history,
     // One task's current stage and condition, from the same local ledger the list read.
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: (options) => runningTasks(project, options)?.running ?? null,
@@ -1534,7 +1626,7 @@ export async function reexecPump(project, { actor, builds, grooms, total, profil
 export async function pump(project, actor, {
   builds, grooms = GROOMS, total, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  drift = () => hbState(project), reexec = (args) => reexecPump(project, args),
+  drift = () => hbState(project), reexec = (args) => reexecPump(project, args), now = Date.now,
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
   if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
@@ -1569,7 +1661,7 @@ export async function pump(project, actor, {
         await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }) });
         return;
       }
-      try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);
     }
     await memo.landing;

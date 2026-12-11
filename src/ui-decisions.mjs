@@ -137,24 +137,34 @@ ${stableLink(pageHref(project, d.id))}
 </div>`;
 }
 
+// DH-1857: Chromatic Motion. Each row is glass with a soft chroma edge (a waiting one the warning edge) and glows while
+// it is open; a decision's own page reads on a near-opaque surface. Rows come into focus as they scroll in.
 const DECISIONS_STYLE = `
 .decision-rows{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
-.decision-rows>li{min-width:0;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.decision-rows>li{min-width:0;padding:11px 16px 11px 18px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);overflow-wrap:anywhere;transition:border-color .25s,box-shadow .25s}
+.decision-rows>li:hover{border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
+.decision-rows>li:has(>details[open]){box-shadow:var(--glow)}
+.decision-rows>.waiting{margin:0;background:linear-gradient(180deg,transparent,var(--warn) 22%,var(--warn) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass-2)}
 .decision-rows .waiting,.decision-row>details>summary,.decision-facts{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;min-width:0;overflow-wrap:anywhere}
 .decision-row>details>summary{cursor:pointer;list-style:none}
 .decision-row>details>summary::-webkit-details-marker{display:none}
-.decision-row>details>summary::before{content:'▸';color:var(--muted)}.decision-row>details[open]>summary::before{content:'▾'}
-.decision-rows .decision-date,.decision-facts .decision-date{font-size:13px;font-weight:400;color:var(--muted)}
+.decision-row>details>summary::before{content:'▸';color:var(--accent)}.decision-row>details[open]>summary::before{content:'▾'}
+.decision-rows .decision-date,.decision-facts .decision-date{font-size:13px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
 .decision-row .decision-title{font-weight:600;color:var(--text)}
 .decision-rows .question{flex:1 1 100%;min-width:0;order:2;color:var(--text);font-size:14px}
 .decision-rows .who,.decision-row .replaced,.decision-task{color:var(--muted);font-size:12px}
 .decision-rows .who{order:3}
 .decision-rows .stage-tag,.decision-facts .stage-tag{padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
-.decision-row .record{margin-top:10px}.decision-row .record h3{margin:10px 0 4px;font-size:14px}
+.decision-row .record{margin-top:10px;padding-top:2px;border-top:1px solid var(--glass-line)}.decision-row .record h3{margin:10px 0 4px;font-size:14px}
 .record-part :is(p,ul,ol),.record-context :is(p,ul,ol){margin:0 0 8px}
 .decision-relations{list-style:none;margin:0 0 8px;padding:0;font-size:13px}.decision-relations .type{color:var(--muted)}
 .fold>summary{cursor:pointer;color:var(--muted);margin:8px 0;font-size:13px}
 .detail.full{max-width:none}
+.detail:has(>.record-part){padding:20px 24px;background:color-mix(in srgb,var(--panel) 94%,transparent);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
+@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
+.decision-rows>li{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(90px,100%)}
+.decision-rows>li:nth-child(even){animation-range:entry min(24px,25%) entry min(114px,100%)}
+}}
 `;
 
 // DH-1228's Decisions view (DH-1256): it reads decisions through the page's verified task script. A missing decision

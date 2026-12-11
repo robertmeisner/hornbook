@@ -1916,7 +1916,7 @@ test('restart: a repaired task at REVIEW, its head not yet rechecked, still gets
   assert.equal(rechecks().length, 1, p.lines.join('\n'));
 });
 
-test('confirm: a clean recheck of the repaired head is confirmed by its digest; one with a new finding is named once and not confirmed', async () => {
+test('confirm: a recheck of the repaired head with no selected finding is confirmed by its digest, also one with a new blocker (DH-1865)', async () => {
   const flow = async (proposals) => {
     const lanes = conflictLanes([at(20)], { stages: { 'DH-5': 'REVIEW' }, proposals });
     await lanes.cycle();
@@ -1937,10 +1937,8 @@ test('confirm: a clean recheck of the repaired head is confirmed by its digest; 
 
   const found = await flow({ 'new-run-2': { newFindings: [{ id: 'N1', severity: 'blocker', text: 'the merge drops a check' }] } });
   assert.equal(found.recheck, 'new-run-2');
-  assert.deepEqual(found.confirms(), []);
-  const named = found.needs();
-  assert.equal(named.length, 1, found.p.lines.join('\n'));
-  assert.match(named[0], /new-run-2 of DH-5.*0 selected and 1 new finding/);
+  assert.deepEqual(found.confirms(), ['confirm new-run-2 sha-new-run-2'], found.p.lines.join('\n'));
+  assert.deepEqual(found.needs(), [], found.p.lines.join('\n'));
 });
 
 test('restart: a recheck of the repaired head already confirmed (the task is back at VERIFY) is not confirmed again', async () => {

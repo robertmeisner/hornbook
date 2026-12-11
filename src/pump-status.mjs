@@ -12,7 +12,7 @@ import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { workflowSteps } from './archon.mjs';
 import { statePath } from './names.mjs';
 import { profileAdmission } from './launch-admission.mjs';
-import { hbDrift, hbState, projectIo, pump, pumpLock } from './pump.mjs';
+import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
@@ -135,12 +135,17 @@ export function observePump(project, actor, options = {}) {
 
   const observedLock = async (...args) => {
     const release = await lock(...args);
-    const previous = readPumpStatus(project)?.lastOutput;
+    const prior = readPumpStatus(project);
+    const previous = prior?.lastOutput;
     const at = now();
     status = {
       schema: 1, pid: process.pid, actor: actor ?? null, release: null, startedAt: at, intervalMs: options.intervalMs ?? null,
       limit: continuous ? null : options.once ? 1 : options.cycles ?? null, cycle: 0, phase: 'starting', phaseAt: at, lastCycleAt: null,
       lastOutput: previous && typeof previous === 'object' && previous.kind && previous.ref ? previous : null,
+      // DH-1758: how the pump was started (builds from the ledger when not named, set by io.max), and when it last
+      // warned that landing is the bottleneck, carried like lastOutput so a restarted pump keeps the daily rhythm.
+      builds: options.builds ?? null, grooms: options.grooms ?? GROOMS, land: options.land === true,
+      flowWarnedAt: typeof prior?.flowWarnedAt === 'string' ? prior.flowWarnedAt : null,
       held: [], holdsRead: null, landingSince: null, endedReason: null, ...(profiled && { profile: options.profile }), ...(continuous && { continuous: true }),
     };
     write();
@@ -175,7 +180,9 @@ export function observePump(project, actor, options = {}) {
   };
 
   const wrapped = Object.create(io);
-  if (io.max) wrapped.max = (...args) => tap(io.max, io, args, () => {}, fail);
+  if (io.max) wrapped.max = (...args) => tap(io.max, io, args, (n) => { if (status && status.builds === null) write({ builds: n }); }, fail);
+  wrapped.flowWarnedAt = () => status?.flowWarnedAt ?? null;
+  wrapped.flowWarned = (at) => write({ flowWarnedAt: at });
   if (io.start) wrapped.start = (...args) => tap(io.start, io, args, (r) => { if (r?.run) output('run-started', r.run); });
   if (io.handoff) wrapped.handoff = (...args) => tap(io.handoff, io, args, (r) => { if (r?.state === 'started' && r.successor) output('run-started', r.successor); });
   if (io.holds) {

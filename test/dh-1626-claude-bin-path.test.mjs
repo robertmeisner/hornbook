@@ -1,7 +1,8 @@
-// DH-1626: the launch check finds the Claude Code executable in the order the Archon 0.17.2 provider uses
-// (CLAUDE_BIN_PATH, then claudeBinaryPath in its config, then <home>/.local/bin/claude), never on PATH (the pinned 0.18.0
-// also tries PATH last; following it is a DH-1802 follow-up), so a run
-// started from cron's minimal environment is refused before it starts instead of failing at its first Claude step.
+// DH-1626, DH-1806: the launch check finds the Claude Code executable in the order of the run's Archon engine: before
+// 0.18.0 (and with no engine given) the 0.17.2 order (CLAUDE_BIN_PATH, then claudeBinaryPath in its config, then
+// <home>/.local/bin/claude), never on PATH; from 0.18.0 the first claude on PATH last, when the home file is not a regular
+// file. So a run whose engine would find no Claude Code, as from cron's minimal environment, is refused before it starts
+// instead of failing at its first Claude step, and a run its engine can start is not refused.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +33,7 @@ function standIn(file) {
   return marker;
 }
 
-const check = ({ env, configFiles }) => agentCliProblem(STEPS, { env, configFiles, warn: (line) => assert.fail(`unexpected warning: ${line}`) });
+const check = ({ env, configFiles, engine }) => agentCliProblem(STEPS, { env, configFiles, engine, warn: (line) => assert.fail(`unexpected warning: ${line}`) });
 
 test('no override: a claude only on PATH, as in cron, is refused naming CLAUDE_BIN_PATH and the value to set', { skip }, () => {
   const s = setup();
@@ -79,4 +80,47 @@ test('configured: an executable named in Archon\'s config.yaml or .env is not ju
   const dotenv = setup();
   fs.writeFileSync(dotenv.configFiles[1], 'CLAUDE_BIN_PATH=/opt/claude/bin/claude\n');
   assert.equal(check(dotenv), null);
+});
+
+test('engine 0.18.0: a claude only on PATH is probed and the run goes', { skip }, () => {
+  const s = setup();
+  const onPath = path.join(s.dir, 'bin', 'claude');
+  const marker = standIn(onPath);
+  assert.equal(check({ ...s, engine: '0.18.0', env: { ...s.env, PATH: `${path.dirname(onPath)}:/usr/bin:/bin` } }), null);
+  assert.ok(fs.existsSync(marker), 'the claude on PATH was started');
+});
+
+test('engine 0.18.0: a home link to a missing file falls through to the claude on PATH, and is refused without one', { skip }, () => {
+  const s = setup();
+  const link = path.join(s.home, '.local', 'bin', 'claude');
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(path.join(s.dir, 'versions', '2.1.320'), link);
+  const onPath = path.join(s.dir, 'bin', 'claude');
+  const marker = standIn(onPath);
+  assert.equal(check({ ...s, engine: '0.18.0', env: { ...s.env, PATH: `${path.dirname(onPath)}:/usr/bin:/bin` } }), null);
+  assert.ok(fs.existsSync(marker), 'the claude on PATH was started');
+  // With no claude on PATH the link keeps its own refusal.
+  const problem = check({ ...s, engine: '0.18.0' });
+  assert.match(String(problem), /cannot be started \(it is a link to .*2\.1\.320, which does not exist\)/);
+  assert.match(String(problem), /nothing launched/);
+});
+
+test('engine 0.18.0: with Claude Code nowhere the refusal says Archon looked in the home folder and on PATH', { skip }, () => {
+  const s = setup();
+  const problem = String(check({ ...s, engine: '0.18.0' }));
+  const home = path.join(s.home, '.local', 'bin', 'claude');
+  assert.ok(problem.includes(`looked at ${home} and on PATH`), problem);
+  assert.match(problem, /nothing launched/);
+  assert.match(problem, /Install Claude Code/);
+  assert.doesNotMatch(problem, /does not look on PATH/);
+});
+
+test('engine 0.17.2: a claude only on PATH is still refused with CLAUDE_BIN_PATH=<that path> suggested', { skip }, () => {
+  const s = setup();
+  const onPath = path.join(s.dir, 'bin', 'claude');
+  const marker = standIn(onPath);
+  const problem = String(check({ ...s, engine: '0.17.2', env: { ...s.env, PATH: `${path.dirname(onPath)}:/usr/bin:/bin` } }));
+  assert.ok(problem.includes(`CLAUDE_BIN_PATH=${onPath}`), problem);
+  assert.match(problem, /nothing launched/);
+  assert.ok(!fs.existsSync(marker), 'the claude on PATH was not started');
 });

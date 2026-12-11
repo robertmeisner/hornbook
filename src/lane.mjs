@@ -22,6 +22,7 @@ import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mj
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
+import { toolWaitLine, toolWaits } from './tools.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
 
@@ -253,6 +254,13 @@ function addTask(project, lane, task, lines, earlier = []) {
   const open = openIntegration(project, task);
   if (open) return skip(`it has an unfinished integration ${open.j.run ?? open.j.launch}; finish or close that first`);
   if (isAncestor(project, rh, base)) return skip(`the lane at ${short(base)} already contains its reviewed head ${short(rh)}`);
+  // A pin its own change moves to a tool version this machine lacks would leave the lane head unreleasable (DH-1901).
+  const release = readJson(path.join(releasePath(project, readActive(project).release), 'release.json'), null);
+  const waits = toolWaits(project, { target: base, head: rh, release });
+  if (waits.length) {
+    skip(waits.map(toolWaitLine).join('; '));
+    return { task, waiting: waits.map((w) => ({ task, ...w })) };
+  }
   const old = earlier.find((s) => s.task === task);
   // The old worktree is gone, so its merge is unreachable but still stored until git collects it.
   if (old?.base === base && old.reviewedHead === rh && sideOf(old) === bh && git(project, 'cat-file', '-e', `${old.merge}^{commit}`).ok
@@ -347,7 +355,9 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null) {
   if (lane.steps.length && onOrigin(project, lane, lines).k) throw new Error(`${lines.join('\n')}${lines.length ? '\n' : ''}${on(lane)} holds lane commits; record their receipts with hb lane land --as <coordinator>, or give them up with hb lane drop --give-up <task> --as <coordinator>; nothing is added`);
   sound(lane);
   const before = lane.steps.length;
-  const left = tasks.map((task) => addTask(project, lane, task, lines, earlier)).filter((c) => c?.record);
+  const added = tasks.map((task) => addTask(project, lane, task, lines, earlier));
+  const left = added.filter((c) => c?.record);
+  const waiting = added.flatMap((c) => c?.waiting ?? []);
   // DH-1619: with no task on the lane nothing lands, so the conflicts this prep recorded take the empty-lane route.
   if (!lane.steps.length) for (const c of left) {
     handOff(project, lane, { ...c, empty: true });
@@ -356,7 +366,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null) {
   const missing = tasks.filter((t) => !lane.steps.some((s) => s.task === t));
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   lines.push(`lane head ${short(head(lane))}: ${lane.steps.map((s) => s.task).join(' ') || 'no task'}${lane.steps.length ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, conflicts, lines };
+  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, conflicts, waiting, lines };
 }
 
 // shortcut: at most this many recheck runs at once, like LANE in src/pump.mjs; make it a setting when a project needs another.

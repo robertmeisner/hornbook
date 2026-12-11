@@ -32,7 +32,7 @@ import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
-import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { announceDownloads, enabledTools, installTool, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
 import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
@@ -487,12 +487,7 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   // Say what a first run will download, and where, before the first byte is fetched: a new project should not look
   // like a hang. Installed tools say nothing, and the announcements go to stderr so stdout stays machine-readable.
   const tools = enabledTools(release);
-  const missing = tools.filter(([name, tool]) => !toolInstalled(name, tool));
-  for (const [name, tool] of missing) {
-    const { asset, url, dir } = toolDownload(name, tool);
-    const bytes = await size(url);
-    announce(`hb: fetching ${name} ${tool.version}: ${asset.name}, ${bytes === null ? 'size unknown' : `${bytes} bytes`}, from ${url} to ${dir}`);
-  }
+  await announceDownloads(tools, announce, size);
   const done = {};
   for (const [name, tool] of tools) done[name] = await installTool(name, tool);
   // Providers belong to the selected engine's home (DH-1152): a matching receipt is reused, a community provider is left

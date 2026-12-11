@@ -17,6 +17,7 @@ import { withArchonHome } from './archon-home.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { toolWaitLine, toolWaits } from './tools.mjs';
 import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
@@ -35,7 +36,7 @@ export const REFUSALS = {
   'bad-merge-suffix': 'final', 'protected-target': 'final', 'route-changed': 'hold',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
   'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
-  closed: 'final',
+  closed: 'final', 'tool-not-installed': 'final',
 };
 // Refusals that leave the journal alone: no journal exists, another process owns it, or it is already final.
 const KEEP = new Set(['no-journal', 'lock-held', 'reconciled-already']);
@@ -279,6 +280,9 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);
     const target = rev(project, fetched.ref);
     const release = readActive(project).release;
+    // A pin the task's own change moves to a tool version this machine lacks: landing never downloads (DH-1901).
+    const waits = toolWaits(project, { target, head: d.reviewedHead, release: readJson(path.join(releasePath(project, release), 'release.json'), null) });
+    if (waits.length) throw new Refusal('tool-not-installed', `${task}: ${waits.map(toolWaitLine).join('; ')}; launch again once it is installed`);
     const checks = checksOf(project, release);
     const checkSetup = setupOf(project, release);
     if (!validSetup(checkSetup)) throw new Refusal('no-checks', `release ${release} has malformed checkSetup`);

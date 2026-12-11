@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { baseManifestPath } from './names.mjs';
-import { bareFileName, exists, readJson, run, sha256, storeDir } from './util.mjs';
+import { baseManifestPath, LOCK_NAMES } from './names.mjs';
+import { bareFileName, exists, git, readJson, run, sha256, storeDir } from './util.mjs';
 import { builderRoot } from './identity.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
@@ -72,6 +72,61 @@ export async function toolSize(url) {
     const length = res.ok ? Number(res.headers?.get?.('content-length')) : NaN;
     return Number.isInteger(length) && length > 0 ? length : null;
   } catch { return null; }
+}
+
+// One line per tool about to be downloaded, said before the first byte is fetched; an installed tool says nothing.
+export async function announceDownloads(tools, announce, size = toolSize) {
+  for (const [name, tool] of tools.filter(([n, t]) => !toolInstalled(n, t))) {
+    const { asset, url, dir } = toolDownload(name, tool);
+    const bytes = await size(url);
+    announce(`hb: fetching ${name} ${tool.version}: ${asset.name}, ${bytes === null ? 'size unknown' : `${bytes} bytes`}, from ${url} to ${dir}`);
+  }
+}
+
+// The pin file at a git ref, or null when the ref holds none or it does not parse.
+export function lockAt(project, ref) {
+  for (const name of LOCK_NAMES) {
+    const r = git(project, 'show', `${ref}:${name}`);
+    if (!r.ok) continue;
+    try { return JSON.parse(r.stdout); } catch { return null; }
+  }
+  return null;
+}
+
+// The release's enabled tools as a lock pins them: the release's entry (its bin and repo, which the lock does not hold)
+// with the lock's version, tag and assets. A tool the lock does not pin is left out.
+export const lockedTools = (release, lock) => enabledTools(release).flatMap(([name, tool]) => {
+  const c = lock?.components?.[name];
+  return c?.kind === 'tool' && c.version ? [[name, { ...tool, version: c.version, tag: c.tag, assets: c.assets }]] : [];
+});
+
+// The tool pins a task's own change moves to a version this machine lacks (DH-1901): the lock at `head` pins a version
+// the lock at the merge base of `target` and `head` does not, nor the lock at `target`, so a branch whose lock differs
+// only because the target moved waits for nothing. A missing lock or merge base gives no wait. Landing never downloads.
+export function toolWaits(project, { target, head, release }) {
+  const base = release && target && head ? git(project, 'merge-base', target, head) : { ok: false };
+  if (!base.ok) return [];
+  const [atBase, atHead, atTarget] = [base.stdout.trim(), head, target].map((ref) => lockAt(project, ref));
+  if (!atBase || !atHead || !atTarget) return [];
+  const pinned = (lock, name) => lock.components?.[name]?.version;
+  return lockedTools(release, atHead)
+    .filter(([name, tool]) => tool.version !== pinned(atBase, name) && tool.version !== pinned(atTarget, name) && !toolInstalled(name, tool))
+    .map(([tool, entry]) => ({ tool, version: entry.version, ref: head, entry }));
+}
+// The one wording of a wait, for lane prep, hornbook-integrate and the pump.
+export const toolWaitLine = (w) => `its change pins ${w.tool} ${w.version}, which is not installed on this machine; once its download is approved, hb tools --ref ${w.ref} downloads it`;
+
+// hb tools --ref: each enabled tool version the lock at `ref` pins and this machine lacks, downloaded into the same store
+// with the same checksum check. Nothing is activated and no provider is registered (activation does that). { name: path }.
+export async function installRefTools(project, ref, { release, announce = (line) => console.error(line), size = toolSize }) {
+  if (typeof ref !== 'string' || !ref || ref.startsWith('-')) throw new Error(`--ref needs a git ref, not ${JSON.stringify(ref)}`);
+  const lock = lockAt(project, ref);
+  if (!lock) throw new Error(`${ref} holds no readable ${LOCK_NAMES.join(' or ')}; nothing was downloaded`);
+  const tools = lockedTools(release, lock);
+  await announceDownloads(tools, announce, size);
+  const done = {};
+  for (const [name, tool] of tools) done[name] = await installTool(name, tool);
+  return done;
 }
 
 // Downloads go to a shared versioned store; PATH and global tools are left alone.

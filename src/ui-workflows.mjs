@@ -291,7 +291,8 @@ export function buildGraph({ definition, events, run, record, now }) {
     const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
     const kind = d.node?.kind ?? def.kind ?? (f.provider ? 'agent' : null);
-    const gate = gates.has(id) || def.kind === 'approval';
+    // DH-1839: the definition's `# hb:gate` makes a gate from the run's first second; the record's `gates` still count.
+    const gate = gates.has(id) || def.gate === true || def.kind === 'approval';
     const reason = state === 'failed' ? String(d.error ?? errors[id] ?? 'failed, with no error reported')
       : state === 'stopped' ? `the run ${run?.status}${cancel ? ` (${cancel})` : ''} while this step was running`
         : state === 'waiting' ? `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`

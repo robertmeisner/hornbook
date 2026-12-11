@@ -195,12 +195,12 @@ test('packed rows', () => {
   ];
   const html = renderFlow({ nodes }, 'run');
   const flow = html.slice(0, html.indexOf('<div class="time-chart"')), time = timeOf(html);
-  assert.match(flow, /<div class="lane" data-lane="Pack" style="--rows:2">/, 'in Flow the lane is as tall as its Flow rows');
+  assert.match(flow, /<div class="lane" data-lane="Pack" style="--rows:2;/, 'in Flow the lane is as tall as its Flow rows');
   const ids = ['long', 'p', 'q', 'r'];
   assert.equal(Math.max(...ids.map((id) => rowOf(barOf(flow, id), 'f'))), 1, 'Flow packs the lane into two rows');
   const rows = Math.max(...ids.map((id) => rowOf(timeBarOf(time, id), 't'))) + 1;
   assert.ok(rows > 2, `Time packs it into more rows (${rows})`);
-  assert.match(time, new RegExp(`<div class="lane" data-lane="Pack" style="--rows:${rows}">`), 'in Time the lane is as tall as its Time rows');
+  assert.match(time, new RegExp(`<div class="lane" data-lane="Pack" style="--rows:${rows};`), 'in Time the lane is as tall as its Time rows');
   // The Pack lane sits under Other's one row: an edge ends on the row of its own mode.
   assert.equal(edgeEnd(flow, 'p', 'q', 'flow'), 1 + rowOf(barOf(flow, 'q'), 'f') + 0.5, 'a Flow edge uses the Flow row');
   assert.equal(timeEdgeEnd(time, 'p', 'q'), 1 + rowOf(timeBarOf(time, 'q'), 't') + 0.5, 'a Time edge uses the Time row');
@@ -288,7 +288,8 @@ test('step card', () => {
   assert.match(renderStepCard(groom(), 'nope'), /No step named nope/, 'an unknown step is named');
 });
 
-// DH-1794: each step says its state in words on its Flow bar and its phone item; a bookkeeping mark in its hover text.
+// DH-1794: each step says its state in words on its Flow bar and its phone item; a mark (a bookkeeping or, DH-1839, a
+// skipped step) in its hover text.
 test('states in words', () => {
   const words = { completed: 'done', running: 'running now', waiting: 'waiting', failed: 'failed', stopped: 'stopped', skipped: 'skipped', pending: 'not yet' };
   const ids = Object.keys(words).map((_, i) => `s${i + 1}`);
@@ -298,13 +299,15 @@ test('states in words', () => {
   const phone = html.match(/<ol class="flow-list">([\s\S]*?)<\/ol>/)[1];
   const phoneOf = (id) => phone.slice(phone.lastIndexOf('<', phone.indexOf(`data-phone="${id}"`))).split(/<\/(?:a|div)>/)[0];
   Object.values(words).forEach((word, i) => {
-    assert.match(text(barOf(flowOf(html), ids[i])), new RegExp(`\\b${word}\\b`), `${ids[i]}'s Flow bar says ${word}`);
+    if (word !== 'skipped') assert.match(text(barOf(flowOf(html), ids[i])), new RegExp(`\\b${word}\\b`), `${ids[i]}'s Flow bar says ${word}`);
     assert.match(text(phoneOf(ids[i])), new RegExp(`\\b${word}\\b`), `${ids[i]}'s phone item says ${word}`);
   });
-  const mark = barOf(flowOf(html), 'tidy');
-  assert.match(mark, /title="tidy, not yet/, 'a bookkeeping mark carries its word in its hover text');
-  assert.ok(!text(mark).includes('not yet'), 'and shows only its sign');
-  assert.match(text(phoneOf('tidy')), /\bnot yet\b/, 'its phone item says its word');
+  for (const [id, word] of [['tidy', 'not yet'], ['s6', 'skipped']]) {
+    const mark = barOf(flowOf(html), id);
+    assert.match(mark, new RegExp(`class="flow-bar [^"]*\\bmark\\b[^>]*title="${id}, ${word}`), `${id} is a mark carrying its word in its hover text`);
+    assert.ok(!text(mark).includes(word), 'and shows only its sign');
+    assert.match(text(phoneOf(id)), new RegExp(`\\b${word}\\b`), `${id}'s phone item says its word`);
+  }
   assert.match(html, /<span class="sign-icon sign-running" title="running now">/, "an icon's hover text is its word");
 });
 
@@ -338,7 +341,7 @@ test('time block', () => {
   ];
   const html = renderTimeBlock({ nodes });
   assert.match(html, /Where the time went/);
-  const lanes = [...html.matchAll(/<li data-lane="([^"]+)">[\s\S]*?<span class="lt-time">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
+  const lanes = [...html.matchAll(/<li data-lane="([^"]+)"[^>]*>[\s\S]*?<span class="lt-time">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(lanes, [['Prepare', '1 min 00 s'], ['Writer', '3 min 00 s'], ['Check', '17 min 00 s']], 'time per lane');
   const lead = [...html.matchAll(/<p class="time-lead">([^<]*)<\/p>/g)].map((m) => m[1]);
   assert.equal(lead.length, 1, 'one line names the lane');

@@ -259,9 +259,9 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   // DH-1424: every step is a bar in its lane; a round that ran is a band; nothing is hidden behind a toggle.
   assert.ok(!body.includes('<details class="round') && !body.includes('Show all steps') && !body.includes('steps=all'), 'no round groups and no toggle');
   assert.deepEqual(bandRounds(chart), [1, 2, 3], 'each round that ran has its band');
-  // DH-1793: every step is drawn, the bookkeeping step `load` as a mark with its state.
+  // DH-1793: every step is drawn, the bookkeeping step `load` as a mark with its state; DH-1839: so is the skipped step.
   assert.deepEqual(drawnIds(chart).sort(), ids.slice().sort(), 'every step is drawn');
-  assert.deepEqual(markIds(chart), [['load', 'completed']], 'the bookkeeping step is a mark with its state');
+  assert.deepEqual(markIds(chart), [['load', 'completed'], ['synthesis-r1', 'skipped']], 'the bookkeeping and the skipped step are marks with their state');
   assert.equal(levelOf(chart, 'grill-structure-r1'), levelOf(chart, 'grill-risk-r1'), 'the two grills of a round, one dependency level, share one Flow column');
   for (const [before, after] of [['provenance', 'draft-r1'], ['draft-r1', 'grill-risk-r1'], ['grill-risk-r1', 'synthesis-r1'], ['synthesis-r1', 'draft-r2']]) {
     assert.ok(levelOf(chart, before) < levelOf(chart, after), `${before}'s column precedes ${after}'s, which depends on it`);
@@ -269,7 +269,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   for (const [node, icon] of [['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(barOf(chart, node), new RegExp(`class="sign-icon sign-${icon}"`), `${node} has its status icon`);
   assert.match(barOf(chart, 'synthesis-r1'), /data-state="skipped"/);
   // A bar is one line: duration, cost and the skip cause are on hover (its title), not in its text.
-  for (const node of ['synthesis-r1', 'grill-structure-r2']) assert.match(hover(barOf(chart, node)), /^duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
+  for (const node of ['synthesis-r1', 'grill-structure-r2']) assert.match(hover(barOf(chart, node)), /^(synthesis-r1, skipped · )?duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
   assert.ok(!face(barOf(chart, 'synthesis-r1')).includes('grill-risk-r1.output'), 'the raw skip condition is not in the bar');
   assert.match(hover(barOf(chart, 'synthesis-r1')), /its condition was false: \$grill-risk-r1\.output != &#39;clean&#39;/, 'the skip cause is on hover');
   assert.match(barOf(chart, 'provenance'), /<span class="gate" title="gate"><svg class="shield"/, 'a step the record lists as a gate has the shield icon');
@@ -318,7 +318,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   assert.match(chart, /<div class="cycle pos w" data-cycle="rounds"[^>]*>rounds · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
   assert.match(barOf(chart, 'verify'), /class="shield"/, 'a gate has the shield icon');
   assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.4321 · AI step, sonnet-resolved');
-  assert.equal(hover(barOf(chart, 'fix-r2')), 'duration 0 s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
+  assert.equal(hover(barOf(chart, 'fix-r2')), 'fix-r2, skipped · duration 0 s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(barOf(chart, 'fix-r2')).includes('output =='), 'the raw skip condition is not in the bar');
   assert.ok(markIds(chart).some(([id]) => id === 'provenance'), 'a completed script step that is no gate is a mark in the chart (DH-1793)');
   const oddRun = runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: oddDef.nodes.map((n) => n.id) });
@@ -357,7 +357,8 @@ test('run summary: a settled build run opens with its noun, task and round, its 
   assert.match(about('verify'), /gate: the run stops if it fails/, 'and a gate says what it does');
   assert.match(about('review-r1'), /^AI step\b/);
   assert.match(about('implement'), /^repeats, up to 15 passes/);
-  assert.match(about('fix-r2'), /^AI step\b.*its condition was false/, 'a skipped step gives its reason after its kind');
+  // DH-1839: a skipped step is a mark, whose hover text starts with its name and state.
+  assert.match(hover(barOf(body, 'fix-r2')), /^fix-r2, skipped · duration [^·]+ · cost [^·]+ · AI step\b.*its condition was false/, 'a skipped step gives its reason after its kind');
 });
 
 test('run summary: a failed, a waiting, an unknown workflow and a journal-only run', async (t) => {
@@ -790,7 +791,7 @@ test('recorded build, no console', async (t) => {
     // step provenance is a mark in the chart.
     const shown = NODE_IDS.filter((n) => !n.endsWith('-r3'));
     assert.deepEqual(drawnIds(body).sort(), shown.slice().sort(), `every defined step of a round that ran is drawn (console ${consoleUp ? 'up' : 'down'})`);
-    assert.deepEqual(markIds(body), [['provenance', 'completed']], 'the bookkeeping step is a mark in the chart');
+    assert.deepEqual(markIds(body), [['provenance', 'completed'], ['fix-r2', 'skipped']], 'the bookkeeping and the skipped step are marks in the chart');
     for (const n of shown) {
       const x = BUILD_STEPS[n];
       const bar = barOf(body, n);

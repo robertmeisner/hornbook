@@ -22,7 +22,7 @@ Choose a cohort to read its figures; name it when you raise a figure with the co
 
 ### What it shows
 
-Six tiles lead the page, before the Period and Cohort pickers: Median lead time, First-pass build rate, Median review rounds, Cost per task, Spend and Suite time. Each shows its name, its figure and its six-week line. Median lead time, First-pass build rate, Cost per task and Spend add one line under the figure with the previous figure and better (green), worse (red) or same, such as `was 4 h 42 min · worse`. Hover a tile for its details: its question (Are builds faster? Do more pass first time? Are they cheaper?), the current and previous value with the word lower, higher or same, its sample size and its six-week caption.
+Six tiles lead the page, before the Period and Cohort pickers: Median lead time, First-pass build rate, Median review rounds, Cost per task, Spend and Suite time. Each shows its name, its figure and its six-week line. Median lead time, First-pass build rate, Cost per task and Spend add one line under the figure with the previous figure and better (green), worse (red) or same, such as `was 4 h 42 min · worse`. Hover a tile for its details: its question (Are tasks done sooner? Do more pass first time? Are they cheaper?), the current and previous value with the word lower, higher or same, its sample size and its six-week caption.
 
 ### The rule
 

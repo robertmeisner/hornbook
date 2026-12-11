@@ -223,10 +223,10 @@ const problems = (sources) => {
 const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 // DH-1752: every cell names its column, so a narrow window shows each row as a card (the @container rule below).
 const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td data-label="${esc(head[i] ?? '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-const SET = 'set in the UI process';
-const NOT_SET = 'not set in the UI process';
+const SET = 'key found';
+const NOT_SET = 'key not found';
 const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', 'Pi runtime unavailable': 'bad', missing: 'bad', unavailable: 'bad', [NOT_SET]: 'bad', problem: 'bad' };
-const state = (text) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`);
+const state = (text, title) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`, title);
 const dash = '<span class="none">&mdash;</span>';
 const COMPUTING = 'being computed';
 const computing = `<span class="none">${COMPUTING}</span>`;
@@ -393,11 +393,15 @@ function routeCells(r, env) {
   const ready = READY_TEXT[kind][readiness(r, env)];
   const type = { 'api-key': 'API key', keyless: 'Keyless', cli: 'CLI sign-in' }[kind];
   if (kind === 'api-key' && r.provider === 'pi') notes.push('Pi runtime not probed');
+  // DH-1930: the hover on a key's label says where hb ui looked and what it means for runs.
+  const ref = plain(r.reference);
+  const title = kind !== 'api-key' ? '' : ready === SET ? `${ref} is set in the environment hb ui was started in. Its presence does not prove API access.`
+    : `${ref} is not set in the environment hb ui was started in. A run on this profile started where ${ref} is missing is refused before Archon starts.`;
   if (kind === 'cli' && plain(r.detail) && r.detail !== ready) notes.push(plain(r.detail));
   if (plain(r.reset)) notes.push(`resets ${when(r.reset)}`);
   const by = [r.provider, r.vendor].map(plain).filter(Boolean).join(' ');
   return [`<span class="type">${type}</span>${by ? ` <span class="none sub">${esc(by)}</span>` : ''}`, `<code class="route-ref">${esc(plain(r.reference))}</code>`,
-    `${state(ready)}${notes.length ? ` <span class="none sub">${esc(notes.join('; '))}</span>` : ''}`];
+    `${state(ready, title)}${notes.length ? ` <span class="none sub">${esc(notes.join('; '))}</span>` : ''}`];
 }
 
 // DH-1565: the first profile after the roster's default whose routes are all ready, none held by a quota reset after
@@ -645,7 +649,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> shows, read-only, how your work runs and how the harness is set up. How your work runs comes first: one line per job (Building, Reviewing, Fixing, Grooming and Settling findings) with its provider, model, effort, the account or key it signs in with and a ready or problem sign, under any problems in plain sentences that say what to do. The profile runs use is the one the newest run in the project's run journal names, else the roster's default when runs can select one; with neither, runs use the release's own mapping. A job's pick comes from that profile's mapping, else the release's mapping, else the release default, which Models labels for steps not listed. Accounts and keys lists the accounts hb signs in with and, in a table of their own, the keys, each named present or missing. Run profiles lists each profile's routes (an API key or a CLI sign-in), whether each is ready, and marks the profile recent runs use and the default; an API key is named set or not set in the UI process, which does not prove API access. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. "
+  help: "<strong>Setup</strong> shows, read-only, how your work runs and how the harness is set up. How your work runs comes first: one line per job (Building, Reviewing, Fixing, Grooming and Settling findings) with its provider, model, effort, the account or key it signs in with and a ready or problem sign, under any problems in plain sentences that say what to do. The profile runs use is the one the newest run in the project's run journal names, else the roster's default when runs can select one; with neither, runs use the release's own mapping. A job's pick comes from that profile's mapping, else the release's mapping, else the release default, which Models labels for steps not listed. Accounts and keys lists the accounts hb signs in with and, in a table of their own, the keys, each named present or missing. Run profiles lists each profile's routes (an API key or a CLI sign-in), whether each is ready, and marks the profile recent runs use and the default; an API key is named key found or key not found, as hb ui finds it in the environment it was started in, which does not prove API access; hover the label for what it means for runs. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. "
     + 'The words: a <dfn>job</dfn> is a kind of work a run does, such as building or reviewing, done by one workflow step. A <dfn>provider</dfn> is the service whose model does a step, such as claude, codex or pi. A <dfn>model</dfn> is the AI model the provider runs for a step, such as opus or sonnet. An <dfn>effort</dfn> is how hard the model thinks on a step, from low to high. An <dfn>account or key</dfn> is how hb signs in to a provider: an account signed in on this machine, or a key set in its environment. A <dfn>profile</dfn> is a named setup a run can choose, with its own accounts, keys and models. '
     + "Every time reads like 14 Dec 2026, 19:14 UTC. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. While hb doctor or the roles are still being read, a sliding bar, a clock of how long the read has run and a countdown to the next look show at the top and in each place that waits for hb doctor, and the page reloads itself every 5 seconds. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer; when the lookup needs sign-in it says how to check by hand. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal, ctx }) => {

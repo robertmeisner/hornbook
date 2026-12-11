@@ -23,7 +23,7 @@ export function byStage(tasks) {
 // DH-1653: whether an earlier readable project in `projects` reads the same backlog as `p`; an empty identity matches none.
 export const repeatsBacklog = (p, projects) => Boolean(p.backlog) && projects.find((q) => !q.error && q.backlog === p.backlog) !== p;
 export const badge = (text) => `<span class="badge">${esc(text)}</span>`;
-export const chip = (text, cls = 'stage-tag') => `<span class="${esc(cls)}">${esc(text)}</span>`;
+export const chip = (text, cls = 'stage-tag', title = '') => `<span class="${esc(cls)}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
 // DH-1765: one sign for every run verdict and step state: seven states, each with its class (`sign-<state>`, coloured by
 // the shared base style) and icon; a run's or step's own name picks its state, an unknown name shows as not yet.
 export const SIGNS = { done: '✓', running: '◌', paused: '⏸', failed: '✕', stopped: '■', skipped: '⊘', 'not-yet': '○' };

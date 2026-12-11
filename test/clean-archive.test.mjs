@@ -25,13 +25,14 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
 Object.assign(process.env, { HB_HOME: HOME, NODE_OPTIONS: `--require="${SHIM.replaceAll('\\', '/')}"` });
 delete process.env.HB_READONLY;
 
-// One project for the file: DH-1 DONE, DH-2 IMPLEMENTING on the fetched ledger.
+// One project for the file: DH-1 DONE, DH-2 IMPLEMENTING and DH-3 CLOSED on the fetched ledger.
 const { project } = makeProject();
 task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
 const md = path.join(TEST_TMP, 'backlog.md');
-fs.writeFileSync(md, '## DH-1: Done\n\n- **Outcome:** shipped.\n\n## DH-2: Open\n\n- **Outcome:** in flight.\n');
+fs.writeFileSync(md, '## DH-1: Done\n\n- **Outcome:** shipped.\n\n## DH-2: Open\n\n- **Outcome:** in flight.\n\n## DH-3: Closed\n\n- **Outcome:** not needed.\n');
 const main = git(project, 'rev-parse', 'HEAD');
-task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-2=claude:coord,hb/task/DH-2,${main}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--stage', 'DH-3=READY', '--claim', `DH-2=claude:coord,hb/task/DH-2,${main}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+task(project, ['close', 'DH-3', '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: 'human:robert' });
 fs.mkdirSync(statePath(project, 'releases/test'), { recursive: true });
 fs.writeFileSync(statePath(project, 'active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(statePath(project, 'releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
@@ -173,4 +174,23 @@ test('a failed archive write keeps the worktree and reports it failed', () => {
   assert.ok(find(r.failed, dir), JSON.stringify(r));
   assert.ok(!find(r.removed, dir));
   assert.equal(fs.readFileSync(path.join(dir, 'left.txt'), 'utf8'), 'keep me\n');
+});
+
+// DH-1896: the listing reads CLOSED tasks too, so a closed task counts as finished like a DONE one.
+test('a CLOSED task\'s dirty worktree is archived and removed like a DONE task\'s; its task branch is kept as CLOSED', () => {
+  const dir = worktree('hb/hornbook-task-3009');
+  dirtyUp(dir);
+  git(project, 'branch', 'hb/task/DH-3', 'main');
+  setRuns([{ n: 9, dir, status: 'completed', verdict: 'passed', message: message('DH-3') }]);
+
+  const listed = cleanPlan(project, { archive: true });
+  assert.ok(find(listed.remove, dir), JSON.stringify(find(listed.keep, dir)));
+  assert.equal(listed.keep.find((i) => i.kind === 'branch' && i.name === 'hb/task/DH-3')?.reason, 'task DH-3 is CLOSED');
+
+  const r = cleanRemove(project, { archive: true, now: NOW });
+  assert.ok(find(r.removed, dir), JSON.stringify(r.failed));
+  assert.ok(!fs.existsSync(dir));
+  assert.ok(archived(NOW, dir, '.diff').startsWith(statePath(project, 'archive')), 'the change is saved under the archive');
+  assert.match(fs.readFileSync(archived(NOW, dir, '.diff'), 'utf8'), /\+untracked/);
+  assert.equal(git(project, 'rev-parse', '--verify', 'refs/heads/hb/task/DH-3'), main, 'the task branch stays');
 });

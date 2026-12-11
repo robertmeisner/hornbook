@@ -556,8 +556,7 @@ function shownGroup(docs, n) {
 
 function notice(docs, bound) {
   const left = `${docs.omitted ? `${docs.omitted} larger or surplus documents are left out. ` : ''}${bound ? `${bound} task- and issue-bound documents are left out of this list; search and each document's address still reach them.` : ''}`.trim();
-  return `<p class="lead">The project's committed Markdown, read-only.</p>
-${left ? `<p class="docs-left-out">${left}</p>\n` : ''}${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.</p>`)}`;
+  return `${left ? `<p class="docs-left-out">${left}</p>\n` : ''}${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.</p>`)}`;
 }
 
 const unavailable = (project, docs) => `<h1>Documents</h1>

@@ -559,7 +559,6 @@ async function setupView(project, readers, signal, now) {
   const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, rolesPart].map((render) => render(project, all));
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
 <nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
-<p class="lead">How the harness is set up for ${esc(project.name)}.</p>
 ${waiting.length ? `${REFRESH}${waitingFor('Some parts are still being computed', { since: Math.min(...waiting.map((s) => s.since)), now, cls: 'note' })}\n` : ''}<div class="setup">
 ${parts.map((p) => p.html).join('\n')}
 ${sourcesFold(project, parts)}

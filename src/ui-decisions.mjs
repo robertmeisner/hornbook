@@ -113,7 +113,6 @@ function decisionsView(project, data, loading) {
   const folded = earlier.length ? details(`Earlier decisions (${earlier.length})`, wrap(rows(earlier).join(''))) : '';
   const notes = data.unavailable.map((u) => `<li>${esc(u)}</li>`);
   return `<h1>Decisions</h1>${howLink(project.key, 'decisions', 'decisions')}
-<p class="lead">What waits for a decision, then what the project has decided; decisions are made in chat, not on this page.</p>
 <div class="detail full">
 ${waitingSection(project, loading)}
 <section><h2>Project decisions</h2>${list}${folded}</section>

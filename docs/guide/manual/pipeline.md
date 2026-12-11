@@ -8,7 +8,7 @@ The view only reads: it reads the task list and the lane state files under the p
 
 ### What it shows
 
-The stage strip, the same as on the project's Overview: one tile per open [stage](glossary.md#stage) from IDEA to ACCEPTANCE with its task count; done and closed tasks are left out. The stages where work is in flight, REFINING to ACCEPTANCE, each carry a bar scaled to the largest of their counts, and the fullest of them says `piles up here`. Each tile is a link to that stage's column on the Tasks board.
+See where the tasks stand, what the open lane holds and which reviewed tasks wait to land. The stage strip, the same as on the project's Overview: one tile per open [stage](glossary.md#stage) from IDEA to ACCEPTANCE with its task count; done and closed tasks are left out. The stages where work is in flight, REFINING to ACCEPTANCE, each carry a bar scaled to the largest of their counts, and the fullest of them says `piles up here`. Each tile is a link to that stage's column on the Tasks board.
 
 ### The rule
 

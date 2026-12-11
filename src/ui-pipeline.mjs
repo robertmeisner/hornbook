@@ -10,8 +10,6 @@ import { stageStrip } from './ui-stage-strip.mjs';
 import { laneConflicts, laneState } from './lane.mjs';
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
 
-export const LEAD = 'See where the tasks stand, what the open lane holds and which reviewed tasks wait to land.';
-
 const idNumber = (id) => Number(/(\d+)$/.exec(id)?.[1] ?? Infinity);
 const when = (at) => (at ? `<time datetime="${esc(at)}">${esc(String(at).replace('T', ' ').slice(0, 16))} UTC</time>` : 'at a time not recorded');
 // DH-1887: how long ago a conflict left its task out, in the Tasks board's age form, the exact UTC time on hover.
@@ -98,14 +96,13 @@ export function pipelineView(project, { read, now }) {
   try { state = laneState(project.dir); } catch (e) { state = { lane: null, problem: String(e?.message ?? e).split('\n')[0] }; }
   const conflicts = laneConflicts(project.dir, { now });
   return `<h1>Pipeline</h1>${howLink(project.key, 'pipeline', 'pipeline')}
-<p class="lead">${LEAD}</p>
 ${stagesPanel(project.key, tasks)}
 ${lanePanel(project.key, state)}
 ${verifyPanel(project.key, tasks, state, conflicts, now)}`;
 }
 
 export const PIPELINE_VIEW = {
-  id: 'pipeline', label: 'Pipeline', manual: 'pipeline', style: PIPELINE_STYLE, lead: LEAD, keepOnSwitch: true,
+  id: 'pipeline', label: 'Pipeline', manual: 'pipeline', style: PIPELINE_STYLE, keepOnSwitch: true,
   icon: '<svg class="icon pipeline" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3" cy="8" r="1.8"/><circle cx="8" cy="8" r="1.8"/><circle cx="13" cy="8" r="1.8"/><path d="M4.8 8h1.4M9.8 8h1.4"/></svg>',
   help: '<strong>Pipeline</strong> draws where the tasks stand: the Overview\'s stage strip, each count linking its Tasks column, '
     + "the open lane's tasks on one track with those it left out beside it, and the reviewed tasks waiting at VERIFY, ready or grouped by the files they conflict on. "

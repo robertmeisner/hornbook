@@ -266,12 +266,12 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const id = (m) => `flow-${key}-${m}`;
   const wall = timeLayout.wall;
   const time = timed ? `<input type="radio" class="flow-mode fm-time" name="flow-${key}" id="${id('time')}"><label class="fm-label" for="${id('time')}">Time</label>` : '';
-  const note = timed ? ` Time: each step starts when the steps it waited for end${wall ? `; wall time ${duration(wall)}` : ''}.` : '';
+  // DH-1846: the manual explains Flow and Time; the page keeps the run's wall time as one fact.
+  const note = timed && wall ? `<p class="muted flow-note">Wall time ${duration(wall)}</p>\n` : '';
   const off = timed ? '' : `<p class="muted time-off">Time unavailable: ${blank ? `${blank} of ${finished.length} finished steps recorded no duration` : 'no step recorded a duration'}</p>\n`;
   return `<div class="flow">
 <input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label>${time}
-<p class="muted flow-note">Flow: each column is one dependency level.${note}</p>
-${off}${drawing}
+${note}${off}${drawing}
 ${phone}${skipped}</div>`;
 }
 

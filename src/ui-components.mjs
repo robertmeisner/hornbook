@@ -52,6 +52,12 @@ export const criterionLine = (key, item, body = unwrap(markdown(key, item.text))
 // DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs).
 export const howLink = (key, page, anchor) => `<a class="how-link" href="/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}">How this works</a>`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
+// DH-1880: the shared parts the shell styles from tokens alone (docs/designs/ui-design-system.md, Parts). A panel with
+// its heading around trusted markup; a short uppercase label; a row of tabs, `items` as [href, text] pairs, the one
+// whose href is `current` marked for screen readers, `name` naming the row.
+export const panel = (title, html) => `<section class="panel"><h2>${esc(title)}</h2>${html}</section>`;
+export const label = (text) => `<span class="label">${esc(text)}</span>`;
+export const tabs = (name, items, current) => `<nav class="tabs" aria-label="${esc(name)}">${items.map(([href, text]) => `<a class="tab" href="${esc(href)}"${href === current ? ' aria-current="page"' : ''}>${esc(text)}</a>`).join('')}</nav>`;
 
 // DH-1319: readability helpers. A value never recorded is a dash whose title says why, not words in the cell.
 export const dash = (reason) => `<span class="dash" title="${esc(reason)}">—</span>`;

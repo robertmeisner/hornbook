@@ -49,7 +49,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // chroma, glass surfaces (--glass, --glass-2, --glass-line) over a drifting backdrop (--ground, the aura and streak
 // opacities, --grain-opacity) and a graded photo behind each view's title (--photo-opacity); GREEN and GREEN_DARK are
 // the DH-1328 green palette with its sidebar band, under Green only, where the glass is opaque and the backdrop is off.
-const COMMON = '--font-title:"Inter Tight",Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-text:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;--text-xs:12px;--text-sm:13px;--text-md:14px;--text-lg:17px;--text-xl:22px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--radius-sm:6px;--radius:12px;--radius-lg:18px;--radius-pill:999px;--shadow:var(--elev-1);--lift:var(--elev-2);--ok:var(--done);--ok-bg:var(--done-bg);--bad:var(--trouble-text);--bad-bg:var(--trouble-bg);--state-ok:var(--done);--state-ok-bg:var(--done-bg);--ease:cubic-bezier(.2,.8,.2,1);--drift:64s;--blur-glass:18px';
+const COMMON = '--font-title:"Inter Tight",Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-text:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;--text-xs:12px;--text-sm:13px;--text-md:14px;--text-lg:17px;--text-xl:22px;--weight-text:400;--weight-strong:600;--weight-title:700;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--radius-sm:6px;--radius:12px;--radius-lg:18px;--radius-pill:999px;--shadow:var(--elev-1);--lift:var(--elev-2);--ok:var(--done);--ok-bg:var(--done-bg);--bad:var(--trouble-text);--bad-bg:var(--trouble-bg);--state-ok:var(--done);--state-ok-bg:var(--done-bg);--ease:cubic-bezier(.2,.8,.2,1);--drift:64s;--blur-glass:18px';
 const LIGHT = '--bg:#f6f2fb;--panel:#ffffff;--panel-2:#f2ecf9;--line:#e4daf1;--text:#1a1430;--muted:#5e5677;--accent:#6b2bd9;--accent-soft:#efe5ff;--brand:#3a1670;--done:#09704a;--done-bg:#d8f5e8;--trouble:#c2185b;--trouble-text:#b0124f;--trouble-bg:#ffe1ec;--warn:#9a4d00;--warn-bg:#fff0d9;--elev-1:0 1px 2px rgba(46,20,96,.06);--elev-2:0 8px 24px rgba(66,32,140,.1);--elev-3:0 20px 48px rgba(66,32,140,.16);--dot:#6d6488;--ok-step:#eefaf4;--ok-step-line:#b7ebd3;--bad-step:#fff0f5;--glass:rgba(255,255,255,.72);--glass-2:rgba(246,240,252,.8);--glass-line:rgba(91,45,170,.14);--glass-hi:inset 0 1px 0 rgba(255,255,255,.85);--sheen:rgba(255,255,255,.6);--chroma-1:#ff5fa2;--chroma-2:#a78bfa;--chroma-3:#5ec8ff;--chroma-4:#ffb38a;--chroma:linear-gradient(100deg,#ff5fa2,#a78bfa 48%,#5ec8ff);--chroma-strong:linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490);--chroma-soft:linear-gradient(100deg,rgba(255,95,162,.16),rgba(167,139,250,.16) 50%,rgba(94,200,255,.16));--brand-text:linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490);--glow:0 8px 28px rgba(124,58,237,.18);--ca-1:rgba(255,46,136,.28);--ca-2:rgba(34,170,238,.28);--ground:linear-gradient(160deg,#fcf8ff,#f6f0fb 45%,#eef4fd);--aura-opacity:.55;--streak-opacity:.5;--grain-opacity:.05;--photo-opacity:.92';
 const DARK = '--bg:#07060e;--panel:#13111f;--panel-2:#1c1930;--line:#2c2846;--text:#f4f1ff;--muted:#b1aacb;--accent:#c6aaff;--accent-soft:#2a1d52;--brand:#ffc2e6;--done:#7cf0c4;--done-bg:#0e2a22;--trouble:#ff8fab;--trouble-text:#ff9db5;--trouble-bg:#3a1224;--warn:#ffc36e;--warn-bg:#33230b;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 10px 28px rgba(0,0,0,.5);--elev-3:0 22px 52px rgba(0,0,0,.6);--dot:#9a92b8;--ok-step:#0f2620;--ok-step-line:#1f5a45;--bad-step:#2b1220;--glass:rgba(19,17,31,.74);--glass-2:rgba(30,27,52,.72);--glass-line:rgba(255,255,255,.09);--glass-hi:inset 0 1px 0 rgba(255,255,255,.06);--sheen:rgba(255,255,255,.07);--chroma-1:#ff2e88;--chroma-2:#7c5cff;--chroma-3:#22d3ee;--chroma-4:#ffb347;--chroma:linear-gradient(100deg,#ff2e88,#7c5cff 48%,#22d3ee);--chroma-strong:linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490);--chroma-soft:linear-gradient(100deg,rgba(255,46,136,.18),rgba(124,92,255,.18) 50%,rgba(34,211,238,.18));--brand-text:linear-gradient(100deg,#ff7ac0,#c6aaff 50%,#67e8f9);--glow:0 10px 34px rgba(124,92,255,.28);--ca-1:rgba(255,46,136,.45);--ca-2:rgba(34,211,238,.45);--ground:linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12);--aura-opacity:.4;--streak-opacity:.55;--grain-opacity:.09;--photo-opacity:.82';
 const GREEN = '--bg:#ffffff;--panel:#ffffff;--panel-2:#f2f6f4;--line:#dfe6e3;--text:#0d1f1b;--muted:#52645f;--accent:#00463c;--accent-soft:#e3efeb;--brand:#e6f5c8;--band:#00463c;--band-soft:#0d5c4f;--band-line:#1f6a5d;--band-text:#ffffff;--band-muted:#b4d3ca;--done:#2f5d12;--done-bg:#e6f5c8;--trouble:#d9452f;--trouble-text:#c03a25;--trouble-bg:#fdebe7;--warn:#8a5a00;--warn-bg:#fff3d6;--elev-1:0 1px 2px rgba(13,31,27,.06);--elev-2:0 4px 12px rgba(13,31,27,.1);--elev-3:0 12px 32px rgba(13,31,27,.16);--dot:#5f716c;--ok-step:#f3faea;--ok-step-line:#cfe8ad;--bad-step:#fdf1ee;--glass:#ffffff;--glass-2:#f2f6f4;--glass-line:#dfe6e3;--glass-hi:0 0 0 transparent;--sheen:transparent;--chroma-1:#00463c;--chroma-2:#2f8f6f;--chroma-3:#7cc9a8;--chroma-4:#c9ec9a;--chroma:linear-gradient(100deg,#00463c,#2f8f6f);--chroma-strong:linear-gradient(100deg,#00463c,#00463c);--chroma-soft:linear-gradient(100deg,#e3efeb,#e3efeb);--brand-text:linear-gradient(100deg,#e6f5c8,#e6f5c8);--glow:0 4px 12px rgba(13,31,27,.1);--ca-1:transparent;--ca-2:transparent;--ground:#ffffff;--aura-opacity:0;--streak-opacity:0;--grain-opacity:0;--photo-opacity:0;--radius:10px;--radius-lg:14px';
@@ -184,8 +184,8 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .counter.unread{color:var(--muted)}
 .dash{color:var(--muted);cursor:help}
 details.more{margin:0 0 14px}
-details.more>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content}
-details.more[open]>summary{margin-bottom:6px}
+details.more>summary{cursor:pointer;color:var(--muted);font-size:var(--text-sm);width:max-content}
+details.more[open]>summary{margin-bottom:var(--space-2)}
 .release-banner{margin:0;padding:10px clamp(20px,3vw,32px);background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--line);font-weight:600}
 .release-banner code{font:13px var(--font-mono);overflow-wrap:anywhere}
 .release-banner .control{margin-left:4px}
@@ -200,7 +200,17 @@ td{overflow-wrap:break-word}
 td .task-link{white-space:nowrap;overflow-wrap:normal}
 h1{font-size:clamp(24px,1.2vw + 13px,30px);line-height:1.2;letter-spacing:-.02em;font-weight:700;margin:0 0 6px;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
 h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
-.badge{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:650;letter-spacing:0;vertical-align:middle}
+.badge{display:inline-block;margin-left:var(--space-2);padding:calc(var(--space-1) / 2) var(--space-2);border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--accent);font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:0;vertical-align:middle}
+/* DH-1880: the shared parts. Each takes its size, weight, spacing and corners from the tokens only; the helpers in
+   src/ui-components.mjs write their markup (docs/designs/ui-design-system.md, Parts). */
+.panel{margin:0 0 var(--space-5);padding:var(--space-4) var(--space-5);background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
+.panel>h2{margin:0 0 var(--space-3);font-size:var(--text-lg);font-weight:var(--weight-strong)}
+.label{display:block;margin:0 0 var(--space-1);font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.tabs{display:flex;flex-wrap:wrap;gap:var(--space-1);margin:0 0 var(--space-4);border-bottom:1px solid var(--glass-line)}
+.tab{padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm) var(--radius-sm) 0 0;color:var(--muted);font-size:var(--text-sm);font-weight:var(--weight-strong);text-decoration:none}
+.tab:hover{background:var(--glass-2);color:var(--text)}
+.tab[aria-current=page]{color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.task-link{font-size:var(--text-sm);font-weight:var(--weight-strong)}
 .lead{color:var(--muted);margin:0 0 22px}
 .crumb{font-size:13px;color:var(--muted);margin:0 0 14px}
 .crumb a{text-decoration:none;font-weight:550}
@@ -214,7 +224,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .chat-note{margin:14px 0 0;font-size:13px;color:var(--muted)}
 .ledger-more{margin:-14px 0 18px;color:var(--muted);font-size:12px}
 .ledger-more>summary,.fold>summary{cursor:pointer;color:var(--muted)}
-.fold>summary{margin:8px 0;font-size:13px}
+.fold>summary{margin:var(--space-2) 0;font-size:var(--text-sm)}
 .empty{color:var(--muted)}
 .empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--glass-line);border-radius:var(--radius-lg);background:var(--glass);color:var(--muted);text-align:center}
 .is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s ease-in-out infinite}
@@ -245,7 +255,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .card::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 35%,var(--sheen) 50%,transparent 65%);transform:translateX(-110%);transition:transform .7s var(--ease)}
 .card:hover{box-shadow:var(--lift),var(--glow);border-color:color-mix(in srgb,var(--accent) 45%,transparent);transform:translateY(-1px)}
 .card:hover::after{transform:translateX(110%)}
-.card .task-link{order:1;font-size:13px;font-weight:650;text-decoration:none}
+.card .task-link{order:1;text-decoration:none}
 .card .claimant{order:2;margin-left:auto;min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .card .task-title{order:3;flex:1 1 100%;font-weight:500;line-height:1.4}
 .card .stage-tag{order:4;padding:1px 8px;border-radius:999px;background:var(--glass-2);font-size:12px;color:var(--muted)}

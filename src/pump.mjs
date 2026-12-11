@@ -148,7 +148,8 @@ export function launchOutcomes(project) {
 //   interruptedAt?() -> Map(run id -> the ms time of its journal's interrupted line); optional, and without it every
 //   interrupted run is checked as before (DH-1866)
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
-//   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
+//   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
+//   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake)
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
 //   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
@@ -819,6 +820,22 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       let proposed = { ids: [], free: 0 };
       try { proposed = io.propose(builds - nb); } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
       noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
+      // A READY task passed over for a dependency is said once per wait (DH-1898); a dependency held from grooming or
+      // paused cannot move, so that one asks the coordinator to order the tasks. A wait changes no claim or start.
+      for (const w of proposed.waits ?? []) {
+        const list = w.list.join(', ');
+        if (!once(`ready-wait:${w.id}:${list}`)) continue;
+        let stuck = false;
+        for (const dep of w.list.map((item) => item.match(/^dependency (\S+)/)?.[1]).filter(Boolean)) {
+          let s = null;
+          try { s = io.status(dep); } catch { /* an unreadable status keeps the plain line */ }
+          const why = s?.groomHold ? `${dep} is held from grooming (${s.groomHold.reason})` : s?.condition === 'PAUSED' ? `${dep} is paused` : null;
+          if (!why) continue;
+          stuck = true;
+          need(`ready-wait:${w.id}:${dep}:${list}`, `${w.id} is READY and waits on ${dep}, which cannot move: ${why}; decide the order: override the dependency with hb task override ${w.id} --dependency ${dep} --reason <why>, or clear the hold or resume ${dep}`);
+        }
+        if (!stuck) tell(`ready-wait:${w.id}:${list}`, `${w.id} is READY and waits (${list}); this pump builds it once each dependency is DONE or overridden with hb task override ${w.id} --dependency <dep> --reason <why>`);
+      }
       for (const id of proposed.ids) {
         if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
         if (placeTaken()) break;
@@ -1410,6 +1427,15 @@ export function decisionOf(detail, id, interpretations = []) {
 }
 
 // The hb run a fresh start is: an explicit profile is its own option, so the run selects it exactly as a hand launch would.
+// The reply of hb task next --parallel --json as the pump reads it: the proposed ids, the free places, and the READY tasks
+// the claim checks passed over for a dependency (`<id>: dependency <dep> is <stage>[; ...]`). Other skipped lines (a task
+// not READY, no free slot, a claim or path refusal) are no waits, and a reply without skipped gives none (DH-1898).
+export function proposalOf(reply) {
+  const waits = (reply.skipped ?? []).filter((s) => s.reason?.startsWith(`${s.id}: dependency `))
+    .map((s) => ({ id: s.id, list: s.reason.slice(s.id.length + 2).split('; ') }));
+  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits };
+}
+
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
@@ -1489,7 +1515,7 @@ export function projectIo(project, actor) {
     },
     propose(n) {
       const p = taskScript(project, ['next', '--parallel', String(n), '--as', actor, '--no-fetch', '--json']);
-      return { ids: p.tasks.map((t) => t.id), free: p.free };
+      return proposalOf(p);
     },
     claim(id) {
       let claimed;

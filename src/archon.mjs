@@ -23,7 +23,7 @@ import { fillResumedSteps, transcriptFolderOf } from './transcript-usage.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
-import { PROTECTED_PROFILE_REFUSAL, continuationProfile, piChildVars, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
+import { PROTECTED_PROFILE_REFUSAL, continuationProfile, piChildVars, profileEnv, profileLine, profileRecord, resolveAccounts, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -48,7 +48,7 @@ import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundary
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
-import { custodyHold, custodyOf, resumableFailure, settlementHold } from './quota-failover.mjs';
+import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -1737,10 +1737,22 @@ async function observeQuotaStopLocked(project, runId, { read = archonJson, detai
   // A run that ended on a verified quota stop of a team that opted in to failover is claimed before anything settles it
   // (DH-1173). A run that is paused, or that the engine still reports as resumable, keeps its own recovery.
   const ended = history.findLast((h) => h.complete && String(h.occurrence).startsWith('failed:'));
-  if (ended && probe?.id === runId && probe.status === 'failed' && !resumableFailure(probe) && custodyOf(journalLines(project), runId)?.occurrence !== ended.occurrence && failoverOpted(project) === true && handoffBase(project, runId, probe).eligible) {
+  if (ended && probe?.id === runId && probe.status === 'failed' && !resumableFailure(probe) && custodyOf(journalLines(project), runId)?.occurrence !== ended.occurrence && failoverOpted(project) === true && canHandOff(project, runId, probe, ended)) {
     writeDeliveryLine(project, { run: runId, quotaCustody: { occurrence: ended.occurrence, state: 'held' }, at: now() });
   }
   return history;
+}
+
+// Whether the handoff could continue the stopped run (DH-1255): custody waits for a successor, so it is claimed only when the
+// handoff's own selection finds a later same-class profile; with none the stop settles as without the opt-in. A roster that
+// cannot be read now holds, as failoverOpted does.
+function canHandOff(project, runId, detail, entry) {
+  const base = handoffBase(project, runId, detail);
+  if (!base.eligible) return false;
+  let roster;
+  try { const release = activeRelease(project); roster = providerProfileFacts(release, releasePath(project, release.id), { parseNodes }); } catch { return true; }
+  const chain = chainOf(journalLines(project), runId);
+  return !!selectSuccessor({ roster, workflow: base.workflow, source: base.profile, entry, tried: chain.tried, exhausted: chain.exhausted, resolve: (id, profile) => resolveAccounts(id, profile, process.env) }).profile;
 }
 
 // Watches the status reads of a run that is going for a quota pause: each distinct pause is observed once, in the

@@ -16,6 +16,7 @@ import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
+import { placeRoster, roster } from './quota-failover-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -165,6 +166,42 @@ test('quota failed record', async () => {
   assert.ok(journal().some((r) => r.verdict === 'blocked' && !r.quotaStop));
   assert.deepEqual(record().quotaStops, [entry], 'the verdict record keeps the quota history');
 });
+
+// DH-1255: with failover on, a build's failed quota stop is held for a hand-off only while a later profile of its class can
+// take it over; with the class's only profile the stop settles as it does with failover off.
+for (const [ids, held] of [[['two-accounts'], false], [['two-accounts', 'second'], true]]) {
+  test(`quota failed build with failover on and ${ids.length} profile(s) of its class is ${held ? 'held for a hand-off' : 'settled'}`, async () => {
+    const rel = path.join(p, '.harness/releases/test');
+    const saved = Object.fromEntries([path.join(rel, 'release.json'), path.join(p, '.harness/active.json')].map((f) => [f, fs.readFileSync(f)]));
+    try {
+      placeRoster(rel, path.join(p, '.harness/active.json'), roster(true, ids));
+      fs.writeFileSync(JOURNAL, `${JSON.stringify({ run: UUID, launch: true, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' }, profile: PROFILE })}\n`);
+      provenance(PROFILE);
+      runs([row('failed', {
+        // The launch proof names the task; a message naming none keeps the settlement to the verdict (this project has no backlog).
+        workflow_name: 'hornbook-task', user_message: 'implement the change',
+        nodes: [node('implement', 'claude')],
+        events: [event('workflow_started', null), quotaFailed('implement', null), event('workflow_failed', null, { exit_reason: 'failed' })],
+      })]);
+      const [entry] = await observe();
+      assert.equal(entry.complete, true);
+      const custody = journal().filter((r) => r.quotaCustody).map((r) => r.quotaCustody);
+      assert.deepEqual(custody, held ? [{ occurrence: entry.occurrence, state: 'held' }] : []);
+      const checked = await checkRun(p, UUID, 'claude:wait');
+      if (held) {
+        assert.match(String(checked.recorded?.held ?? checked.held), /custody/);
+        assert.equal(journal().filter((r) => r.verdict).length, 0, 'a held stop writes no verdict');
+      } else {
+        assert.equal(checked.verdict, 'blocked');
+        assert.ok(journal().some((r) => r.verdict === 'blocked'), 'the stop settles with its verdict');
+      }
+    } finally {
+      for (const [f, bytes] of Object.entries(saved)) fs.writeFileSync(f, bytes);
+      fs.rmSync(path.join(rel, 'provider-profiles'), { recursive: true, force: true });
+      fs.rmSync(path.join(rel, 'provider-profiles.json'), { force: true });
+    }
+  });
+}
 
 test('quota incomplete record', async () => {
   // A verified quota failure whose provider has no account route in the launch proof.

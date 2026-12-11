@@ -18,9 +18,13 @@ export async function openBrowser(binary, { commandMs = 30000 } = {}) {
 
 // Draws url in a new tab at `width` (390 as a phone, else a desktop window) in the `scheme` colour scheme with reduced
 // motion, waits for its load and fonts, and returns the defects the three rules find in the drawn page.
-export function measure(browser, url, { width, scheme }) {
-  const features = [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }];
-  return shared.withPage(browser, url, { width, features }, ({ evaluate }) => evaluate(`(${defects})()`));
+export const measure = (browser, url, { width, scheme }) => inPage(browser, url, { width, scheme }, defects);
+
+// Draws url as measure does, with `motion` the prefers-reduced-motion value, and returns what `fn(arg)` gives inside the
+// drawn page (its value must be JSON; a promise is awaited).
+export function inPage(browser, url, { width, scheme, motion = 'reduce' }, fn, arg = null) {
+  const features = [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: motion }];
+  return shared.withPage(browser, url, { width, features }, ({ evaluate }) => evaluate(`(${fn})(${JSON.stringify(arg)})`));
 }
 
 // The three rules, run inside the drawn page; each defect is { rule, selector, detail }, one per rule and selector.

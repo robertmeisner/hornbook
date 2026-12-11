@@ -77,6 +77,16 @@ const ledger = {
     { id: 'DH-11', stage: 'READY', condition: null, parent: 'DH-10' },
     { id: 'DH-8', stage: 'DONE', condition: null },
   ] },
+  // DH-1917: hb task history rows, ledger-wide; gather keeps owner rejections dated in each period and the latest pause of a paused task.
+  history: { history: [
+    { task: 'DH-9', type: 'owner-decision', outcome: 'reject', at: '2026-10-20T09:00:00.000Z', reason: 'too old', returnTo: 'VERIFY' },
+    { task: 'DH-4', type: 'owner-decision', outcome: 'reject', at: '2026-11-03T09:00:00.000Z', reason: 'wrong outcome', returnTo: 'REFINING' },
+    { task: 'DH-6', type: 'checkpoint', outcome: null, at: '2026-11-05T09:00:00.000Z', reason: 'first hold' },
+    { task: 'DH-6', type: 'resume', outcome: null, at: '2026-11-06T09:00:00.000Z' },
+    { task: 'DH-2', type: 'owner-decision', outcome: 'reject', at: '2026-11-10T09:00:00.000Z', reason: 'missing docs', returnTo: 'IMPLEMENTING' },
+    { task: 'DH-8', type: 'owner-decision', outcome: 'accept', at: '2026-11-11T09:00:00.000Z' },
+    { task: 'DH-6', type: 'checkpoint', outcome: null, at: '2026-11-12T09:00:00.000Z', reason: 'waiting on the owner' },
+  ] },
 };
 
 function gather(fixture = ledger, extra = [], more = []) {
@@ -111,11 +121,13 @@ test('gather writes the counts of both periods from the journal and the ledger, 
   assert.deepEqual([cur.cost.usd, prev.cost.usd], [3.75, 4]);
   assert.deepEqual(cur.runs.byWorkflow.map((w) => [w.workflow, w.runs, w.passed, w.usd]).sort(),
     [['hornbook-conflict', 1, 1, 0.25], ['hornbook-groom', 1, 1, 0.5], ['hornbook-task', 2, 1, 3]]);
-  assert.deepEqual(evidence.now, { pausedTasks: ['DH-6'], stalledNow: ['DH-7'] }, 'the parent DH-10 is not stalled');
+  assert.deepEqual(evidence.now, { pausedTasks: [{ task: 'DH-6', reason: 'waiting on the owner', since: '2026-11-12T09:00:00.000Z' }], stalledNow: ['DH-7'] }, 'the parent DH-10 is not stalled');
+  assert.deepEqual(cur.rejectedTasks, [{ task: 'DH-2', at: '2026-11-10T09:00:00.000Z', reason: 'missing docs', returnTo: 'IMPLEMENTING' }]);
+  assert.deepEqual(prev.rejectedTasks, [{ task: 'DH-4', at: '2026-11-03T09:00:00.000Z', reason: 'wrong outcome', returnTo: 'REFINING' }]);
   assert.ok(Object.values(evidence.sources).every((s) => s.read), JSON.stringify(evidence.sources));
 
   // Only read commands, each on the named project, as JSON.
-  assert.deepEqual(calls.map((c) => c.slice(0, c[0] === 'task' ? 2 : 1).join(' ')).sort(), ['metrics', 'runs', 'runs', 'task list']);
+  assert.deepEqual(calls.map((c) => c.slice(0, c[0] === 'task' ? 2 : 1).join(' ')).sort(), ['metrics', 'runs', 'runs', 'task history', 'task list']);
   for (const c of calls) assert.deepEqual(c.slice(-3), ['--json', '--project', project]);
   assert.deepEqual(calls.find((c) => c[0] === 'metrics').slice(1, 5), ['--since', CUR.since, '--until', CUR.until]);
   assert.deepEqual(calls.filter((c) => c[0] === 'runs').map((c) => c.slice(2, 6)), [['--days', '7', '--end', '2026-11-14'], ['--days', '7', '--end', '2026-11-07']]);
@@ -133,6 +145,15 @@ test('each period says how complete each hb metrics count is, and the definition
   assert.match(evidence.definitions.paused, /run pauses/);
   assert.match(evidence.definitions.paused, /now\.pausedTasks/);
   assert.match(evidence.definitions.needsCoordinator, /person alone holds/);
+});
+
+test('a count summed from a partial row with a value and an empty unavailable cohort row is partial, not unavailable (DH-1917)', () => {
+  const rows = [row('reliability.timeLost', 60000, {}, { sourceCoverage: 'partial' }), row('reliability.timeLost', null, {}, { cohort: 'b', sourceCoverage: 'unavailable' })];
+  const { r, evidence } = gather({ ...ledger, metrics: { schemaVersion: 2, projects: [{ project: 'fixture', current: { ...CUR, rows }, previous: { ...PREV, rows: [] } }] } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(evidence.current.time.timeLostMs, 60000);
+  assert.equal(evidence.current.coverage.timeLostMs, 'partial');
+  assert.equal(evidence.previous.coverage.timeLostMs, 'unavailable');
 });
 
 test('a self-test run blocked as designed is a probe block, not a failed run; any other self-test block still fails (DH-1662)', () => {
@@ -169,8 +190,15 @@ test('a source hb cannot read is named and leaves its fields empty; the step sti
   assert.equal(r.status, 0, r.stderr);
   assert.equal(evidence.sources.taskList.read, false);
   assert.match(r.stdout, /not read: taskList/);
-  assert.deepEqual(evidence.now, { pausedTasks: [], stalledNow: null });
+  assert.deepEqual(evidence.now, { pausedTasks: null, stalledNow: null });
   assert.equal(evidence.current.tasks.accepted, 3);
+
+  // DH-1917: without the history the rejections are unknown and a paused task's reason and start are null.
+  const noHistory = gather({ ...ledger, history: null });
+  assert.equal(noHistory.r.status, 0, noHistory.r.stderr);
+  assert.equal(noHistory.evidence.sources.taskHistory.read, false);
+  assert.deepEqual([noHistory.evidence.current.rejectedTasks, noHistory.evidence.previous.rejectedTasks], [null, null]);
+  assert.deepEqual(noHistory.evidence.now.pausedTasks, [{ task: 'DH-6', reason: null, since: null }]);
 });
 
 test('gather refuses a missing or malformed period instead of reading a clock', () => {

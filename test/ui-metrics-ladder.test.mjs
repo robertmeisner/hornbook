@@ -125,14 +125,14 @@ const cells = (html) => html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
 test('#6 the ladder reads a rate as a percentage and money as dollars with cents', async () => {
   const html = await render(readerOf(defaultReport(), [big]).read, 'provider');
   const row = cells(html);
-  assert.match(row, /<td><strong>93 %<\/strong> <span class="meta">sample 166<\/span><\/td>/, `the first-pass rate reads as a percentage: ${row}`);
+  assert.match(row, /<td><strong>93%<\/strong> <span class="meta">sample 166<\/span><\/td>/, `the first-pass rate reads as a percentage: ${row}`);
   assert.match(row, /<td><strong>\$643\.70<\/strong> <span class="meta">sample 166<\/span><\/td>/, 'the step cost reads as dollars with cents');
   assert.ok(!html.includes('0.9307228915662651') && !html.includes('643.704627'), 'neither raw number appears in the page');
 });
 
-test('#7 the ladder reads tokens with thousands separators and a wall time in minutes', async () => {
+test('#7 the ladder reads tokens short with the exact count on hover and a wall time in minutes', async () => {
   const row = cells(await render(readerOf(defaultReport(), [big]).read, 'provider'));
-  assert.match(row, /input <strong>1,174,792,072<\/strong> <span class="meta">sample 166<\/span>/, `the step input reads with separators: ${row}`);
+  assert.match(row, /input <strong><span title="1,174,792,072 tokens">1\.2B<\/span><\/strong> <span class="meta">sample 166<\/span>/, `the step input reads short, its exact count on hover: ${row}`);
   assert.match(row, /<td><strong>21 min<\/strong> <span class="meta">sample 166<\/span><\/td>/, 'the median run wall time reads in minutes');
   assert.match(row, /<td><strong>0<\/strong> <span class="unit">findings<\/span>/, 'a count stays a whole number with its unit');
 });

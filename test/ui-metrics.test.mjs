@@ -193,10 +193,10 @@ test('ladder case: the effort, class and provider views are separate and labelle
       assert.deepEqual(reader.calls.at(-1), call, `${tail} reads its own view with the default selection`);
       assert.match(body, /<th colspan="4">Quality<\/th><th colspan="4">Cost<\/th><th>Time<\/th>/, 'quality sits beside cost and time');
       for (const head of ['First-pass build rate', 'Median review rounds', 'Blocker findings', 'Rework', 'Step USD', 'Run USD', 'Step tokens', 'Run tokens', 'Median run wall time']) assert.ok(body.includes(`<th>${head}</th>`), `${tail} shows ${head}`);
-      assert.match(body, /<strong>50 %<\/strong> <span class="meta">/);
+      assert.match(body, /<strong>50%<\/strong> <span class="meta">/);
       assert.match(body, /<strong>\$1\.75<\/strong> <span class="meta">/, 'step USD reads as dollars with cents (DH-1808)');
-      assert.match(body, /input <strong>1,000<\/strong> <span class="meta">sample 5<\/span>/);
-      assert.match(body, /<strong>2\.0 min<\/strong> <span class="meta">/);
+      assert.match(body, /input <strong><span title="1,000 tokens">1\.0k<\/span><\/strong> <span class="meta">sample 5<\/span>/);
+      assert.match(body, /<strong>2 min 00 s<\/strong> <span class="meta">/);
       assert.match(body, /<span class="gap">missing<\/span> <span class="meta">sample 2<\/span>/, 'a value the report leaves null is named missing');
       assert.match(body, /1 unknown run, 0 unknown tasks, 3 mixed tasks and 2 runs outside the selection/);
       assert.match(body, /from runs\.jsonl, each run-record\.json and the pinned ledger/);
@@ -469,12 +469,12 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
     // DH-1747: the Spend tile joins the five, before Suite time.
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
     const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span>(?:<span class="tile-change">|<figure|$)/)[1];
-    assert.equal(value('Median lead time'), '2.5 h');
-    assert.equal(value('First-pass build rate'), '64 %', 'the whole-cohort row, not the release row');
+    assert.equal(value('Median lead time'), '2 h 30 min');
+    assert.equal(value('First-pass build rate'), '64%', 'the whole-cohort row, not the release row');
     assert.equal(value('Median review rounds'), '1.1');
     assert.equal(value('Cost per task'), '$7.10');
     assert.equal(value('Spend'), '$35.50', "the cohort's whole task.usd row, not a node row");
-    assert.equal(value('Suite time'), '7.5 min', "the project's full-suite row, not the cohort's build-side one");
+    assert.equal(value('Suite time'), '7 min 30 s', "the project's full-suite row, not the cohort's build-side one");
     assert.match(tile(top, 'Suite time'), /the project&#39;s full-suite time/);
 
     const other = dash((await settled(at(`/p/shop/metrics?cohort=${encodeURIComponent(SONNET)}`))).body);
@@ -510,7 +510,7 @@ test('dashboard charts: a line chart with both periods and the five newest relea
     assert.equal(bars.match(/<span class="bar" /g)?.length, 3, 'one bar per hornbook-task step row of the cohort');
     const labels = [...bars.matchAll(/<li><span class="axis">([^<]+)<\/span><span class="bar-row">/g)].map((m) => m[1]);
     assert.deepEqual(labels, ['implement', 'review', 'fix'], 'longest first, each name on its own line above its bar');
-    assert.deepEqual([...bars.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['10 min', '2.0 min', '30 s']);
+    assert.deepEqual([...bars.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['10 min 00 s', '2 min 00 s', '30 s']);
   });
 });
 
@@ -613,8 +613,8 @@ test('dashboard comparison: the provider view by effort, a pending read leaves t
     const block = top.slice(top.indexOf('<section class="dash-panel compare">'));
     assert.match(block, /<h3>Model comparison<\/h3><p class="subtitle">Frontier class · High effort<\/p>/);
     assert.match(block, /<th>Model<\/th><th>Pass rate<\/th><th>Review rounds<\/th><th>Time<\/th><th>Tokens<\/th>/);
-    assert.match(block, /<th scope="row">claude\/claude-opus-5-5<\/th><td>64 %<\/td><td>2<\/td><td>2\.0 min<\/td><td>1,860,000<\/td>/);
-    assert.match(block, /claude\/claude-opus-4-9<\/th><td>50 %<\/td>/);
+    assert.match(block, /<th scope="row">claude\/claude-opus-5-5<\/th><td>64%<\/td><td>2<\/td><td>2 min 00 s<\/td><td><span title="1,860,000 tokens">1\.9M<\/span><\/td>/);
+    assert.match(block, /claude\/claude-opus-4-9<\/th><td>50%<\/td>/);
   });
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -775,8 +775,8 @@ test('dashboard questions: three tiles keep their question in the hover text and
     // the figure was and whether the change is better or worse.
     for (const [label, question, finding, line] of [
       // DH-1747: a lower pass rate is worse; the same lead time is neither better nor worse.
-      ['First-pass build rate', 'Do more pass first time?', /^25 % now, 50 % before · lower, worse$/, 'was 50 % · <span class="worse">worse</span>'],
-      ['Median lead time', 'Are builds faster?', /^2\.5 h now, 2\.5 h before · same$/, 'was 2.5 h · same'],
+      ['First-pass build rate', 'Do more pass first time?', /^25% now, 50% before · lower, worse$/, 'was 50% · <span class="worse">worse</span>'],
+      ['Median lead time', 'Are builds faster?', /^2 h 30 min now, 2 h 30 min before · same$/, 'was 2 h 30 min · same'],
       ['Cost per task', 'Are they cheaper?', /^missing now, \$5\.00 before$/, 'was $5.00'],
     ]) {
       const html = tile(top, label);
@@ -936,10 +936,10 @@ test('trend direction and releases: the first-to-last change in one word with it
     const top = dash((await trended(at('/p/shop/metrics'))).body);
     const finding = (label) => trendOf(tile(top, label)).finding;
     // DH-1747: each caption keeps its direction word and says whether it is better or worse for that tile.
-    assert.match(finding('Median lead time'), /\blower \(-25 %\), better,/, 'four hours to three is 25 % lower, and better');
+    assert.match(finding('Median lead time'), /\blower \(-25%\), better,/, 'four hours to three is 25 % lower, and better');
     assert.match(finding('Median lead time'), /4 of 6 weeks/);
-    assert.match(finding('First-pass build rate'), /\bhigher \(\+25 %\), better,/, '0.4 to 0.5 is 25 % higher, and better');
-    assert.match(finding('Median review rounds'), /\bsame \(0 %\),/);
+    assert.match(finding('First-pass build rate'), /\bhigher \(\+25%\), better,/, '0.4 to 0.5 is 25 % higher, and better');
+    assert.match(finding('Median review rounds'), /\bsame \(0%\),/);
     assert.ok(!/better|worse/.test(finding('Median review rounds')), 'the same is neither better nor worse');
     assert.match(finding('Cost per task'), /\bhigher \(from zero\), worse,/, 'a first value of zero gives no percent; a higher cost is worse');
     assert.ok(!/%/.test(finding('Cost per task')), `no percent from zero: ${finding('Cost per task')}`);

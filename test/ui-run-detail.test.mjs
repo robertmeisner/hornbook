@@ -47,14 +47,14 @@ test('tools: per-step counts, failures and durations equal the extraction, with 
   const impl = stepRow(f.detail, 'implement');
   assert.match(impl, /<td class="num">4<\/td><td class="num">1<\/td>/, 'equal recorded total: no difference shown');
   const codex = stepDetail(f.detail, 'review');
-  assert.ok(codex.includes('<tr data-tool="git"><td>git</td><td class="num">1</td><td class="num">0</td><td class="num">2.0 s</td><td class="num">—</td></tr>'));
-  assert.ok(codex.includes('<tr data-tool="npm test"><td>npm test</td><td class="num">1</td><td class="num">1</td><td class="num">5.0 s</td>'));
+  assert.ok(codex.includes('<tr data-tool="git"><td>git</td><td class="num">1</td><td class="num">0</td><td class="num">2 s</td><td class="num">—</td></tr>'));
+  assert.ok(codex.includes('<tr data-tool="npm test"><td>npm test</td><td class="num">1</td><td class="num">1</td><td class="num">5 s</td>'));
   assert.match(codex, /<td class="num"><span class="dash" title="no call of this tool was timed">—<\/span><\/td><td class="num">1 not measured<\/td>/, 'the unterminated command has no duration');
   for (const line of ['git status --short', 'npm test -- test/a.test.mjs', `cat ${f.main.art}/notes/plan.md`]) assert.ok(codex.includes(`<code>${line}</code>`), line);
   const claude = stepDetail(f.detail, 'implement');
   for (const name of ['Read', 'Skill', 'git', 'npm test']) assert.ok(claude.includes(`<tr data-tool="${name}">`), name);
   for (const name of ['Read', 'Bash', 'Skill']) assert.ok(claude.includes(`<li data-call="${name}"`), `${name} is named in the call list`);
-  assert.ok(claude.includes('<tr data-tool="Read"><td>Read</td><td class="num">1</td><td class="num">1</td><td class="num">1.0 s</td>'), 'the blocked read failed');
+  assert.ok(claude.includes('<tr data-tool="Read"><td>Read</td><td class="num">1</td><td class="num">1</td><td class="num">1 s</td>'), 'the blocked read failed');
   assert.ok(claude.includes('<code>git status</code>') && claude.includes('<code>Skill hb-delivery:hb-delivery</code>'));
   assert.match(f.detail, /<p class="totals">Run: 7 tool calls · 2 failed · [^<]* · 1 not measured<\/p>/, 'per-run totals');
 });
@@ -271,7 +271,7 @@ test('first screen: the outcome block follows the heading, the description is fo
   assert.ok(/<details class="tool"><summary><code>cat &gt; notes\.md/.test(log), 'the heredoc is a log tool call too');
   assert.match(body, /\.calls>li,\.calls summary,\.e-body details\.tool>summary\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/, 'a call line never wraps');
   // A short call is one line too, and opens to its full text, so a narrow screen that cuts it hides nothing.
-  assert.ok(stepDetail(f.detail, 'review').includes('<li data-call="command"><details><summary><code>git status --short</code> <span class="muted">ok · 2.0 s</span></summary><pre>git status --short</pre></details></li>'));
+  assert.ok(stepDetail(f.detail, 'review').includes('<li data-call="command"><details><summary><code>git status --short</code> <span class="muted">ok · 2 s</span></summary><pre>git status --short</pre></details></li>'));
   assert.match(log, new RegExp(`<details class="tool"><summary><code>node --test test/a\\.test\\.mjs [^<]*</code>[\\s\\S]*?</summary><pre class="input">${LONG_CALL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</pre>`), 'a long command repeats in full inside its log entry');
 });
 

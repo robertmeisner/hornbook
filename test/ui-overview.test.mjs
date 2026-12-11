@@ -302,11 +302,25 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   for (const r of rows(landed)) assert.match(r[1], /^Title DH-\d+$/);
   assert.equal((landed.match(/<td class="ov-title">Title DH-\d+<\/td>/g) ?? []).length, 12, 'every title sits in a wrapping cell');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-title\{(?:[^}]*;)?overflow-wrap:anywhere[;}]/m, 'the cell wraps');
-  assert.doesNotMatch(OVERVIEW_VIEW.style, /white-space:nowrap|text-overflow/, 'no cell is cut to one line');
+  // DH-1836: only the Elapsed cell keeps its duration on one line; a title still wraps and no cell is cut off.
+  assert.doesNotMatch(OVERVIEW_VIEW.style, /^\.ov-title\{[^}]*white-space:nowrap|text-overflow/m, 'no cell is cut to one line');
   // DH-1679, DH-1694: with no recorded run of the task, Workflow, Started and Elapsed are a dash.
   assert.deepEqual(head(outsideDetails(landed)), COLUMNS, 'the Started column follows Step');
   for (const r of rows(landed)) assert.deepEqual([r[2], r[3], r[4], r[5]].map(text), ['—', 'accepted', '—', '—']);
   assert.match(rows(landed)[0][4], /title="the run journal records no build run of this task"/, 'the Started dash says why');
+});
+
+// DH-1836: a duration is one fact, so Done's Elapsed cell never leaves 's' or 'min' alone on a second line.
+test('Done, last 24 hours keeps an Elapsed duration on one line', async () => {
+  const dir = box('ov-nowrap').root;
+  const ID = `${'7'.padStart(8, '0')}-0000-4000-8000-${'7'.padStart(12, '0')}`;
+  writeJournal(dir, box('journal'), [{ run: ID, task: 'DH-1', verdict: 'passed', startedAt: iso(0), completedAt: iso(49 * MIN), at: iso(49 * MIN) }]);
+  const done = [{ id: 'DH-1', outcome: 'accepted', at: iso(49 * MIN + 26_000) }];
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir };
+  const read = async () => ({ tasks: [{ id: 'DH-1', title: 'Title DH-1' }] });
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 + 50 * MIN }, projects: [project], read, metrics: noMetrics });
+  assert.match(section(body, 'ov-done'), /<td class="ov-nowrap">49 min 26 s<\/td><\/tr>/, 'the Elapsed cell carries the no-wrap class');
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-nowrap\{(?:[^}]*;)?white-space:nowrap[;}]/m, 'the class keeps its text on one line');
 });
 
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
@@ -410,7 +424,7 @@ test('Trend, last six weeks: one project shows its cohort and the Median lead ti
   assert.ok(shop.includes(`<p class="ov-trend-cohort">${TITLE}</p>`), 'the block names the cohort the Metrics dashboard opens on');
   const time = figure(shop, 'Median lead time'), rate = figure(shop, 'First-pass build rate');
   assert.deepEqual(time.points, [[0, HOUR], [1, 2 * HOUR], [3, 4 * HOUR], [4, 5 * HOUR], [5, 6 * HOUR]], 'one point per week with a value; the week with no row is a gap');
-  assert.match(time.finding, /^Six weeks: higher \(\+500 %\)/, 'lead time went up from first to last');
+  assert.match(time.finding, /^Six weeks: higher \(\+500%\)/, 'lead time went up from first to last');
   assert.equal(rate.points.length, 5);
   assert.match(rate.finding, /^Six weeks: lower /, 'the pass rate went down');
   assert.ok(!body.includes('http-equiv="refresh"'), 'nothing is pending');
@@ -521,7 +535,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
   assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
   assert.match(body, /<section class="ov-panel ov-done" id="done">/, 'the done figure links the list on this page');
   const open = await settleView(() => shop.render(false, [], 'quality=1'));
-  assert.deepEqual(qualityOf(open), [['shop', ['/p/shop/metrics', '75 %'], ['/p/shop/metrics', '$4.20']]]);
+  assert.deepEqual(qualityOf(open), [['shop', ['/p/shop/metrics', '75%'], ['/p/shop/metrics', '$4.20']]]);
   // All projects: one row per project, with its own rate and cost.
   const lab = inProcess('lab', { metrics: headlineReader(0.5, 1) });
   await settleView(() => lab.render(false, [], 'quality=1'));
@@ -529,7 +543,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
   assert.deepEqual(summaryOf(all).map((r) => r[0]), ['shop', 'lab'], 'one row per project');
   assert.deepEqual(summaryOf(all)[1].slice(1).map((c) => c[1]), ['0', '0', '0', '0'], "lab's own counts");
   assert.equal(summaryOf(all)[1][1][0], '/p/lab/tasks', "lab's values link its own views");
-  assert.deepEqual(qualityOf(all)[1], ['lab', ['/p/lab/metrics', '50 %'], ['/p/lab/metrics', '$1.00']], "lab's own rate and cost");
+  assert.deepEqual(qualityOf(all)[1], ['lab', ['/p/lab/metrics', '50%'], ['/p/lab/metrics', '$1.00']], "lab's own rate and cost");
 });
 
 test('with nothing waiting and nothing running, Needs you and Running now are each one line', async () => {
@@ -557,7 +571,7 @@ test('with ?quality=1, while the 7-day report or the weekly reads are pending, t
     assert.ok(!trend.includes('trend-line') && !body.includes('is being read'), `${name}: no chart and no sentence`);
     assert.ok(body.includes('<meta http-equiv="refresh" content="5">'), `${name}: the page refreshes itself`);
     if (name === 'the 7-day report') assert.deepEqual(rate(body).map((f) => f[1]), [wait, wait], 'the rate and cost hold a placeholder');
-    else assert.deepEqual(rate(body).map((f) => f[1]), ['75 %', '$4.20'], 'the figures show once the 7-day report is read');
+    else assert.deepEqual(rate(body).map((f) => f[1]), ['75%', '$4.20'], 'the figures show once the 7-day report is read');
     settled();
     await settleView(render, (b) => (name === 'the 7-day report' ? !rate(b).some((f) => f[1].includes('ov-wait')) : !waiting(b)));
   }

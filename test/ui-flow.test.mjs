@@ -268,7 +268,7 @@ test('step card', () => {
   });
   const html = renderStepCard(g, 'risk-r1', { consoleUrl: 'http://127.0.0.1:9/', runId: 'run-1', stepHref: (id) => `?step=${id}` });
   const t = text(html);
-  for (const want of ['Reads the plan for risks.', 'opus, effort high', '2026-12-01 10:03:00 UTC', '1 min 30 s', '$0.2500', '1,540']) assert.ok(t.includes(want), `the card shows ${want}`);
+  for (const want of ['Reads the plan for risks.', 'opus, effort high', '2026-12-01 10:03:00 UTC', '1 min 30 s', '$0.25', '1.5k (1.2k in, 340 out)']) assert.ok(t.includes(want), `the card shows ${want}`);
   assert.deepEqual(listed(html, 'waited'), ['write-r1'], 'the steps it waited for');
   assert.deepEqual(listed(html, 'beside'), ['structure-r1'], 'the steps of its Flow level');
   assert.deepEqual(listed(html, 'led'), ['merge-r1'], 'the steps that waited for it');

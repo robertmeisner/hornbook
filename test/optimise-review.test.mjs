@@ -57,7 +57,7 @@ test('1: an entry last measured on its full 28-day windows is not measured again
 test('2: comparisons settle as works, fails or unclear', () => {
   const fp = (b, a, o) => row('quality.first_pass_builds', b, a, o);
   const ct = (b, a, o) => row('flow.cycle_time', b * HOUR, a * HOUR, o);
-  assert.equal(settle([ct(100, 90), fp(0.5, 0.5)], '2026-11-15', 7).status, 'works');
+  assert.equal(settle([ct(100, 90), fp(0.5, 0.5)], '2026-11-15', 7).status, 'unclear');
   assert.equal(settle([fp(0.5, 0.45)], '2026-11-15', 7).status, 'fails');
   const two = settle([fp(0.5, 0.6, { cohort: 'hornbook-task.implement=claude/opus high' }), fp(0.5, 0.4, { cohort: 'hornbook-task.implement=codex/gpt high' })], '2026-11-15', 7);
   assert.equal(two.status, 'unclear');
@@ -99,7 +99,7 @@ test('3: a new drop files one improvement, and a later drop of the same entry fi
 
 test('4: a new drop naming a hornbook workflow writes one public draft outside hb; in hb it files an improvement', () => {
   const option = 'Send docs tasks through hornbook-fast instead';
-  const worse = report(row('flow.cycle_time', 20 * HOUR, 40 * HOUR));
+  const worse = report(row('quality.first_pass_builds', 0.8, 0.4), row('flow.cycle_time', 20 * HOUR, 40 * HOUR));
   const p = fresh();
   add(p, option, ['--date', '2026-11-01']);
   // As an installed project has it: the state folder's .gitignore ignores upstream/, where drafts go.
@@ -110,7 +110,7 @@ test('4: a new drop naming a hornbook workflow writes one public draft outside h
   const draft = statePath(p.project, 'upstream', 'optimisation-O1.md');
   const text = fs.readFileSync(draft, 'utf8');
   assert.match(text, /^# hornbook-fast: an experiment with it made delivery worse$/m);
-  assert.match(text, /^first-pass rate not measured; cycle time 20\.0h -> 40\.0h \(14 days each side\)$/m);
+  assert.match(text, /^first-pass rate 0\.80 -> 0\.40; cycle time 20\.0h -> 40\.0h \(14 days each side\)$/m);
   assert.equal(checkPublic({ change: text }).public, true);
   assert.deepEqual([r.counts.draftsWritten, r.counts.improvementsFiled], [1, 0]);
   assert.equal(r.needsCoordinator.length, 1);

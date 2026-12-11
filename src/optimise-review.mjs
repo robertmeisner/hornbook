@@ -16,10 +16,11 @@ const DAY_MS = 86400000;
 const MAX_DAYS = 28;
 const MIN_SAMPLE = 3;
 const DUE_WEIGHT = 0.5;
-// [measure id, evidence name, value text, whether a higher value is better]
+// [measure id, evidence name, value text, whether a higher value is better (null: shown, never settles)]
+// Cycle time moves with how much work is in flight, so a slower period would fail every entry it spans (DH-1874).
 const MEASURES = [
   ['quality.first_pass_builds', 'first-pass rate', (v) => v.toFixed(2), true],
-  ['flow.cycle_time', 'cycle time', (v) => `${(v / 3600000).toFixed(1)}h`, false],
+  ['flow.cycle_time', 'cycle time', (v) => `${(v / 3600000).toFixed(1)}h`, null],
 ];
 const FULL = `(${MAX_DAYS} days each side)`;
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -44,7 +45,7 @@ export function settle(comparisons, today, days) {
   const parts = MEASURES.map(([id, name, text, higher]) => {
     const counted = (comparisons ?? []).filter((c) => c.measureId === id && c.dimensions && !Object.keys(c.dimensions).length
       && typeof c.difference === 'number' && sample(c.before) >= MIN_SAMPLE && sample(c.after) >= MIN_SAMPLE);
-    for (const c of counted) {
+    for (const c of higher === null ? [] : counted) {
       // Moved 10% or more of its before value; the small margin keeps an exact 10% from losing to rounding.
       if (c.difference === 0 || Math.abs(c.difference) < Math.abs(c.before.value) / 10 - 1e-12) continue;
       if ((c.difference > 0) === higher) better++; else worse++;

@@ -15,11 +15,11 @@ It prints one line per measured entry (its id, the status it settled as and the 
 
 **What it measures.** For each due entry it compares the days before and after the entry's first recorded date, as `hb metrics --change optimisation:O<n> --window-days <n>` does, with windows of the whole days from that date to today, at least 1 and at most 28. It reads two measures, the first-pass build rate and the cycle time, and only their whole-window rows. Each row is one model cohort (and, for tasks, one size class): cohorts are never pooled. A row counts when it has a difference and each side stands on at least 3 builds or tasks.
 
-**How an entry settles.** A counted row is better or worse when it moved 10% or more of its before value; a higher first-pass rate and a shorter cycle time are better. The entry settles as:
+**How an entry settles.** A counted first-pass row is better or worse when it moved 10% or more of its before value; a higher rate is better. Cycle time is shown in the evidence line but does not settle an entry, because it moves with how much work is in flight: a slower period would read as a worse option for every entry it spans. The entry settles as:
 
 - `works` (kept) when at least one row is better and none worse;
 - `fails` (dropped) when at least one row is worse and none better;
-- `unclear` (still measuring) otherwise, also when no row counts, for example after a model change.
+- `unclear` (still measuring) otherwise, also when no first-pass row counts, for example after a model change or when only cycle time moved.
 
 The review records it with one `hb task optimise confirm <id> --status <status> --evidence <line>`. The line reads, for example, `review 2026-12-10: first-pass rate 0.50 -> 0.75; cycle time 30.0h -> 22.5h (14 days each side)`: one `before -> after` per counted row, the cohort named when a measure has several, and `n/a` for a measure with none.
 

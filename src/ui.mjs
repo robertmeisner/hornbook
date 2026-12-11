@@ -297,7 +297,8 @@ function handler(state) {
       // DH-1641: a page whose projects are still being read answers at once with a page naming them that reloads itself.
       if (loading.length) {
         const names = loading.map((p) => escapeHtml(p.name)).join(', ');
-        const body = `<meta http-equiv="refresh" content="5"><h1>Reading your projects</h1><p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and shows the page once they are read.</p>`;
+        const one = loading.length === 1;
+        const body = `<meta http-equiv="refresh" content="5"><h1>Reading your project${one ? '' : 's'}</h1><p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and shows the page once ${one ? 'it is' : 'they are'} read.</p>`;
         const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
         return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], body, frameOf(state, running, all)), method);
       }

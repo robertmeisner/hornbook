@@ -259,9 +259,9 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   // DH-1424: every step is a bar in its lane; a round that ran is a band; nothing is hidden behind a toggle.
   assert.ok(!body.includes('<details class="round') && !body.includes('Show all steps') && !body.includes('steps=all'), 'no round groups and no toggle');
   assert.deepEqual(bandRounds(chart), [1, 2, 3], 'each round that ran has its band');
-  // DH-1793: every step is drawn, the bookkeeping step `load` as a mark with its state.
+  // DH-1793: every step is drawn, the bookkeeping step `load` as a mark with its state; DH-1839: so is the skipped step.
   assert.deepEqual(drawnIds(chart).sort(), ids.slice().sort(), 'every step is drawn');
-  assert.deepEqual(markIds(chart), [['load', 'completed']], 'the bookkeeping step is a mark with its state');
+  assert.deepEqual(markIds(chart), [['load', 'completed'], ['synthesis-r1', 'skipped']], 'the bookkeeping and the skipped step are marks with their state');
   assert.equal(levelOf(chart, 'grill-structure-r1'), levelOf(chart, 'grill-risk-r1'), 'the two grills of a round, one dependency level, share one Flow column');
   for (const [before, after] of [['provenance', 'draft-r1'], ['draft-r1', 'grill-risk-r1'], ['grill-risk-r1', 'synthesis-r1'], ['synthesis-r1', 'draft-r2']]) {
     assert.ok(levelOf(chart, before) < levelOf(chart, after), `${before}'s column precedes ${after}'s, which depends on it`);
@@ -269,7 +269,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   for (const [node, icon] of [['synthesis-r1', 'skipped'], ['synthesis-r3', 'failed']]) assert.match(barOf(chart, node), new RegExp(`class="sign-icon sign-${icon}"`), `${node} has its status icon`);
   assert.match(barOf(chart, 'synthesis-r1'), /data-state="skipped"/);
   // A bar is one line: duration, cost and the skip cause are on hover (its title), not in its text.
-  for (const node of ['synthesis-r1', 'grill-structure-r2']) assert.match(hover(barOf(chart, node)), /^duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
+  for (const node of ['synthesis-r1', 'grill-structure-r2']) assert.match(hover(barOf(chart, node)), /^(synthesis-r1, skipped · )?duration [^·]+ · cost [^·]+/, `${node} has its duration and cost on hover`);
   assert.ok(!face(barOf(chart, 'synthesis-r1')).includes('grill-risk-r1.output'), 'the raw skip condition is not in the bar');
   assert.match(hover(barOf(chart, 'synthesis-r1')), /its condition was false: \$grill-risk-r1\.output != &#39;clean&#39;/, 'the skip cause is on hover');
   assert.match(barOf(chart, 'provenance'), /<span class="gate" title="gate"><svg class="shield"/, 'a step the record lists as a gate has the shield icon');
@@ -318,7 +318,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   assert.match(chart, /<div class="cycle pos w" data-cycle="rounds"[^>]*>rounds · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
   assert.match(barOf(chart, 'verify'), /class="shield"/, 'a gate has the shield icon');
   assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.43 · AI step, sonnet-resolved');
-  assert.equal(hover(barOf(chart, 'fix-r2')), 'duration 0 s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
+  assert.equal(hover(barOf(chart, 'fix-r2')), 'fix-r2, skipped · duration 0 s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(barOf(chart, 'fix-r2')).includes('output =='), 'the raw skip condition is not in the bar');
   assert.ok(markIds(chart).some(([id]) => id === 'provenance'), 'a completed script step that is no gate is a mark in the chart (DH-1793)');
   const oddRun = runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: oddDef.nodes.map((n) => n.id) });
@@ -357,7 +357,8 @@ test('run summary: a settled build run opens with its noun, task and round, its 
   assert.match(about('verify'), /gate: the run stops if it fails/, 'and a gate says what it does');
   assert.match(about('review-r1'), /^AI step\b/);
   assert.match(about('implement'), /^repeats, up to 15 passes/);
-  assert.match(about('fix-r2'), /^AI step\b.*its condition was false/, 'a skipped step gives its reason after its kind');
+  // DH-1839: a skipped step is a mark, whose hover text starts with its name and state.
+  assert.match(hover(barOf(body, 'fix-r2')), /^fix-r2, skipped · duration [^·]+ · cost [^·]+ · AI step\b.*its condition was false/, 'a skipped step gives its reason after its kind');
 });
 
 test('run summary: a failed, a waiting, an unknown workflow and a journal-only run', async (t) => {
@@ -790,7 +791,7 @@ test('recorded build, no console', async (t) => {
     // step provenance is a mark in the chart.
     const shown = NODE_IDS.filter((n) => !n.endsWith('-r3'));
     assert.deepEqual(drawnIds(body).sort(), shown.slice().sort(), `every defined step of a round that ran is drawn (console ${consoleUp ? 'up' : 'down'})`);
-    assert.deepEqual(markIds(body), [['provenance', 'completed']], 'the bookkeeping step is a mark in the chart');
+    assert.deepEqual(markIds(body), [['provenance', 'completed'], ['fix-r2', 'skipped']], 'the bookkeeping and the skipped step are marks in the chart');
     for (const n of shown) {
       const x = BUILD_STEPS[n];
       const bar = barOf(body, n);
@@ -1231,9 +1232,11 @@ test('available workflows', async (t) => {
   const section = /<section class="catalogue">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
   assert.match(section, /<h2>Available workflows<\/h2>/);
   const head = section.slice(section.indexOf('<thead>')).split('</thead>')[0];
-  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost']);
-  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Hornbook', String(GROOM_IDS.length), 'not measured yet']);
-  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'This project', '1', 'not measured yet']);
+  // DH-1847: no Source column; a project's own workflow says so beside its name, a Hornbook one names no source.
+  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Steps', 'Usual time and cost']);
+  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, String(GROOM_IDS.length), 'not measured yet']);
+  assert.ok(!catalogueRow(section, 'hornbook-groom').join('').includes('Hornbook'), 'a Hornbook workflow names no source');
+  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a> <span class="chip">This project</span>', '<span class="muted">no description</span>', '1', 'not measured yet']);
   assert.ok(body.indexOf('<table class="runs run-list"') < 0 || body.indexOf('<table class="runs run-list"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
@@ -1248,6 +1251,21 @@ test('available workflows: a workflow with no # hb:about line shows its descript
   const body = await page(s.url, '/p/shop/workflows');
   assert.equal(catalogueRow(body, 'hornbook-old')[1], 'Builds the task.', 'the description: value, not no description');
   assert.equal(catalogueRow(body, 'hornbook-groom')[1], GROOM_ABOUT, 'the marker\'s text, not the description: value');
+});
+
+// DH-1847: the list shows a description up to the end of its first sentence; the workflow's own page keeps it whole.
+test('available workflows: one sentence on the list, the whole text on its own page', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const about = 'Reads v1.2 notes and builds the task. Then it lands the branch.';
+  const file = path.join(s.dir, '.archon', 'workflows', 'mine', 'brief', 'brief.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `name: brief\n# hb:about ${about}\nnodes:\n  - id: sweep\n    bash: |\n      true\n`);
+  const list = await page(s.url, '/p/shop/workflows');
+  assert.equal(catalogueRow(list, 'brief')[1], 'Reads v1.2 notes and builds the task.', 'the first sentence; a dot inside a word ends none');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[1], GROOM_ABOUT, 'a one-sentence description stays whole');
+  const def = await page(s.url, '/p/shop/workflows/def/brief');
+  assert.match(aboutLine(def) ?? '', new RegExp(`^${about.replaceAll('.', '\\.')} · `), 'both sentences on its own page');
 });
 
 test('definition page', async (t) => {
@@ -1325,11 +1343,12 @@ test('project workflows', async (t) => {
   ownWorkflowsProject(s.dir);
   const list = await page(s.url, '/p/shop/workflows');
   const row = (name) => catalogueRow(list, name);
-  assert.deepEqual(row('diary-acceptance'), ['<a class="wf-link" href="/p/shop/workflows/def/diary-acceptance">diary-acceptance</a>', 'Independent assessment of one integrated Diary task.', 'This project', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
-  assert.equal(row('nightly')[2], 'This project', 'a workflow at the root');
-  assert.equal(row('tidy')[2], 'This project', 'a workflow in a pack of its own');
-  assert.equal(row('diary-review')[2], 'This project', 'a workflow from the project\'s own workflows component');
-  assert.equal(row('hornbook-groom')[2], 'Hornbook', 'a workflow Hornbook ships');
+  const own = (name) => `<a class="wf-link" href="/p/shop/workflows/def/${name}">${name}</a> <span class="chip">This project</span>`;
+  assert.deepEqual(row('diary-acceptance'), [own('diary-acceptance'), 'Independent assessment of one integrated Diary task.', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
+  assert.equal(row('nightly')[0], own('nightly'), 'a workflow at the root');
+  assert.equal(row('tidy')[0], own('tidy'), 'a workflow in a pack of its own');
+  assert.equal(row('diary-review')[0], own('diary-review'), 'a workflow from the project\'s own workflows component');
+  assert.ok(!row('hornbook-groom').join('').includes('Hornbook') && !row('hornbook-groom').join('').includes('This project'), 'a workflow Hornbook ships names no source');
   const def = await page(s.url, '/p/shop/workflows/def/diary-acceptance');
   assert.match(def, /<h1>diary-acceptance<\/h1><p class="wf-source">Source: This project<\/p>/);
   assert.match(def, /Read from <code>\.archon\/workflows\/diary-acceptance\/diary-acceptance\.yaml<\/code>/);
@@ -1347,8 +1366,8 @@ test('measured', async (t) => {
     run(5, 'tidy', 1, 1), run(6, 'tidy', 3, 1),
   ]);
   const list = await page(s.url, '/p/shop/workflows');
-  assert.equal(catalogueRow(list, 'hornbook-groom')[4], 'usual time 4 min 00 s, cost $2.00', 'the medians of the three passed runs');
-  assert.equal(catalogueRow(list, 'tidy')[4], 'not measured yet', 'two runs are not enough');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[3], 'usual time 4 min 00 s, cost $2.00', 'the medians of the three passed runs');
+  assert.equal(catalogueRow(list, 'tidy')[3], 'not measured yet', 'two runs are not enough');
   const def = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
   assert.match(aboutLine(def), /<span class="wf-usual">usual time 4 min 00 s, cost \$2\.00<\/span>/);
   const tidy = await page(s.url, '/p/shop/workflows/def/tidy');

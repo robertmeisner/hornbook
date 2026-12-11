@@ -550,14 +550,28 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
   assert.deepEqual(qualityOf(all)[1], ['lab', ['/p/lab/metrics', '50%'], ['/p/lab/metrics', '$1.00']], "lab's own rate and cost");
 });
 
-test('with nothing waiting and nothing running, Needs you and Running now are each one line', async () => {
-  const body = await settleView(() => inProcess('shop').render(), () => true);
-  for (const [cls, title, none] of [['ov-needs', 'Needs you', 'Nothing needs you.'], ['ov-running', 'Running now', 'Nothing running.']]) {
-    const panel = section(body, cls);
-    assert.match(panel, new RegExp(`^<div class="ov-line"><h2>${title}</h2><a class="how-link" [^>]*>How this works</a><span class="ov-none">${none}</span></div>$`), `${cls}: one line`);
-    assert.ok(!panel.includes('ov-cards') && !panel.includes('<table') && !panel.includes('class="empty"'), `${cls}: no list, table or empty paragraph`);
+// DH-1887: a quiet Overview says so in one line in Needs you's place, holding both anchors the top bar's counters link.
+test('with nothing waiting and nothing running, one line says so as the first panel and no Running now panel is drawn', async () => {
+  const shop = inProcess('shop');
+  for (const all of [false, true]) {
+    const body = await settleView(() => shop.render(all), () => true);
+    const first = /<p class="lead">[^<]*<\/p>\s*(<section[^>]*>[\s\S]*?<\/section>)/.exec(body)?.[1];
+    assert.equal(first, '<section class="ov-panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you">How this works</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the lead`);
+    assert.ok(!body.includes('ov-running') && body.split('id="running-now"').length === 2, 'no Running now panel, one running-now anchor');
   }
-  assert.match(OVERVIEW_VIEW.style, /^\.ov-line\{(?:[^}]*;)?display:flex[;}]/m, 'the heading and its line sit side by side');
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-line\{(?:[^}]*;)?display:flex[;}]/m, 'the heading and its link sit side by side');
+});
+
+test('with a run listed and nothing waiting, Needs you is its own one line and Running now keeps its table', async () => {
+  const run = { ...runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'implement' };
+  const body = await settleView(() => inProcess('shop', { runs: [run] }).render(), () => true);
+  const needs = section(body, 'ov-needs');
+  assert.match(needs, /^<div class="ov-line"><h2>Needs you<\/h2><a class="how-link" [^>]*>How this works<\/a><span class="ov-none">Nothing needs you\.<\/span><\/div>$/, 'Needs you: one line');
+  const running = section(body, 'ov-running');
+  assert.match(running, /^<h2>Running now<\/h2>/, 'Running now keeps its panel');
+  assert.deepEqual(head(running), RUNNING, 'with its table');
+  assert.ok(running.includes('href="/p/shop/task/DH-1"'), 'listing the run');
+  assert.ok(!body.includes('nothing is running'), 'no quiet line');
 });
 
 test('with ?quality=1, while the 7-day report or the weekly reads are pending, the trend and the rate and cost show a placeholder, then the chart', async () => {

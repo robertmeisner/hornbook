@@ -13,6 +13,7 @@ const START_READS = /^hb: ui start reads done/;
 const lines = (body) => [...body.matchAll(/<p class="muted start-loading">([^<]*)<\/p>/g)].map((m) => m[1]);
 const framed = (body) => body.includes('<main class="main">') && body.includes('class="counters"');
 const REFRESH = '<meta http-equiv="refresh" content="5">';
+const heading = (body) => body.match(/<h1>([^<]*)<\/h1>/)?.[1];
 
 // A page on fresh fixture copies named `names`; the start report of each project named in `hold` waits for release().
 async function page(t, label, names, hold) {
@@ -46,6 +47,22 @@ test('a project still being read answers its Overview at once with a loading pag
   assert.deepEqual(more, [], 'one loading line');
   assert.match(line, /\bshop\b/, 'the line names the project still being read');
   assert.ok(body.includes(REFRESH), 'the page reloads itself every 5 seconds');
+  // DH-1889: one project still being read is spoken of in the singular.
+  assert.equal(heading(body), 'Reading your project');
+  assert.match(line, /shows the page once it is read\.$/);
+  await p.stop();
+});
+
+test('two projects still being read keep the plural', async (t) => {
+  const p = await page(t, 'held-both', ['shop', 'cafe'], ['shop', 'cafe']);
+  await until(() => p.held.length === 2, 'the held start reports');
+  const body = await p.get('/overview');
+  const [line, ...more] = lines(body);
+  assert.deepEqual(more, [], 'one loading line');
+  assert.match(line, /\bshop\b/);
+  assert.match(line, /\bcafe\b/);
+  assert.equal(heading(body), 'Reading your projects');
+  assert.match(line, /shows the page once they are read\.$/);
   await p.stop();
 });
 

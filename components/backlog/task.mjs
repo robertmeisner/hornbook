@@ -3552,7 +3552,7 @@ const commands = {
     // Who decides: the person whose words are recorded, else the actor (lib/state.mjs, decider).
     const who = decider({ actor, said });
     let same = null;
-    write(opts, actor, (model) => {
+    const res = write(opts, actor, (model) => {
       task(model, id);
       // The owner field, or the project's owner default while the field is empty (lib/state.mjs, ownerOf).
       const t = withOwner(model, model.tasks.get(id));
@@ -3588,8 +3588,12 @@ const commands = {
       return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none', ...ownerInForce(model, model.tasks.get(id)), ...(same && { note: same }), ...(said && { said }) }, actor, 'owner')] };
     });
     if (same) out('stderr', `note: ${same}\n`);
-    commands.status({ ...opts, _: [id], noFetch: true });
+    // Read at the commit this write made, not the tracking ref another fetch may have moved since (DH-1864).
+    const at = { ...opts, _: [id], [LEDGER_COMMIT]: res.commit };
+    commands.status(at);
     printNext(opts, [id], actor);
+    const d = load(at).derived(id);
+    if (d.stage !== 'DONE') throw new Error(`${id} is at ${d.stage}, not DONE: ${d.gates.find((g) => !g.ok)?.reasons.join('; ') || d.condition || 'the acceptance does not count'}`);
   },
 
   // Sets every task's ticks and Final Summary record from its owner decision, in one ledger commit. It writes no receipt,

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask } from './format.mjs';
 import { originRoute, pushWorkflowRefs } from './remotes.mjs';
-import { connectionLost, fetchFailure, isLockRace, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
+import { connectionLost, fetchFailure, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -74,23 +74,71 @@ export function git(cwd, args, { input, env, allowFail = false, raw = false, byt
 
 export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
 
+// Where a fetch lands origin's refs before hb moves the tracking refs from them (DH-1864).
+const fetchedPrefix = (route) => `refs/hb/fetched/${route.key ?? 'origin'}`;
+
 export function fetchLedger(repo, route = originRoute) {
   // Split routes also track integration branches so reachability gates never fall back to public or local tips.
   // A glob refspec with no matches succeeds and --prune drops stale refs, so any failure is a real one.
+  staleRefs(repo);
   const before = tip(repo, route);
   const branches = route.key ? '*' : 'hb/*';
-  const res = netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune'], [`+refs/heads/${branches}:${route.ref(branches)}`])), starter.sleep);
+  const ns = fetchedPrefix(route);
+  // DH-1864: a forced fetch straight into the tracking refs can move the ledger ref back over a write another process
+  // made after origin answered. The fetch fills a private copy (--refmap= keeps git's configured refspec out of it).
+  const res = netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/${branches}:${ns}/${branches}`])), starter.sleep);
   if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err, route));
+  const tracked = route.ref(branches).slice(0, -1);
+  const copy = new Map();
+  // Raw: a ref name may end in a character trim() drops, such as a non-breaking space.
+  for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', `${ns}/`], { raw: true }).out.split('\n').filter(Boolean)) {
+    const [sha, ref] = line.split(' ');
+    copy.set(route.ref(ref.slice(ns.length + 1)), sha);
+  }
+  // Every other branch is forced and pruned, as the fetch did before.
+  staleRefs(repo);
+  const ledgerRef = route.ref(BRANCH);
+  const batch = [...copy].filter(([ref, sha]) => ref !== ledgerRef && refs(repo, route).get(ref) !== sha).map(([ref, sha]) => `update ${ref} ${sha}\n`);
+  for (const ref of refs(repo, route).keys()) if (ref.startsWith(tracked) && ref !== ledgerRef && !copy.has(ref)) batch.push(`delete ${ref}\n`);
+  if (batch.length) {
+    const upd = lockRetry(() => git(repo, ['update-ref', '--stdin'], { input: batch.join(''), allowFail: true }));
+    if (!upd.ok) throw new Error(`git update-ref --stdin: ${upd.err}`);
+  }
+  moveLedgerRef(repo, route, before, copy.get(ledgerRef) ?? null);
   staleRefs(repo);
   recordFetch(commonDir(repo), route.key);
   const after = tip(repo, route);
-  // The forced refspec accepts a rewritten ledger; record it so verify reports it.
+  // A ledger rewritten on origin is still taken; record it so verify reports it.
   if (before && after && before !== after && !git(repo, ['merge-base', '--is-ancestor', before, after], { allowFail: true }).ok) {
     const file = ledgerPath(repo, 'ledger-rewrites', route);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${new Date().toISOString()} ${before} replaced by ${after}\n`);
   }
   return after;
+}
+
+// Moves the ledger's tracking ref to origin's answer `fetched` (null: origin has no ledger) by compare-and-swap from
+// `before`. A ref another process moved meanwhile is kept when `fetched` is its ancestor, and swapped from its new value
+// otherwise, so a fetch never moves a write back that origin had not yet shown it (DH-1864).
+function moveLedgerRef(repo, route, before, fetched) {
+  const ref = route.ref(BRANCH);
+  const zero = '0'.repeat((fetched ?? before ?? '').length || 40);
+  let from = before;
+  let res;
+  for (let i = 0; i < LOCK_ATTEMPTS; i++) {
+    if (i) starter.sleep(100 + Math.random() * 400);
+    staleRefs(repo);
+    const now = tip(repo, route);
+    if (now === fetched) return;
+    if (now !== from) {
+      if (fetched && now && git(repo, ['merge-base', '--is-ancestor', fetched, now], { allowFail: true }).ok) return;
+      from = now;
+    }
+    res = git(repo, fetched ? ['update-ref', ref, fetched, from ?? zero] : ['update-ref', '-d', ref, from], { allowFail: true });
+    if (res.ok) return;
+    if (!isLockRace(res.err)) break;
+  }
+  throw new Error(`git update-ref ${ref}: ${res.err}`);
 }
 
 // The refs under refs/heads and refs/remotes/origin, read from the loose and packed ref files without starting git.

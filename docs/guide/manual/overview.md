@@ -6,7 +6,7 @@ The Overview is the page's landing view: what waits on a person, a summary of ea
 
 ### What it shows
 
-One card per decision that waits on a person: the project, the task's link, its title and one action line, which is Accept result, Answer groom question or Approve READY. With nothing waiting the panel is one line.
+One card per decision that waits on a person: the project, the task's link, its title and one action line, which is Accept result, Answer groom question or Approve READY. With nothing waiting the panel is one line, `Nothing needs you.`; when nothing is running either, the page opens with the single line `Nothing needs you and nothing is running.` in its place and draws no Running now panel.
 
 ### The rule
 
@@ -26,7 +26,7 @@ Open the task's link to read what is asked, then give your answer in the chat wi
 
 ### What it shows
 
-One row per workflow run in progress, drawn as the same row as the Workflows list and a task's Workflow runs: the task and its title, the workflow without its leading `hornbook-` (hover it for the full name and the run id), its state sign, the current step, when it started and how long it has run; a paused run is listed too, its state Paused. When reads as relative time, such as `9 min ago`; hover it for the exact time, such as `Started 9 Dec 2026, 04:10 UTC`. Elapsed reads as `45 s`, `9 min 35 s` or `1 h 05 min`. Under each run's row a track shows its steps in order, each with its state sign: done, running (pulsing, the line into it flowing), waiting or not yet; hover a step for its id. A faded step's state was not read. A run with no task shows what its workflow is for in Title. The open lane, if there is one, has its own row: its tasks in lane order, its stage, how long it has been at that stage and a link to the Pipeline page. With nothing running and no open lane the panel is one line. On a phone each run reads as two lines: the task and its title first, then the other cells, smaller and muted, joined by " · ".
+One row per workflow run in progress, drawn as the same row as the Workflows list and a task's Workflow runs: the task and its title, the workflow without its leading `hornbook-` (hover it for the full name and the run id), its state sign, the current step, when it started and how long it has run; a paused run is listed too, its state Paused. When reads as relative time, such as `9 min ago`; hover it for the exact time, such as `Started 9 Dec 2026, 04:10 UTC`. Elapsed reads as `45 s`, `9 min 35 s` or `1 h 05 min`. Under each run's row a track shows its steps in order, each with its state sign: done, running (pulsing, the line into it flowing), waiting or not yet; hover a step for its id. A faded step's state was not read. A run with no task shows what its workflow is for in Title. The open lane, if there is one, has its own row: its tasks in lane order, its stage, how long it has been at that stage and a link to the Pipeline page. With nothing running and no open lane the panel is one line, `Nothing running.`, while something waits on you; with nothing waiting either, the page's single quiet line under Needs you says both and this panel is not drawn. On a phone each run reads as two lines: the task and its title first, then the other cells, smaller and muted, joined by " · ".
 
 ### The rule
 

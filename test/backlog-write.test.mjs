@@ -125,7 +125,8 @@ describe('ledger commit builder', () => {
       assert.equal(oldBuild(reference, parent, new Map(changes), `${name}\n\nHb-Actor: claude:test\nHb-Case: ${name}\n`, dates), commit, name);
       parent = commit;
     }
-    assert.deepEqual(git(project, 'for-each-ref', 'refs/hb').split('\n').filter(Boolean), []);
+    // The fetch's private copy of origin's hb branches (DH-1864) is the only ref a write leaves under refs/hb.
+    assert.deepEqual(git(project, 'for-each-ref', 'refs/hb').split('\n').filter((l) => l && !l.includes('\trefs/hb/fetched/')), []);
     assert.throws(() => casWrite(project, () => ({ message: 'quoted', changes: new Map([['"quoted"', 'x\n']]) })), /cannot store ledger path "\\"quoted\\""/);
   });
 

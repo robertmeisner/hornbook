@@ -289,8 +289,13 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       confirmVisibility();
       return fail('Archon exited before naming a run');
     }
-    if (state === 'failed') { confirmVisibility(); return fail('the supervisor did not start'); }
-    if (performance.now() >= deadline) return fail('no confirmation within 5 minutes');
+    if (state === 'failed' || performance.now() >= deadline) {
+      // A line appended after this loop's read but before the deadline names the run: read the record once more.
+      line = launchLine(project, (r) => r.launch === launch);
+      if (line) break;
+      if (state === 'failed') { confirmVisibility(); return fail('the supervisor did not start'); }
+      return fail('no confirmation within 5 minutes');
+    }
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
   const named = performance.now();

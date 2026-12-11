@@ -58,10 +58,10 @@ test('criterion 1: 15 seconds after load the page asks for its current address, 
   assert.deepEqual(p.calls.fetched, ['http://127.0.0.1:4000/p/shop/tasks?task=DH-5'], 'the address the page shows now is asked for');
   assert.ok(keyed(p.doc, 'need:shop:DH-2'), "the answer's live part is shown");
   assert.match(p.counters(), /3 running/, "the answer's top-bar counters are shown");
-  assert.equal(p.status(), 'Updated 0s ago');
+  assert.equal(p.status(), 'Updated 0 s ago');
   p.clock.now += 65_000;
   p.every(1000).fn();
-  assert.equal(p.status(), 'Updated 1m 05s ago', 'the status line counts from the last update');
+  assert.equal(p.status(), 'Updated 1 min 05 s ago', 'the status line counts from the last update');
 });
 
 const BOARD = (shown, fold = '') => `<div class="stage-scroll"><div data-live="board"><div class="stage-board">${['needs-you', 'READY'].map((s) => `<section class="stage-col${s === shown ? ' shown' : ''}" data-stage="${s}" data-key="col:${s}"><ul class="stage-cards"><li class="stage-card" data-key="${s}:DH-1">DH-1</li><li class="stage-more"><details class="fold"${fold}><summary>Show 2 more</summary></details></li></ul></section>`).join('')}</div></div></div>`;

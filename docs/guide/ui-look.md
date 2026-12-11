@@ -1,10 +1,37 @@
 # Hornbook guide: the look of hb ui
 
-hb ui carries six colour-graded photos of its own for its views and serves them itself, so the page still fetches nothing from the internet. This page says where the photos come from, who took them and under which licence.
+hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colour, glass panels and a graded photo behind each view's title. This page says how it looks and moves, where its photos come from, and what stays still.
+
+## The look
+
+- **Light** is a pale lilac dawn with violet links, and **Dark** a deep ink night with lavender links. The theme switch in the sidebar footer picks them, as [Seeing what is going on](runs.md#seeing-what-is-going-on) says.
+- **The backdrop**: behind the page, soft colour fields in magenta, violet and cyan drift slowly, with thin light streaks and a film grain.
+- **Glass panels**: sections, cards and tables sit on translucent glass with a hairline edge. The sidebar and the top bar also blur what lies behind them.
+- **Colour with a meaning keeps it**: done, waiting and trouble keep their colours, and every text colour reaches WCAG AA contrast.
+- **A scene per family of views**: each family has a colour-graded photo behind its title, the light grade in Light and the dark one in Dark, under a veil of the page colour that keeps the title readable, and a hue its colour fields start from.
+
+| Views | Scene |
+| --- | --- |
+| Overview, Pipeline | a figure in motion |
+| Tasks and task pages, Decisions | light trails |
+| Workflows and run pages | a tunnel of light |
+| Documents, the Manual, Help | a dancer |
+| Metrics, Improvements | a prism of colour |
+| Setup, All projects | a horizon |
+
+## How it moves
+
+- The colour fields drift by the clock, so a reload keeps their place.
+- In a browser with scroll timelines, scrolling moves the page. A chroma line under the top bar fills, and the title photo sinks and blurs away. The title splits into colour fringes as it leaves, the colours travel the spectrum, and cards and panels come into focus as they enter.
+- A browser without scroll timelines shows the same look without the scroll motion.
+- A system set to reduced motion (`prefers-reduced-motion: reduce`) stops every animation: the drift, the streaks and the scroll motion stand still, as the [signs of work happening now](ui-signs.md) do.
 
 ## The photos
 
 - hb carries six scenes, each in a dark and a light grade, in `src/ui-assets/`. hb ui serves them itself at `/hb-ui/photo/<name>`, so the page still fetches nothing from the internet, and any other name answers as a missing page.
-- Each scene serves one family of views, named in credits.json: figure for Overview and Pipeline, trails for Tasks and Decisions, tunnel for Workflows and runs, dancer for Documents, Manual and Help, prism for Metrics and Improvements, and horizon for Setup and All projects.
 - They are free photos from Unsplash under the Unsplash License, cropped to a wide band and colour-graded for hb ui. `src/ui-assets/credits.json` names each file's photographer and photo page and holds the ffmpeg recipe, so a photo can be graded again the same way.
 - Help's Photos fold credits every photographer, and THIRD-PARTY-NOTICES.md lists the photos with their licence, which is not hb's MIT licence.
+
+## Green
+
+Green keeps its flat look: opaque panels, and no backdrop, photos or scroll motion.

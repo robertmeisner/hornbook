@@ -1,0 +1,119 @@
+// DH-1759: hb brief leads with at most three Best next moves. The ranking runs on stubbed brief parts built on DH-1757's
+// in-memory flow rows with an injected time; only the approval test builds a small real ledger, as brief-flow does.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { flowFacts } from '../src/flow-pace.mjs';
+import { nextMoves, rankMoves } from '../src/brief-moves.mjs';
+import { brief, briefText } from '../src/brief.mjs';
+import { setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+process.env.HB_FETCH_WINDOW = '0';
+
+const NOW = '2026-12-09T12:00:00.000Z';
+const HOUR = 3600 * 1000;
+const at = (hoursAgo) => new Date(Date.parse(NOW) - hoursAgo * HOUR).toISOString();
+
+// DH-1757's bottleneck fixture: 50 tasks started and 20 landed in each of the three windows, with 70 at VERIFY.
+function busy() {
+  const out = [];
+  for (let w = 0; w < 3; w++) {
+    for (let i = 0; i < 50; i++) out.push({ task: `S-${w}-${i}`, type: 'claim', at: at(w * 24 + 1) });
+    for (let i = 0; i < 20; i++) out.push({ task: `L-${w}-${i}`, type: 'verify', at: at(w * 24 + 2) });
+  }
+  return out;
+}
+const stages = (counts) => Object.entries(counts).flatMap(([stage, count]) => Array.from({ length: count }, (_, i) => ({ id: `${stage}-${i}`, stage })));
+const BOTTLENECK = flowFacts(busy(), stages({ READY: 10, IMPLEMENTING: 12, REVIEW: 8, VERIFY: 70 }), NOW);
+const CALM = flowFacts([], stages({ READY: 1 }), NOW);
+
+// Tasks at VERIFY in ledger order: DH-1 medium, DH-2 high, DH-3 high, and a paused high one the lane skips.
+const VERIFYING = [
+  { id: 'DH-1', stage: 'VERIFY', priority: 'medium', ordinal: '1', condition: null, children: [] },
+  { id: 'DH-2', stage: 'VERIFY', priority: 'high', ordinal: '2', condition: null, children: [] },
+  { id: 'DH-3', stage: 'VERIFY', priority: 'high', ordinal: '3', condition: null, children: [] },
+  { id: 'DH-4', stage: 'VERIFY', priority: 'high', ordinal: '4', condition: 'PAUSED', children: [] },
+];
+const run = (id, since) => ({ kind: 'run', run: `${id}-0000-0000`, workflow: 'hornbook-task', task: 'DH-9', status: 'completed', action: 'record', since });
+
+// The parts of a brief that offer five moves: a landing batch, three runs to record and READY builds.
+const FIVE = {
+  flow: BOTTLENECK, tasks: VERIFYING, laneSetting: 2, lane: { lane: null, refused: [] },
+  toRecord: [run('cccccccc', at(1)), run('aaaaaaaa', at(5)), run('bbbbbbbb', at(3))],
+  backlog: { decisions: [], plan: { parallel: ['DH-7', 'DH-8'] }, claims: [] },
+};
+
+// A result whose other parts are unavailable, so briefText prints every heading without a project.
+const stub = (extra) => ({
+  you: { unavailable: 'stub' }, release: { unavailable: 'stub' }, implementGuidance: { unavailable: 'stub' },
+  runs: { active: [], toRecord: [] }, staleBranches: [], backlog: { text: 'backlog' }, changed: { unavailable: 'stub' },
+  spend: { unavailable: 'stub' }, rules: { unavailable: 'stub' }, goals: { unavailable: 'stub' }, ...extra,
+});
+const moveLine = (m, i) => `  ${i + 1}. ${m.action} (${m.reason}): ${m.command}`;
+
+test('placement and cap: three numbered moves right after the you section, before release', () => {
+  assert.equal(rankMoves(FIVE).length, 5);
+  const moves = nextMoves(FIVE);
+  const lines = briefText(stub({ nextMoves: moves }), NOW).split('\n');
+  const start = lines.indexOf('Best next moves');
+  assert.equal(lines[start - 2], 'you');
+  assert.equal(lines[start - 1], 'unavailable: stub');
+  const numbered = lines.slice(start + 1, start + 4);
+  assert.deepEqual(numbered.map((l) => l.slice(0, 5)), ['  1. ', '  2. ', '  3. ']);
+  for (const [i, m] of moves.entries()) {
+    assert.ok(m.reason && numbered[i].includes(m.reason), `move ${i + 1} reason`);
+    assert.match(m.command, /^hb /);
+    assert.ok(numbered[i].endsWith(`: ${m.command}`), `move ${i + 1} command`);
+  }
+  assert.equal(lines[start + 4], 'release');
+  // Runs wait oldest first, so the two oldest fill places 2 and 3.
+  assert.deepEqual(moves.slice(1).map((m) => m.command), ['hb run --check aaaaaaaa-0000-0000 --as <you>', 'hb run --check bbbbbbbb-0000-0000 --as <you>']);
+});
+
+test('landing batch: pump.lane 2 takes the high-priority tasks at VERIFY in ledger order and names the rates', () => {
+  const [first] = nextMoves({ flow: BOTTLENECK, tasks: VERIFYING, laneSetting: 2 });
+  assert.equal(first.command, 'hb lane prep DH-2 DH-3');
+  assert.match(first.reason, /started 50\/day/);
+  assert.match(first.reason, /landed 20\/day/);
+  // Without pump.lane the pump's default of 5 takes every task it may, the paused one skipped.
+  assert.equal(nextMoves({ flow: BOTTLENECK, tasks: VERIFYING })[0].command, 'hb lane prep DH-2 DH-3 DH-1');
+  // No bottleneck, no landing move.
+  assert.deepEqual(nextMoves({ flow: CALM, tasks: VERIFYING, laneSetting: 2 }), []);
+});
+
+test('empty: a result with nothing to do prints the one line Best next moves: none', () => {
+  const moves = nextMoves({ flow: CALM, tasks: [], toRecord: [], backlog: { decisions: [], plan: { parallel: [] }, claims: [] } });
+  assert.deepEqual(moves, []);
+  const lines = briefText(stub({ nextMoves: moves }), NOW).split('\n');
+  assert.equal(lines.filter((l) => l.startsWith('Best next moves')).length, 1);
+  assert.equal(lines[lines.indexOf('Best next moves: none') + 1], 'release');
+});
+
+test('approval move and JSON: a groomed task waiting only for PO approval gets the command its next action gives', () => {
+  const { project } = snapshot('brief next moves po approval', () => {
+    const p = setup(1);
+    const dir = tmp();
+    task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+    const g = task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
+    task(p.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
+    fs.rmSync(dir, { recursive: true, force: true });
+    return p;
+  });
+  // The brief's time is a minute after the ledger's last receipt, so no wall clock decides the flow windows.
+  const history = task(project, ['history', '--json', '--no-fetch']).history;
+  const now = new Date(Math.max(...history.map((r) => Date.parse(r.at))) + 60000).toISOString();
+  const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
+  const result = brief(project, { fetch: false, now, archon, as: 'claude:coord' });
+  assert.equal(result.flow.bottleneck, false);
+  assert.deepEqual(result.backlog.decisions.map((d) => [d.task, d.kind]), [['DH-1', 'po-approval']]);
+  assert.ok(Array.isArray(result.nextMoves), JSON.stringify(result.nextMoves));
+  const approval = result.nextMoves.find((m) => m.action === 'approve DH-1 READY');
+  assert.ok(approval, 'an approval move');
+  const text = briefText(result, now).split('\n');
+  assert.ok(text.includes(`  next, for DH-1: ${approval.command}`), 'the same command as the task\'s next action');
+  assert.match(approval.command, /^hb task ready DH-1 /);
+  // JSON: nextMoves is the list of { action, reason, command } the text prints, in order.
+  for (const m of result.nextMoves) assert.deepEqual(Object.keys(m), ['action', 'reason', 'command']);
+  const start = text.indexOf('Best next moves');
+  assert.deepEqual(text.slice(start + 1, start + 1 + result.nextMoves.length), result.nextMoves.map(moveLine));
+});

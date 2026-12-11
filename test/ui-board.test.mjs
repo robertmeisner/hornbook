@@ -92,11 +92,13 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
   const help = await readAt(new URL('/p/shop/help', url).toString());
   assert.match(help, /<strong>Tasks<\/strong> opens as the stage board: every task as a compact card in a column for its stage/, 'Help describes the board');
   // One self-contained document: every address is local, and nothing is loaded from outside. DH-1858: Help's Photos part
-  // links each photo's page, its photographer and the licence, which are links a person follows, not loads.
+  // links each photo's page, its photographer and the licence, which are links a person follows, not loads. DH-1859: the
+  // view's photo is one of the files credits.json names, served by hb ui itself.
   const credits = new Set([CREDITS.licenceUrl, ...CREDITS.files.flatMap((f) => [f.photo, f.profile])]);
   for (const page of [board, help].map(withoutBrand)) {
     assert.equal((page.match(/<html/g) ?? []).length, 1);
-    assert.ok(!/<link\b|<script\b[^>]*\ssrc=|<img\b|@import|url\(/i.test(page), 'no outside asset');
+    assert.ok(!/<link\b|<script\b[^>]*\ssrc=|@import|url\(/i.test(page), 'no outside asset');
+    for (const [, src] of page.matchAll(/<img\b[^>]*\ssrc="([^"]*)"/g)) assert.ok(CREDITS.files.some((f) => `/hb-ui/photo/${f.file}` === src), `a photo credits.json names: ${src}`);
     for (const [, attr, href] of page.matchAll(/(href|src)="([^"]*)"/g)) if (!(attr === 'href' && credits.has(href))) assert.match(href, /^(?:\/|#stage-|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
   }
   const css = board.slice(board.indexOf('<style>'), board.indexOf('</style>'));
@@ -292,7 +294,7 @@ test('the narrow board starts on the selected task stage, else Needs you, With a
   assert.deepEqual(start(fake(tasks.slice(1)).body()), { current: ['READY'], shown: ['READY'], picked: true }, 'else the first stage holding a task');
 });
 
-// DH-1685: a task's run in progress, as Archon's run list gives it (ctx.ownRuns), started 3m 05s before NOW.
+// DH-1685: a task's run in progress, as Archon's run list gives it (ctx.ownRuns), started 3 min 05 s before NOW.
 const STARTED = new Date(NOW - 185000).toISOString();
 const run = (id, workflow, step, extra = {}) => ({ id, status: 'running', workflow_name: workflow, current_step_name: step, started_at: STARTED, ...extra });
 const cardOf = (body, id) => columns(body).flatMap((c) => c.cards.split('</li>')).find((c) => c.includes(`>${id}</a>`));
@@ -301,7 +303,7 @@ test('a task whose build is running shows building · implement with a pulsing d
   const tasks = [{ id: 'DH-7', title: 'Build me', stage: 'IMPLEMENTING', ordinal: 7 }, { id: 'DH-8', title: 'Idle', stage: 'READY', ordinal: 8 }];
   const live = new Map([['DH-7', run('a1b2c3d4-run', 'hornbook-task', 'implement')]]);
   const body = fake(tasks).body({ live });
-  assert.ok(cardOf(body, 'DH-7').includes(`<a class="card-live" href="/p/shop/workflows/run/a1b2c3d4-run" title="Run a1b2c3d4-run"><span class="live-dot" aria-hidden="true"></span>building · implement <time class="ticking" datetime="${STARTED}">3m 05s</time></a>`), cardOf(body, 'DH-7'));
+  assert.ok(cardOf(body, 'DH-7').includes(`<a class="card-live" href="/p/shop/workflows/run/a1b2c3d4-run" title="Run a1b2c3d4-run"><span class="live-dot" aria-hidden="true"></span>building · implement <time class="ticking" datetime="${STARTED}">3 min 05 s</time></a>`), cardOf(body, 'DH-7'));
   assert.ok(!cardOf(body, 'DH-8').includes('card-live'), 'a task with no run shows no live line');
   assert.match(BOARD_STYLE, /\.stage-card \.card-live\{/, 'the board styles the live line');
 });

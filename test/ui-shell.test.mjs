@@ -8,7 +8,7 @@ import { shell } from '../src/ui-shell.mjs';
 
 const project = { key: 'shop', name: 'Shop' };
 const page = (running, content = '') => shell([project], project, 'overview', content, { views: [], pagePort: 4000, running });
-const CLOCK = '<time class="ticking" datetime="2026-12-09T10:00:00.000Z">1m 05s</time>';
+const CLOCK = '<time class="ticking" datetime="2026-12-09T10:00:00.000Z">1 min 05 s</time>';
 const clockScript = (html) => /<script id="live-clocks">([\s\S]*?)<\/script>/.exec(html)?.[1];
 const style = /<style>([\s\S]*?)<\/style>/.exec(page(0))[1];
 const rule = (selector) => new RegExp(`(?:^|[}\\s])${selector.replace(/[.()]/g, '\\$&')}\\{([^}]*)\\}`, 'm').exec(style)?.[1] ?? '';
@@ -48,14 +48,14 @@ function clocks(datetime, now) {
   return { time, attrs, timers, clock };
 }
 
-test('a ticking clock started 65 seconds ago shows 1m 05s, and one second later 1m 06s', () => {
+test('a ticking clock started 65 seconds ago shows 1 min 05 s, and one second later 1 min 06 s', () => {
   const start = Date.parse('2026-12-09T10:00:00.000Z');
   const c = clocks(new Date(start).toISOString(), start + 65_000);
-  assert.equal(c.time.textContent, '1m 05s', 'the clock is set as soon as the page reads it, in the pages\' usual format');
+  assert.equal(c.time.textContent, '1 min 05 s', 'the clock is set as soon as the page reads it, in the pages\' usual format');
   assert.deepEqual(c.timers.map((t) => t.ms), [1000], 'one timer ticks each second');
   c.clock.now += 1000;
   c.timers[0].fn();
-  assert.equal(c.time.textContent, '1m 06s', 'one second later it counts on');
+  assert.equal(c.time.textContent, '1 min 06 s', 'one second later it counts on');
   assert.equal(c.attrs.get('aria-live'), 'off', 'the ticking text is not announced to screen readers');
 });
 
@@ -66,14 +66,14 @@ test('a clock with no readable start keeps its rendered text', () => {
 
 test('only a page holding a ticking clock carries the clock script', () => {
   assert.equal(clockScript(page(0)), undefined, 'a page with no ticking clock keeps no timer');
-  assert.ok(clockScript(page(0, '<p>Started <time class="when ticking" datetime="2026-12-09T10:00:00.000Z">5s</time> ago</p>')), 'a ticking clock among other classes counts');
-  assert.equal(clockScript(page(0, '<time class="ticking-off" datetime="2026-12-09T10:00:00.000Z">5s</time>')), undefined, 'another class is not a ticking clock');
+  assert.ok(clockScript(page(0, '<p>Started <time class="when ticking" datetime="2026-12-09T10:00:00.000Z">5 s</time> ago</p>')), 'a ticking clock among other classes counts');
+  assert.equal(clockScript(page(0, '<time class="ticking-off" datetime="2026-12-09T10:00:00.000Z">5 s</time>')), undefined, 'another class is not a ticking clock');
 });
 
 // DH-1686: the waiting place's countdown counts down from the page's load to its next look and stops at 0s.
-test('a countdown of 5 seconds shows 5s at load, 3s two seconds later and 0s once due', () => {
+test('a countdown of 5 seconds shows 5 s at load, 3 s two seconds later and 0 s once due', () => {
   const attrs = new Map([['datetime', 'PT5S']]);
-  const time = { textContent: '5s', getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, String(v)) };
+  const time = { textContent: '5 s', getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, String(v)) };
   const timers = [];
   const clock = { now: Date.parse('2026-12-09T10:00:00.000Z') };
   const context = {
@@ -81,14 +81,14 @@ test('a countdown of 5 seconds shows 5s at load, 3s two seconds later and 0s onc
     Date: { now: () => clock.now, parse: Date.parse },
     setInterval: (fn, ms) => timers.push({ fn, ms }),
   };
-  const html = page(0, '<time class="countdown" datetime="PT5S">5s</time>');
+  const html = page(0, '<time class="countdown" datetime="PT5S">5 s</time>');
   vm.runInNewContext(clockScript(html), context);
-  assert.equal(time.textContent, '5s');
+  assert.equal(time.textContent, '5 s');
   clock.now += 2000;
   timers[0].fn();
-  assert.equal(time.textContent, '3s', 'it counts down each second');
+  assert.equal(time.textContent, '3 s', 'it counts down each second');
   clock.now += 9000;
   timers[0].fn();
-  assert.equal(time.textContent, '0s', 'it stops at zero');
+  assert.equal(time.textContent, '0 s', 'it stops at zero');
   assert.equal(attrs.get('aria-live'), 'off', 'the countdown is not announced each second');
 });

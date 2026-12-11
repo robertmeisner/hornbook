@@ -27,6 +27,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - see what is moving now: a pulsing dot beside work in progress, clocks that keep counting, a highlight on what waits for you, a bar where a page waits and pages that update themselves, all still under reduced motion ([signs guide page](ui-signs.md))
   - see who took the photos hb ui carries and under which licence, in Help's Photos part ([look guide page](ui-look.md))
+  - see the Chromatic Motion look in Light and Dark: drifting colour, glass panels, a graded photo behind each view's title and motion as you scroll, still under reduced motion ([look guide page](ui-look.md))
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way; each link says it starts and where it opens
   - The backlog follows the ledger within a minute and the Workflows run list every 15 seconds; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
   - A running page shows a newer-release banner when a newer release is active, with the exact restart command (port kept) and a Restart dashboard button: one guarded POST restarts only the page, same port and options; open pages then reload.

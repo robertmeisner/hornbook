@@ -751,7 +751,7 @@ Only the general ones: an active release, Archon installed, and a sign-in or key
 
 ```mermaid
 flowchart TD
-  provenance["provenance<br/>gate"] --> evidence["evidence<br/>read hb runs report, hb metrics, hb task list"]
+  provenance["provenance<br/>gate"] --> evidence["evidence<br/>read hb runs report, hb metrics, hb task list, hb task history"]
   evidence --> report["report<br/>model, fresh, read-only"]
   report --> save["save-report"]
   save --> final["final-gate<br/>gate"]
@@ -762,7 +762,7 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
-| `evidence` | script | Runs `hb runs report`, `hb metrics` and `hb task list` on the project's main checkout, where the run journal is, and writes `evidence.json` with the counts of both periods. A command that fails is named in its `sources` and leaves its counts empty; the step still passes. |
+| `evidence` | script | Runs `hb runs report`, `hb metrics`, `hb task list` and `hb task history` on the project's main checkout, where the run journal is, and writes `evidence.json` with the counts of both periods, the owner's rejections of each period and today's paused tasks, each with its recorded reason. A command that fails is named in its `sources` and leaves its counts empty; the step still passes. |
 | `report` | model | One fresh agent reads `evidence.json`, and may read the checkout, earlier run artifacts and hb's source to explain a cause. It returns the report and the proposals and changes nothing. |
 | `save-report` | script | Writes the report as `retro-report.md` and the proposals as `proposals.json`, keeping each proposal's own fields. |
 | `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, a report with the headings Delivered, Not delivered and why, and Time and money, proposals with every field their kind needs, and a clean worktree. |

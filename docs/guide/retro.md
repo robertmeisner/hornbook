@@ -32,11 +32,12 @@ The last retrospective is read from the run journal (`.hornbook/runs.jsonl`): th
 
 ## What it reads
 
-The `evidence` step runs three read-only commands on the project's main checkout, where the run journal (`.hornbook/runs.jsonl`) is kept, and writes what they say into `evidence.json`:
+The `evidence` step runs four read-only commands on the project's main checkout, where the run journal (`.hornbook/runs.jsonl`) is kept, and writes what they say into `evidence.json`:
 
 - `hb runs report --days 7 --end <date> --json`, once for each period: runs, passes and cost per workflow and day.
 - `hb metrics --since <start> --until <end> --json`: the ledger and journal measures of the period and of the one before it.
 - `hb task list --json`: the tasks paused or in progress today.
+- `hb task history --json`: the owner's rejections in both periods, and when and why each task paused today was paused.
 
 A command that fails is named in the file's `sources` with its error, and the counts it would give stay empty (`null`); the step still passes, and the report says what could not be read.
 
@@ -47,8 +48,8 @@ A command that fails is named in the file's `sources` with its error, and the co
 | Count | Meaning | Source |
 |---|---|---|
 | `tasks.accepted` | tasks first done in the period | `hb metrics` `flow.throughput` |
-| `tasks.rejected` | tasks the owner rejected | `quality.owner_rejections` |
-| `tasks.paused`, `tasks.stalled` | run pauses, not paused tasks (those are `now.pausedTasks`), and runs stopped before they ended | `reliability.incidents` |
+| `tasks.rejected` | tasks the owner rejected; `rejectedTasks` lists each owner rejection recorded in the period as `{ task, at, reason, returnTo }`, with the stage it sent the task back to (in rare cases one more than the count, which leaves out unauthorized rejections) | `quality.owner_rejections`; `hb task history` |
+| `tasks.paused`, `tasks.stalled` | run pauses, not paused tasks (those are `now.pausedTasks`, each with its reason), and runs stopped before they ended | `reliability.incidents` |
 | `runs.total`, `runs.passed`, `runs.failed`, `runs.probeBlocks` | runs started in the period and how they ended; `runs.probeBlocks` counts self-test runs blocked as designed (also on the hornbook-selftest line of `runs.byWorkflow`), which are not failures and are left out of `runs.failed` | `hb runs report` (Selftest probe blocks) |
 | `runs.repeated` | runs beyond a task's first in the period, any workflow, counting runs with a recorded cost; `runs.mostRuns` lists the tasks with the most | `hb metrics` `task.usd` |
 | `needsCoordinator` | `decisionWaitMs`: time tasks waited on a decision while a person alone holds the role that makes it, so 0 where agents hold PO and owner, paused tasks included; `coordinatorStops`: runs the coordinator stopped | `flow.human_decision_wait`, `reliability.causes` |
@@ -56,9 +57,9 @@ A command that fails is named in the file's `sources` with its error, and the co
 | `conflictRepairs` | `hornbook-conflict` runs | `hb runs report` |
 | `time.timeLostMs` | time lost to interruptions | `reliability.timeLost` |
 | `cost.usd` | the cost of the period's runs | `hb metrics` `task.usd` |
-| `coverage` | for each `hb metrics` count of the period, `complete`, `partial` or `unavailable`: its rows' `sourceCoverage`, the least complete when rows are added, and `unavailable` when it has no row; an `unavailable` count is unknown, not zero | `hb metrics` `sourceCoverage` |
+| `coverage` | for each `hb metrics` count of the period, `complete`, `partial` or `unavailable` from its rows' `sourceCoverage`: `unavailable` when it has no row or no row holds a value, `complete` when every row is complete, and `partial` otherwise, so an empty cohort row beside rows that hold the value leaves the count partial; an `unavailable` count is unknown, not zero | `hb metrics` `sourceCoverage` |
 
-`hb metrics` gives one row per model cohort; the counts add the rows up. `now.pausedTasks` and `now.stalledNow` list today's paused tasks and the tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children.
+`hb metrics` gives one row per model cohort; the counts add the rows up. `now.pausedTasks` lists today's paused tasks as `{ task, reason, since }`, from each one's latest pause, and `now.stalledNow` the tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children. When `hb task list` cannot be read `now.pausedTasks` is `null`; when only `hb task history` cannot be read each period's `rejectedTasks` is `null` and each paused task's `reason` and `since` are `null`.
 
 ## The report and the proposals
 

@@ -86,15 +86,15 @@ test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, a
 }\n`);
   // A variable name with a dot reaches the shim too (a shell such as dash would drop it).
   const env = { ...process.env, NODE_OPTIONS: `--require="${shim}"`, 'HB_DOT_0.1': 'kept' };
-  const call = spawnSync(dest, ['workflow', 'get', 'x', '--json'], { env, encoding: 'utf8' });
+  const call = spawnSync(dest, ['workflow', 'get', 'x', '--json'], { env, encoding: 'utf8', windowsHide: true });
   assert.equal(call.status, 0, call.stderr);
   assert.deepEqual(JSON.parse(call.stdout), { execPath: dest, args: ['get', 'x', '--json'], base: 'workflow', dot: 'kept' });
-  const plain = spawnSync(dest, ['-e', 'process.stdout.write("plain")'], { env: { ...env, NODE_OPTIONS: '' }, encoding: 'utf8' });
+  const plain = spawnSync(dest, ['-e', 'process.stdout.write("plain")'], { env: { ...env, NODE_OPTIONS: '' }, encoding: 'utf8', windowsHide: true });
   assert.equal(plain.stdout, 'plain', plain.stderr);
   const script = path.join(dir, 'script.cjs');
   fs.writeFileSync(script, 'process.stdout.write(process.argv.slice(2).join(" "))');
   for (const NODE_OPTIONS of ['', '--no-warnings']) {
-    const run = spawnSync(dest, [script, 'a', 'b'], { env: { ...env, NODE_OPTIONS }, encoding: 'utf8' });
+    const run = spawnSync(dest, [script, 'a', 'b'], { env: { ...env, NODE_OPTIONS }, encoding: 'utf8', windowsHide: true });
     assert.equal(run.stdout, 'a b', `NODE_OPTIONS=${NODE_OPTIONS}: ${run.stderr}`);
   }
 });

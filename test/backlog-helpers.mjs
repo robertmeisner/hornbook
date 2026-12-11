@@ -404,11 +404,12 @@ function template(name, build) {
   }
 }
 // `sources` are the caller's own inputs to the built state: a file path (its bytes) or { text } (a value such as a
-// builder fingerprint). Their hash and the Node version join the template's name, so a changed source or another Node
-// builds a new template and never reuses an older one.
+// builder fingerprint). Their hash, the runtime's version and its path join the template's name, so a changed source or
+// another runtime builds a new template and never reuses an older one (a stand-in Archon under Bun names its runtime's
+// path, DH-1911).
 export function sharedSnapshot(name, build, sources = []) {
   if (sources.length) {
-    const hash = createHash('sha256').update(process.version);
+    const hash = createHash('sha256').update(`${process.version}\0${process.execPath}`);
     for (const s of sources) hash.update(typeof s === 'string' ? `${path.basename(s)}\0${fs.readFileSync(s)}` : `\0${s.text}`).update('\0\0');
     name = `${name} ${hash.digest('hex').slice(0, 12)}`;
   }

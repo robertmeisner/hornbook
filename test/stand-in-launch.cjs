@@ -10,12 +10,12 @@ const shims = [...(process.env.NODE_OPTIONS ?? '').matchAll(/(?:--require|--impo
   .map((m) => m[1] ?? m[2] ?? m[3]);
 if (!shims.length || /^-/.test(rest[0] ?? '')) {
   // shortcut: a child process stands in for Node's own exec, so its pid is not the stand-in's; no caller needs it to be.
-  process.exit(require('child_process').spawnSync(runtime, rest, { stdio: 'inherit' }).status ?? 1);
+  process.exit(require('child_process').spawnSync(runtime, rest, { stdio: 'inherit', windowsHide: true }).status ?? 1);
 }
 process.execPath = self;
 process.argv.splice(1, process.argv.length - 1, ...rest);
 // A shim already loaded in this process ran as plain Bun and did nothing; it runs again here as the stand-in.
 for (const shim of shims) {
   delete require.cache[require.resolve(shim)];
-  require(shim);
+  require('module').createRequire(__filename)(shim);
 }

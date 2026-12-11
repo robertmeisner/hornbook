@@ -96,7 +96,13 @@ function compare(id, reported, known = []) {
 
 const p = { key: 'p', name: 'P' };
 const shellPage = shell([p], p, 'backlog', '', { views: [], pagePort: 1, running: 0 });
-const SHELL_STYLE = shellPage.slice(shellPage.indexOf('<style>') + 7, shellPage.indexOf('</style>'));
+// The shell's parts: its style without the guarded scroll-motion block, whose rules only set a view's own parts (such as
+// the Tasks pane's sections, DH-1938) moving and create no part on other pages. The block ends as
+// test/ui-design-tokens.test.mjs finds it.
+const SHELL_FULL = shellPage.slice(shellPage.indexOf('<style>') + 7, shellPage.indexOf('</style>'));
+const GUARD = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
+const GUARD_AT = SHELL_FULL.indexOf(GUARD);
+const SHELL_STYLE = SHELL_FULL.slice(0, GUARD_AT) + SHELL_FULL.slice(SHELL_FULL.indexOf('}}', SHELL_FULL.indexOf('hb-reveal linear both', GUARD_AT)) + 2);
 
 // Each view's reported selectors against the shell and every other registered view.
 function reportAll(views) {
@@ -109,7 +115,7 @@ function reportAll(views) {
 // and a rule cleaned up later leaves its entry.
 const KNOWN = {
   overview: ['.ov-nowrap', '.ov-usual'],
-  tasks: ['.board-col', '.pane-head', '.timeline .tl-stage', '.timeline .tl-stage::before', '.timeline .tl-heading', '.tl-entry.mark',
+  tasks: ['.pane-head', '.timeline .tl-stage', '.timeline .tl-stage::before', '.timeline .tl-heading', '.tl-entry.mark',
     'details.question>summary'],
   workflows: ['.sub', 'details.fold', '.when time[title]', '.dash', '.bar'],
   docs: ['.doc', '.doc::before', '.doc>:first-child', '.doc h1', '.doc h2', '.doc h3', '.doc h4', '.doc h5', '.doc h6', '.doc h2::after',
@@ -130,6 +136,7 @@ test('no registered view style gains a rule that reaches other pages', () => {
 test('the check catches a rule for a shared part and accepts the same rule scoped to its page', () => {
   const others = stylesNames([SHELL_STYLE]);
   assert.ok(others.has('.panel'), 'the shell styles the shared panel');
+  assert.ok(GUARD_AT > 0 && !others.has('.task-pane'), 'a view part the shell only sets moving is not a shell part');
   assert.deepEqual(compare('fixture', crossPage('.panel svg{width:100%}', others)),
     ['fixture: ".panel svg" reaches other pages; scope it with a class or id of this view']);
   assert.deepEqual(compare('fixture', crossPage('.fixture-own .panel svg{width:100%}', others)), []);

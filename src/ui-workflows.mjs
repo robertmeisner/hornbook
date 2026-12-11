@@ -10,7 +10,7 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { bar, chip, dash, escapeHtml as esc, howLink, newTab, sign, signOf, stableLink, table } from './ui-components.mjs';
+import { bar, chip, dash, details, escapeHtml as esc, howLink, label, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
@@ -426,12 +426,12 @@ function runPanel(project, { title, row, summary }) {
     const width = most > 0 && n.durationMs !== null ? (100 * n.durationMs) / most : 0;
     return `<li data-step="${esc(n.id)}"><span class="t-name">${stateIcon(n.state)}${esc(n.id)}</span>${bar(width, `sign-${signOf(n.state)}`)}<span class="t-time">${n.durationMs === null ? dash('the step reported no duration') : esc(duration(n.durationMs))}</span></li>`;
   }).join('');
-  const names = (cls, list, text) => (list.length ? `<details class="${cls}"><summary>${list.length} ${text}</summary><ul>${list.map((n) => `<li>${esc(n.id)}</li>`).join('')}</ul></details>` : '');
-  const fold = `${names('t-skipped', skipped, 'skipped')}${names('t-unreached', unreached, 'not reached')}`;
+  const names = (list, text) => (list.length ? details(`${list.length} ${text}`, `<ul>${list.map((n) => `<li>${esc(n.id)}</li>`).join('')}</ul>`) : '');
+  const fold = `${names(skipped, 'skipped')}${names(unreached, 'not reached')}`;
   const facts = [['Workflow', row?.workflow ? esc(row.workflow) : dash('no workflow name recorded')], ['Current step', esc(summary ? summary.step : 'not read')],
-    ['Elapsed', counts(row) ? ticking(row.started, row.elapsed) : row?.elapsed ? esc(row.elapsed) : dash(row?.elapsedWhy ?? 'no start or end time recorded')], ['Verdict', verdictChip(row?.verdict)], ['Task', taskLink(project, row?.task)]];
-  return `<aside class="run-panel" data-panel="${esc(row?.run ?? '')}"><h2>${esc(title)}</h2>${howLink(project.key, 'workflows', 'the-run-panel')}<dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-<h3>Step timings</h3>${nodes.length ? `${bars ? `<ul class="timings">${bars}</ul>` : ''}${fold}` : '<p class="muted">No step timings: the step graph was not read.</p>'}</aside>`;
+    ['Elapsed', counts(row) ? ticking(row.started, row.elapsed) : row?.elapsed ? esc(row.elapsed) : dash(row?.elapsedWhy ?? 'no start or end time recorded')], ['Verdict', verdictChip(row?.verdict)], ['Task', TASK.test(row?.task ?? '') ? taskPart(project.key, row.task) : taskLink(project, row?.task)]];
+  return panel(title, `${howLink(project.key, 'workflows', 'the-run-panel')}<dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+<h3>Step timings</h3>${nodes.length ? `${bars ? `<ul class="timings">${bars}</ul>` : ''}${fold}` : '<p class="muted">No step timings: the step graph was not read.</p>'}`, 'run-panel', { 'data-panel': row?.run ?? '' });
 }
 
 // DH-1423: the project's installed definition is canonical; the console's is drawn only when that file cannot be read,
@@ -487,9 +487,9 @@ function split(table, panel, graph) {
 // card's (DH-1838), so the Archon lifecycle line is drawn here on the list page only.
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
-  return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
+  return panel('Step graph', `${howLink(project.key, 'workflows', 'the-step-graph')}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
 ${page ? renderStepPanel(summary.graph, { ...links, current: page.step }) : ''}
-${!page ? lifecycle(drawn) : ''}</section>`;
+${!page ? lifecycle(drawn) : ''}`, 'graph-section');
 }
 const lifecycle = (drawn) => (drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : '');
 
@@ -523,9 +523,9 @@ function listPage(journal, query, size) {
 // and a task box whose hidden inputs carry the chosen workflow and verdict.
 function filterForm(project, { f, workflows, filtering }) {
   const base = listHref(project, {}, null);
-  const group = (key, label, values, name = (v) => v) => {
+  const group = (key, title, values, name = (v) => v) => {
     const link = (v, text) => `<a class="fchip" href="${listHref(project, { ...f, [key]: v }, null)}"${text !== v && v ? ` title="${esc(v)}"` : ''}${(f[key] ?? null) === v ? ' aria-current="true"' : ''}>${esc(text)}</a>`;
-    return `<div class="fchips" role="group" aria-label="${label}"><span class="fchips-label">${label}</span>${link(null, 'All')}${values.map((v) => link(v, name(v))).join('')}</div>`;
+    return `<div class="fchips" role="group" aria-label="${title}">${label(title)}${link(null, 'All')}${values.map((v) => link(v, name(v))).join('')}</div>`;
   };
   const hidden = ['workflow', 'verdict'].filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}" class="control">`).join('');
   return `<div class="run-filters"><form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10" class="control"></label>${hidden}
@@ -620,7 +620,7 @@ function definitionView(project, ctx, name) {
   return `${head}
 ${aboutLine(found.definition.about, figures)}
 <p class="muted">Read from <code>${esc(found.file)}</code>. This is the plan, not a run.</p>
-<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'reading-any-workflows-graph-and-describing-your-steps')}${renderPlan(graph)}</section>`;
+${panel('Step graph', `${howLink(project.key, 'workflows', 'reading-any-workflows-graph-and-describing-your-steps')}${renderPlan(graph)}`, 'graph-section')}`;
 }
 
 // The result chip of each drawn round, read once from the artifacts folder the run's journal row names (none: no chips).
@@ -777,14 +777,14 @@ function runArtifact(project, id, rel, q, now) {
 // carry the chroma; a run in progress has a slow light streak (the keyframes are in FLOW_STYLE), which reduced motion leaves out.
 const WORKFLOW_STYLE = `
 .notes{margin:0 0 16px;padding:0;list-style:none}
-.unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px;font-size:14px}
-.muted{color:var(--muted);font-size:13px;font-weight:500}
+.unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:var(--radius);font-size:var(--text-md)}
+.muted{color:var(--muted);font-size:var(--text-sm);font-weight:400}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
 .runs-main{flex:3 1 560px;min-width:0}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-:is(table.runs,table.workflows){width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
+:is(table.runs,table.workflows){width:100%;border-collapse:separate;border-spacing:0;font-size:var(--text-md)}
 :is(table.runs,table.workflows) :is(th,td){padding:10px 14px;text-align:left;border-bottom:1px solid var(--glass-line);vertical-align:top}
-:is(table.runs,table.workflows) th{padding-block:12px 9px;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
+:is(table.runs,table.workflows) th{padding-block:12px 9px;font-size:var(--text-xs);font-weight:600;color:var(--muted);white-space:nowrap}
 table.runs td{white-space:nowrap}
 :is(table.runs,table.workflows) tr:last-child td{border-bottom:0}
 :is(table.runs,table.workflows) tbody tr{transition:background .2s}
@@ -793,58 +793,56 @@ table.runs td.num{font-variant-numeric:tabular-nums}
 table.runs tr.selected{background:var(--chroma-soft)}
 table.runs tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 table.runs tbody tr:has(.sign-running){position:relative}
-.run-link{font-weight:600}.sub{margin-top:2px;color:var(--muted);font-size:12px}
-details.run-id{margin-top:2px;color:var(--muted);font-size:12px}details.run-id>summary{cursor:pointer}details.run-id code{overflow-wrap:anywhere}
-details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--accent);font-weight:600;margin-bottom:8px}
+.run-link{font-weight:600}.sub{margin-top:2px;color:var(--muted);font-size:var(--text-xs)}
+details.run-id{margin-top:2px;color:var(--muted);font-size:var(--text-xs)}details.run-id>summary{cursor:pointer}details.run-id code{overflow-wrap:anywhere}
+details.fold{margin:8px 0 0}
 .when time[title],.dash{cursor:help}.dash{color:var(--muted)}
 .run-step .live-dot{margin-right:6px;vertical-align:middle;color:var(--accent)}
-.chip{display:inline-block;padding:1px 10px;border-radius:var(--radius-pill);font-size:12px;font-weight:650;background:var(--glass-2);color:var(--muted);white-space:nowrap;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 18%,transparent)}
-.run-panel{flex:1 1 260px;max-width:380px;padding:18px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.run-panel h2{margin:0 0 12px;font-size:20px}.run-panel h3{margin:16px 0 10px;padding-top:14px;border-top:1px solid var(--glass-line);font-size:15px}
-.panel-facts{display:grid;gap:6px;margin:0;font-size:14px}.panel-facts div{display:grid;grid-template-columns:110px minmax(0,1fr)}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
-.timings{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:13px}
-.timings li{display:grid;grid-template-columns:minmax(0,1fr) minmax(6ch,auto);gap:3px 10px;align-items:center}.t-name{grid-column:1/-1;font-family:var(--font-mono);font-size:12px}.t-time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;text-align:right}
-:is(.t-skipped,.t-unreached){margin:8px 0 0;font-size:13px}:is(.t-skipped,.t-unreached) summary{cursor:pointer;color:var(--muted)}:is(.t-skipped,.t-unreached) ul{margin:4px 0 0;padding-left:18px;overflow-wrap:anywhere}
-.bar{height:8px;border-radius:999px;background:var(--panel-2);overflow:hidden;align-self:center}.bar .fill{display:block;height:100%;border-radius:999px;background:var(--chroma)}
+.chip{display:inline-block;padding:1px 10px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:600;background:var(--glass-2);color:var(--muted);white-space:nowrap;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 18%,transparent)}
+.run-panel{flex:1 1 260px;max-width:380px;margin:0}
+.run-panel h3{margin:16px 0 10px;padding-top:14px;border-top:1px solid var(--glass-line)}
+.panel-facts{display:grid;gap:6px;margin:0;font-size:var(--text-md)}.panel-facts div{display:grid;grid-template-columns:110px minmax(0,1fr)}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
+.timings{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:var(--text-sm)}
+.timings li{display:grid;grid-template-columns:minmax(0,1fr) minmax(6ch,auto);gap:3px 10px;align-items:center}.t-name{grid-column:1/-1;font-family:var(--font-mono);font-size:var(--text-xs)}.t-time{color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;text-align:right}
+.run-panel details.more{margin:8px 0 0}.run-panel details.more ul{margin:4px 0 0;padding-left:18px;font-size:var(--text-sm);overflow-wrap:anywhere}
+.bar{height:8px;border-radius:var(--radius-pill);background:var(--panel-2);overflow:hidden;align-self:center}.bar .fill{display:block;height:100%;border-radius:var(--radius-pill);background:var(--chroma)}
 :is(.timings,.lane-times) .bar{height:6px;background:color-mix(in srgb,var(--text) 9%,transparent)}
 .timings .fill{background:var(--sign)}.bar .fill.sign-running{position:relative;overflow:hidden}
-.graph-section{padding:18px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.graph-section h2{margin:0 0 12px;font-size:17px}
-.run-summary{margin:0 0 8px;font-family:var(--font-title);font-size:17px;font-weight:650;letter-spacing:-.01em}
+.run-summary{margin:0 0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:600;letter-spacing:-.01em}
 .run-outcome-box{position:relative;overflow:hidden;margin:0 0 14px;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .run-outcome-box::before{content:"";position:absolute;inset:0 0 auto;height:2px;background:var(--chroma)}
 .run-outcome-box:has(.outcome-paused)::before{background:var(--warn)}
 .run-outcome-box.stopped{box-shadow:var(--shadow),var(--glass-hi),inset 4px 0 0 var(--bad)}.run-outcome-box.stopped::before{background:linear-gradient(90deg,var(--bad),transparent)}
 .run-outcome-box .lead{margin:0 0 6px}.outcome-paused{margin:0 0 6px;font-weight:600;color:var(--warn)}
-.outcome-facts{display:grid;gap:8px;margin:10px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:14px}.outcome-facts div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:0 10px}
+.outcome-facts{display:grid;gap:8px;margin:10px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:var(--text-md)}.outcome-facts div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:0 10px}
 .run-steps{display:block;height:6px;margin:0 0 10px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--text) 9%,transparent);overflow:hidden}.run-steps>span{position:relative;display:block;height:100%;overflow:hidden;border-radius:inherit;background:var(--chroma)}
-.run-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:0 0 6px;font-size:13px;color:var(--muted)}
+.run-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:0 0 6px;font-size:var(--text-sm);color:var(--muted)}
 .run-bar{display:block;flex:0 1 8em;height:4px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--text) 12%,transparent);overflow:hidden}.run-bar>span{display:block;height:100%;background:var(--chroma)}
 .run-usual.over .run-bar>span{background:var(--warn)}.run-over{font-weight:600;color:var(--warn)}
-.outcome-facts dt{color:var(--muted);font-weight:650}.outcome-facts dd{margin:0;overflow-wrap:anywhere}.outcome-facts p{margin:0}
+.outcome-facts dt{color:var(--muted);font-weight:600}.outcome-facts dd{margin:0;overflow-wrap:anywhere}.outcome-facts p{margin:0}
 @media (max-width:760px){.outcome-facts div{grid-template-columns:minmax(0,1fr)}}
-details.wf-fold{margin:0 0 4px;color:var(--muted);font-size:13px}details.wf-fold>summary{cursor:pointer}details.wf-fold .wf-about{margin:6px 0;color:var(--text)}
-.run-filters{display:grid;gap:10px;margin:0 0 14px;padding:14px 16px;font-size:14px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.run-filter{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0}.run-filter label{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px;font-weight:600}
+details.wf-fold{margin:0 0 4px;color:var(--muted);font-size:var(--text-sm)}details.wf-fold>summary{cursor:pointer}details.wf-fold .wf-about{margin:6px 0;color:var(--text)}
+.run-filters{display:grid;gap:10px;margin:0 0 14px;padding:14px 16px;font-size:var(--text-md);background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
+.run-filter{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0}.run-filter label{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:var(--text-sm);font-weight:600}
 .run-filter input.control{min-width:0;border-color:var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);padding-inline:14px}
 .run-filter button.control{border-radius:var(--radius-pill)}
-.fchips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.fchips-label{min-width:80px;color:var(--muted);font-size:13px;font-weight:600}
-@media (max-width:760px){.fchips{flex-wrap:nowrap;overflow-x:auto;min-width:0;padding-bottom:4px}.fchips-label{position:sticky;left:0;z-index:1;flex:none;min-width:0;padding:3px 10px 3px 0;background:var(--panel);box-shadow:8px 0 8px -4px var(--panel)}}
-.fchip{padding:3px 12px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);color:var(--text);background:var(--glass-2);font-size:13px;text-decoration:none;white-space:nowrap;transition:border-color .2s,box-shadow .2s,background .2s}
-.fchip:hover{border-color:color-mix(in srgb,var(--accent) 50%,transparent);box-shadow:var(--glow)}.fchip[aria-current]{background:var(--chroma-soft),var(--glass);border-color:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--text);font-weight:650}
+.fchips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.fchips>.label{min-width:80px;margin:0}
+@media (max-width:760px){.fchips{flex-wrap:nowrap;overflow-x:auto;min-width:0;padding-bottom:4px}.fchips>.label{position:sticky;left:0;z-index:1;flex:none;min-width:0;padding:3px 10px 3px 0;background:var(--panel);box-shadow:8px 0 8px -4px var(--panel)}}
+.fchip{padding:3px 12px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);color:var(--text);background:var(--glass-2);font-size:var(--text-sm);text-decoration:none;white-space:nowrap;transition:border-color .2s,box-shadow .2s,background .2s}
+.fchip:hover{border-color:color-mix(in srgb,var(--accent) 50%,transparent);box-shadow:var(--glow)}.fchip[aria-current]{background:var(--chroma-soft),var(--glass);border-color:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--text);font-weight:600}
 .today{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px;list-style:none;margin:0 0 16px;padding:0}
-.today li{position:relative;overflow:hidden;padding:14px 16px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);font-size:13px;color:var(--muted);--tile-a:var(--chroma-1);--tile-b:var(--chroma-2)}
+.today li{position:relative;overflow:hidden;padding:14px 16px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);font-size:var(--text-sm);color:var(--muted);--tile-a:var(--chroma-1);--tile-b:var(--chroma-2)}
 .today li:nth-child(2){--tile-a:var(--chroma-2);--tile-b:var(--chroma-3)}.today li:nth-child(3){--tile-a:var(--chroma-3);--tile-b:var(--chroma-4)}.today li:nth-child(4){--tile-a:var(--chroma-4);--tile-b:var(--chroma-1)}
-.today li::before{content:"";position:absolute;left:16px;right:16px;bottom:0;height:2px;border-radius:2px 2px 0 0;background:linear-gradient(90deg,var(--tile-a),var(--tile-b))}
+.today li::before{content:"";position:absolute;left:16px;right:16px;bottom:0;height:2px;border-radius:var(--radius-sm) var(--radius-sm) 0 0;background:linear-gradient(90deg,var(--tile-a),var(--tile-b))}
 .today li::after{content:"";position:absolute;top:-48px;right:-40px;width:130px;height:130px;border-radius:50%;background:radial-gradient(closest-side,var(--tile-a),transparent);opacity:calc(var(--aura-opacity) * .45);pointer-events:none}
-.today b{display:block;margin:0 0 3px;color:var(--text);font-family:var(--font-title);font-size:28px;font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.today-none{margin:0 0 12px}
+.today b{display:block;margin:0 0 3px;color:var(--text);font-family:var(--font-title);font-size:var(--text-xl);font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.today-none{margin:0 0 12px}
 .pager{display:flex;flex-wrap:wrap;gap:14px;align-items:baseline;margin:0 0 10px}.pager a{font-weight:600}
-.catalogue{margin:28px 0 0}.catalogue h2{margin:0 0 10px;font-size:17px}
+.catalogue{margin:28px 0 0}.catalogue h2{margin:0 0 10px;font-size:var(--text-lg)}
 table.workflows td{overflow-wrap:normal}
 table.workflows td:first-child,table.workflows td.num{white-space:nowrap}
 table.workflows td:nth-child(2){min-width:260px}.wf-link{font-weight:600}
-@media (max-width:760px){table.workflows thead{display:none}table.workflows,table.workflows tbody{display:block}table.workflows tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:12px 14px;border-bottom:1px solid var(--glass-line)}table.workflows tbody tr:last-child{border-bottom:0}table.workflows td{padding:0;border-bottom:0;min-width:0}table.workflows td:is(:first-child,:nth-child(2)){grid-column:1/-1;white-space:normal}table.workflows td[data-label]{color:var(--muted);font-size:13px}table.workflows td[data-label]::before{content:attr(data-label) ": "}}
-.wf-about{margin:0 0 10px;font-size:15px}.wf-usual{color:var(--muted)}
+@media (max-width:760px){table.workflows thead{display:none}table.workflows,table.workflows tbody{display:block}table.workflows tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:12px 14px;border-bottom:1px solid var(--glass-line)}table.workflows tbody tr:last-child{border-bottom:0}table.workflows td{padding:0;border-bottom:0;min-width:0}table.workflows td:is(:first-child,:nth-child(2)){grid-column:1/-1;white-space:normal}table.workflows td[data-label]{color:var(--muted);font-size:var(--text-sm)}table.workflows td[data-label]::before{content:attr(data-label) ": "}}
+.wf-about{margin:0 0 10px;font-size:var(--text-md)}.wf-usual{color:var(--muted)}
 
 .run-outcome-box .time-block{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}
 @media (prefers-reduced-motion: no-preference){

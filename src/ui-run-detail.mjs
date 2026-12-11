@@ -10,7 +10,7 @@ import { archonBase } from './archon-home.mjs';
 import { isInsideDir } from './evidence.mjs';
 import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, normalizeArchonStep, readArchonLog, readClaudeStep, resolveStepBinding } from './metrics-tools.mjs';
 import { checkoutOf } from './report.mjs';
-import { ago, chip, dash, escapeHtml as esc, howLink, table } from './ui-components.mjs';
+import { ago, chip, dash, escapeHtml as esc, howLink, panel, table } from './ui-components.mjs';
 import { duration } from './ui-numbers.mjs';
 import { bareFileName } from './util.mjs';
 
@@ -441,9 +441,9 @@ function logSection(detail, q, full) {
   const cut = !left ? '' : full ? `<p class="muted">The newest ${many(shown.length)} entries are shown; the earlier ${many(left)} entries are not shown.</p>`
     : `<p class="muted">The newest ${many(shown.length)} entries are shown. <a href="${esc(href)}">Show the full log</a></p>`;
   const sources = detail.reads.map((r) => `<li class="${r.coverage === 'complete' ? 'ok' : 'unavailable'}">${esc(r.source)}: ${esc(r.status)}${r.skipped ? `, ${r.skipped} unreadable lines` : ''}${r.missing ? `, ${r.missing} sessions missing` : ''}</li>`).join('');
-  return `<section class="run-detail" id="log"><h2>Log</h2><ul class="sources">${sources}</ul>
+  return panel('Log', `<ul class="sources">${sources}</ul>
 <form class="search" method="get" action="#log"><input type="search" name="q" value="${esc(q)}" placeholder="Search the log" aria-label="Search the log"><button type="submit">Search</button></form>
-<details class="log-fold"${needle || full ? ' open' : ''}><summary>${esc(count)}</summary>${cut}<ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></details></section>`;
+<details class="log-fold"${needle || full ? ' open' : ''}><summary>${esc(count)}</summary>${cut}<ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></details>`, 'run-detail', { id: 'log' });
 }
 
 // DH-1473: the files sit in a closed fold; transcript and summary files lead, the rest keep their name order.
@@ -455,19 +455,19 @@ function artifactsSection(project, id, listing, named, now) {
   });
   for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
   const list = rows.length ? `<details class="artifacts-fold"><summary>${many(rows.length)} file${rows.length === 1 ? '' : 's'}</summary>${table('detail-artifacts', ['File', 'Size', 'Modified', 'Step'], rows.join(''))}</details>` : '<p class="muted">The artifacts folder is empty.</p>';
-  return `<section class="run-detail" id="artifacts"><h2>Artifacts</h2>${list}${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}</section>`;
+  return panel('Artifacts', `${list}${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}`, 'run-detail', { id: 'artifacts' });
 }
 
 // The detail sections under a run's page. `row` is the run's verdict row; `q` the log search; `full` asks for the full log.
 export function runDetail(project, id, { row, readRecord, q = '', full = false, now = Date.now() }) {
   const sources = runSources(project, id, row, readRecord);
-  if (sources.refused) return `<section class="run-detail"><h2>Run detail</h2><p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p></section>`;
+  if (sources.refused) return panel('Run detail', `<p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p>`, 'run-detail');
   const detail = readDetail(sources, id);
   const listing = listArtifacts(sources.dir);
   const named = namedArtifacts(detail, sources);
   const attached = [...named].filter(([rel]) => listing.files.has(rel));
   const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: it holds no steps, bindings or tool totals.</p>`;
-  return `<section class="run-detail" id="steps"><h2>Steps</h2>${howLink(project.key, 'workflows', 'a-runs-steps')}${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
+  return `${panel('Steps', `${howLink(project.key, 'workflows', 'a-runs-steps')}${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}`, 'run-detail', { id: 'steps' })}
 ${logSection(detail, q, full)}${artifactsSection(project, id, listing, named, now)}`;
 }
 
@@ -557,36 +557,35 @@ export function artifactView(project, id, rel, { row, readRecord, q = '', now = 
 // DH-1857: Chromatic Motion. Each section is a glass panel; the log, tool calls and files sit on a near-opaque surface in
 // the mono font, so they stay easy to read over the backdrop. Theme tokens only, no raw colour.
 export const DETAIL_STYLE = `
-.run-detail{margin:20px 0 0;padding:18px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.run-detail h2{margin:0 0 12px;font-size:17px}
-table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 10px}
-.run-detail th,.run-detail td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--glass-line);vertical-align:top}.run-detail th{color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+.run-detail{margin:20px 0 0}
+table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:var(--text-sm);margin:0 0 10px}
+.run-detail th,.run-detail td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--glass-line);vertical-align:top}.run-detail th{color:var(--muted);font-size:var(--text-xs);font-weight:600;white-space:nowrap}
 .run-detail tbody tr{transition:background .2s}.run-detail tbody tr:hover{background:var(--glass-2)}
 .run-detail td.num{font-variant-numeric:tabular-nums}
 .pair{display:block}.dash{color:var(--muted);cursor:help}.chip.differs{background:var(--warn-bg);color:var(--warn)}.chip.skill,.chip.plugin{background:var(--accent-soft);color:var(--accent)}
-.totals{margin:8px 0 12px;font-size:13px;font-variant-numeric:tabular-nums}.unavailable-inline{color:var(--warn)}
-.step-detail{border-top:1px solid var(--glass-line);padding:8px 0}.step-detail>summary{cursor:pointer;font-weight:650;font-family:var(--font-mono);font-size:13px}
+.totals{margin:8px 0 12px;font-size:var(--text-sm);font-variant-numeric:tabular-nums}.unavailable-inline{color:var(--warn)}
+.step-detail{border-top:1px solid var(--glass-line);padding:8px 0}.step-detail>summary{cursor:pointer;font-weight:600;font-family:var(--font-mono);font-size:var(--text-sm)}
 .step-detail[open]>summary{margin-bottom:6px}
-.calls{margin:6px 0;padding-left:0;list-style:none;font-size:12.5px}.calls>li,.calls summary,.e-body details.tool>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.calls{margin:6px 0;padding-left:0;list-style:none;font-size:var(--text-xs)}.calls>li,.calls summary,.e-body details.tool>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calls>li{padding:2px 0}
-.calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--font-mono);max-height:480px;overflow:auto}
-.calls summary,.why-list .more>summary{cursor:pointer}.why-list .more>summary{max-width:100%}.why-list{margin:4px 0 0;padding-left:20px}.why-list .more pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--font-mono);max-height:320px;overflow:auto}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
-.loaded,.attached{font-size:13px;margin:6px 0}
-.sources{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}.sources li{padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2)}.sources li.unavailable{margin:0;border-color:transparent}
+.calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:480px;overflow:auto}
+.calls summary,.why-list .more>summary{cursor:pointer}.why-list .more>summary{max-width:100%}.why-list{margin:4px 0 0;padding-left:20px}.why-list .more pre{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:320px;overflow:auto}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
+.loaded,.attached{font-size:var(--text-sm);margin:6px 0}
+.sources{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:var(--text-xs)}.sources li{padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2)}.sources li.unavailable{margin:0;border-color:transparent}
 .search{display:flex;gap:8px;margin:0 0 10px}.search input{flex:1;min-width:0;max-width:420px;padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit}
 .search button{padding:6px 16px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--chroma-soft),var(--glass-2);color:var(--text);font:inherit;font-weight:600;cursor:pointer;transition:box-shadow .2s,border-color .2s}
 .search button:hover{border-color:color-mix(in srgb,var(--accent) 55%,transparent);box-shadow:var(--glow)}
-.log{list-style:none;margin:0;padding:4px 12px;font-size:13px;background:var(--panel);border:1px solid var(--glass-line);border-radius:var(--radius)}.log .e{display:grid;grid-template-columns:70px 160px minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--glass-line)}
+.log{list-style:none;margin:0;padding:4px 12px;font-size:var(--text-sm);background:var(--panel);border:1px solid var(--glass-line);border-radius:var(--radius)}.log .e{display:grid;grid-template-columns:70px 160px minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--glass-line)}
 .log .e:last-child{border-bottom:0}
-.log time{color:var(--muted);font-family:var(--font-mono);font-size:12px;font-variant-numeric:tabular-nums}.e-step{font-family:var(--font-mono);font-size:12px;overflow-wrap:anywhere;color:var(--accent)}
+.log time{color:var(--muted);font-family:var(--font-mono);font-size:var(--text-xs);font-variant-numeric:tabular-nums}.e-step{font-family:var(--font-mono);font-size:var(--text-xs);overflow-wrap:anywhere;color:var(--accent)}
 .e-body p{margin:0}.msg{white-space:pre-wrap}.thought{white-space:pre-wrap;color:var(--muted);font-style:italic}
-.e-body pre,.viewer pre{margin:6px 0 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--font-mono);max-height:480px;overflow:auto}
+.e-body pre,.viewer pre{margin:6px 0 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:480px;overflow:auto}
 .e-body summary{cursor:pointer}.e-body details.failed>summary,.e-tool details.tool .muted{color:inherit}
 .viewer{padding:18px 20px;background:var(--panel);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .viewer pre.text{max-height:none}.ln{display:inline-block;width:48px;color:var(--muted);user-select:none}
-.json ul{list-style:none;margin:0;padding-left:18px;font-family:var(--font-mono);font-size:12.5px}.j-key{color:var(--accent)}.j-string{color:var(--done)}.j-number,.j-boolean{color:var(--warn)}.j-null{color:var(--muted)}
-.md{max-width:860px;line-height:1.55}.md code{padding:1px 5px;border-radius:5px;background:var(--panel-2);font-family:var(--font-mono);font-size:12.5px}
+.json ul{list-style:none;margin:0;padding-left:18px;font-family:var(--font-mono);font-size:var(--text-xs)}.j-key{color:var(--accent)}.j-string{color:var(--done)}.j-number,.j-boolean{color:var(--warn)}.j-null{color:var(--muted)}
+.md{max-width:860px;line-height:1.55}.md code{padding:1px 5px;border-radius:var(--radius-sm);background:var(--panel-2);font-family:var(--font-mono);font-size:var(--text-xs)}
 tr.missing td{color:var(--warn)}
-.log-fold>summary,.artifacts-fold>summary{cursor:pointer;font-weight:650;font-size:14px;margin:0 0 8px}
+.log-fold>summary,.artifacts-fold>summary{cursor:pointer;font-weight:600;font-size:var(--text-md);margin:0 0 8px}
 @media (max-width:760px){.log .e{grid-template-columns:auto minmax(0,1fr)}.log .e-body{grid-column:1/-1}.run-detail{overflow-x:auto}.run-detail table{min-width:640px}.run-detail td,.run-detail th{overflow-wrap:normal}}
 `;

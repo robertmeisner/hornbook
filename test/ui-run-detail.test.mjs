@@ -26,7 +26,7 @@ test('stable address: a Workflows row opens the run page, which carries its stab
   const list = await page(f.url, '/p/shop/workflows');
   assert.ok(list.includes(`href="/p/shop/workflows/run/${ID(1)}"`), 'the Workflows row links the run');
   assert.ok(f.detail.includes(`<a class="stable-link" href="/p/shop/workflows/run/${ID(1)}">`));
-  for (const id of ['steps', 'log', 'artifacts']) assert.ok(f.detail.includes(`<section class="run-detail" id="${id}">`), `${id} section`);
+  for (const id of ['steps', 'log', 'artifacts']) assert.ok(f.detail.includes(`<section class="panel run-detail" id="${id}">`), `${id} section`);
 });
 
 test('binding: each step shows its bound and reported provider, model and effort, names an unrecorded value and labels a difference', () => {
@@ -226,7 +226,7 @@ test('outcome: a cancelled run gives its stop reason, and its steps that never r
   assert.match(why, /stopped at implement: the run cancelled while this step was running/, 'the step it stopped at');
   assert.match(why, /Cancel-Reason-Marker: the operator cancelled the run in the console/, 'the recorded reason');
   // DH-1838: a run's page has no run panel; its step graph shows the steps that never ran as not yet.
-  assert.ok(!body.includes('<aside class="run-panel"'), 'no run panel');
+  assert.ok(!body.includes('<section class="panel run-panel"'), 'no run panel');
   const state = (step) => body.match(new RegExp(`class="flow-bar [^"]*" data-node="${step}"[^>]*data-state="(\\w+)"`))?.[1];
   for (const step of ['checks', 'review', 'finish']) assert.equal(state(step), 'pending', `${step} was not reached`);
   assert.equal(state('prepare'), 'completed');
@@ -250,7 +250,7 @@ test('first screen: the outcome block follows the heading, the description is fo
   const h1 = main.indexOf('<h1>');
   const between = main.slice(main.indexOf('</h1>', h1) + 5, main.indexOf('<section class="run-outcome-box'));
   assert.match(between, /^<a class="how-link"[^>]*>How this works<\/a>\n$/, 'only the help link stands between the heading and the outcome');
-  for (const later of ['<details class="wf-fold">', '<details class="run-id">', '<section class="graph-section">', 'id="steps"', 'id="log"']) {
+  for (const later of ['<details class="wf-fold">', '<details class="run-id">', '<section class="panel graph-section">', 'id="steps"', 'id="log"']) {
     assert.ok(main.indexOf(later) > main.indexOf('</section>', h1), `${later} comes after the outcome block`);
   }
   assert.ok(main.includes('<details class="wf-fold"><summary>About this workflow</summary><p class="wf-about">'), 'the description is a closed fold');

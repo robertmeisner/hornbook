@@ -174,9 +174,14 @@ test('run page: no list of other runs and no run panel; the list panel has its f
   // DH-1473: the run page holds no runs table and no Runs section; the breadcrumb leads back to the list.
   assert.ok(!body.includes('<tr data-run=') && !body.includes('class="runs-section"'), 'no list of the 26 other runs');
   assert.ok(body.includes('<p class="crumb"><a href="/p/shop/workflows">Workflows</a>'), 'the breadcrumb link to Workflows stays');
-  assert.ok(!body.includes('<aside class="run-panel"'), 'no run panel on the run page');
+  assert.ok(!body.includes('<section class="panel run-panel"'), 'no run panel on the run page');
   const list = await page(s.url, '/p/shop/workflows');
-  const panel = list.slice(list.indexOf(`<aside class="run-panel" data-panel="${ID(60)}"`)).split('</aside>')[0];
+  // DH-1882: the run's side panel and the Step graph section are the shared panel, on the list and on the run page.
+  assert.ok(list.includes(`<section class="panel run-panel" data-panel="${ID(60)}"><h2>`), 'the run panel is the shared panel');
+  for (const [where, html] of [['list', list], ['run page', body]]) {
+    assert.ok(html.includes('<section class="panel graph-section"><h2>Step graph</h2>'), `the ${where}'s Step graph section is the shared panel`);
+  }
+  const panel = list.slice(list.indexOf(`<section class="panel run-panel" data-panel="${ID(60)}"`)).split('</section>')[0];
   for (const [k, v] of [['Workflow', 'hornbook-task'], ['Current step', 'review-r2'], ['Elapsed', `<time class="ticking" datetime="${iso(0)}">12 min 00 s</time>`], ['Verdict', RUNNING]]) {
     assert.ok(panel.includes(`<dt>${k}</dt><dd>${v}</dd>`), `the panel names ${k}`);
   }
@@ -200,9 +205,9 @@ test('step timings: a 28-step run with 17 skipped steps lists 11 timings and one
     eventsFor(Object.fromEntries(ids.map((id, i) => [id, i < 11 ? { state: 'completed', ms: MIN, ...claude } : { state: 'skipped' }]))), def);
   writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }]);
   const body = await page(s.url, '/p/shop/workflows');
-  const panel = body.slice(body.indexOf(`<aside class="run-panel" data-panel="${ID(61)}"`)).split('</aside>')[0];
+  const panel = body.slice(body.indexOf(`<section class="panel run-panel" data-panel="${ID(61)}"`)).split('</section>')[0];
   assert.deepEqual([...panel.matchAll(/<li data-step="([^"]+)"/g)].map((m) => m[1]), ids.slice(0, 11), 'one timing per step that ran');
-  const fold = panel.match(/<details class="t-skipped"><summary>17 skipped<\/summary>([\s\S]*?)<\/details>/g) ?? [];
+  const fold = panel.match(/<details class="more"><summary>17 skipped<\/summary>([\s\S]*?)<\/details>/g) ?? [];
   assert.equal(fold.length, 1, 'one closed skipped fold');
   assert.deepEqual([...fold[0].matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]), ids.slice(11), 'the 17 names as plain items');
   assert.ok(!fold[0].includes('data-step'));
@@ -350,7 +355,7 @@ test('run summary: a settled build run opens with its noun, task and round, its 
   const line = summaryLine(body);
   assert.equal(line.text, 'Build of DH-1308 · round 2', 'a settled run drops its steps done and its verdict (DH-1838)');
   assert.ok(body.includes(`<h1>hornbook-task ${SIGN('done', 'Passed')}</h1>`), 'the verdict is the title badge');
-  assert.ok(line.at < body.indexOf('<section class="graph-section">'), 'the summary line comes before the step graph');
+  assert.ok(line.at < body.indexOf('<section class="panel graph-section">'), 'the summary line comes before the step graph');
   // DH-1424: a bar's title holds the kind sentence the step card's details held, after its duration and cost.
   const about = (node) => hover(barOf(body, node))?.split(' · ').slice(2).join(' · ') ?? null;
   assert.match(about('verify'), /^script\b/, 'a script step says so');
@@ -397,7 +402,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   }), def);
   writeJournal(s.dir, s.b, [{ run: ID(70), verdict: 'failed', at: iso(5 * MIN), startedAt: iso(0), completedAt: iso(5 * MIN), cost: 1, usd: 1, gates: { check: 'completed' } }]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(70)}`);
-  const chart = body.slice(body.indexOf('<section class="graph-section">'));
+  const chart = body.slice(body.indexOf('<section class="panel graph-section">'));
   // DH-1793: a bookkeeping step is a mark in its own lane at its level (DH-1767), linking its card; no list under the chart.
   assert.deepEqual(drawnIds(chart).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'every step is drawn');
   for (const id of ['check', 'work', 'publish']) assert.ok(!/\bmark\b/.test(barOf(chart, id).split('>')[0]), `${id} is a bar`);
@@ -415,7 +420,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   // The list page draws the newest active run's chart the same way, its bars linking that run's transcripts.
   s.add(runObject({ id: ID(71), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: def.nodes.map((n) => n.id) }), eventsFor({ prep: { state: 'completed' }, tidy: { state: 'running' } }), def);
   const list = await page(s.url, '/p/shop/workflows');
-  const graph = list.slice(list.indexOf('<section class="graph-section">'));
+  const graph = list.slice(list.indexOf('<section class="panel graph-section">'));
   assert.deepEqual(drawnIds(graph).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'the list page draws every step');
   assert.deepEqual(markIds(graph), [['prep', 'completed'], ['check', 'pending'], ['publish', 'pending']], 'the quiet script steps as marks');
   assert.match(barOf(graph, 'tidy'), /^<a class="flow-bar pos w kind-script sign-running"/, 'and the running one as a bar');
@@ -430,7 +435,7 @@ test('run page cards', async (t) => {
   s.add(runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS }), buildEvents(), buildDef);
   writeJournal(s.dir, s.b, [buildRow()]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
-  const [header, section, chart] = ['id="outcome"', '<section class="graph-section">', '<div class="flow">'].map((m) => body.indexOf(m));
+  const [header, section, chart] = ['id="outcome"', '<section class="panel graph-section">', '<div class="flow">'].map((m) => body.indexOf(m));
   assert.ok(header >= 0 && header < section && section < chart, 'the header card comes before the graph section and its chart');
   assert.ok(!body.includes('<div class="run-header">'), 'no run header in the graph section');
   const top = body.slice(header, section);
@@ -459,11 +464,11 @@ test('run page order: the header card leads, the chart follows at full width, th
   const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}?step=implement`);
   const [header, chart, cards] = where(body, 'id="outcome"', '<div class="flow"', '<div class="step-panel">');
   assert.ok(header < chart, 'the header card comes before the chart');
-  assert.ok(!body.includes('<aside class="run-panel"'), 'the run page has no run panel');
+  assert.ok(!body.includes('<section class="panel run-panel"'), 'the run page has no run panel');
   assert.ok(chart < cards && !body.slice(0, cards).includes('<aside class="step-card"'), 'the step cards follow it, in the pinned panel, not above the chart');
   assert.ok(!body.includes('<table class="runs run-list"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
   const list = await page(s.url, '/p/shop/workflows');
-  const [listTable, listGraph, listPanel] = where(list, '<table class="runs run-list"', '<section class="graph-section">', '<aside class="run-panel"');
+  const [listTable, listGraph, listPanel] = where(list, '<table class="runs run-list"', '<section class="panel graph-section">', '<section class="panel run-panel"');
   assert.ok(listTable < listGraph && listTable < listPanel, 'the Workflows list page keeps the table first');
 });
 
@@ -617,7 +622,7 @@ test('no console running: no console line, the recorded history stays, no warnin
   assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
   assert.ok(run.includes(`${SIGN('done', 'Passed')}</h1>`), 'the recorded verdict stays, as the title badge (DH-1838)');
-  const graph = /<section class="graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
+  const graph = /<section class="panel graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
   assert.match(graph, /<h2>Step graph<\/h2>/, 'the step graph section is drawn');
   assert.ok(!run.includes('no step graph is drawn') && !run.includes('class="muted idle"'), 'no console line in place of the graph');
   // The fixture's journal names an artifacts folder that is not this run's, so its record is refused and named, not read.
@@ -806,8 +811,8 @@ test('recorded build, no console', async (t) => {
     assert.ok(!body.includes('no step graph is drawn') && !body.includes('No step timings'), 'no missing-graph line');
     assert.ok(!body.includes('step graph is unavailable'));
     // DH-1838: the run page has no run panel; its header card says where the time went, the bars each step's time.
-    assert.ok(!body.includes('<aside class="run-panel"'), 'no run panel on the run page');
-    assert.ok(body.slice(body.indexOf('id="outcome"'), body.indexOf('<section class="graph-section">')).includes('Where the time went'), 'the header card has the time block');
+    assert.ok(!body.includes('<section class="panel run-panel"'), 'no run panel on the run page');
+    assert.ok(body.slice(body.indexOf('id="outcome"'), body.indexOf('<section class="panel graph-section">')).includes('Where the time went'), 'the header card has the time block');
     if (!consoleUp) assert.equal(s.stub.requests.length, 0, 'no console is read');
   }
 });
@@ -1010,7 +1015,7 @@ test('filters: task, workflow and verdict each alone and together show only matc
     assert.deepEqual(runIds(body), [...(active ? [ID(51)] : []), ...all.slice(0, 5)], `${q}: only matching rows, the active run when it matches`);
     // DH-1837: the range counts the shown run in progress, and the total counts runs in progress too.
     assert.match(body, new RegExp(`Runs 1–${Math.min(5, all.length) + (active ? 1 : 0)} of ${all.length + (active ? 1 : 0)}, filtered from 25\\.`), `${q}: the filtered total`);
-    assert.equal(body.includes('<aside class="run-panel"'), active, `${q}: the panel follows the shown active run`);
+    assert.equal(body.includes('<section class="panel run-panel"'), active, `${q}: the panel follows the shown active run`);
   }
   const running = await page(s.url, '/p/shop/workflows?verdict=running');
   assert.deepEqual(runIds(running), [ID(51)], 'an active run matches on its Archon status');
@@ -1023,7 +1028,7 @@ test('filters: task, workflow and verdict each alone and together show only matc
   assert.match(second, /Runs 6–8 of 8, filtered from 25\./);
   assert.match(second, /<a rel="prev" href="\/p\/shop\/workflows\?task=DH-9&amp;verdict=passed&amp;page=1">Previous<\/a>/, 'Previous keeps both filters');
   const later = await page(s.url, '/p/shop/workflows?page=2');
-  assert.ok(!later.includes(`data-run="${ID(51)}"`) && !later.includes('<aside class="run-panel"'), 'active runs and their panel are on page 1 only');
+  assert.ok(!later.includes(`data-run="${ID(51)}"`) && !later.includes('<section class="panel run-panel"'), 'active runs and their panel are on page 1 only');
   const none = await page(s.url, '/p/shop/workflows?task=DH-77');
   assert.match(none, /<div data-live="runs"><p class="empty">No runs match these filters\. <a href="\/p\/shop\/workflows">Show all runs<\/a><\/p><\/div>/, 'the one line alone (DH-1837)');
 });
@@ -1284,7 +1289,7 @@ test('definition page', async (t) => {
   assert.match(cardOf(body, 'fix'), /<span class="pf-if" title="runs only if: \$review-a-r1\.output == &#39;fix&#39;">only in some cases<\/span>/, 'a conditional step says so, its condition on hover');
   assert.ok(!cardOf(body, 'review-a').includes('pf-if'), 'an unconditional step does not');
   assert.match(body, /<li class="pf-row pf-beside">(?:(?!<\/li>)[\s\S])*data-node="review-a"(?:(?!<\/li>)[\s\S])*data-node="review-b"/, 'the two reviewers sit side by side');
-  assert.match(body, /<li class="pf-frame" data-cycle="refine"><p class="pf-label">refine · repeats up to 2 times<\/p>/, 'one frame names the cycle and its round limit');
+  assert.match(body, /<li class="pf-frame" data-cycle="refine"><span class="label">refine · repeats up to 2 times<\/span>/, 'one frame names the cycle and its round limit');
   for (const name of ['nope', 'bad..name']) {
     const r = await get(new URL(`/p/shop/workflows/def/${name}`, s.url));
     assert.equal(r.status, 404, `${name} is not found`);
@@ -1300,7 +1305,7 @@ test('descriptions on three pages', async (t) => {
   assert.equal(catalogueRow(list, 'hornbook-groom')[1], GROOM_ABOUT, 'on the list');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(700)}`);
   assert.match(aboutLine(run) ?? '', new RegExp(`^${GROOM_ABOUT.replaceAll('.', '\\.')}`), 'at the top of a run page');
-  assert.ok(run.indexOf('<p class="wf-about">') < run.indexOf('<section class="graph-section">'), 'above the step graph');
+  assert.ok(run.indexOf('<p class="wf-about">') < run.indexOf('<section class="panel graph-section">'), 'above the step graph');
   const def = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
   assert.match(aboutLine(def) ?? '', new RegExp(`^${GROOM_ABOUT.replaceAll('.', '\\.')}`), 'on the definition page');
   const stepAbout = (body, id) => cardOf(body, id).match(/<p class="pf-about">([\s\S]*?)<\/p>/)?.[1] ?? '';

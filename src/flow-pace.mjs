@@ -39,13 +39,14 @@ export function flowFacts(historyRows, tasks, now) {
   const [which, rate] = landed.perDay <= started.perDay ? ['landed', landed] : ['started', started];
   const estimate = open === 0 ? { none: 'no open tasks' }
     : rate.perDay === 0 ? { none: rate.total === 0 ? `nothing ${which} in ${DAYS} days` : `${which} under 1/day` }
-    : { days: Math.ceil(open / rate.perDay), open, perDay: rate.perDay, rate: which };
+    : { days: Math.ceil(open / rate.perDay), ...(open < rate.perDay ? { hours: Math.ceil((open * 24) / rate.perDay) } : {}), open, perDay: rate.perDay, rate: which };
   return { days: DAYS, now, started, landed, stages, open, verify, behind, bottleneck, estimate };
 }
 
 export function flowLines(f) {
+  const [n, unit] = f.estimate.hours ? [f.estimate.hours, 'hour'] : [f.estimate.days, 'day'];
   const estimate = f.estimate.none ? `none (${f.estimate.none})`
-    : `about ${f.estimate.days} day${f.estimate.days === 1 ? '' : 's'} for ${f.estimate.open} open task${f.estimate.open === 1 ? '' : 's'} at ${f.estimate.perDay}/day`;
+    : `about ${n} ${unit}${n === 1 ? '' : 's'} for ${f.estimate.open} open task${f.estimate.open === 1 ? '' : 's'} at ${f.estimate.perDay}/day`;
   return [`flow (last ${f.days} days): started ${f.started.perDay}/day, landed ${f.landed.perDay}/day; VERIFY ${f.verify}${f.behind ? ', landing behind starts' : ''}; estimate: ${estimate}`,
     ...(f.bottleneck ? [`bottleneck: landing (fewer landed than started 2 days running, VERIFY ${f.verify}); land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds)`] : [])];
 }

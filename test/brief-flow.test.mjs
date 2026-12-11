@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { flowFacts, flowLines, flowPart } from '../src/flow-pace.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { makeReady, setup, snapshot, task } from './backlog-helpers.mjs';
-import { NOW, OPEN, busy, even, rows } from './flow-fixtures.mjs';
+import { NOW, OPEN, busy, even, rows, stages } from './flow-fixtures.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -30,6 +30,16 @@ test('one day and one task read in the singular', () => {
   const at = (days, open) => flowLines({ ...facts, estimate: { days, open, perDay: 84, rate: 'landed' } })[0];
   assert.match(at(1, 1), /estimate: about 1 day for 1 open task at 84\/day$/);
   assert.match(at(2, 7), /estimate: about 2 days for 7 open tasks at 84\/day$/);
+});
+
+test('under a day: the estimate in whole hours, rounded up, and `days` kept for --json readers', () => {
+  const at = (open, perDay) => flowFacts(rows([perDay, perDay, perDay], [perDay, perDay, perDay]), stages({ READY: open }), NOW);
+  const three = at(3, 95);
+  assert.match(flowLines(three)[0], /estimate: about 1 hour for 3 open tasks at 95\/day$/);
+  assert.equal(three.estimate.hours, 1);
+  assert.equal(three.estimate.days, 1);
+  assert.match(flowLines(at(48, 96))[0], /estimate: about 12 hours for 48 open tasks at 96\/day$/);
+  assert.equal('hours' in flowFacts(busy(), OPEN, NOW).estimate, false);
 });
 
 test('bottleneck: landing behind two days running with a big VERIFY, and neither line when landing keeps up', () => {

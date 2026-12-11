@@ -28,7 +28,7 @@ function list(text) {
   return items.map(scalar).filter(Boolean);
 }
 
-// { name, about, nodes: [{ id, depends_on, trigger_rule, when, kind, loop, wait, about, lane, model, effort }] }; throws on
+// { name, about, nodes: [{ id, depends_on, trigger_rule, when, kind, loop, wait, about, lane, model, effort, gate }] }; throws on
 // a malformed marker.
 export function parseDefinition(text, name = 'workflow') {
   const yaml = text.replace(/\r\n/g, '\n');
@@ -64,6 +64,8 @@ export function parseDefinition(text, name = 'workflow') {
         kind, ...(kind === 'loop' && { loop: { max_iterations: Number.isInteger(max) && max > 0 ? max : null } }),
         ...(kind === 'wait' && { wait: { attention: sub('wait', 'attention') } }),
         about: steps[node.id]?.about ?? null, lane: steps[node.id]?.lane ?? null, model: own('model'), effort: own('effort'),
+        // DH-1839: a gate as src/build.mjs marks it, `# hb:gate` on the step's `- id:` line.
+        gate: /# hb:gate/.test(lines[node.line]),
       };
     }),
   };

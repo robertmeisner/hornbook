@@ -3,8 +3,8 @@
 // it, its check and next step) and the reviewed tasks waiting at VERIFY, ready for the next lane or grouped by the files
 // their recorded conflicts share. It reads the page's kept task list and the lane state files under the project's state
 // folder (laneState, laneConflicts); it starts no process and offers no action: decisions are made in chat.
-import { listArgs, errorView } from './ui-backlog.mjs';
-import { STAGES, escapeHtml as esc, howLink, taskLink } from './ui-components.mjs';
+import { age, listArgs, errorView } from './ui-backlog.mjs';
+import { STAGES, dateText, escapeHtml as esc, howLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { laneConflicts, laneState } from './lane.mjs';
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
@@ -15,6 +15,8 @@ export const LEAD = 'See where the tasks stand, what the open lane holds and whi
 
 const idNumber = (id) => Number(/(\d+)$/.exec(id)?.[1] ?? Infinity);
 const when = (at) => (at ? `<time datetime="${esc(at)}">${esc(String(at).replace('T', ' ').slice(0, 16))} UTC</time>` : 'at a time not recorded');
+// DH-1887: how long ago a conflict left its task out, in the Tasks board's age form, the exact UTC time on hover.
+const leftOut = (at, now) => { const a = age(at, now); return a ? `left out <time datetime="${esc(at)}" title="${esc(dateText(at))} UTC">${a} ago</time>` : `left out ${when(at)}`; };
 const files = (list) => list.map((f) => `<code>${esc(f)}</code>`).join(' ');
 const oneLine = (key, title, anchor, text) => `<section class="pl-panel"><div class="pl-line"><h2>${title}</h2>${howLink(key, 'pipeline', anchor)}<span class="pl-none">${text}</span></div></section>`;
 const panel = (key, title, anchor, html) => `<section class="pl-panel"><div class="pl-head"><h2>${title}</h2>${howLink(key, 'pipeline', anchor)}</div>${html}</section>`;
@@ -65,7 +67,7 @@ function groupsOf(conflicted) {
 }
 
 // The VERIFY tasks that are not steps of the open lane: ready (no recorded conflict) or in conflict groups.
-function verifyPanel(key, tasks, state, conflicts) {
+function verifyPanel(key, tasks, state, conflicts, now) {
   const steps = new Set((state.steps ?? []).map((s) => s.task));
   // A parent never lands itself (its stage follows its children), so it never waits here.
   const waiting = tasks.filter((t) => t.stage === 'VERIFY' && !steps.has(t.id) && !t.children?.length).sort((a, b) => idNumber(a.id) - idNumber(b.id));
@@ -73,14 +75,15 @@ function verifyPanel(key, tasks, state, conflicts) {
   const byTask = new Map(conflicts.map((c) => [c.task, c]));
   const ready = waiting.filter((t) => !byTask.has(t.id));
   const groups = groupsOf(waiting.filter((t) => byTask.has(t.id)).map((t) => ({ ...byTask.get(t.id), task: t })));
-  const readyHtml = `<div class="pl-ready"><h3>Ready for the next lane</h3>${ready.length ? `<ul class="pl-chips">${ready.map((t) => `<li>${taskLink(key, t.id)}</li>`).join('')}</ul>` : '<p class="pl-none">None: every waiting task has a recorded conflict.</p>'}</div>`;
-  const groupHtml = groups.map((g, i) => `<article class="pl-group"><h3>Conflict group ${i + 1}</h3><p class="pl-sub">Files: ${files(g.files)}</p><ol class="pl-members">${g.items.map((c, n) => `<li>${taskLink(key, c.task.id)}${n === 0 ? ' <strong class="pl-first">repair first</strong>' : ''}<span class="pl-state">${esc(c.task.priority ?? 'no priority')}, left out ${when(c.at)} on ${files(c.files)}</span></li>`).join('')}</ol></article>`).join('');
+  const readyHtml = `<div class="pl-ready"><h3>Ready for the next lane</h3>${ready.length ? `<ul class="pl-chips">${ready.map((t) => `<li>${taskLink(key, t.id)} ${esc(t.title ?? '')}</li>`).join('')}</ul>` : '<p class="pl-none">None: every waiting task has a recorded conflict.</p>'}</div>`;
+  const groupHtml = groups.map((g, i) => `<article class="pl-group"><h3>Conflict group ${i + 1}</h3><p class="pl-sub">Files: ${files(g.files)}</p><ol class="pl-members">${g.items.map((c, n) => `<li>${taskLink(key, c.task.id)}${n === 0 ? ' <strong class="pl-first">repair first</strong>' : ''} ${esc(c.task.title ?? '')}<span class="pl-state">${esc(c.task.priority ?? 'no priority')} · ${leftOut(c.at, now)}</span></li>`).join('')}</ol></article>`).join('');
   return panel(key, 'Waiting at VERIFY', 'waiting-at-verify', `${readyHtml}${groupHtml ? `<div class="pl-groups">${groupHtml}</div>` : ''}`);
 }
 
 // DH-1857: Chromatic Motion. The stage strip is a light trail: one hairline runs through the open stages' glass blocks
 // (each bar's track reaches half the gap past its block, so neighbours meet) and each count is a streak that fades in
-// from its tail; the lane's steps are joined by chroma links. The pile-up and every conflict keep the warning colour.
+// from its tail; the lane's steps are joined by chroma links. The pile-up, the open lane's conflicts and the task to repair
+// first keep the warning colour (DH-1887: a waiting conflict group's card does not).
 export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .pl-head,.pl-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.pl-head{margin:0 0 12px}.pl-panel h2{margin:0;font-size:var(--text-lg)}
 .pl-none,.pl-sub{color:var(--muted);font-size:14px}.pl-sub{margin:0 0 8px}
@@ -99,8 +102,8 @@ export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:16px 20px;backg
 .pl-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:14px}.pl-facts dt{color:var(--muted)}.pl-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .pl-panel h3{margin:0 0 8px;font-size:14px}.pl-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .pl-chips li{padding:2px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:999px;transition:border-color .2s,box-shadow .2s}.pl-chips li:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);box-shadow:var(--glow)}
-.pl-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px;margin-top:14px}
-.pl-group{padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-left:3px solid var(--warn);border-radius:var(--radius);min-width:0}
+.pl-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));align-items:start;gap:10px;margin-top:14px}
+.pl-group{padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);min-width:0}
 .pl-members{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:14px}.pl-members .pl-state{display:block;font-size:13px}
 .pl-first{color:var(--warn);font-size:12px}.pl-panel code{overflow-wrap:anywhere}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.pl-panel:nth-of-type(2),.pl-ready,.pl-group{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(160px,100%)}.pl-group:nth-child(even){animation-range:entry min(40px,25%) entry min(200px,100%)}}}
@@ -116,7 +119,7 @@ export function pipelineView(project, { read, now }) {
 <p class="lead">${LEAD}</p>
 ${stagesPanel(project.key, tasks)}
 ${lanePanel(project.key, state)}
-${verifyPanel(project.key, tasks, state, conflicts)}`;
+${verifyPanel(project.key, tasks, state, conflicts, now)}`;
 }
 
 export const PIPELINE_VIEW = {

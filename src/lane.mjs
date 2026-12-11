@@ -1061,6 +1061,13 @@ export function laneSplit(project, without) {
     const rest = ids.filter((t) => !keep.includes(t));
     const dropped = drop(project, lane);
     const prep = prepare(project, keep, lane.steps);
+    // DH-1891: the conflicts the dropped lane recorded for tasks it never held move to the rebuilt lane as recorded, so the
+    // pump repairs them once it lands. Its own tasks had none there; the prep above records only those it keeps.
+    const carried = (lane.conflicts ?? []).filter((c) => !ids.includes(c.task));
+    if (carried.length) {
+      const rebuilt = load(project);
+      save(project, { ...rebuilt, conflicts: [...(rebuilt.conflicts ?? []), ...carried] });
+    }
     return { ...prep, left: rest, lines: [...pre, ...dropped.lines, `the lane is built again with ${keep.join(' ')}; ${rest.join(' ')} wait${rest.length === 1 ? 's' : ''} for the next lane: hb lane prep ${rest.join(' ')} once this one has landed`, ...prep.lines] };
   });
 }

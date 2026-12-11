@@ -1,0 +1,140 @@
+// DH-1943: `hb ui inspect <address>` draws one served page at 1440 and 390 px in Light, Dark and Green, saves a
+// screenshot of each shot and lists what the four rules find. Planted pages are served on 127.0.0.1; the command runs as
+// the CLI from a temp folder with HB_UI_BROWSER set to the browser the drawn-page helper finds. Without a browser the
+// drawn cases are skipped with the lookup's reason.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { findBrowser } from './ui-drawn-browser.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+const SHOTS = ['1440-light', '1440-dark', '1440-green', '390-light', '390-dark', '390-green'];
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+const skip = lookup.reason ?? false;
+
+const page = (body) => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<script>document.documentElement.setAttribute('data-theme', localStorage.getItem('hb-theme') || 'none')</script>
+<style>body{margin:8px;font:16px sans-serif}:root[data-theme=dark] body{background:#111;color:#eee}:root[data-theme=green] body{background:#e3efeb}</style>
+</head><body>${body}</body></html>`;
+const PAGES = {
+  // A clean page: a deliberate ellipsis and a wide row inside a box that scrolls sideways are not findings.
+  '/clean': page(`<h1>A clean page</h1><p>Short words that fit.</p>
+<div style="width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A long title shortened with an ellipsis on purpose</div>
+<div style="overflow-x:auto;width:200px"><div style="width:600px">A wide row in a box that scrolls sideways</div></div>`),
+  // A 1000 px row scrolls a 390 px window sideways; a box hides its long text without an ellipsis; two lines cross.
+  '/defects': page(`<div style="width:1000px;height:10px"></div>
+<div id="cut" style="width:100px;overflow:hidden;white-space:nowrap">Words that run on past the edge of their box</div>
+<p id="first">First line of text</p><p id="second" style="margin-top:-1.6em">Second line drawn over it</p>`),
+  // A bubble opens on a tap and lies under the next panel, which is drawn later at the same stacking level.
+  '/tap': page(`<section style="position:relative;z-index:1"><button id="open" onclick="document.getElementById('bubble').hidden=false">Show the step</button>
+<div id="bubble" hidden style="position:absolute;top:30px;left:0;width:200px;height:60px;background:#ffd">Step details</div></section>
+<section id="panel" style="position:relative;z-index:1;margin-top:10px;height:200px;background:#eef"></section>`),
+};
+
+// Runs a child without blocking, so the server answers from this process meanwhile; returns { code, stdout, stderr }.
+const run = (file, args, options) => new Promise((resolve, reject) => {
+  const child = spawn(file, args, { ...options, windowsHide: true });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  child.on('error', reject);
+  child.on('close', (code) => resolve({ code, stdout, stderr }));
+});
+let server;
+let base;
+before(async () => {
+  server = http.createServer((req, res) => {
+    const body = PAGES[req.url];
+    res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(body ?? 'not found');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => new Promise((resolve) => server.close(resolve)));
+
+// Runs `hb ui inspect` from a temp folder, which is also its system temp folder so its browser profile lands there and
+// not in the machine's shared one, and returns { code, stdout, stderr, out, cwd }.
+let runs = 0;
+async function inspect(address, { env = {}, args = [] } = {}) {
+  const out = path.join(TEST_TMP, `inspect-${runs += 1}`);
+  const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'cwd-'));
+  const tmp = { TMPDIR: cwd, TMP: cwd, TEMP: cwd };
+  return { ...await run(process.execPath, [HB, 'ui', 'inspect', address, '--out', out, ...args], { cwd, env: { ...process.env, ...tmp, ...env }, timeout: 120000 }), out, cwd };
+}
+const browserEnv = () => { if (lookup.error) throw lookup.error; return { HB_UI_BROWSER: lookup.binary }; };
+const json = (r) => { try { return JSON.parse(r.stdout); } catch { assert.fail(`no JSON from hb ui inspect (exit ${r.code}):\n${r.stdout}\n${r.stderr}`); } };
+// The clean page's run serves the six-shots case and the clean case.
+let cleanRun;
+const clean = () => (cleanRun ??= inspect(`${base}/clean`, { env: browserEnv(), args: ['--json'] }));
+
+test('six shots: one run saves six screenshots, each in the theme it names', { skip }, async () => {
+  const r = await clean();
+  const report = json(r);
+  assert.deepEqual(report.shots.map((s) => s.shot), SHOTS);
+  for (const s of report.shots) {
+    const file = path.join(r.out, `${s.shot}.png`);
+    assert.equal(s.file, file);
+    assert.deepEqual([...fs.readFileSync(file).subarray(1, 4)], [...Buffer.from('PNG')], `${s.shot} is a PNG file`);
+    assert.equal(`${s.width}-${s.theme}`, s.shot);
+    assert.equal(s.dataTheme, s.theme, `${s.shot}: the page read back its stored theme`);
+    assert.equal(typeof s.animations, 'number');
+  }
+  const profiles = fs.readdirSync(r.cwd).filter((name) => name.startsWith('hb-ui-inspect-profile-'));
+  assert.deepEqual(profiles, [], 'the command ended its browser and removed its profile folder');
+});
+
+test('defects: a planted page gets one finding per rule, naming its element, and the command exits 1', { skip }, async () => {
+  const r = await inspect(`${base}/defects`, { env: browserEnv(), args: ['--json'] });
+  assert.equal(r.code, 1, r.stderr);
+  const report = json(r);
+  const at = (shot, rule) => report.shots.find((s) => s.shot === shot).findings.filter((f) => f.rule === rule);
+  for (const shot of SHOTS) {
+    assert.equal(at(shot, 'sideways-scroll').length, shot.startsWith('390') ? 1 : 0, `${shot}: sideways-scroll`);
+    assert.deepEqual(at(shot, 'cut-off').map((f) => f.element), ['body > div#cut'], `${shot}: cut-off`);
+    assert.deepEqual(at(shot, 'overlap').map((f) => f.element), ['body > p#first'], `${shot}: overlap`);
+    for (const f of report.shots.find((s) => s.shot === shot).findings) assert.equal(f.shot, shot);
+  }
+  assert.equal(report.findings, 6 + 3 + 6, 'only the planted defects are found');
+});
+
+test('tap: a bubble that opens on a tap and lies under a later panel is found covered at both widths', { skip }, async () => {
+  const [tapped, plain] = await Promise.all([
+    inspect(`${base}/tap`, { env: browserEnv(), args: ['--json', '--tap', '#open'] }),
+    inspect(`${base}/tap`, { env: browserEnv(), args: ['--json'] }),
+  ]);
+  const covered = (r) => json(r).shots.flatMap((s) => s.findings).filter((f) => f.rule === 'covered');
+  assert.deepEqual(covered(tapped).map((f) => `${f.shot} ${f.element}`), SHOTS.map((shot) => `${shot} body > section > div#bubble`));
+  assert.match(covered(tapped)[0].detail, /under body > section#panel at /);
+  assert.equal(tapped.code, 1);
+  assert.deepEqual(covered(plain), [], 'the closed bubble is not inspected');
+});
+
+test('clean and refused: a clean page gives no findings, and a refused run says why and saves nothing', { skip }, async () => {
+  const r = await clean();
+  assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`);
+  assert.deepEqual(json(r).shots.flatMap((s) => s.findings), []);
+  const outside = await inspect('http://example.com/', { env: browserEnv() });
+  assert.equal(outside.code, 1);
+  assert.match(outside.stderr, /refuses http:\/\/example\.com\//);
+  assert.equal(fs.existsSync(outside.out), false, 'nothing is saved for a refused address');
+  const missing = path.join(TEST_TMP, 'no-such-browser');
+  const none = await inspect(`${base}/clean`, { env: { HB_UI_BROWSER: missing } });
+  assert.equal(none.code, 1);
+  assert.match(none.stderr, new RegExp(`HB_UI_BROWSER names ${missing.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}, which is not an executable file`));
+  assert.equal(fs.existsSync(none.out), false, 'nothing is saved without a browser');
+});
+
+test('a usage error such as a missing address exits 2', async () => {
+  const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'cwd-'));
+  const r = await run(process.execPath, [HB, 'ui', 'inspect'], { cwd });
+  assert.equal(r.code, 2, r.stderr);
+  assert.match(r.stderr, /usage: hb ui inspect <address>/);
+});

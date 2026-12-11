@@ -2,7 +2,7 @@
 // environment carries that folder and none of the Anthropic routing or credential variables, the folder and its source
 // are recorded at launch, hb run --check reports that record, and hb run --resume refuses another folder. With nothing set
 // the environment is untouched, an ambient CLAUDE_CONFIG_DIR included.
-import { after, describe, test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { listenOn, socketAddress } from './socket-address.mjs';
 import { checkRun, journalLines, verifyRun, launchEnv, prepareRecovery, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
 import * as claudeConfigModule from '../src/claude-config.mjs';
 
@@ -242,7 +243,7 @@ describe('the default folder and the bench trust entry', () => {
 // A project with a claimed DH-1 and an active release whose archon.provider is claude, with the stand-in Archon.
 const home = path.join(root, 'home');
 const STATE = path.join(root, 'state');
-const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
+const PIPE = socketAddress(root, 'ipc');
 const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
@@ -269,7 +270,8 @@ fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD: '', 
 // The stand-in run says hello to this server and then waits, so a test can signal a run that is alive.
 const sockets = [];
 const server = net.createServer((sock) => { sockets.push(sock); sock.on('error', () => {}); });
-server.listen(PIPE);
+// In a hook, not a top-level await: cases registered above would start before the rest of this setup ran.
+before(() => listenOn(server, PIPE));
 const TOUCHED = ['HB_HOME', 'NODE_OPTIONS', HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY'];
 const previous = Object.fromEntries(TOUCHED.map((k) => [k, process.env[k]]));
 Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
@@ -482,7 +484,6 @@ describe('a run found from the run list', () => {
   test('a signal before Archon names the run still records the folder on the run it cancels', async () => {
     fresh();
     flag('print.none');
-    if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
     const hello = new Promise((resolve) => server.once('connection', (sock) => { sock.once('data', resolve); }));
     const signals = new EventEmitter();
     const run = withEnv({ [HB]: WORK }, () => runWorkflow(p, 'hornbook-selftest', 'x', { noWorktree: true, signals, pollMs: 20, queryTimeout: 30000 }));

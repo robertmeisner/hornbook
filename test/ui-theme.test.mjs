@@ -121,6 +121,7 @@ test('each choice survives a reload: the next page reads the stored choice from 
 
 test('only the shell carries a prefers-color-scheme rule; every view takes its dark colours from the shell tokens', () => {
   const src = path.resolve(import.meta.dirname, '../src');
-  const users = fs.readdirSync(src).filter((f) => /^ui-.*\.mjs$/.test(f) && fs.readFileSync(path.join(src, f), 'utf8').includes('prefers-color-scheme'));
+  // A media condition, as in a CSS @media rule or a matchMedia call; ui-inspect's DevTools call names only the bare feature (DH-1943).
+  const users = fs.readdirSync(src).filter((f) => /^ui-.*\.mjs$/.test(f) && /\(\s*prefers-color-scheme\s*:/.test(fs.readFileSync(path.join(src, f), 'utf8')));
   assert.deepEqual(users, ['ui-shell.mjs']);
 });

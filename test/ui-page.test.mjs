@@ -876,8 +876,9 @@ test('readProject is the native selected-project read of the private ledger', ()
 test('hb help ui prints the repeated --project usage', () => {
   const result = spawnSync(process.execPath, [CLI, 'help', 'ui'], { cwd: TEST_TMP, encoding: 'utf8', env: { ...process.env }, windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^usage: hb ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\]$/m);
+  assert.match(result.stdout, /^usage: hb ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\] \| hb ui inspect <address> \[--port <n>\] \[--out <dir>\] \[--tap <selector>\] \[--json\]$/m);
   assert.match(result.stdout, /^ {2}ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\] {2,}open one page/m);
+  assert.match(result.stdout, /^ {2}ui inspect <address> \[--port <n>\] \[--out <dir>\] \[--tap <selector>\] \[--json\]$/m);
   assert.match(result.stdout, /example: hb ui --project \S+ --project \S+/);
 });
 

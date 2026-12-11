@@ -1,0 +1,49 @@
+// DH-1944: a test's local socket gets an address that fits the system's limit, and one that cannot open fails at once.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { test } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { SOCKET_PATH_MAX, listenOn, socketAddress } from './socket-address.mjs';
+
+const long = path.join('/', 'x'.repeat(200));
+
+test('on Linux the address is an abstract name with no path, however long the folder', () => {
+  const address = socketAddress(long, 'ipc', 'linux');
+  assert.match(address, /^\0hb-test-ipc-[0-9a-f]{16}$/);
+  assert.equal(socketAddress(long, 'ipc', 'linux'), address, 'one folder and name give one address');
+  assert.notEqual(socketAddress(path.join(long, 'other'), 'ipc', 'linux'), address, 'another folder gives another address');
+});
+
+test('on Windows the address is a named pipe', () => {
+  assert.match(socketAddress(long, 'ipc', 'win32'), /^\\\\\.\\pipe\\hb-test-ipc-[0-9a-f]{16}$/);
+});
+
+test('on a path system a path that fits is kept, and one over the limit is refused at once naming the limit and HB_TEST_TMP', () => {
+  assert.equal(socketAddress('/tmp/t', 'ipc', 'darwin'), path.join('/tmp/t', 'ipc'));
+  const dir = path.join('/', 'd'.repeat(SOCKET_PATH_MAX - 5));
+  assert.equal(socketAddress(dir, 'ipc', 'darwin'), path.join(dir, 'ipc'), 'exactly the limit fits');
+  assert.throws(() => socketAddress(long, 'ipc', 'darwin'), (error) => error.message.includes(`limit of ${SOCKET_PATH_MAX}`) && error.message.includes('HB_TEST_TMP'));
+});
+
+test('a socket that cannot open rejects at once, naming the address and the system code', { skip: process.platform === 'win32' && 'a path socket is a Unix socket', timeout: 60000 }, async () => {
+  const address = path.join(TEST_TMP, 'missing-folder', 's');
+  assert.equal(fs.existsSync(path.dirname(address)), false);
+  const server = net.createServer();
+  await assert.rejects(listenOn(server, address), (error) => error.message.includes(address) && /: E[A-Z]+$/.test(error.message));
+  assert.equal(server.listening, false);
+});
+
+test('a socket that opens resolves listening and accepts a connection', { timeout: 60000 }, async (t) => {
+  const server = net.createServer((sock) => sock.end('hi'));
+  t.after(() => server.close());
+  await listenOn(server, socketAddress(TEST_TMP, 'ok'));
+  assert.equal(server.listening, true);
+  const reply = await new Promise((resolve, reject) => {
+    const client = net.connect(socketAddress(TEST_TMP, 'ok'));
+    let text = '';
+    client.on('data', (d) => { text += d; }).on('end', () => resolve(text)).on('error', reject);
+  });
+  assert.equal(reply, 'hi');
+});

@@ -23,6 +23,7 @@ import { thisHb } from './changes.mjs';
 import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
+import { toolInstalled, toolWaitLine } from './tools.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
@@ -1197,7 +1198,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
-        if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) continue;
+        // A tool wait (DH-1901) also ends once every tool version it names is installed.
+        const installed = held.tools?.every((w) => toolInstalled(w.tool, w.entry));
+        if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast) && !installed) continue;
         holds.delete(id);
       }
       if (mine(id, 'its landing')) set.push(id);
@@ -1210,7 +1213,13 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       need(`land:prep:${set.join(' ')}:${e.message}`, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
     const heads = new Map((prep.steps ?? []).map((s) => [s.task, s.reviewedHead]));
     const hold = (ids) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null }); };
-    const left = set.filter((id) => !heads.has(id));
+    const waiting = Map.groupBy(prep.waiting ?? [], (w) => w.task);
+    for (const [id, tools] of waiting) {
+      const s = readStatus(id);
+      holds.set(id, { head: s?.reviewedHead ?? null, fast: fastState(s), tools });
+      need(`land:tool:${id}:${holds.get(id).head}${holds.get(id).fast}:${tools.map((w) => `${w.tool}@${w.version}`).join(' ')}`, `${id} waits for a tool download and joins a lane once it is installed or its reviewed head or fast-lane state changes: ${tools.map(toolWaitLine).join('; ')}`);
+    }
+    const left = set.filter((id) => !heads.has(id) && !waiting.has(id));
     if (left.length) {
       for (const id of left) { const s = readStatus(id); holds.set(id, { head: s?.reviewedHead ?? null, fast: fastState(s) }); }
       need(`land:left:${left.join(' ')}:${left.map((id) => `${holds.get(id).head}${holds.get(id).fast}`).join(' ')}`, `${left.join(' ')} could not join the lane and wait until their reviewed head or fast-lane state changes: ${(prep.lines ?? []).filter((l) => left.some((id) => l.startsWith(`${id}: `))).join('; ') || 'hb lane prep gave no reason'}`);

@@ -64,7 +64,9 @@ test('integrate refuses tool-not-installed', () => {
     assert.equal(e?.code, 'tool-not-installed', String(e?.message ?? 'the launch passed'));
     assert.match(e.message, /archon 0\.18\.0/);
     assert.deepEqual(journals(p.project), []);
-    assert.equal(fs.existsSync(path.join(p.project, '.harness/integration')), false);
+    // The launch lock lives in integration/locks; no journal file sits beside it.
+    const folder = path.join(p.project, '.harness/integration');
+    assert.deepEqual(fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => f.endsWith('.json')) : [], []);
   }
   // Once the version is on the machine the same task passes the preflight.
   install('0.18.0');

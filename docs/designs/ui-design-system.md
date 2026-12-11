@@ -114,7 +114,27 @@ A new colour token that carries text joins these pairs in the test.
 - **Scale**: `--text-xs` 12px (badges, counters), `--text-sm` 13px (secondary lines, side panels), `--text-md` 14px
   (text), `--text-lg` 17px (the brand, card titles), `--text-xl` 22px (the page title). Line height is 1.5 for text and
   about 1.25 for titles.
+- **Weights**: three, as tokens: `--weight-text` 400 (text), `--weight-strong` 600 (labels, badges, task ids, tabs,
+  panel headings) and `--weight-title` 700 (page titles, the brand, large figures). A view uses no other weight.
 - Uppercase is kept for short labels (stage names, side headings) with added letter spacing.
+- A view's style sets no raw px font size: it takes a `--text-*` token. `test/ui-shared-parts.test.mjs` counts the raw
+  sizes in each `src/ui-*.mjs` file and fails when a file holds more than its entry in its ceiling map; the entries fall
+  as views move onto the scale (DH-1881 to DH-1884).
+
+## Parts
+
+Each part below is one helper in `src/ui-components.mjs` and one class in the shell's base style, whose size, weight,
+spacing and corners come from the tokens alone (DH-1880). A view uses the part rather than drawing its own; its own
+style may place a part, never resize or reweight it.
+
+| Part | Helper | Class | Use it for |
+| --- | --- | --- | --- |
+| Panel with its heading | `panel(title, html)` | `.panel`, its `h2` | a block of a page under a heading, on the glass |
+| Label | `label(text)` | `.label` | a short uppercase eyebrow over a figure or a group |
+| Fold | `details(summary, html)`, `fold(items, render, limit)` | `details.more`, `.fold` | text or items kept closed until asked for |
+| Tab row | `tabs(name, items, current)` | `.tabs`, `.tab` | sibling pages of one view; the current tab carries `aria-current="page"` |
+| Count badge | `badge(text)` | `.badge` | a count beside a heading or a group |
+| Task link | `taskLink(key, id)` | `.task-link` | a task id that opens its task page |
 
 ## Spacing, radius and elevation
 
@@ -182,6 +202,9 @@ styles that use it follow the palette without edits.
 | `--text-md` | `14px` | `14px` | `14px` | `14px` | text |
 | `--text-lg` | `17px` | `17px` | `17px` | `17px` | brand, card titles |
 | `--text-xl` | `22px` | `22px` | `22px` | `22px` | page title |
+| `--weight-text` | `400` | `400` | `400` | `400` | text |
+| `--weight-strong` | `600` | `600` | `600` | `600` | labels, badges, task ids, tabs |
+| `--weight-title` | `700` | `700` | `700` | `700` | titles, large figures |
 | `--space-1` | `4px` | `4px` | `4px` | `4px` | spacing step 1 |
 | `--space-2` | `8px` | `8px` | `8px` | `8px` | spacing step 2 |
 | `--space-3` | `12px` | `12px` | `12px` | `12px` | spacing step 3 |

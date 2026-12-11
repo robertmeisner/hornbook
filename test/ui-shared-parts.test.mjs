@@ -1,0 +1,106 @@
+// DH-1880: the shared parts of hb ui (panel, label, tabs, badge, fold, task link). Their helpers write one markup, their
+// rules in the shell's base style take size, weight, spacing and corners from the tokens alone, and no src/ui-*.mjs file
+// adds a raw px font size beyond its entry in the ceiling map below.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { badge, details, fold, label, panel, tabs, taskLink } from '../src/ui-components.mjs';
+import { shell } from '../src/ui-shell.mjs';
+
+const HOSTILE = '<script>"&';
+const SAFE = '&lt;script&gt;&quot;&amp;';
+
+test('panel, label and tabs draw their part in one call and escape plain text', () => {
+  assert.equal(panel('Runs', '<p>body</p>'), '<section class="panel"><h2>Runs</h2><p>body</p></section>');
+  assert.equal(label('Lead time'), '<span class="label">Lead time</span>');
+  assert.equal(tabs('Metrics views', [['/a', 'Cohorts'], ['/b', 'Steps']], '/b'),
+    '<nav class="tabs" aria-label="Metrics views"><a class="tab" href="/a">Cohorts</a><a class="tab" href="/b" aria-current="page">Steps</a></nav>');
+  assert.ok(!tabs('Views', [['/a', 'A']], '/x').includes('aria-current'), 'no tab is current when none matches');
+  for (const [what, html] of [['panel', panel(HOSTILE, '')], ['label', label(HOSTILE)], ['tabs name', tabs(HOSTILE, [], '')],
+    ['tab text', tabs('V', [['/a', HOSTILE]], '')], ['tab href', tabs('V', [[`/${HOSTILE}`, 'A']], '')]]) {
+    assert.ok(html.includes(SAFE) && !html.includes('<script>'), `${what} escapes a hostile value: ${html}`);
+  }
+});
+
+test('badge, details, fold and taskLink keep their markup', () => {
+  assert.equal(badge('3'), '<span class="badge">3</span>');
+  assert.equal(details('More', '<p>x</p>'), '<details class="more"><summary>More</summary><p>x</p></details>');
+  assert.equal(fold([1, 2], String, 1), '1<details class="more"><summary>Show 1 more</summary>2</details>');
+  assert.equal(taskLink('p', 'DH-1'), '<a class="task-link" href="/p/p/task/DH-1">DH-1</a>');
+});
+
+// The base style, read from the page `shell` renders with no view styles added, as [selectors, declarations] rules.
+const project = { key: 'p', name: 'P' };
+const page = shell([project], project, 'backlog', '', { views: [], pagePort: 1, running: 0 });
+const style = page.slice(page.indexOf('<style>') + 7, page.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim().split(/,(?![^(]*\))/).map((s) => s.trim()), m[2]]);
+const PARTS = ['.panel', '.panel>h2', '.label', '.tabs', '.tab', '.tab:hover', '.tab[aria-current=page]', '.badge', 'details.more>summary',
+  'details.more[open]>summary', '.fold>summary', '.task-link', '.card .task-link'];
+const WEIGHTS = new Set(['var(--weight-text)', 'var(--weight-strong)', 'var(--weight-title)']);
+
+// The declarations that hold a px size, spacing or corner, or a weight other than the three weight tokens.
+function offToken(body) {
+  return body.split(';').filter((d) => {
+    const prop = d.slice(0, d.indexOf(':')).trim();
+    const value = d.slice(d.indexOf(':') + 1).trim();
+    if (prop === 'font-weight') return !WEIGHTS.has(value);
+    return /^(?:font|font-size|padding(?:-[a-z]+)?|gap|row-gap|column-gap|margin(?:-[a-z]+)?|border(?:-[a-z]+)*-radius)$/.test(prop) && /\d(?:\.\d+)?px\b/.test(value);
+  });
+}
+
+test('every shared part takes its size, weight, spacing and corners from the tokens', () => {
+  for (const [name, value] of [['--weight-text', '400'], ['--weight-strong', '600'], ['--weight-title', '700']]) {
+    assert.ok(new RegExp(`:root\\{[^}]*${name}:${value};`).test(style), `${name} is ${value} in the shared tokens`);
+  }
+  for (const part of PARTS) {
+    const own = rules.filter(([selectors]) => selectors.includes(part));
+    assert.ok(own.length, `the base style has a rule for ${part}`);
+    for (const [, body] of own) assert.deepEqual(offToken(body), [], `${part} holds raw values`);
+  }
+  assert.match(style, /\n\.tab\[aria-current=page\]\{/, 'the current tab is styled by its aria-current mark');
+});
+
+test('the token check refuses the badge rule as it was before the shared parts', () => {
+  assert.deepEqual(offToken('display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:650'),
+    ['margin-left:8px', 'padding:2px 10px', 'border-radius:999px', 'font-size:12px', 'font-weight:650']);
+  assert.deepEqual(offToken('font-size:var(--text-xs);font-weight:var(--weight-strong);border:1px solid var(--line)'), []);
+});
+
+// A raw px font size is a `font-size:` declaration whose value holds a px number, counted once per declaration (the same
+// pattern as `grep -oE 'font-size:[^;}"]*[0-9]px'`). Each sibling task that moves its views onto the size tokens removes
+// its group's entries; a file without an entry may hold none.
+const RAW_SIZE = /font-size:[^;}"]*[0-9]px/g;
+const CEILING = {
+  // Tasks, Pipeline and Overview (DH-1881)
+  'ui-tasks.mjs': 15, 'ui-board.mjs': 9, 'ui-connections.mjs': 8, 'ui-pipeline.mjs': 10, 'ui-overview.mjs': 14,
+  //
+  // Workflows and run pages (DH-1882)
+  'ui-workflows.mjs': 27, 'ui-flow.mjs': 22, 'ui-run-detail.mjs': 14, 'ui-run-now.mjs': 5, 'ui-live.mjs': 1,
+  //
+  // Metrics and Improvements (DH-1883)
+  'ui-metrics.mjs': 42, 'ui-improvements.mjs': 16,
+  //
+  // Setup, Documents, Decisions, Help, the Manual and the page frame (DH-1884)
+  'ui-setup.mjs': 13, 'ui-documents.mjs': 13, 'ui-decisions.mjs': 7, 'ui-help.mjs': 3, 'ui-manual.mjs': 1, 'ui-shell.mjs': 31,
+};
+const rawSizes = (text) => (text.match(RAW_SIZE) ?? []).length;
+const overCeiling = (file, text) => rawSizes(text) > (CEILING[file] ?? 0);
+const SRC = new URL('../src/', import.meta.url);
+
+test('no src/ui-*.mjs file holds more raw px font sizes than its ceiling', () => {
+  const files = fs.readdirSync(SRC).filter((f) => /^ui-.*\.mjs$/.test(f));
+  assert.ok(files.length >= 20, 'the ui files are read');
+  for (const f of Object.keys(CEILING)) assert.ok(files.includes(f), `the ceiling map names an existing file: ${f}`);
+  for (const f of files) {
+    const text = fs.readFileSync(new URL(f, SRC), 'utf8');
+    assert.ok(!overCeiling(f, text), `${f} holds ${rawSizes(text)} raw px font sizes, over its ceiling of ${CEILING[f] ?? 0}; use a --text-* token`);
+  }
+});
+
+test('the ceiling catches one added raw font size', () => {
+  const text = fs.readFileSync(new URL('ui-tasks.mjs', SRC), 'utf8');
+  assert.ok(!overCeiling('ui-tasks.mjs', text), 'the file as it is stays under its ceiling');
+  assert.ok(overCeiling('ui-tasks.mjs', `${text}\n.x{font-size:15px}`), 'one added font-size:15px is caught');
+  assert.ok(overCeiling('ui-new.mjs', '.x{font-size:15px}'), 'a file without an entry may hold none');
+  assert.equal(rawSizes('h1{font-size:clamp(24px,1.2vw + 13px,30px)}.y{font-size:var(--text-sm)}'), 1, 'a declaration counts once, a token not at all');
+});

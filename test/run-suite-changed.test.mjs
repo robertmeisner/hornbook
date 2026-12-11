@@ -3,6 +3,7 @@
 // DH-1703: a change to a document the copied-documents rule reads selects test/backlog-documents.test.mjs.
 // DH-1777: a change to a shipped workflow file selects the workflow description tests.
 // DH-1854: a change to a guide page or the guide index selects the opening-summary rule's test.
+// DH-1661: a change to a view module alone selects test/ui-drawn.test.mjs, the drawn-page check.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -97,4 +98,28 @@ test('a change to another file beside a shipped workflow does not select the wor
   change('components/workflows/demo/notes.md', '# changed\n', 'change a file beside a workflow');
   const { files } = changedSelection(base, dir);
   for (const file of ABOUT_TESTS) assert.ok(!files.includes(file), file);
+});
+
+// DH-1661: the drawn-page check reaches verify through the changed tier: a commit that changes only a view module selects
+// the real test/ui-drawn.test.mjs, copied into a repository of its own beside the UI entry and the view module.
+test('a change to a view module alone selects the drawn-page check', () => {
+  const repo = fs.mkdtempSync(path.join(TEST_TMP, 'ui-drawn-'));
+  const put = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), text);
+  };
+  put('src/ui.mjs', "import './ui-overview.mjs';\nexport const openUi = () => 1;\n");
+  put('src/ui-overview.mjs', 'export const overview = 1;\n');
+  put('test/ui-drawn.test.mjs', fs.readFileSync(path.join(import.meta.dirname, 'ui-drawn.test.mjs'), 'utf8'));
+  for (const pad of ['a', 'b', 'c']) put(`test/pad-${pad}.test.mjs`, '\n');
+  const commit = (message) => git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', message);
+  git(repo, 'init', '-q');
+  git(repo, 'add', '-A');
+  commit('base');
+  const start = git(repo, 'rev-parse', 'HEAD');
+  put('src/ui-overview.mjs', 'export const overview = 2;\n');
+  commit('change the Overview view');
+  const selection = changedSelection(start, repo);
+  assert.deepEqual(selection.files, ['test/ui-drawn.test.mjs']);
+  assert.equal(selection.capped, false);
 });

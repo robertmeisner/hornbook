@@ -193,3 +193,14 @@ test('hb metrics prints the same timing as the JSON, for the selected project on
   const direct = formatMetrics(metricsReport([{ project: a.project, sources: readMetricSources(a.project) }], metricWindows(range)));
   assert.ok(direct.includes('timing.suite.ms'));
 });
+
+// DH-1908: hb metrics counts only the working time of a run that waited for a usage limit to reset.
+test('a build that waited for a usage limit to reset reports its working time', () => {
+  const f = fixture('quota-wait');
+  f.run('quota-1', '2026-11-07T00:00:00Z', { record: {
+    completedAt: '2026-11-10T00:02:00Z',
+    quotaStops: [{ state: 'paused', pause: { waitingSince: '2026-11-07T00:05:00Z', resumeAt: '2026-11-09T23:59:00Z' } }],
+    stepTimings: [{ node: 'review-r1', startedAt: '2026-11-10T00:00:00Z', durationMs: 120000, state: 'completed' }],
+  } });
+  assert.equal(readMetricSources(f.project).runs.find((r) => r.run === 'quota-1').wallMs, 420000);
+});

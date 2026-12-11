@@ -148,6 +148,11 @@ function buildFixture() {
     call('t4', '2026-11-02T11:44:00.000Z', 'Bash', { command: 'git status' }), done('t4', '2026-11-02T11:44:00.500Z'),
     call('t5', '2026-11-02T11:45:00.000Z', 'Bash', { command: 'node --test test/a.test.mjs' }), done('t5', '2026-11-02T11:45:20.000Z'),
   ]);
+  // DH-1908: a run that waited from 00:05 until a step started on 2026-11-10 for a usage limit to reset.
+  addRun('q1', 'hornbook-task', '2026-11-07T00:00:00.000Z', '2026-11-10T00:02:00.000Z', {
+    quotaStops: [{ state: 'paused', pause: { waitingSince: '2026-11-07T00:05:00Z', resumeAt: '2026-11-09T23:59:00Z' } }],
+    stepTimings: [{ node: 'review', startedAt: '2026-11-10T00:00:00Z', durationMs: 120000, state: 'completed' }],
+  });
   append({ run: 'r-lost', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', release: 'rel-1' }, at: '2026-11-02T12:50:00.000Z' });
   append({ run: 'r-lost', workflow: 'hornbook-task', verdict: 'passed', release: 'rel-1', artifacts: path.join(workspace, 'artifacts', 'runs', 'r-lost'), at: '2026-11-02T12:55:00.000Z' });
   return { project };
@@ -258,4 +263,9 @@ test('AC #5 hb help profile prints both forms', () => {
   const res = spawnSync(process.execPath, [CLI, 'help', 'profile'], { cwd: project, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /^usage: hb profile <task> \[--json\] \| hb profile --since <date or timestamp> \[--json\]$/m);
+});
+
+test('DH-1908 the Runs table leaves a usage-limit wait out of wall time and keeps the recorded start and end', () => {
+  const q1 = profileTask(sources, 'DH-1', NOW).runs.find((r) => r.run === 'q1');
+  assert.deepEqual([q1.wallMs, q1.startedAt, q1.completedAt], [420000, '2026-11-07T00:00:00.000Z', '2026-11-10T00:02:00.000Z']);
 });

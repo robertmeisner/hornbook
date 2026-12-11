@@ -135,7 +135,10 @@ A new colour token that carries text joins these pairs in the test.
 
 Each part below is one helper in `src/ui-components.mjs` and one class in the shell's base style, whose size, weight,
 spacing and corners come from the tokens alone (DH-1880). A view uses the part rather than drawing its own; its own
-style may place a part, never resize or reweight it.
+style may place a part, never resize or reweight it. Every page gets every view's style, so a view scopes each rule with
+a class or id of its own: `test/ui-view-styles.test.mjs` fails, naming the view and the selector, on a rule whose
+selector names only classes and ids the shell or another view also styles, unless that view's entry in its `KNOWN` list,
+which may only shrink, holds it (DH-1904).
 
 | Part | Helper | Class | Use it for |
 | --- | --- | --- | --- |

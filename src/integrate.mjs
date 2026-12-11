@@ -544,6 +544,10 @@ function holds(holder) {
   } catch { return false; }
 }
 
+// The environment that names a run admitted under `holder`'s slot, with its custody token unless the supervisor noted a
+// failed registration; {} when the slot is not held. Shared with hb lane check's own test files (DH-1895).
+export const admittedEnv = (holder, note = null) => holds(holder) ? { [ADMITTED_ENV]: '1', ...(!note && holder.custody && { [CUSTODY_ENV]: holder.custody }) } : {};
+
 // DH-1666: `then(result, admitted)`, when given, runs before the slot is given back, so a settle step's reruns and bisect
 // run under the slot the check held: `admitted` is the environment that names them admitted (and, where the check's
 // custody registered, carries its custody token), or {} when no slot is held.
@@ -589,7 +593,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
   fs.rmSync(file, { force: true });
   fs.rmSync(handoff, { force: true });
   if (note) console.error(`heavy checks: ${note}`);
-  const admitted = holds(holder) ? { [ADMITTED_ENV]: '1', ...(!note && holder.custody && { [CUSTODY_ENV]: holder.custody }) } : {};
+  const admitted = admittedEnv(holder, note);
   try {
     return then({ exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);
   } finally {

@@ -1,7 +1,7 @@
 // DH-1261: the stage board of hb ui, which the Tasks view shows as its default layout (DH-1440). Every task of the
 // selected project is a compact card in a column for its stage, after a first "Needs you" column (one muted line when it
-// is empty, DH-1840) and a "With agents" column (DH-1318), all in one row that scrolls sideways in its own bordered box (DH-1480; below 760 px one stage at a
-// time, DH-1371).
+// is empty, DH-1840) and a "With agents" column (DH-1318), all in one row that scrolls sideways in its own bordered box
+// (DH-1480; below 760 px one stage at a time, DH-1371).
 // It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
 // `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
 // without ages and names why.

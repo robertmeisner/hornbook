@@ -24,7 +24,8 @@ const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.
   || `hb task ready ${id} --channel "<the PO's words and where they said them>" --as <po>`;
 
 // Every applicable move in the Scope order: landing when it is the bottleneck, runs to record (oldest first), groomed
-// tasks waiting for hb task split (DH-1909), tasks waiting only for PO approval, then READY builds. `age(since)` says how long a run waits, or null.
+// tasks waiting for hb task split (DH-1909), tasks waiting only for PO approval, then READY builds.
+// `age(since)` says how long a run waits, or null.
 export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];

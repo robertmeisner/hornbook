@@ -176,6 +176,11 @@ test('run page: no list of other runs and no run panel; the list panel has its f
   assert.ok(body.includes('<p class="crumb"><a href="/p/shop/workflows">Workflows</a>'), 'the breadcrumb link to Workflows stays');
   assert.ok(!body.includes('<aside class="run-panel"'), 'no run panel on the run page');
   const list = await page(s.url, '/p/shop/workflows');
+  // DH-1882: the run's side panel and the Step graph section are the shared panel, on the list and on the run page.
+  assert.ok(list.includes(`<section class="panel run-panel" data-panel="${ID(60)}"><h2>`), 'the run panel is the shared panel');
+  for (const [where, html] of [['list', list], ['run page', body]]) {
+    assert.ok(html.includes('<section class="panel graph-section"><h2>Step graph</h2>'), `the ${where}'s Step graph section is the shared panel`);
+  }
   const panel = list.slice(list.indexOf(`<aside class="run-panel" data-panel="${ID(60)}"`)).split('</aside>')[0];
   for (const [k, v] of [['Workflow', 'hornbook-task'], ['Current step', 'review-r2'], ['Elapsed', `<time class="ticking" datetime="${iso(0)}">12 min 00 s</time>`], ['Verdict', RUNNING]]) {
     assert.ok(panel.includes(`<dt>${k}</dt><dd>${v}</dd>`), `the panel names ${k}`);

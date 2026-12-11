@@ -213,7 +213,8 @@ test('explicit branch and no-worktree launches cannot deliver a later caller com
   const prepare = async (mode) => {
     const { p, hbAsync, check, runCase, origin, receipts, fixture } = project();
     const base = origin();
-    const run = runCase();
+    // Still running while launched, so the supervisor ends without recording the run.
+    const run = runCase({ status: 'running' });
     const branch = `hb/hornbook-task-${Number(run.run.slice(-12))}`;
     fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), '');
     const args = mode === '--branch' ? ['--branch', branch] : ['--no-worktree'];

@@ -20,7 +20,7 @@ import { archonBase, engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/a
 import { dayRefusal, daySpend } from '../src/limits.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { pinnedEngine } from './archon-fixtures.mjs';
-import { placeStandIn } from './stand-in-binary.mjs';
+import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const EXE = path.basename(process.execPath);
@@ -268,7 +268,7 @@ test('hb run --wait settles a pre-cutover run found in the legacy home after a s
     fs.mkdirSync(dir, { recursive: true });
     const facts = writeWorkflows(dir, { pm: ['ok'] }, { pm: 'name: pm\nprovider: claude\nnodes:\n  - id: ok # hb:gate\n    bash: "true"\n' });
     writeJson(path.join(dir, SETTINGS_FILE), { improvement: {}, jev: false });
-    const tool = { version, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: EXE, sha256: sha256(process.execPath) } } };
+    const tool = { version, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: EXE, sha256: createHash('sha256').update(standInBytes()).digest('hex') } } };
     const lockFingerprint = writeLock(dir, { archon: tool });
     const content = releaseContent(dir);
     writeJson(path.join(dir, 'release.json'), { id, content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, improvement: {}, jev: false, tools: { archon: tool }, archon: { provider: 'claude' } });

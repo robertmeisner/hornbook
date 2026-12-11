@@ -2,10 +2,20 @@
 // and where the filesystem refuses that link (DH-1238; a test root in /dev/shm, DH-1726) a hardlink to one copy of the binary
 // kept under the test root, so a whole test file costs one copy, not one per stand-in. Only where that link fails too is the
 // binary copied for the one stand-in. A hardlink shares the inode, so a test must never write to, chmod or truncate a placed
-// stand-in; one that changes bytes makes its own copy.
+// stand-in; one that changes bytes makes its own copy. Under Bun (DH-1911) the stand-in is instead a new sh launcher that
+// runs stand-in-launch.cjs, since a copy of Bun reads no NODE_OPTIONS; it shares no inode with the runtime.
 import fs from 'node:fs';
 import path from 'node:path';
 import { STAND_INS, standInKey } from './test-root.mjs';
+
+const LAUNCH = path.join(import.meta.dirname, 'stand-in-launch.cjs');
+
+// The sh launcher of a Bun stand-in: an option first (`-e`, as the stand-in's own child processes pass) runs plain Bun, as
+// the Node stand-in runs plain Node when its shim is not loaded; anything else is an Archon call for the shim.
+export const bunLauncher = (bun) => `#!/bin/sh
+case "$1" in -*) exec ${JSON.stringify(bun)} "$@";; esac
+exec ${JSON.stringify(bun)} ${JSON.stringify(LAUNCH)} "$0" "$@"
+`;
 
 const copyWithMode = (source, dest) => {
   fs.copyFileSync(source, dest);
@@ -26,10 +36,19 @@ export function sharedCopy(source, root) {
   return copy;
 }
 
-// `source`, `link` and `root` exist so a test reaches the copy fallbacks without writing a second 126 MB file.
-export function placeStandIn(dest, { source = process.execPath, link = fs.linkSync, root = process.env.HB_TEST_TMP } = {}) {
+// The bytes a default stand-in holds, for a fixture that pins its asset digest: the runtime itself under Node, the launcher
+// under Bun.
+export const standInBytes = () => (process.versions.bun ? Buffer.from(bunLauncher(process.execPath)) : fs.readFileSync(process.execPath));
+
+// `source`, `link` and `root` exist so a test reaches the copy fallbacks without writing a second 126 MB file; `bun` names
+// the Bun a launcher starts (the running Bun by default, null under Node).
+export function placeStandIn(dest, { source = process.execPath, link = fs.linkSync, root = process.env.HB_TEST_TMP, bun = process.versions.bun ? process.execPath : null } = {}) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.rmSync(dest, { force: true });
+  if (bun) {
+    fs.writeFileSync(dest, bunLauncher(bun), { mode: 0o755, flag: 'wx' });
+    return dest;
+  }
   try {
     link(source, dest);
     return dest;

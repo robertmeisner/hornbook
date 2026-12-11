@@ -7,6 +7,7 @@ import path from 'node:path';
 import { checkGateRules, checkSessionRules } from '../src/build.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
 import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
+import { standInBytes } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const LEGACY_WORKFLOW = path.join(ROOT, 'test/fixtures/legacy-review-workflow.yaml');
@@ -45,7 +46,7 @@ export function writeWorkflows(dir, gates, texts = {}, layout = workflowLayout(d
 
 // The lock pins the tool versions the release records, and its fingerprint authenticates them.
 export function writeLock(dir, tools) {
-  const components = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, { kind: 'tool', version: tool.version, commit: 'a'.repeat(40), assets: tool.assets ?? (name === 'archon' ? { [PLATFORM]: { name: path.basename(process.execPath), sha256: sha256(fs.readFileSync(process.execPath)) } } : {}) }]));
+  const components = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, { kind: 'tool', version: tool.version, commit: 'a'.repeat(40), assets: tool.assets ?? (name === 'archon' ? { [PLATFORM]: { name: path.basename(process.execPath), sha256: sha256(standInBytes()) } } : {}) }]));
   const fingerprint = lockFingerprint(components);
   fs.writeFileSync(path.join(dir, 'harness.lock.json'), JSON.stringify({ lockVersion: 1, name: 'fixture', fingerprint, components }));
   return fingerprint;

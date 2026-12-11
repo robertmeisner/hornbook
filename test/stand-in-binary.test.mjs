@@ -1,10 +1,11 @@
 // DH-1238: placeStandIn links the stand-in and copies only where a link fails; the small source and the injected link keep
-// every case off the 126 MB Node executable.
+// every case off the 126 MB Node executable. `bun: null` takes the Node placement under either runtime.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { placeStandIn } from './stand-in-binary.mjs';
+import { spawnSync } from 'node:child_process';
+import { bunLauncher, placeStandIn } from './stand-in-binary.mjs';
 import { standInKey } from './test-root.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -13,7 +14,7 @@ fs.writeFileSync(source, 'stand-in', { mode: 0o755 });
 
 test('a link gives the destination the source device and inode, and makes the parent folder', () => {
   const dest = path.join(TEST_TMP, 'linked/deeper/bin');
-  placeStandIn(dest, { source });
+  placeStandIn(dest, { source, bun: null });
   const a = fs.statSync(source);
   const b = fs.statSync(dest);
   assert.equal(b.dev, a.dev);
@@ -22,7 +23,7 @@ test('a link gives the destination the source device and inode, and makes the pa
 
 test('a failing link copies the source and keeps its executable mode', { skip: process.platform === 'win32' }, () => {
   const dest = path.join(TEST_TMP, 'copied/bin');
-  placeStandIn(dest, { source, link: () => { throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); }, root: null });
+  placeStandIn(dest, { source, bun: null, link: () => { throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); }, root: null });
   assert.notEqual(fs.statSync(dest).ino, fs.statSync(source).ino);
   assert.equal(fs.readFileSync(dest, 'utf8'), 'stand-in');
   assert.equal(fs.statSync(dest).mode & 0o777, 0o755);
@@ -32,10 +33,10 @@ test('an existing destination is replaced, not written through', () => {
   const dest = path.join(TEST_TMP, 'replaced/bin');
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, 'old');
-  placeStandIn(dest, { source });
+  placeStandIn(dest, { source, bun: null });
   assert.equal(fs.readFileSync(dest, 'utf8'), 'stand-in');
   assert.equal(fs.readFileSync(source, 'utf8'), 'stand-in');
-  placeStandIn(dest, { source });
+  placeStandIn(dest, { source, bun: null });
   assert.equal(fs.statSync(dest).ino, fs.statSync(source).ino);
 });
 
@@ -48,9 +49,9 @@ test('DH-1726: where links from the source fail, stand-ins link to one keyed cop
     fs.linkSync(from, to);
   };
   const [a, b, c] = ['a/bin', 'b/bin', 'c/bin'].map((p) => path.join(root, 'dest', p));
-  placeStandIn(a, { source, link: exdev, root });
-  placeStandIn(b, { source, link: exdev, root });
-  placeStandIn(c, { source: other, link: exdev, root });
+  placeStandIn(a, { source, bun: null, link: exdev, root });
+  placeStandIn(b, { source, bun: null, link: exdev, root });
+  placeStandIn(c, { source: other, bun: null, link: exdev, root });
   const copies = fs.readdirSync(path.join(root, 'stand-ins'));
   assert.equal(copies.length, 2, 'one copy per source, and no temporary file left');
   const ino = (p) => fs.statSync(p).ino;
@@ -61,4 +62,35 @@ test('DH-1726: where links from the source fail, stand-ins link to one keyed cop
   assert.notEqual(ino(c), ino(a));
   assert.equal(fs.readFileSync(c, 'utf8'), 'other');
   assert.equal(fs.statSync(a).mode & 0o777, 0o755);
+});
+
+// DH-1911: under Bun the stand-in is a launcher. `bun` here names this runtime, so the cases run under Node and Bun alike.
+test('DH-1911: a launcher stand-in is a new file, never a link to or a write into the runtime', { skip: process.platform === 'win32' }, () => {
+  const dest = path.join(TEST_TMP, 'launcher/linked/bin');
+  placeStandIn(dest, { source });
+  placeStandIn(dest, { source, bun: source });
+  assert.equal(fs.readFileSync(source, 'utf8'), 'stand-in');
+  assert.notEqual(fs.statSync(dest).ino, fs.statSync(source).ino);
+  assert.equal(fs.readFileSync(dest, 'utf8'), bunLauncher(source));
+  assert.equal(fs.statSync(dest).mode & 0o777, 0o755);
+});
+
+test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, and an option runs the plain runtime', { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'launcher-run-'));
+  const dest = path.join(dir, 'tools/archon/test/bin');
+  placeStandIn(dest, { bun: process.execPath });
+  const shim = path.join(dir, 'shim.cjs');
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  process.stdout.write(JSON.stringify({ execPath: process.execPath, args: process.argv.slice(2), base: require('path').basename(process.argv[1]) }));
+  process.exit(0);
+}\n`);
+  const env = { ...process.env, NODE_OPTIONS: `--require="${shim}"` };
+  const call = spawnSync(dest, ['workflow', 'get', 'x', '--json'], { env, encoding: 'utf8' });
+  assert.equal(call.status, 0, call.stderr);
+  assert.deepEqual(JSON.parse(call.stdout), { execPath: dest, args: ['get', 'x', '--json'], base: 'workflow' });
+  const plain = spawnSync(dest, ['-e', 'process.stdout.write("plain")'], { env: { ...env, NODE_OPTIONS: '' }, encoding: 'utf8' });
+  assert.equal(plain.stdout, 'plain', plain.stderr);
+  const none = spawnSync(dest, ['workflow', 'status'], { env: { ...env, NODE_OPTIONS: '' }, encoding: 'utf8' });
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /Script not found "workflow"/);
 });

@@ -18,6 +18,20 @@ function firsts(rows, types) {
   return [...first.values()];
 }
 
+// The not-paused, non-parent task at VERIFY whose wait began first (DH-1933): a wait starts at the task's newest review,
+// recheck or adjudication receipt, the approval that moves a built task to VERIFY; null when no such task has one.
+function oldestVerify(rows, tasks) {
+  const waiting = new Set(tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length).map((t) => t.id));
+  const newest = new Map();
+  for (const r of rows) {
+    const at = Date.parse(r.at);
+    if (!waiting.has(r.task) || !['review', 'recheck', 'adjudication'].includes(r.type) || !Number.isFinite(at)) continue;
+    if (!(newest.get(r.task) >= at)) newest.set(r.task, at);
+  }
+  const [task, since] = [...newest].sort((a, b) => a[1] - b[1])[0] ?? [];
+  return task ? { task, since: new Date(since).toISOString() } : null;
+}
+
 // Counts per 24-hour window ending at now, newest first, with the 3-day total and the rounded rate per day.
 function pace(times, end) {
   const windows = Array.from({ length: DAYS }, (_, i) => times.filter((t) => t <= end - i * DAY && t > end - (i + 1) * DAY).length);
@@ -40,7 +54,7 @@ export function flowFacts(historyRows, tasks, now) {
   const estimate = open === 0 ? { none: 'no open tasks' }
     : rate.perDay === 0 ? { none: rate.total === 0 ? `nothing ${which} in ${DAYS} days` : `${which} under 1/day` }
     : { days: Math.ceil(open / rate.perDay), ...(open < rate.perDay ? { hours: Math.ceil((open * 24) / rate.perDay) } : {}), open, perDay: rate.perDay, rate: which };
-  return { days: DAYS, now, started, landed, stages, open, verify, behind, bottleneck, estimate };
+  return { days: DAYS, now, started, landed, stages, open, verify, behind, bottleneck, estimate, oldestVerify: oldestVerify(historyRows, tasks) };
 }
 
 export function flowLines(f) {

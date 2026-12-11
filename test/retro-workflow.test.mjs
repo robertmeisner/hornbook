@@ -63,10 +63,12 @@ test('the shipped builder builds hornbook-retro; its model step reads only, and 
   const prompt = lines.filter((_, i) => owner[i]?.id === 'report' && !policy.has(i)).join('\n');
   assert.match(prompt, /\bcoverage\b/);
   assert.match(prompt, /now\.pausedTasks/);
+  // DH-1917: and why tasks were rejected or paused, from rejectedTasks and the pause reasons.
+  assert.match(prompt, /rejectedTasks/);
   const script = fs.readFileSync(path.join(dir, 'archon/hornbook/.shared/retro-evidence.mjs'), 'utf8');
   for (const re of FORBIDDEN) assert.doesNotMatch(script, re, `the evidence script says ${re}`);
   assert.deepEqual([...script.matchAll(/read\('\w+', \['([\w-]+)', '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort(),
-    ['metrics --since', 'runs report', 'runs report', 'task list'], 'the evidence step runs only hb\'s read commands');
+    ['metrics --since', 'runs report', 'runs report', 'task history', 'task list'], 'the evidence step runs only hb\'s read commands');
 });
 
 test('hb run hornbook-retro --as claude:test passes the run checks with no --task', async () => {

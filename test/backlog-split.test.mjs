@@ -301,14 +301,14 @@ test('split rejects retired defaults and unrelated draft owners without a partia
 });
 
 // DH-1609 (issue #177): a handed-over implementer is a handed-over role like the others.
-function implementerHandover(implementerDefault) {
+function implementerHandover(implementerDefault, { from = 'codex:old', to = 'claude:new' } = {}) {
   const p = setup(1);
-  refine(p.project, 'DH-1', PO, { implementer: 'codex:old' });
-  const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: 'claude:new', roles: ['implementer'],
+  refine(p.project, 'DH-1', PO, { implementer: from });
+  const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: to, roles: ['implementer'],
     tasks: ['DH-1'], words: 'Appoint the agent for this parent only.', source: 'fixture owner instruction' });
-  task(p.project, ['handover', 'DH-1', '--authorization', auth], { as: 'claude:new' });
+  task(p.project, ['handover', 'DH-1', '--authorization', auth], { as: to });
   task(p.project, ['role-default', `implementer=${implementerDefault}`], { as: PO });
-  assert.equal(task(p.project, ['show', 'DH-1', '--json']).roles.implementer.holder, 'claude:new');
+  assert.equal(task(p.project, ['show', 'DH-1', '--json']).roles.implementer.holder, to);
   return { p, evidence: writeRun(p.project, 'DH-1') };
 }
 
@@ -324,6 +324,14 @@ test('split gives a handed-over implementer the new-task default', () => {
 
 test('split refuses a handed-over implementer whose new-task default is the parent\'s file value, writing nothing', () => {
   const { p, evidence } = implementerHandover('codex:old');
-  refuses(p, ['split', 'DH-1', '--run', evidence.run], /no independently authorized new-task default for implementer; nothing written/);
+  const message = refuses(p, ['split', 'DH-1', '--run', evidence.run], /no independently authorized new-task default for implementer; nothing written/);
+  assert.match(message, /hb task role-default implementer=/);
   assert.match(task(p.project, ['show', 'DH-2', '--json'], { fail: true }), /no task DH-2/);
+});
+
+// DH-1950: one of the pool's own members taking a pool role over does not retire the pool.
+test('split gives an agent-pool implementer an agent took over the pool default', () => {
+  const { p, evidence } = implementerHandover('pool:agents', { from: 'pool:agents', to: 'claude:new' });
+  task(p.project, ['split', 'DH-1', '--run', evidence.run], { as: COORD });
+  for (const id of ['DH-2', 'DH-3']) assert.equal(task(p.project, ['show', id, '--json']).meta.implementer, 'pool:agents', id);
 });

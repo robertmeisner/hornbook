@@ -81,13 +81,14 @@ test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, a
   placeStandIn(dest, { bun: process.execPath });
   const shim = path.join(dir, 'shim.cjs');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
-  process.stdout.write(JSON.stringify({ execPath: process.execPath, args: process.argv.slice(2), base: require('path').basename(process.argv[1]) }));
+  process.stdout.write(JSON.stringify({ execPath: process.execPath, args: process.argv.slice(2), base: require('path').basename(process.argv[1]), dot: process.env['HB_DOT_0.1'] }));
   process.exit(0);
 }\n`);
-  const env = { ...process.env, NODE_OPTIONS: `--require="${shim}"` };
+  // A variable name with a dot reaches the shim too (a shell such as dash would drop it).
+  const env = { ...process.env, NODE_OPTIONS: `--require="${shim}"`, 'HB_DOT_0.1': 'kept' };
   const call = spawnSync(dest, ['workflow', 'get', 'x', '--json'], { env, encoding: 'utf8' });
   assert.equal(call.status, 0, call.stderr);
-  assert.deepEqual(JSON.parse(call.stdout), { execPath: dest, args: ['get', 'x', '--json'], base: 'workflow' });
+  assert.deepEqual(JSON.parse(call.stdout), { execPath: dest, args: ['get', 'x', '--json'], base: 'workflow', dot: 'kept' });
   const plain = spawnSync(dest, ['-e', 'process.stdout.write("plain")'], { env: { ...env, NODE_OPTIONS: '' }, encoding: 'utf8' });
   assert.equal(plain.stdout, 'plain', plain.stderr);
   const script = path.join(dir, 'script.cjs');

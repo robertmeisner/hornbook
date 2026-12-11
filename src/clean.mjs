@@ -270,21 +270,26 @@ function integrationEvidence(project, wt, run, { receipts: list, origin }) {
   // No candidate means no receipt or ancestry to check; the branch, HEAD and cleanliness are rechecked before removal.
   if (got.refused) return { refused: true, branch, launch: j.launch, code: j.refusal.code };
   if (wt.sha !== j.candidate) return { problem: `integration candidate ${j.candidate} is not the worktree HEAD ${wt.sha}` };
-  const found = list.filter(([, r]) => r && typeof r === 'object' && r.type === 'verify' && r.run === run.id);
-  if (!found.length) return { problem: `verify receipt for integration run ${run.id} is missing from the fetched backlog` };
-  const confirms = ([, r]) => r.integration === j.integration && r.integrated === j.candidate && r.range?.base === j.target && r.range?.head === j.candidate && r.launch === j.launch;
-  if (!found.every(confirms)) return { problem: `verify receipt for run ${run.id} does not confirm ${j.integration} at ${j.candidate}` };
+  const unverified = verifyProblem(list, run.id, j);
+  if (unverified) return { problem: unverified };
   const tip = origin.get(j.integration);
   if (!tip) return { problem: `integration target ${j.integration} is not on origin` };
   if (!git(project, 'merge-base', '--is-ancestor', j.candidate, tip).ok) return { problem: `integration candidate ${j.candidate} is not on the fetched origin ${j.integration}` };
   return { ok: true, branch, integration: j.integration, launch: j.launch, target: j.target, candidate: j.candidate, tip };
 }
 
+// Why the receipts do not confirm integration run id's journal j (its integration, launch, target and candidate), or null.
+function verifyProblem(list, id, j) {
+  const found = list.filter(([, r]) => r && typeof r === 'object' && r.type === 'verify' && r.run === id);
+  if (!found.length) return `verify receipt for integration run ${id} is missing from the fetched backlog`;
+  const confirms = ([, r]) => r.integration === j.integration && r.integrated === j.candidate && r.range?.base === j.target && r.range?.head === j.candidate && r.launch === j.launch;
+  return found.every(confirms) ? null : `verify receipt for run ${id} does not confirm ${j.integration} at ${j.candidate}`;
+}
+
 // Every receipt at L, historical and invalidated ones included, as [path, parsed] pairs; a receipt that cannot be read
 // or parsed stops the plan, because its branch names might be the only thing protecting a ref.
-function receipts(project, L) {
-  const names = must(project, ['ls-tree', '-r', '-z', '--name-only', L, '--', 'receipts/'], 'git ls-tree failed')
-    .split('\0').filter((n) => n.endsWith('.json'));
+// names limits the read to those receipt paths.
+function receipts(project, L, names = ledgerPaths(project, L, 'receipts/').filter((n) => n.endsWith('.json'))) {
   if (!names.length) return [];
   // <commit>:<path> names the blob at the snapshot, even for a path that is not a valid object id.
   const r = run('git', ['cat-file', '--batch'], { cwd: project, input: names.map((n) => `${L}:${n}\n`).join(''), allowFail: true, encoding: null });
@@ -301,6 +306,9 @@ function receipts(project, L) {
   }
   return out;
 }
+
+// The paths under dir at ledger commit L.
+const ledgerPaths = (project, L, dir) => must(project, ['ls-tree', '-r', '-z', '--name-only', L, '--', dir], 'git ls-tree failed').split('\0').filter(Boolean);
 
 // Branch names a receipt names: a claim's top-level branch, a migrated claim's nested claim.branch, a non-commit string
 // head, and a verify's integration. A null head names none. recheck.branch is a boolean attestation, not a ref.
@@ -344,6 +352,13 @@ function receiptRefs(list) {
 // the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known.
 function backlog(project, L, { cachedTasks = false } = {}) {
   if (!L) return null;
+  const stages = stagesAt(project, L, cachedTasks);
+  const all = receipts(project, L);
+  return { stages, files: taskFiles(project, L), refs: receiptRefs(all), receipts: all };
+}
+
+// Each task's stage at ledger commit L, from the task script; throws when it cannot be read.
+function stagesAt(project, L, cachedTasks) {
   const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) throw new Error(`hb/backlog is fetched but ${stateRel(project, 'bin/task.mjs')} is missing: refusing to clean without the task script`);
   // The task script keeps its disk cache in the repository's common git dir; pointing HB_PROJECT at a folder without
@@ -362,18 +377,40 @@ function backlog(project, L, { cachedTasks = false } = {}) {
   try { list = JSON.parse(r.stdout); } catch { throw new Error('task list did not print JSON'); }
   if (!Array.isArray(list.tasks)) throw new Error('task list did not print its tasks');
   if (list.ledger !== L) throw new Error('backlog moved while reading');
+  return new Map(list.tasks.map((t) => [t.id, t.stage]));
+}
+
+// Each task file's id, baseline and integration at ledger commit L: Map path -> meta.
+function taskFiles(project, L) {
   const files = new Map();
   const g = git(project, 'grep', '-z', '-E', '^(id|baseline|integration):', L, '--', 'tasks/');
   if (!g.ok && g.status !== 1) throw new Error(`git grep failed: ${tail(g)}`);
   for (const line of g.stdout.split('\n').filter(Boolean)) {
-    const [file, text] = line.split('\0');
+    const [named, text] = line.split('\0');
+    const file = named.slice(L.length + 1);
     const m = text.match(/^(\w+):\s*(.*?)\s*$/);
     const meta = files.get(file) ?? {};
     meta[m[1]] ??= m[2].replace(/^(['"])(.*)\1$/, '$2');
     files.set(file, meta);
   }
-  const all = receipts(project, L);
-  return { stages: new Map(list.tasks.map((t) => [t.id, t.stage])), files: [...files.values()], refs: receiptRefs(all), receipts: all };
+  return files;
+}
+
+// The names the ledger protects, each with its reason: a task file's baseline or integration that origin has, then
+// a receipt's branch name.
+function ledgerNames(files, refs, origin) {
+  const kept = new Map();
+  for (const meta of files.values()) {
+    for (const v of [meta.baseline, meta.integration]) if (v && origin.has(v) && !kept.has(v)) kept.set(v, `baseline or integration of ${meta.id}`);
+  }
+  for (const [name, file] of refs) if (!kept.has(name)) kept.set(name, `named by receipt ${file}`);
+  return kept;
+}
+
+// Why --archive may not take a worktree of tasks ids at these stages: a task that is not DONE or CLOSED.
+function stageBarAt(stages, ids) {
+  const open = ids.find((t) => !['DONE', 'CLOSED'].includes(stages.get(t)));
+  return open === undefined ? null : stages.has(open) ? `task ${open} is ${stages.get(open)}` : `task ${open} is not on the backlog`;
 }
 
 // Each task's stage on the freshly fetched backlog, read as the plan reads it; throws when there is no backlog or it
@@ -416,7 +453,8 @@ export function cleanPlan(project, opts) {
 }
 
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
-// re-read) and the ledger commit the plan read.
+// re-read), the ledger commit the plan read, and the view of that commit a recheck starts from (origin's refs, task
+// files and receipts).
 // progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612).
 function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, cachedTasks = false } = {}) {
   const phase = timer(progress);
@@ -438,10 +476,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   phase('backlog');
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline, integration or receipt reason.
-  const kept = new Map();
-  for (const meta of tasks?.files ?? []) {
-    for (const v of [meta.baseline, meta.integration]) if (v && origin.has(v) && !kept.has(v)) kept.set(v, `baseline or integration of ${meta.id}`);
-  }
+  const kept = tasks ? ledgerNames(tasks.files, tasks.refs, origin) : new Map();
   const keptReason = (name) => {
     const id = name.match(CANDIDATE)?.[1];
     if (id !== undefined) {
@@ -449,7 +484,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       const stage = tasks.stages.get(id);
       return stage === undefined ? `task ${id} is not on the backlog` : `task ${id} is ${stage}`;
     }
-    return name === defaultBranch ? "origin's default branch" : kept.get(name) ?? (tasks?.refs.has(name) ? `named by receipt ${tasks.refs.get(name)}` : null);
+    return name === defaultBranch ? "origin's default branch" : kept.get(name) ?? null;
   };
   const isKept = (name) => name === 'hb/backlog' || name.startsWith('hb/keep/') || keptReason(name) !== null;
   const targets = [...origin].filter(([name]) => isKept(name));
@@ -494,11 +529,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const own = repositoryOf(path.resolve(project));
   // Why --archive may not take a worktree: a task that is not DONE or CLOSED, or a branch other than an unprotected
   // hb/ run branch. An unmerged branch is no bar: its commits go into the bundle, and the branch stays.
-  const stageBar = (ids) => {
-    if (!tasks) return 'no backlog';
-    const open = ids.find((t) => !['DONE', 'CLOSED'].includes(tasks.stages.get(t)));
-    return open === undefined ? null : tasks.stages.has(open) ? `task ${open} is ${tasks.stages.get(open)}` : `task ${open} is not on the backlog`;
-  };
+  const stageBar = (ids) => (tasks ? stageBarAt(tasks.stages, ids) : 'no backlog');
   const archiveBranchBar = (name) => {
     if (!name) return null;
     if (!name.startsWith('hb/') || name === 'hb/backlog' || name.startsWith('hb/keep/') || name.startsWith('hb/task/')) return `branch ${name} is not a run branch`;
@@ -510,11 +541,12 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     return st.ok ? null : `git status failed: ${tail(st)}`;
   };
   const tips = targets.map(([, tip]) => tip);
-  const toArchive = (item, why) => {
+  // ids: the tasks whose stage lets --archive take it, for the recheck after a ledger move.
+  const toArchive = (item, why, ids) => {
     item.bytes = size(item.path);
     item.reason = `${why}; --archive saves it to ${stateRel(project, 'archive')}/<date>/ first; ${mb(item.bytes)} MB`;
     remove.push(item);
-    RETIRE.set(item, { mode: 'archive', tips });
+    RETIRE.set(item, { mode: 'archive', tips, tasks: ids });
   };
 
   const byPath = new Map();
@@ -542,7 +574,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       if (!archive || bar) {
         if (bar) item.reason += `; ${bar}`;
         keep.push(item);
-      } else toArchive(item, `has no run record, and its branch names no open task`);
+      } else toArchive(item, `has no run record, and its branch names no open task`, wt.branch ? branchTasks(wt.branch) : []);
       continue;
     }
     // A journal speaks only for a finished integration; a failure with a journal that cannot prove one keeps it.
@@ -597,7 +629,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       // A run of another repository is never archived here: that repository owns its worktree.
       const bar = foreign || !ended || !own || inside(project, wt.path) || inside(cwd, wt.path) || ids.includes(null) ? true
         : archiveBranchBar(wt.branch) ?? stageBar(ids) ?? statusBar(wt.path);
-      if (!bar) { toArchive(item, `${reason}; task ${[...new Set(ids)].map((t) => `${t} is ${tasks.stages.get(t)}`).join(', ')}`); continue; }
+      if (!bar) { toArchive(item, `${reason}; task ${[...new Set(ids)].map((t) => `${t} is ${tasks.stages.get(t)}`).join(', ')}`, ids); continue; }
     }
     if (reason) { keep.push(item); continue; }
     item.bytes = size(wt.path);
@@ -662,7 +694,10 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     (why ? keep : remove).push({ kind: 'origin-branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   phase('branches');
-  return { remove: order(remove), keep: order(keep), remote: { path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null } };
+  return { remove: order(remove), keep: order(keep), remote: {
+    path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null,
+    view: { origin, files: tasks?.files ?? new Map(), receipts: tasks?.receipts ?? [] },
+  } };
 }
 
 const line = (verb, i) => `${verb} ${i.kind} ${i.name}: ${i.reason}`;
@@ -780,6 +815,48 @@ function changed(project, item) {
   return null;
 }
 
+// origin's hb/backlog holds found, not ledger; found is on the error for the recheck.
+const moved = (ledger, found) => Object.assign(new Error(`origin's hb/backlog moved since the snapshot (expected ${ledger ?? 'none'}, found ${found ?? 'none'})`), { found });
+// Lock attempts before a ledger that keeps moving stops every removal.
+const LOCK_ATTEMPTS = 3;
+
+// DH-1892: what a ledger move from commit from (null: none) to commit to changes for the planned items: Map item ->
+// the reason that now keeps it, ending "since the listing". Only the ledger facts the listing read are read again (a
+// name a task file or receipt gives the item's branch, the stages of an --archive item's tasks, an integration's verify
+// receipts), and stages only for the tasks the changed files concern. view (origin, files, receipts) moves to to.
+function recheck(project, from, to, view, items, cachedTasks) {
+  const changed = from
+    ? must(project, ['diff', '--name-only', '-z', '--no-renames', from, to, '--', 'tasks/', 'receipts/'], 'git diff failed').split('\0').filter(Boolean)
+    : [...ledgerPaths(project, to, 'tasks/'), ...ledgerPaths(project, to, 'receipts/')];
+  const out = new Map();
+  if (!changed.length) return out;
+  const touched = new Set();
+  const receiptPaths = new Set(changed.filter((p) => p.startsWith('receipts/') && p.endsWith('.json')));
+  if (receiptPaths.size) {
+    for (const p of receiptPaths) touched.add(p.split('/')[1]);
+    // A deleted receipt is the one path that is gone at to.
+    const present = new Set(ledgerPaths(project, to, 'receipts/'));
+    view.receipts = [...view.receipts.filter(([p]) => !receiptPaths.has(p)), ...receipts(project, to, [...receiptPaths].filter((p) => present.has(p)))];
+  }
+  if (changed.some((p) => p.startsWith('tasks/'))) {
+    const files = taskFiles(project, to);
+    for (const p of changed) for (const meta of [view.files.get(p), files.get(p)]) if (meta?.id) touched.add(meta.id);
+    view.files = files;
+  }
+  const names = ledgerNames(view.files, receiptRefs(view.receipts), view.origin);
+  let stages = null;
+  for (const item of items) {
+    const retire = RETIRE.get(item);
+    // A completed worktree's branch goes with it, and an archived one's branch must stay unprotected.
+    const branch = ['branch', 'origin-branch'].includes(item.kind) ? item.name : item.kind === 'worktree' && (!retire || retire.mode === 'archive') ? item.branch : null;
+    let why = branch && names.has(branch) ? (item.kind === 'worktree' ? `branch ${branch}: ${names.get(branch)}` : names.get(branch)) : null;
+    if (!why && retire?.mode === 'archive' && retire.tasks.some((t) => touched.has(t))) why = stageBarAt(stages ??= stagesAt(project, to, cachedTasks), retire.tasks);
+    if (!why && retire?.mode === 'integration' && receiptPaths.size) why = verifyProblem(view.receipts, retire.run, retire.evidence);
+    if (why) out.set(item, `${why} since the listing`);
+  }
+  return out;
+}
+
 // Takes origin's hb/backlog ref lock (the files backend's .lock file) and verifies the ref still holds the snapshot's
 // commit, or still has none, so no ledger update can land between the plan and the last deletion. Returns the release;
 // throws when the lock cannot be taken or the ledger moved. Locking first makes a concurrent update either fail on the
@@ -790,7 +867,7 @@ function lockBacklog(project, { path: origin, ledger }) {
     const r = git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog');
     if (!r.ok) throw new Error(`cannot read origin's hb/backlog ref: ${tail(r)}`);
     const found = r.stdout.trim().split(/\s+/)[0] || null;
-    if (found !== (ledger ?? null)) throw new Error(`origin's hb/backlog moved since the snapshot (expected ${ledger ?? 'none'}, found ${found ?? 'none'})`);
+    if (found !== (ledger ?? null)) throw moved(ledger, found);
     return null;
   }
   if (!exists(origin)) throw new Error('origin is not a local directory, so its hb/backlog ref cannot be locked');
@@ -809,7 +886,7 @@ function lockBacklog(project, { path: origin, ledger }) {
   const found = now.ok ? now.stdout.trim() : null;
   if (found !== (ledger ?? null)) {
     release();
-    throw new Error(`origin's hb/backlog moved since the snapshot (expected ${ledger ?? 'none'}, found ${found ?? 'none'})`);
+    throw moved(ledger, found);
   }
   return release;
 }
@@ -877,7 +954,8 @@ function archiveWorktree(project, item, tips, now) {
 /** Recomputes the plan, prints it, then removes each removable item; returns { remove, keep, removed, failed }. */
 // progress also receives `clean: remove <i>/<n> <kind> <name>` as each item starts, with the item as its second argument,
 // and a timed remove line at the end.
-export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date(), progress = () => {} } = {}) {
+// beforeLock(attempt) runs before each lock attempt, from 1.
+export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
   // only is retireRun's call, which reads the task list through the project's task cache; hb clean, --yes or not, never does.
   const plan = completePlan(project, { cwd, archive, now, progress, cachedTasks: !!only });
@@ -889,29 +967,47 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
   beforeRemove({ remove, keep });
   const removed = [];
   const failed = [];
+  // A worktree that stays keeps its branch.
+  const keptWorktrees = new Map();
+  const fail = (item, why) => {
+    failed.push({ ...item, reason: why });
+    print(line('failed', { ...item, reason: why }));
+    if (item.kind === 'worktree' && item.branch) keptWorktrees.set(item.branch, item.path);
+  };
+  // pending: the planned items no recheck has kept.
+  let pending = remove;
   const stop = (why) => {
-    for (const item of remove) {
-      const i = { ...item, reason: why };
-      failed.push(i);
-      print(line('failed', i));
-    }
+    for (const item of pending) fail(item, why);
     phase('remove', ` (0 removed, ${failed.length} failed)`);
     return { remove, keep, removed, failed };
   };
   let release = null;
-  if (remove.length) {
+  // A ledger that moved since the listing is read again for what the move can change, outside the lock so ledger
+  // writes are not held up, and the lock is retried against that commit (DH-1892).
+  let ledger = remote.ledger;
+  for (let attempt = 1; pending.length && !release; attempt++) {
     try {
-      release = lockBacklog(project, remote);
+      beforeLock(attempt);
+      release = lockBacklog(project, { ...remote, ledger }) ?? (() => {});
       afterLock();
     } catch (e) {
       release?.();
-      return stop(e.message);
+      release = null;
+      if (!('found' in e) || e.found === null) return stop(e.message);
+      if (attempt === LOCK_ATTEMPTS) return stop(`origin's hb/backlog moved before each of ${LOCK_ATTEMPTS} lock attempts (last expected ${ledger ?? 'none'}, found ${e.found})`);
+      try {
+        must(project, ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], 'git fetch origin failed');
+        const to = must(project, ['rev-parse', '--verify', 'refs/remotes/origin/hb/backlog^{commit}'], 'git rev-parse failed').trim();
+        const kept = recheck(project, ledger, to, remote.view, pending, !!only);
+        for (const [item, why] of kept) fail(item, why);
+        pending = pending.filter((item) => !kept.has(item));
+        ledger = to;
+      } catch (err) { return stop(err.message); }
     }
   }
   try {
-    const keptWorktrees = new Map();
-    for (const [n, item] of remove.entries()) {
-      progress(`clean: remove ${n + 1}/${remove.length} ${item.kind} ${item.name}`, item);
+    for (const [n, item] of pending.entries()) {
+      progress(`clean: remove ${n + 1}/${pending.length} ${item.kind} ${item.name}`, item);
       let why = changed(project, item);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
@@ -934,11 +1030,8 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
           try { fs.rmSync(path.join(folder, 'owner.json'), { force: true }); if (exists(folder)) fs.rmdirSync(folder); } catch (e) { why = `removed the worktree but not its folder: ${e.message}`; }
         }
       }
-      if (why) {
-        failed.push({ ...item, reason: why });
-        print(line('failed', { ...item, reason: why }));
-        if (item.kind === 'worktree' && item.branch) keptWorktrees.set(item.branch, item.path);
-      } else {
+      if (why) fail(item, why);
+      else {
         const done = files ? { ...item, archive: files } : item;
         removed.push(done);
         print(removedLine(done));

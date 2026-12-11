@@ -145,6 +145,8 @@ export function launchOutcomes(project) {
 
 // One cycle. io supplies the facts and the actions, so the decisions here are tested with fakes:
 //   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired' | 'interrupted')
+//   interruptedAt?() -> Map(run id -> the ms time of its journal's interrupted line); optional, and without it every
+//   interrupted run is checked as before (DH-1866)
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
@@ -295,6 +297,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // An interrupted run is not settled: it is checked like any ended run, and its groom counts as no groom (DH-1821).
   const interrupted = new Set();
   for (const [id, verdict] of recorded) if (verdict === 'interrupted') { interrupted.add(id); recorded.delete(id); }
+  // An interruption already recorded for the run's ending is not checked again, also by a later pump (DH-1866).
+  const stoppedAt = io.interruptedAt?.() ?? new Map();
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
   // A complete hb run --retire line, also one written while this pump runs, settles the run.
   for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
@@ -332,6 +336,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (memo.landing && r.workflow === 'hornbook-recheck') continue;
     if (r.workflow === 'hornbook-integrate') need(`integrate:${r.id}`, `integration run ${r.id}${of(r)} ended; finish it with hb run --check ${r.id} --as ${actor}`);
     if (!RECORDED.includes(r.workflow) || memo.tried.has(`check:${r.id}`)) continue;
+    if (interrupted.has(r.id) && stoppedAt.get(r.id) >= r.ended) continue;
     if (r.task && !mine(r.task, `run ${r.id}`)) continue;
     once(`check:${r.id}`);
     let out;
@@ -1429,6 +1434,12 @@ export function projectIo(project, actor) {
         else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
         else if (r.run && r.verdict === 'interrupted' && !out.has(r.run)) out.set(r.run, 'interrupted');
       }
+      return out;
+    },
+    interruptedAt() {
+      // The first interrupted line of each run, the one recorded() reads.
+      const out = new Map();
+      for (const r of journalLines(project)) if (r.run && r.verdict === 'interrupted' && !out.has(r.run)) out.set(r.run, Date.parse(r.at));
       return out;
     },
     check(id) {

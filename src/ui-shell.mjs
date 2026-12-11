@@ -94,14 +94,16 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
 :where(:root:not([data-theme=green])) :focus-visible{box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 22%,transparent)}
 /* DH-1859: Chromatic Motion. The backdrop holds the ground, three colour fields drifting slowly, light streaks and film
-   grain; the app sits on it in glass. The drift starts at --drift-at, set from the clock, so a reload does not jump. */
+   grain; the app sits on it in glass. The drift starts at --drift-at, set from the clock, so a reload does not jump.
+   DH-1947: the fields and streaks move in one-second steps (64 over the 64 s --drift, 38 over 38 s), since each move
+   redraws, recolours and blurs the whole backdrop under the glass; per-frame motion kept the graphics card busy. */
 .backdrop{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:var(--ground)}
-.aura{position:absolute;width:72vmax;height:72vmax;border-radius:50%;opacity:var(--aura-opacity);will-change:transform;animation:hb-drift var(--drift) ease-in-out calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate}
+.aura{position:absolute;width:72vmax;height:72vmax;border-radius:50%;opacity:var(--aura-opacity);will-change:transform;animation:hb-drift var(--drift) steps(64) calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate}
 .aura-1{top:-36vmax;left:-24vmax;background:radial-gradient(closest-side,var(--chroma-1),transparent)}
 .aura-2{top:-20vmax;right:-32vmax;background:radial-gradient(closest-side,var(--chroma-2),transparent);--lag:21s}
 .aura-3{bottom:-44vmax;left:16vw;background:radial-gradient(closest-side,var(--chroma-3),transparent);--lag:43s}
 @keyframes hb-drift{to{transform:translate3d(7vmax,5vmax,0) scale(1.12)}}
-.streaks{position:absolute;inset:-25% -40%;opacity:var(--streak-opacity);transform:rotate(-12deg);background:linear-gradient(90deg,transparent,var(--chroma-1),transparent) 8% 18%/34% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 72% 31%/28% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-2),transparent) 26% 57%/42% 2px no-repeat,linear-gradient(90deg,transparent,var(--chroma-4),transparent) 88% 74%/24% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 40% 88%/30% 1px no-repeat;animation:hb-streak 38s linear var(--drift-at,0s) infinite alternate}
+.streaks{position:absolute;inset:-25% -40%;opacity:var(--streak-opacity);transform:rotate(-12deg);background:linear-gradient(90deg,transparent,var(--chroma-1),transparent) 8% 18%/34% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 72% 31%/28% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-2),transparent) 26% 57%/42% 2px no-repeat,linear-gradient(90deg,transparent,var(--chroma-4),transparent) 88% 74%/24% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 40% 88%/30% 1px no-repeat;animation:hb-streak 38s steps(38) var(--drift-at,0s) infinite alternate}
 @keyframes hb-streak{from{transform:rotate(-12deg) translate3d(-4%,0,0)}to{transform:rotate(-12deg) translate3d(4%,0,0)}}
 /* The grain is fine rings and rays from off-grid centres whose interference reads as noise; gradients only, no image address. */
 .grain{position:absolute;inset:0;opacity:var(--grain-opacity);mix-blend-mode:overlay;background:repeating-radial-gradient(circle at 13% 27%,#000 0 .6px,transparent .6px 2.1px),repeating-radial-gradient(circle at 71% 64%,#fff 0 .6px,transparent .6px 1.7px),repeating-conic-gradient(from 17deg at 41% 83%,#000 0 .7deg,transparent 0 1.9deg,#fff 0 2.4deg,transparent 0 3.1deg)}
@@ -137,9 +139,9 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 :where(:root:not([data-theme=green])) .view-photo{animation:hb-photo linear both;animation-timeline:scroll(root);animation-range:0 380px}
 :where(:root:not([data-theme=green])) .main>h1,:where(:root:not([data-theme=green])) .board-col>h1,:where(:root:not([data-theme=green])) .help>h1{animation:hb-split linear both;animation-timeline:scroll(root);animation-range:0 240px}
 :where(:root:not([data-theme=green])) .backdrop{animation:hb-hue linear both;animation-timeline:scroll(root)}
-:where(:root:not([data-theme=green])) .aura-1{animation:hb-drift var(--drift) ease-in-out calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-1 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
-:where(:root:not([data-theme=green])) .aura-3{animation:hb-drift var(--drift) ease-in-out calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-3 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
-:where(:root:not([data-theme=green])) .streaks{animation:hb-streak 38s linear var(--drift-at,0s) infinite alternate,hb-stretch linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
+:where(:root:not([data-theme=green])) .aura-1{animation:hb-drift var(--drift) steps(64) calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-1 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
+:where(:root:not([data-theme=green])) .aura-3{animation:hb-drift var(--drift) steps(64) calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-3 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
+:where(:root:not([data-theme=green])) .streaks{animation:hb-streak 38s steps(38) var(--drift-at,0s) infinite alternate,hb-stretch linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
 :where(:root:not([data-theme=green])) .card,:where(:root:not([data-theme=green])) .entry,:where(:root:not([data-theme=green])) .needs-list li,:where(:root:not([data-theme=green])) .reveal,:where(:root:not([data-theme=green])) .panel:where(:not(.graph-section)),:where(:root:not([data-theme=green])) .task-pane .detail>section{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
 }}
 .app{position:relative;z-index:1;display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}

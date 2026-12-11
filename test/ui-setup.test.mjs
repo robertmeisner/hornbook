@@ -745,11 +745,16 @@ test('authentication case: one row per profile route with its type, reference an
     assert.deepEqual(rows, [
       `work Default CLI sign-in claude ${LONG_DIR} signed in resets 5 Dec 2026, 20:00 UTC`,
       'work Default CLI sign-in codex /home/x/.codex-work signed out',
-      'spare API key claude ANTHROPIC_WORK_KEY not set in the UI process',
-      'spare API key pi google GEMINI_API_KEY set in the UI process Pi runtime not probed',
+      'spare API key claude ANTHROPIC_WORK_KEY key not found',
+      'spare API key pi google GEMINI_API_KEY key found Pi runtime not probed',
       'lab CLI sign-in claude /home/x/.claude-lab unknown the claude probe did not answer',
       'lab Keyless pi ollama Pi runtime ready',
-    ], 'one row per route: profile, type, reference and readiness; an API key is read from the UI process, not from the stored doctor state');
+    ], 'one row per route: profile, type, reference and readiness; an API key is read from the environment hb ui was started in, not from the stored doctor state');
+    // DH-1930: the hover on a key's label says where hb ui looked and what a missing key means for runs.
+    const missing = /<span class="state bad" title="([^"]*)">key not found<\/span>/.exec(rowOf(auth, 'ANTHROPIC_WORK_KEY'))?.[1] ?? '';
+    for (const words of ['ANTHROPIC_WORK_KEY', 'the environment hb ui was started in', 'refused before Archon starts']) assert.ok(missing.includes(words), `the key not found title says "${words}": ${missing}`);
+    const found = /<span class="state ok" title="([^"]*)">key found<\/span>/.exec(rowOf(auth, 'GEMINI_API_KEY'))?.[1] ?? '';
+    assert.ok(found.includes('GEMINI_API_KEY') && found.includes('does not prove API access'), `the key found title says its presence does not prove API access: ${found}`);
     assert.equal(auth.split('>Default</span>').length - 1, 2, 'the label sits only on the default profile\'s rows');
     assert.ok(!auth.includes('Used by recent runs'), 'with no run journal no profile is marked as the one recent runs use');
     for (const note of MOVED_NOTES) assert.ok(!text(main(res.body)).includes(note), `DH-1834: the manual, not the page, says "${note}"`);

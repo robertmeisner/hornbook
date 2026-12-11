@@ -69,7 +69,7 @@ function runRows(p, { listed, active, drawnById }, titles, now) {
   const definition = definitionsOf(p.dir);
   return listed.map((r, i) => {
     const [task, ...rest] = runCells(p, r, now);
-    const title = r.task ? titleCell(titles, r.task) : `<td class="ov-title">${esc(aboutSentence(definition(r.workflow)))}</td>`;
+    const title = r.task ? titleCell(titles, r.task) : `<td class="ov-title run-lead">${esc(aboutSentence(definition(r.workflow)))}</td>`;
     return `<tr${keyOf('run', p.key, r.run)}>${task}${title}${rest.join('')}</tr>${trackRow(p.key, active[i], drawnById.get(r.run), definition(r.workflow), RUNNING_COLUMNS.length)}`;
   });
 }

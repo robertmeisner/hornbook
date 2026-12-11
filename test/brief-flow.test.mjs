@@ -25,6 +25,13 @@ test('VERIFY and estimate: open work over the slower rate, and none when nothing
   assert.match(none, /estimate: none \(nothing landed in 3 days\)/);
 });
 
+test('one day and one task read in the singular', () => {
+  const facts = flowFacts(busy(), OPEN, NOW);
+  const at = (days, open) => flowLines({ ...facts, estimate: { days, open, perDay: 84, rate: 'landed' } })[0];
+  assert.match(at(1, 1), /estimate: about 1 day for 1 open task at 84\/day$/);
+  assert.match(at(2, 7), /estimate: about 2 days for 7 open tasks at 84\/day$/);
+});
+
 test('bottleneck: landing behind two days running with a big VERIFY, and neither line when landing keeps up', () => {
   const lines = flowLines(flowFacts(busy(), OPEN, NOW));
   assert.equal(lines.length, 2);

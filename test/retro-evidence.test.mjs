@@ -16,16 +16,16 @@ const script = (args, { env = {}, input, cwd = TEST_TMP } = {}) => spawnSync(pro
 const CUR = { since: '2026-11-08T00:00:00.000Z', until: '2026-11-15T00:00:00.000Z' };
 const PREV = { since: '2026-11-01T00:00:00.000Z', until: '2026-11-08T00:00:00.000Z' };
 
-// A project whose run journal holds runs in both periods and one before them.
-function journal() {
+// A project whose run journal holds runs in both periods and one before them, plus `more` runs: [id, workflow, startedAt, verdict, record fields].
+function journal(more = []) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'retro-project-'));
   const state = path.join(project, '.hornbook');
   write(path.join(state, 'active.json'), { release: 'rel-1', history: [] });
   const rows = [];
-  const run = (id, workflow, task, startedAt, verdict, usd) => {
+  const run = (id, workflow, task, startedAt, verdict, usd, fields = {}) => {
     const artifacts = path.join(project, 'artifacts', id);
     const completedAt = new Date(Date.parse(startedAt) + 600000).toISOString();
-    write(path.join(artifacts, 'run-record.json'), { run: id, workflow, task, startedAt, completedAt, verdict, costUsd: usd });
+    write(path.join(artifacts, 'run-record.json'), { run: id, workflow, task, startedAt, completedAt, verdict, costUsd: usd, ...fields });
     rows.push(JSON.stringify({ run: id, workflow, task, artifacts, verdict }));
   };
   run('r1', 'hornbook-task', 'DH-1', '2026-11-09T10:00:00Z', 'blocked', 1);
@@ -35,6 +35,7 @@ function journal() {
   run('p1', 'hornbook-task', 'DH-4', '2026-11-02T10:00:00Z', 'passed', 3);
   run('p2', 'hornbook-task', 'DH-5', '2026-11-07T23:59:00Z', 'blocked', 1);
   run('old', 'hornbook-task', 'DH-9', '2026-10-20T10:00:00Z', 'passed', 9);
+  for (const [id, workflow, startedAt, verdict, fields] of more) run(id, workflow, null, startedAt, verdict, 0, fields);
   write(path.join(state, 'runs.jsonl'), `${rows.join('\n')}\n`);
   return project;
 }
@@ -78,8 +79,8 @@ const ledger = {
   ] },
 };
 
-function gather(fixture = ledger, extra = []) {
-  const project = journal();
+function gather(fixture = ledger, extra = [], more = []) {
+  const project = journal(more);
   const out = fs.mkdtempSync(path.join(TEST_TMP, 'retro-out-'));
   const log = path.join(out, 'hb-calls.jsonl');
   write(path.join(out, 'fixture.json'), fixture);
@@ -132,6 +133,25 @@ test('each period says how complete each hb metrics count is, and the definition
   assert.match(evidence.definitions.paused, /run pauses/);
   assert.match(evidence.definitions.paused, /now\.pausedTasks/);
   assert.match(evidence.definitions.needsCoordinator, /person alone holds/);
+});
+
+test('a self-test run blocked as designed is a probe block, not a failed run; any other self-test block still fails (DH-1662)', () => {
+  const gates = (extra = {}) => ({ provenance: 'completed', 'required-check': 'failed', 'verdict-gate': 'skipped', 'final-gate': 'skipped', ...extra });
+  const only = ['gate required-check is failed', 'gate final-gate is skipped'];
+  const { r, evidence } = gather(ledger, [], [
+    ['probe', 'hornbook-selftest', '2026-11-12T10:00:00Z', 'blocked', { gates: gates(), problems: only }],
+    ['no-provenance', 'hornbook-selftest', '2026-11-13T10:00:00Z', 'blocked', { gates: gates({ provenance: 'failed' }), problems: ['gate provenance is failed', ...only] }],
+  ]);
+  assert.equal(r.status, 0, r.stderr);
+  const { runs } = evidence.current;
+  assert.deepEqual([runs.total, runs.passed, runs.probeBlocks, runs.failed], [6, 3, 1, 2], 'the designed stop leaves failed; the provenance failure stays in it');
+  assert.equal(runs.failed, runs.total - runs.passed - runs.probeBlocks);
+  const selftest = runs.byWorkflow.find((w) => w.workflow === 'hornbook-selftest');
+  assert.deepEqual([selftest.runs, selftest.passed, selftest.probeBlocks], [2, 0, 1]);
+  assert.ok(runs.byWorkflow.filter((w) => w.workflow !== 'hornbook-selftest').every((w) => !('probeBlocks' in w)), 'other workflows are unchanged');
+  assert.deepEqual([evidence.previous.runs.probeBlocks, evidence.previous.runs.failed], [0, 1]);
+  assert.match(evidence.definitions.failed, /probe block/);
+  assert.match(evidence.definitions.probeBlocks, /blocked as designed.*hb runs report/, 'says what a probe block is and where the count comes from');
 });
 
 test('the metrics arguments gather passes are ones hb metrics accepts', () => {

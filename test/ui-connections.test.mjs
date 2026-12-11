@@ -37,14 +37,15 @@ const STYLE = LINKS_STYLE;
 
 const text = (inner, cls) => { const m = new RegExp(`<text class="${cls}"[^>]*>([^<]*)</text>`).exec(inner); return m ? m[1] : null; };
 const nodes = (body) => [...body.matchAll(/<a class="node" href="([^"]+)" data-id="([^"]+)" data-stage="([^"]+)" aria-label="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)]
-  .map(([, href, id, stage, name, inner]) => ({ href, id, stage, name, title: text(inner, 'node-title'), label: text(inner, 'node-stage'), shownId: text(inner, 'node-id'), condition: text(inner, 'node-condition'), run: text(inner, 'node-run') }));
+  .map(([, href, id, stage, name, inner]) => ({ href, id, stage, name, title: text(inner, 'node-title'), label: text(inner, 'node-stage'), shownId: text(inner, 'node-id'), condition: text(inner, 'node-condition'), run: text(inner, 'node-run'),
+    titles: [...inner.matchAll(/<text class="node-title"[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]), at: (cls) => /<text class="([^"]+)" x="(\d+)" y="(\d+)"/.exec(inner.slice(inner.indexOf(`<text class="${cls}"`)))?.slice(2).map(Number) ?? null }));
 const byId = (body) => Object.fromEntries(nodes(body).map((n) => [n.id, n]));
 const edges = (body) => [...body.matchAll(/<g class="edge edge-(\w+)" data-from="([^"]+)" data-to="([^"]+)">([\s\S]*?)<\/g>/g)]
   .map(([, kind, from, to, inner]) => ({ kind, from, to, ends: [...inner.matchAll(/<text class="edge-end"[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]) }));
 const columns = (body) => [...body.matchAll(/<g class="stage-column" data-stage="([^"]+)">/g)].map((m) => m[1]);
 const notDrawn = (body) => [...body.matchAll(/<li class="source-problem"><strong>Not drawn:<\/strong> ([^<]*)<\/li>/g)].map((m) => m[1]);
 
-test('each node shows its id, cut title, stage label and colour hook, condition and run state, one column per stage', () => {
+test('each node shows its id, two-line title, colour hook, condition and run state but no stage word, one column per stage', () => {
   const long = `Make <b>the</b> page ${'a little faster '.repeat(5)}end`;
   const tasks = NINE.map((stage, i) => ({ id: `DH-${i + 1}`, title: i === 0 ? long : `Task ${i + 1}`, stage, condition: null, claimant: null }));
   Object.assign(tasks[1], { condition: 'PAUSED' });
@@ -57,7 +58,7 @@ test('each node shows its id, cut title, stage label and colour hook, condition 
   for (const [i, stage] of NINE.entries()) {
     const n = at[`DH-${i + 1}`];
     assert.equal(n.stage, stage, `${n.id}: the node carries its stage, which the shared stage colours key on`);
-    assert.equal(n.label, stage, `${n.id}: the stage label`);
+    assert.equal(n.label, null, `${n.id}: DH-1842: no stage word, the column names it`);
     assert.equal(n.shownId, n.id, `${n.id}: the id`);
     assert.equal(n.href, `/p/shop/tasks?task=${n.id}&amp;links=1&amp;done=all`, `${n.id}: the node links its task on the Links layout, keeping the Done choice`);
   }
@@ -68,11 +69,50 @@ test('each node shows its id, cut title, stage label and colour hook, condition 
   assert.equal(at['DH-4'].run, 'run in progress');
   assert.equal(at['DH-5'].run, 'waits on a decision');
   assert.equal(at['DH-1'].run, null, 'no live run: no run line');
-  // The title is cut to one bounded line; the full title, escaped, is the node's accessible name.
-  assert.equal(at['DH-1'].title, 'Make &lt;b&gt;the&lt;/b&gt; page a little fas…', 'cut to 34 characters, escaped');
+  assert.deepEqual(at['DH-4'].at('node-run'), [218, 21], 'DH-1842: the run state sits at the right end of the id line');
+  assert.deepEqual(at['DH-4'].at('node-id'), [14, 21]);
+  // DH-1842: the title wraps at a word into two bounded lines; the full title, escaped, is the node's accessible name.
+  assert.deepEqual(at['DH-1'].titles, ['Make &lt;b&gt;the&lt;/b&gt; page a little', 'faster a little faster a little…'], 'two lines of at most 34 characters, escaped');
   assert.equal(at['DH-1'].name, `DH-1: ${long.replace(/</g, '&lt;').replace(/>/g, '&gt;')}`);
   assert.ok(!body.includes('<b>the</b>'), 'no ledger markup reaches the page');
-  assert.match(STYLE, /\.node-mark,\.node-stage\{fill:var\(--dot\)\}/, 'the stage colour fills the node mark and label');
+  assert.match(STYLE, /\.node-mark\{fill:var\(--dot\)\}/, 'the stage colour fills the node mark');
+});
+
+// DH-1842 criterion 1: a long title reads on two lines broken at a word, not one cut line.
+test('DH-1842: a long title wraps at a word into two lines of at most 34 characters, a long word is cut and leftover text ends with …', () => {
+  const titles = {
+    'DH-1': 'Show the run state of every task beside its id on the Links layout now',
+    'DH-2': 'Short title',
+    'DH-3': `${'x'.repeat(40)} tail`,
+    'DH-4': 'Make the Links layout calm and readable for people who open it on a phone every morning',
+  };
+  assert.equal(titles['DH-1'].length, 70);
+  const at = byId(render(Object.entries(titles).map(([id, title]) => ({ id, title, stage: 'READY' }))).body);
+  const [first, second] = at['DH-1'].titles;
+  assert.equal(at['DH-1'].titles.length, 2, 'two title lines');
+  assert.ok(first.length <= 34 && second.length <= 34, `both within 34 characters: ${first} / ${second}`);
+  assert.equal(titles['DH-1'][first.length], ' ', 'the first line ends at a word');
+  assert.ok(titles['DH-1'].startsWith(`${first} ${second.slice(0, -1)}`) && second.endsWith('…'), 'the second line goes on from the first, and 70 characters cannot fit two lines, so it ends with …');
+  assert.deepEqual(at['DH-2'].titles, ['Short title'], 'a short title takes one line');
+  assert.deepEqual(at['DH-3'].titles, ['x'.repeat(34), 'xxxxxx tail'], 'a word longer than a line is cut');
+  assert.deepEqual(at['DH-4'].titles, ['Make the Links layout calm and', 'readable for people who open it…'], 'text left after the second line ends it with …');
+  assert.deepEqual(at['DH-1'].at('node-title'), [14, 43]);
+  assert.match(at['DH-4'].name, /every morning$/, 'the accessible name keeps the full title');
+});
+
+// DH-1842 criteria 3 and 4: no waiting colour on conditions or dependency links, and a halo under the link labels.
+test('DH-1842: conditions are muted, dependency links and their labels take the ink colour with a surface halo, and no --warn is used', () => {
+  const rule = (selector) => new RegExp(`(?:^|[},\n])${selector.replace(/[.()[\]]/g, '\\$&')}\{([^}]*)\}`).exec(STYLE)?.[1] ?? '';
+  assert.match(rule('.conn-graph .node-condition'), /fill:var\(--muted\)/, 'the condition is muted');
+  assert.match(rule('.edge-dependency path,line.edge-dependency'), /stroke:var\(--text\)/, 'the dependency line and its legend sample are ink');
+  assert.match(rule('.edge-dependency path,line.edge-dependency'), /stroke-dasharray/, 'still dashed');
+  assert.match(STYLE, /\.arrow-dependency\{fill:var\(--text\)\}/, 'the dependency arrow is ink');
+  const end = rule('.conn-graph .edge-end');
+  assert.match(end, /fill:var\(--text\)/, 'the labels are ink');
+  assert.doesNotMatch(STYLE, /--warn/, 'the waiting colour is used nowhere');
+  assert.match(end, /paint-order:stroke/, 'the label draws its stroke first');
+  assert.match(end, /stroke:var\(--panel\)/, 'in the card surface colour');
+  assert.ok(Number(/stroke-width:([\d.]+)/.exec(end)?.[1]) >= 3, 'at least 3 units wide');
 });
 
 test('parent-child, dependency and related edges are drawn and told apart, and a missing target is named, not drawn', () => {

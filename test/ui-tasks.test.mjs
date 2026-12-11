@@ -119,11 +119,19 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   // The default pane is the first task that needs a person, marked selected; a project with none shows a note.
   assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
   assert.match(paneOf(tasks), /<h2 class="pane-title" title="DH-1 Task 1">DH-1 Task 1<\/h2>/, 'its pane opens beside the list');
+  // DH-1840 criterion 5: the page title sits once, before the task list, as on the board, and never in the pane.
+  for (const body of [tasks, await at('/p/shop/task/DH-2?layout=list')]) {
+    assert.equal(body.split('<h1>Tasks</h1>').length, 2, 'one Tasks heading');
+    assert.ok(body.indexOf('<h1>Tasks</h1>') < body.indexOf('<nav class="task-list"'), 'before the task list');
+    assert.ok(!paneOf(body).includes('<h1>'), 'the pane holds no page title');
+  }
   // DH-1441: the Needs you default selection is not added to any address.
   assert.deepEqual(switchOf(tasks), { Board: ['/p/shop/tasks', false], List: ['/p/shop/tasks?layout=list', true], Links: ['/p/shop/tasks?links=1', false] }, 'the switch names no task when none was chosen');
   const quiet = await at('/p/calm/tasks?layout=list');
   assert.equal(rows(listOf(quiet)).filter((r) => r.selected).length, 0, 'nothing is selected when nobody is needed');
-  assert.match(paneOf(quiet), /No task needs a person/, 'the empty pane says so');
+  assert.equal(paneOf(quiet), '<p class="empty">Nothing waits on anyone. Choose a task in the list to see its detail.</p>', 'the empty pane is one line');
+  assert.equal(quiet.split('<h1>Tasks</h1>').length, 2, 'the page title stays, once, with nothing chosen');
+  assert.ok(quiet.indexOf('<h1>Tasks</h1>') < quiet.indexOf('<nav class="task-list"'), 'before the task list');
 
   // /p/shop/task/DH-1?layout=list holds the list and the detail pane together.
   const detail = await at('/p/shop/task/DH-1?layout=list');
@@ -232,14 +240,18 @@ test('a stage group of the Tasks list shows its first 8 rows and folds the rest 
   assert.match(list, /<details class="fold"><summary>Show 4 more<\/summary>/, 'the toggle is closed and names the rest');
 });
 
-test('with only agent items no task is selected, the pane says no task needs a person, and a row names the agent', () => {
+test('with only agent items the pane opens the first agent item’s task, and a row names the agent', () => {
   const tasks = [{ id: 'DH-1', title: 'Task 1', stage: 'REFINING' }, { id: 'DH-2', title: 'Task 2', stage: 'REFINING' }];
   const waiting = [{ id: 'DH-1', outcome: 'PO approval', result: 'Task 1', waitsOn: 'claude:coord', person: false, since: '2026-12-01T09:00:00Z' },
     { id: 'DH-2', outcome: 'Decision', result: 'Which one?', waitsOn: 'claude:coord', person: false, since: '2026-12-01T10:00:00Z' }];
-  const body = tasksView({ key: 'shop', name: 'shop', ledger: 'abc', ...splitWaiting(waiting) }, { read: () => ({ tasks }), selected: null, ctx: {} });
+  // DH-1840 criterion 5: with nothing chosen, the first With agents item's task opens.
+  const read = (args) => (args[0] === 'show' ? { id: args[1], meta: { title: tasks.find((t) => t.id === args[1]).title } } : { tasks });
+  const body = tasksView({ key: 'shop', name: 'shop', ledger: 'abc', ...splitWaiting(waiting) }, { read, selected: null, ctx: {} });
   const all = rows(groups(listOf(body)).find((g) => g.stage === 'REFINING').rows);
-  assert.deepEqual(rows(listOf(body)).filter((r) => r.selected), [], 'no agent item is selected');
-  assert.match(paneOf(body), /No task needs a person/, 'the empty pane says so');
+  assert.deepEqual(rows(listOf(body)).filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'its stage row is selected');
+  assert.match(paneOf(body), /<h2 class="pane-title" title="DH-1 Task 1">DH-1 Task 1<\/h2>/, 'its pane opens');
+  assert.equal(body.split('<h1>Tasks</h1>').length, 2, 'one Tasks heading');
+  assert.ok(body.indexOf('<h1>Tasks</h1>') < body.indexOf('<nav class="task-list"'), 'before the task list');
   assert.deepEqual(groups(listOf(body)).map((g) => g.stage), ['with-agents', 'REFINING'], 'With agents leads; an empty Needs you shows no group');
   assert.deepEqual(all.map((r) => r.reason), ['waits on claude:coord for PO approval: Task 1', 'waits on claude:coord for a decision: Which one?'], 'each row names the agent it waits on');
 });
@@ -342,7 +354,7 @@ test('the Find form keeps layout, links and done, and words list the first 20 ma
   const body = await route(tasks, ['tasks'], 'layout=list&done=all&links=on&find=TASK');
   const hidden = [...findOf(body).matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(([, n, v]) => [n, v]);
   assert.deepEqual(hidden, [['layout', 'list'], ['links', 'on'], ['done', 'all']], 'the form keeps the layout, Links and Done choices');
-  assert.match(body, /<\/form><\/div>\n<section class="find-results" aria-label="Find results"><p class="find-count">The first 20 of 25 tasks that match “TASK”<\/p>[\s\S]*?<\/section>\n<div class="tasks-view">/, 'the results sit above the view with their count');
+  assert.match(body, /<\/form><\/div>\n<section class="find-results" aria-label="Find results"><p class="find-count">The first 20 of 25 tasks that match “TASK”<\/p>[\s\S]*?<\/section>\n<h1>Tasks<\/h1>\n<div class="tasks-view">/, 'the results sit above the view with their count');
   const idea = tasks.filter((t) => t.stage === 'IDEA').map((t) => t.id), ready = tasks.filter((t) => t.stage === 'READY').map((t) => t.id);
   assert.deepEqual(findLinks(body).map(([id]) => id), [...idea, ...ready].slice(0, 20), 'IDEA before READY, as the board orders them');
   assert.equal(findLinks(body)[0][1], '/p/shop/tasks?task=DH-2&layout=list&links=on&done=all', 'a result keeps the choices too');

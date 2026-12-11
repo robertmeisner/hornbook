@@ -11,6 +11,7 @@ import { isInsideDir } from './evidence.mjs';
 import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, normalizeArchonStep, readArchonLog, readClaudeStep, resolveStepBinding } from './metrics-tools.mjs';
 import { checkoutOf } from './report.mjs';
 import { ago, chip, dash, escapeHtml as esc, howLink, table } from './ui-components.mjs';
+import { duration } from './ui-numbers.mjs';
 import { bareFileName } from './util.mjs';
 
 export const DETAIL_LIMITS = { entries: 2000, text: 20000, files: 2000, fileBytes: 4 << 20, depth: 64 };
@@ -303,7 +304,8 @@ function namedArtifacts(detail, sources) {
 // ---- rendering ----
 
 const size = (n) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
-const took = (ms) => (!Number.isFinite(ms) ? 'not measured' : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+// DH-1836: the shared duration form, a fast call 'under 1 s'.
+const took = (ms) => duration(ms) ?? 'not measured';
 // A log row keeps its time of day (rows of one run sit minutes apart), with the full time on hover.
 const clock = (at) => (at === null ? 'no time' : `<span title="${new Date(at).toISOString()}">${new Date(at).toISOString().slice(11, 19)}</span>`);
 const runBase = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;

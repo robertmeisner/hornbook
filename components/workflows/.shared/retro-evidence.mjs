@@ -57,7 +57,9 @@ export function periodEvidence(window, rows, report) {
     w.days.push({ day: r.day, runs: r.runs, medianWallMs: r.wallMs?.value ?? null });
     byWorkflow.set(r.workflow, w);
   }
-  const workflows = [...byWorkflow.values()].map((w) => ({ ...w, usd: sum(w.usd) }));
+  // DH-1662: self-test runs blocked as designed, as hb runs report classifies them; they are not failed runs.
+  const probeBlocks = report ? (report.releases ?? []).reduce((a, x) => a + (x.selftest?.probeBlocks ?? 0), 0) : null;
+  const workflows = [...byWorkflow.values()].map((w) => ({ ...w, usd: sum(w.usd), ...(w.workflow === 'hornbook-selftest' && { probeBlocks }) }));
   const runsOf = (wf) => workflows.find((w) => w.workflow === wf)?.runs ?? 0;
   // Runs per task from the cost-by-task rows, whose samples count runs; unattributed runs have no task.
   const tasks = new Map();
@@ -79,7 +81,7 @@ export function periodEvidence(window, rows, report) {
       stalled: value(rows, 'reliability.incidents', { outcome: 'stopped' }),
     },
     runs: {
-      total, passed, failed: report ? total - passed : null,
+      total, passed, probeBlocks, failed: report ? total - passed - probeBlocks : null,
       repeated: rows.length ? perTask.reduce((a, t) => a + Math.max(0, t.runs - 1), 0) : null,
       mostRuns: perTask.slice(0, 5),
       byWorkflow: workflows,
@@ -108,7 +110,8 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks 
       rejected: 'tasks the owner rejected (quality.owner_rejections)',
       paused: 'run pauses (reliability.incidents, paused), not paused tasks: the tasks paused today are now.pausedTasks',
       stalled: 'runs stopped before they ended (reliability.incidents, stopped); stalledNow lists tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children',
-      failed: 'runs that did not pass (hb runs report)',
+      failed: 'runs that did not pass (hb runs report), leaving out designed self-test probe blocks (probeBlocks)',
+      probeBlocks: 'hornbook-selftest runs blocked as designed: their probe gate (required-check or verdict-gate) failed and nothing else did; they are not failures (hb runs report, Selftest probe blocks)',
       repeated: 'runs beyond a task\'s first in the period, any workflow, counting runs with a recorded cost (hb metrics task.usd samples)',
       time: 'timeLostMs: time lost to interruptions (reliability.timeLost); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait, see needsCoordinator); each workflow\'s days carry its median run wall time (hb runs report)',
       cost: 'USD of the period\'s runs (hb metrics task.usd, else hb runs report)',

@@ -81,13 +81,16 @@ test("the Overview's Running now marks a paused run with the paused sign", async
   assert.ok(!running.includes('v-paused'), 'no other paused style');
 });
 
-test("a run page's Step timings and Flow bars draw a waiting step with the paused sign, not the running one", async (t) => {
+// DH-1838: Step timings sit in the Workflows list's run panel; a run's page has none.
+test("the list's Step timings and a run page's Flow bars draw a waiting step with the paused sign, not the running one", async (t) => {
   const s = await start(t);
   s.add(runObject({ id: ID(6), status: 'paused', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: ['a', 'b'] }),
     eventsFor({ a: { state: 'completed', ms: MIN }, b: { state: 'waiting', ms: 0 } }), definition('hornbook-task', [['a'], ['b', ['a'], { kind: 'approval' }]]));
   writeJournal(s.dir, s.b, [{ run: ID(6), task: 'DH-1' }]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
-  const timing = body.slice(body.indexOf('<li data-step="b">')).split('</li>')[0];
+  const list = await page(s.url, '/p/shop/workflows');
+  assert.ok(list.includes(`<aside class="run-panel" data-panel="${ID(6)}"`), "the list's panel is the waiting run's");
+  const timing = list.slice(list.indexOf('<li data-step="b">')).split('</li>')[0];
   assert.match(timing, /<span class="sign-icon sign-paused" title="waiting">⏸<\/span>b<\/span>/, 'Step timings: the paused icon');
   assert.match(timing, /class="fill sign-paused"/, 'Step timings: the paused class');
   const bar = body.slice(body.search(/<(?:a|div) class="flow-bar [^"]*"[^>]*data-node="b"/)).split(/<\/(?:a|div)>/)[0];

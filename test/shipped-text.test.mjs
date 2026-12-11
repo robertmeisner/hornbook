@@ -44,8 +44,8 @@ test('the hb-testing rule on naming test files fits any project and no other bul
   const rule = bullets.filter((line) => line.includes('test command'));
   assert.equal(rule.length, 1, 'one bullet names the project test command');
   present(rule[0], ["Name each test file the way the project's own test command expects", 'a name that command does not run'], 'the naming rule');
-  // DH-1644 added the worker-budget bullet, DH-1661 the bullet on checking what is drawn for people in its drawn form.
-  assert.equal(bullets.length, 16, 'the skill has sixteen bullets');
+  // DH-1644 added the worker-budget bullet; DH-1582 the fake-clock bullet; DH-1661 the bullet on checking what is drawn for people in its drawn form.
+  assert.equal(bullets.length, 17, 'the skill has seventeen bullets');
   // The bullets the audit kept stay as they are: the project's own test temporary folder and the Archon home rule.
   present(text, [
     "Minimize added check time. Measure a test's disk writes as well as its time.",

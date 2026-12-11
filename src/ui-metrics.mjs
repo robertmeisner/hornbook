@@ -19,6 +19,7 @@ import path from 'node:path';
 import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { chip, details, escapeHtml as esc, howLink, problems, table } from './ui-components.mjs';
+import { duration, money, percent, tokenText, tokens as tokenCount } from './ui-numbers.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
 
@@ -315,7 +316,7 @@ const counted = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // DH-1808: a known value in the dashboard's form (FORMATS), with the unit word only where the form does not carry it.
 const stat = ({ value, sampleSize } = {}, format, unit = '') => (value === null || value === undefined
   ? `<span class="gap">missing</span> <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`
-  : `<strong>${esc(format && known(value) ? FORMATS[format](value) : value)}</strong>${unit ? ` <span class="unit">${esc(unit)}</span>` : ''} <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`);
+  : `<strong>${format && known(value) ? html(value, format) : esc(value)}</strong>${unit ? ` <span class="unit">${esc(unit)}</span>` : ''} <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`);
 const tokens = (t = {}) => ['input', 'cacheRead', 'output'].map((f) => `<span class="tok">${f} ${stat(t[f], 'tokens')}</span>`).join('');
 
 function ladderTable(p) {
@@ -375,20 +376,17 @@ function ladderView(project, id, query, read, signal, now) {
 
 // ---- the dashboard (DH-1264) ----------------------------------------------------------------------------------------
 
-const duration = (ms) => {
-  if (ms < 60000) return `${Math.round(ms / 1000)} s`;
-  const min = ms / 60000;
-  return min < 60 ? `${min < 10 ? min.toFixed(1) : Math.round(min)} min` : `${(ms / 3600000).toFixed(1)} h`;
-};
+// DH-1836: the shared forms of src/ui-numbers.mjs, as text; `html` gives a token count its exact count on hover.
 const FORMATS = {
   duration,
-  rate: (v) => `${Math.round(v * 100)} %`,
+  rate: (v) => percent(v * 100),
   rounds: (v) => String(Math.round(v * 10) / 10),
-  usd: (v) => `$${v.toFixed(2)}`,
-  tokens: (v) => v.toLocaleString('en-US'),
+  usd: money,
+  tokens: tokenText,
 };
 const known = (v) => typeof v === 'number' && Number.isFinite(v);
-const shown = (v, format) => (known(v) ? esc(FORMATS[format](v)) : '<span class="gap">missing</span>');
+const html = (v, format) => (format === 'tokens' ? tokenCount(v) : esc(FORMATS[format](v)));
+const shown = (v, format) => (known(v) ? html(v, format) : '<span class="gap">missing</span>');
 const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === undefined;
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 // `how` is the panel's "How this works" link, right after its heading (DH-1464).
@@ -508,7 +506,7 @@ function trendFinding(values, better) {
   if (have.length < 2) return `Six weeks: fewer than two weeks with a value, so no direction · ${count}`;
   const [first, last] = [have[0], have.at(-1)];
   const word = direction(last, first);
-  const size = first === 0 ? (word === 'same' ? '' : ' (from zero)') : ` (${last > first ? '+' : ''}${Math.round(((last - first) / Math.abs(first)) * 100)} %)`;
+  const size = first === 0 ? (word === 'same' ? '' : ' (from zero)') : ` (${last > first ? '+' : ''}${percent(((last - first) / Math.abs(first)) * 100)})`;
   return `Six weeks: ${word}${size}${verdict(word, better)}, first to last week with a value · ${count}`;
 }
 

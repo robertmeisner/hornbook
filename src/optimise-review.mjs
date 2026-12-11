@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { activeRelease, taskScript } from './archon.mjs';
-import { readMetricActivations } from './metrics.mjs';
+import { readMetricActivations, readMetricSources } from './metrics.mjs';
 import { compareReport, parseChange } from './metrics-compare.mjs';
 import { statePath } from './names.mjs';
 import { checkPublic, projectNames } from './public-text.mjs';
@@ -80,7 +80,11 @@ const improvementBody = (e, line) => [
   `Decide whether to undo or adjust the change, then confirm or archive ${e.id} with hb task optimise.`, '',
 ].join('\n');
 
-const defaultCompare = (project, id, days, nowMs) => compareReport([{ project, activation: readMetricActivations(project) }],
+const readRecords = (project) => {
+  const activation = readMetricActivations(project);
+  return { activation, sources: readMetricSources(project, activation) };
+};
+const defaultCompare = (project, id, days, nowMs, records) => compareReport([{ project, ...records() }],
   parseChange(`optimisation:${id}`, String(days)), undefined, nowMs);
 
 const defaultFileTo = (project) => {
@@ -88,8 +92,8 @@ const defaultFileTo = (project) => {
   try { return improvementConfig(activeRelease(project)).file_to; } catch { return improvementConfig(null).file_to; }
 };
 
-// Seams: task(project, args) runs the task script and parses --json; compare(project, id, days, nowMs) is the
-// before-and-after report; now() is milliseconds since the epoch; own(project) says whether this is hb's own checkout.
+// Seams: task(project, args) runs the task script and parses --json; compare(project, id, days, nowMs, records) is the
+// before-and-after report, records() the project's metric records, read once per review at the first call (DH-1878); now() is milliseconds since the epoch; own(project) says whether this is hb's own checkout.
 export function optimiseReview(project, { actor, env = process.env, task = taskScript, compare = defaultCompare, now = Date.now, own = ownCheckout, fileTo = defaultFileTo } = {}) {
   if (env.HB_READONLY) throw new Error('optimise review writes the backlog, which a workflow run may not (HB_READONLY is set); nothing was written');
   if (!actor) throw new Error('optimise review: name the actor with --as <host:name>');
@@ -98,9 +102,11 @@ export function optimiseReview(project, { actor, env = process.env, task = taskS
   const today = nowIso.slice(0, 10);
   const counts = { measured: 0, kept: 0, dropped: 0, stillMeasuring: 0, improvementsFiled: 0, draftsWritten: 0 };
   const entries = [], needsCoordinator = [];
+  let read;
+  const records = () => (read ??= readRecords(project));
   for (const e of dueEntries(task(project, ['optimise', 'list', '--json', '--now', nowIso]).entries)) {
     const days = windowDays(e.firstSeen, today);
-    const report = compare(project, e.id, days, nowMs);
+    const report = compare(project, e.id, days, nowMs, records);
     const { status, line } = settle(report?.projects?.[0]?.comparisons, today, days);
     task(project, ['optimise', 'confirm', e.id, '--status', status, '--evidence', line, '--now', nowIso, '--json', '--as', actor]);
     counts.measured++;

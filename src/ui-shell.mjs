@@ -120,7 +120,10 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 /* Scroll-driven motion, only where the browser has scroll timelines and the person has not asked for reduced motion:
    a chromatic progress line under the top bar, the photo sinking and blurring away, the title splitting into colour
    fringes as it leaves, the colour fields rising at their own speeds while their hue travels the spectrum, the light
-   streaks stretching, and cards and opted-in blocks (.reveal) coming into focus as they enter. */
+   streaks stretching, and cards, opted-in blocks (.reveal), every view's panels and a task's detail sections coming
+   into focus as they enter, done 200 px in or once fully in, whichever comes first. The Step graph's panel is left out:
+   a transform on it would pin its fixed step card to the panel instead of the window. The panel selector counts one
+   class, so a view's own later panel effect (Help's focus, Metrics' compare split) still wins. */
 @keyframes hb-grow{to{transform:scaleX(1)}}
 @keyframes hb-photo{to{transform:translate3d(0,90px,0) scale(1.08);filter:blur(10px) saturate(1.4);opacity:0}}
 @keyframes hb-split{to{text-shadow:-6px 0 var(--ca-1),6px 0 var(--ca-2);opacity:.3}}
@@ -137,7 +140,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 :where(:root:not([data-theme=green])) .aura-1{animation:hb-drift var(--drift) ease-in-out calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-1 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
 :where(:root:not([data-theme=green])) .aura-3{animation:hb-drift var(--drift) ease-in-out calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-3 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
 :where(:root:not([data-theme=green])) .streaks{animation:hb-streak 38s linear var(--drift-at,0s) infinite alternate,hb-stretch linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
-:where(:root:not([data-theme=green])) .card,:where(:root:not([data-theme=green])) .entry,:where(:root:not([data-theme=green])) .needs-list li,:where(:root:not([data-theme=green])) .reveal{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry 100%}
+:where(:root:not([data-theme=green])) .card,:where(:root:not([data-theme=green])) .entry,:where(:root:not([data-theme=green])) .needs-list li,:where(:root:not([data-theme=green])) .reveal,:where(:root:not([data-theme=green])) .panel:where(:not(.graph-section)),:where(:root:not([data-theme=green])) .task-pane .detail>section{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
 }}
 .app{position:relative;z-index:1;display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--glass);border-right:1px solid var(--glass-line);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}

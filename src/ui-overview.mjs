@@ -266,9 +266,8 @@ ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, al
 }
 
 // DH-1857: Chromatic Motion. Panels are glass; the stage row is the shared stage strip (src/ui-stage-strip.mjs); the
-// usual-time bar is the chroma; table headers stay in sentence case (DH-1834). Running now, the
-// project summary and Quality and cost come into focus as they scroll in, within their first 180 px or their own height
-// when shorter, so the last panel finishes at the page end.
+// usual-time bar is the chroma; table headers stay in sentence case (DH-1834). The panels come into focus as they
+// scroll in through the shell's shared panel rule (DH-1938).
 const OVERVIEW_STYLE = `
 .ov-done h3,.ov-quality h3{font-size:var(--text-md);margin:18px 0 8px}
 .ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
@@ -325,9 +324,6 @@ table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-trend .trend-release{stroke:var(--warn);stroke-dasharray:2 2}
 .ov-trend .trend-finding{font-size:var(--text-xs);color:var(--muted)}
 .ov-trend .trend-note{margin:0 0 6px;font-size:var(--text-sm);color:var(--muted)}
-@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
-.ov-projects,.ov-running,.ov-quality{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(180px,100%)}
-}}
 ${TRACK_STYLE}`;
 
 export const OVERVIEW_VIEW = {

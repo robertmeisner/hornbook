@@ -448,7 +448,7 @@ const TILES = [
 
 // how: the manual link for an anchor; the tiles and their trend have no heading, so one line above them links both.
 function tiles(p, key, trend, how) {
-  return part('metrics-trend', trend.pending, `<p class="dash-how">Headline tiles${how('the-headline-tiles')}<span class="sep" aria-hidden="true">·</span>Six-week trend and release ticks${how('the-six-week-trend-and-release-ticks')}</p><div class="dash-tiles">${TILES.map((t) => {
+  return part('metrics-trend', trend.pending, `<p class="dash-how"><span class="how-pair">Headline tiles${how('the-headline-tiles')}</span><span class="sep" aria-hidden="true">·</span><span class="how-pair">Six-week trend and release ticks${how('the-six-week-trend-and-release-ticks')}</span></p><div class="dash-tiles">${TILES.map((t) => {
     const stat = t.get(p.current, key);
     const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
     const compared = t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : null;
@@ -809,6 +809,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .picker .how-link{margin:0 4px 0 0}
 .dash-how{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px;font-size:var(--text-sm);color:var(--muted)}
 .dash-how .how-link{margin-left:4px}.dash-how .sep{margin:0 6px}
+.dash-how .how-pair{display:inline-flex;align-items:center;white-space:nowrap}
 .panel:is(.line,.bars,.cohorts,.compare) svg{width:100%;height:auto}
 .line-plot{position:relative;margin:0 0 14px 1.5em}
 .line-plot svg{display:block}

@@ -49,9 +49,22 @@ const MEASURES = {
   rechecks: ['quality.recheck_receipts'], timeLostMs: ['reliability.timeLost'], usd: ['task.usd'],
 };
 
+// DH-1921: the period's activations (hb metrics `releases`, null when unread), each with the conflict repairs that started
+// on it (hb runs report `conflictsByRelease`, null when unread); a release activated again in the period counts its
+// repairs on its first entry only, so the entries plus conflictRepairsOnOtherReleases add up to conflictRepairs.
+function releaseEvidence(window, activations, report) {
+  const conflicts = Array.isArray(report?.conflictsByRelease) ? new Map(report.conflictsByRelease.map((c) => [c.release, c.runs])) : null;
+  if (!Array.isArray(activations)) return { releases: null, conflictRepairsOnOtherReleases: null };
+  const counted = new Set();
+  const releases = activations.filter((a) => Date.parse(a.at) >= Date.parse(window.since) && Date.parse(a.at) < Date.parse(window.until))
+    .map(({ release, at }) => ({ release, at, conflictRepairs: conflicts && (counted.has(release) ? 0 : (counted.add(release), conflicts.get(release) ?? 0)) }));
+  const other = conflicts && [...conflicts].filter(([release]) => !counted.has(release)).reduce((a, [, runs]) => a + runs, 0);
+  return { releases, conflictRepairsOnOtherReleases: other };
+}
+
 // One period's counts: the metrics window's rows and the runs report of the same days; `rejectedTasks` is the period's
-// owner rejections from hb task history, or null when it could not be read.
-export function periodEvidence(window, rows, report, rejectedTasks = null) {
+// owner rejections from hb task history, or null when it could not be read; `activations` is hb metrics `releases`.
+export function periodEvidence(window, rows, report, rejectedTasks = null, activations = null) {
   const byWorkflow = new Map();
   for (const r of report?.rows ?? []) {
     const w = byWorkflow.get(r.workflow) ?? { workflow: r.workflow, runs: 0, passed: 0, usd: [], days: [] };
@@ -95,6 +108,7 @@ export function periodEvidence(window, rows, report, rejectedTasks = null) {
     },
     rechecks: value(rows, 'quality.recheck_receipts'),
     conflictRepairs: report ? runsOf('hornbook-conflict') : null,
+    ...releaseEvidence(window, activations, report),
     time: { timeLostMs: value(rows, 'reliability.timeLost'), decisionWaitMs: value(rows, 'flow.human_decision_wait') },
     coverage: Object.fromEntries(Object.entries(MEASURES).map(([name, [id, dims]]) => [name, coverage(rows, id, dims)])),
     cost: { usd: value(rows, 'task.usd') ?? sum(workflows.map((w) => w.usd)) },
@@ -128,9 +142,11 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks,
       needsCoordinator: 'decisionWaitMs: time tasks waited on a decision while a person alone holds the role that makes it (flow.human_decision_wait), so it is 0 where agents hold PO and owner, paused tasks included; coordinatorStops: runs stopped by the coordinator',
       coverage: 'how complete each hb metrics count is, from its rows\' sourceCoverage: unavailable when no row holds a value, complete when every row is complete, partial otherwise; an unavailable count is unknown, not zero',
       rechecks: 'recorded recheck receipts', conflictRepairs: 'hornbook-conflict runs',
+      releases: 'each release activation dated in the period, with its time (hb metrics releases), and conflictRepairs, the period\'s hornbook-conflict runs that started on that release (hb runs report conflictsByRelease); a release activated again in the period counts them on its first entry only; null when hb metrics was not read',
+      conflictRepairsOnOtherReleases: 'the period\'s hornbook-conflict runs that started on a release not activated in the period, (unrecorded) included; with the releases entries\' conflictRepairs it adds up to conflictRepairs; null when hb metrics or the runs report was not read',
     },
-    current: periodEvidence(current, project?.current?.rows ?? [], reports.current, rejected(current)),
-    previous: periodEvidence(previous, project?.previous?.rows ?? [], reports.previous, rejected(previous)),
+    current: periodEvidence(current, project?.current?.rows ?? [], reports.current, rejected(current), project?.releases),
+    previous: periodEvidence(previous, project?.previous?.rows ?? [], reports.previous, rejected(previous), project?.releases),
     now: {
       pausedTasks: tasks ? list.filter((t) => t.condition === 'PAUSED').map((t) => ({ task: t.id, reason: pauses.get(t.id)?.reason ?? null, since: pauses.get(t.id)?.at ?? null })) : null,
       stalledNow: tasks ? list.filter((t) => WORKING.has(t.stage) && t.condition !== 'PAUSED' && !t.children?.length && !ran.has(t.id)).map((t) => t.id) : null,

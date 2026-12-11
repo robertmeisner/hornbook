@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { evidence as buildEvidence, periods } from '../components/workflows/.shared/retro-evidence.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(root, 'components/workflows/.shared/retro-evidence.mjs');
@@ -47,6 +48,11 @@ const ledger = {
     schemaVersion: 2,
     projects: [{
       project: 'fixture',
+      // DH-1921: the activations of both periods, oldest first; rel-3 starts the current period on its first instant and is rolled back to later.
+      releases: [
+        { release: 'rel-2', at: '2026-11-03T12:00:00.000Z' }, { release: 'rel-3', at: CUR.since },
+        { release: 'rel-4', at: '2026-11-11T12:00:00.000Z' }, { release: 'rel-3', at: '2026-11-12T12:00:00.000Z' },
+      ],
       current: { ...CUR, rows: [
         row('flow.throughput', 2, {}, { size: 'M', sourceCoverage: 'complete' }), row('flow.throughput', 1, {}, { size: 'S', cohort: 'b', sourceCoverage: 'partial' }),
         row('quality.owner_rejections', 1),
@@ -173,6 +179,44 @@ test('a self-test run blocked as designed is a probe block, not a failed run; an
   assert.deepEqual([evidence.previous.runs.probeBlocks, evidence.previous.runs.failed], [0, 1]);
   assert.match(evidence.definitions.failed, /probe block/);
   assert.match(evidence.definitions.probeBlocks, /blocked as designed.*hb runs report/, 'says what a probe block is and where the count comes from');
+});
+
+// DH-1921: conflict runs on releases activated in each period, on rel-1 (activated before both) and, from the base journal, r4 with no release.
+const CONFLICTS = [
+  ['c1', 'hornbook-conflict', '2026-11-09T10:00:00Z', 'passed', { provenance: { release: 'rel-3' } }],
+  ['c2', 'hornbook-conflict', '2026-11-12T13:00:00Z', 'blocked', { provenance: { release: 'rel-3' } }],
+  ['c3', 'hornbook-conflict', '2026-11-13T10:00:00Z', 'passed', { provenance: { release: 'rel-4' } }],
+  ['c4', 'hornbook-conflict', '2026-11-10T10:00:00Z', 'passed', { provenance: { release: 'rel-1' } }],
+  ['c5', 'hornbook-conflict', '2026-11-04T10:00:00Z', 'passed', { provenance: { release: 'rel-2' } }],
+  ['c6', 'hornbook-conflict', '2026-11-05T10:00:00Z', 'passed', { provenance: { release: 'rel-1' } }],
+];
+
+test('each period lists its release activations with the conflict repairs started on each, and the rest on other releases (DH-1921)', () => {
+  const { r, evidence } = gather(ledger, [], CONFLICTS);
+  assert.equal(r.status, 0, r.stderr);
+  const [cur, prev] = [evidence.current, evidence.previous];
+  // A release activated twice in one period keeps both entries; its repairs count once, on the first.
+  assert.deepEqual(cur.releases, [
+    { release: 'rel-3', at: CUR.since, conflictRepairs: 2 }, { release: 'rel-4', at: '2026-11-11T12:00:00.000Z', conflictRepairs: 1 },
+    { release: 'rel-3', at: '2026-11-12T12:00:00.000Z', conflictRepairs: 0 },
+  ]);
+  assert.deepEqual(prev.releases, [{ release: 'rel-2', at: '2026-11-03T12:00:00.000Z', conflictRepairs: 1 }]);
+  assert.deepEqual([cur.conflictRepairsOnOtherReleases, prev.conflictRepairsOnOtherReleases], [2, 1], 'rel-1 and (unrecorded) are other releases');
+  for (const p of [cur, prev]) assert.equal(p.releases.reduce((a, x) => a + x.conflictRepairs, 0) + p.conflictRepairsOnOtherReleases, p.conflictRepairs);
+  assert.deepEqual([cur.conflictRepairs, prev.conflictRepairs], [5, 2]);
+  assert.match(evidence.definitions.releases, /activation/);
+  assert.match(evidence.definitions.conflictRepairsOnOtherReleases, /not activated in the period/);
+});
+
+test('an unread hb metrics leaves the activations unknown, and an unread runs report the conflict counts (DH-1921)', () => {
+  const noMetrics = gather({ ...ledger, metrics: null }, [], CONFLICTS).evidence;
+  assert.equal(noMetrics.sources.metrics.read, false);
+  for (const p of [noMetrics.current, noMetrics.previous]) assert.deepEqual([p.releases, p.conflictRepairsOnOtherReleases], [null, null]);
+
+  const out = buildEvidence(periods('2026-11-14', 7), { metrics: ledger.metrics, reports: { current: null, previous: null }, tasks: ledger.tasks, history: ledger.history }, {});
+  assert.deepEqual(out.current.releases.map((x) => [x.release, x.conflictRepairs]), [['rel-3', null], ['rel-4', null], ['rel-3', null]]);
+  assert.deepEqual(out.previous.releases, [{ release: 'rel-2', at: '2026-11-03T12:00:00.000Z', conflictRepairs: null }]);
+  assert.deepEqual([out.current.conflictRepairsOnOtherReleases, out.previous.conflictRepairsOnOtherReleases, out.current.conflictRepairs], [null, null, null]);
 });
 
 test('the metrics arguments gather passes are ones hb metrics accepts', () => {

@@ -160,3 +160,20 @@ test('only a page holding a live part carries the live script, its style and sta
   assert.ok(scriptOf(html) && html.includes('<span class="live-status" id="live-status"></span>'));
   assert.ok(html.includes('<script id="live-clocks">'), 'clocks an update brings in tick');
 });
+
+// DH-1900: below 760 px the status pill hangs over scrolled page text, so its background is a theme colour every theme
+// defines without transparency (a hex colour of 3 or 6 digits, or another such variable), never the see-through glass.
+test('DH-1900 criterion 1: on a phone the status pill has an opaque theme background in every theme', () => {
+  const rule = /@media \(max-width:760px\)\{\.live-status\{([^}]*)\}\}/.exec(style)?.[1];
+  assert.ok(rule, 'the 760 px rule places the status pill');
+  const name = /(?:^|;)background:var\((--[\w-]+)\)(?:;|$)/.exec(rule)?.[1];
+  assert.ok(name && name !== '--glass', `the pill's background is a theme variable, not the glass: ${rule}`);
+  const values = (v) => [...style.matchAll(new RegExp(`(?:^|[;{\\s])${v}:([^;}]+)`, 'g'))].map((m) => m[1].trim());
+  const opaque = (v, seen = new Set()) => {
+    const defs = values(v);
+    return !seen.has(v) && defs.length > 0 && defs.every((d) => /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(d)
+      || (/^var\((--[\w-]+)\)$/.test(d) && opaque(/^var\((--[\w-]+)\)$/.exec(d)[1], new Set([...seen, v]))));
+  };
+  assert.ok(values(name).length >= 4, `${name} is defined by the light, dark and green themes`);
+  assert.ok(opaque(name), `every definition of ${name} is opaque: ${values(name).join(', ')}`);
+});

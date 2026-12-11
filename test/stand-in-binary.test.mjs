@@ -75,7 +75,7 @@ test('DH-1911: a launcher stand-in is a new file, never a link to or a write int
   assert.equal(fs.statSync(dest).mode & 0o777, 0o755);
 });
 
-test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, and an option runs the plain runtime', { skip: process.platform === 'win32' }, () => {
+test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, and an option or no shim runs the plain runtime', { skip: process.platform === 'win32' }, () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'launcher-run-'));
   const dest = path.join(dir, 'tools/archon/test/bin');
   placeStandIn(dest, { bun: process.execPath });
@@ -90,7 +90,10 @@ test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, a
   assert.deepEqual(JSON.parse(call.stdout), { execPath: dest, args: ['get', 'x', '--json'], base: 'workflow' });
   const plain = spawnSync(dest, ['-e', 'process.stdout.write("plain")'], { env: { ...env, NODE_OPTIONS: '' }, encoding: 'utf8' });
   assert.equal(plain.stdout, 'plain', plain.stderr);
-  const none = spawnSync(dest, ['workflow', 'status'], { env: { ...env, NODE_OPTIONS: '' }, encoding: 'utf8' });
-  assert.equal(none.status, 1);
-  assert.match(none.stderr, /Script not found "workflow"/);
+  const script = path.join(dir, 'script.cjs');
+  fs.writeFileSync(script, 'process.stdout.write(process.argv.slice(2).join(" "))');
+  for (const NODE_OPTIONS of ['', '--no-warnings']) {
+    const run = spawnSync(dest, [script, 'a', 'b'], { env: { ...env, NODE_OPTIONS }, encoding: 'utf8' });
+    assert.equal(run.stdout, 'a b', `NODE_OPTIONS=${NODE_OPTIONS}: ${run.stderr}`);
+  }
 });

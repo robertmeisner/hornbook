@@ -10,10 +10,12 @@ import { STAND_INS, standInKey } from './test-root.mjs';
 
 const LAUNCH = path.join(import.meta.dirname, 'stand-in-launch.cjs');
 
-// The sh launcher of a Bun stand-in: an option first (`-e`, as the stand-in's own child processes pass) runs plain Bun, as
-// the Node stand-in runs plain Node when its shim is not loaded; anything else is an Archon call for the shim.
+// The sh launcher of a Bun stand-in. With no NODE_OPTIONS, or an option first (`-e`, as the stand-in's own child processes
+// pass), it runs plain Bun, as the Node stand-in runs plain Node when its shim is not loaded; anything else is an Archon
+// call for the shim.
 export const bunLauncher = (bun) => `#!/bin/sh
 case "$1" in -*) exec ${JSON.stringify(bun)} "$@";; esac
+[ -n "$NODE_OPTIONS" ] || exec ${JSON.stringify(bun)} "$@"
 exec ${JSON.stringify(bun)} ${JSON.stringify(LAUNCH)} "$0" "$@"
 `;
 

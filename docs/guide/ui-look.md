@@ -7,6 +7,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 - **Light** is a pale lilac dawn with violet links, and **Dark** a deep ink night with lavender links. The theme switch in the sidebar footer picks them, as [Seeing what is going on](runs.md#seeing-what-is-going-on) says.
 - **The backdrop**: behind the page, soft colour fields in magenta, violet and cyan drift slowly, with thin light streaks and a film grain.
 - **Glass panels**: sections, cards and tables sit on translucent glass with a hairline edge. The sidebar and the top bar also blur what lies behind them.
+- **Scroll bars** are thin and take the theme's colours, in the sidebar as on the page.
 - **Colour with a meaning keeps it**: done, waiting and trouble keep their colours, and every text colour reaches WCAG AA contrast.
 - **A scene per family of views**: each family has a colour-graded photo behind its title, the light grade in Light and the dark one in Dark, under a veil of the page colour that keeps the title readable, and a hue its colour fields start from.
 

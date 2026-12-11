@@ -774,6 +774,8 @@ function runArtifact(project, id, rel, q, now) {
 
 // DH-1857: Chromatic Motion. Surfaces are glass over the page's backdrop; the summary tiles, bars and the outcome block
 // carry the chroma; a run in progress has a slow light streak (the keyframes are in FLOW_STYLE), which reduced motion leaves out.
+// DH-1936: a table row cannot clip, so the running row's streak moves its light across a 300%-wide background inside a
+// fixed box instead of moving the box, which widened the runs table; the band keeps its 40% of the row and its path.
 const WORKFLOW_STYLE = `
 .notes{margin:0 0 16px;padding:0;list-style:none}
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:var(--radius);font-size:var(--text-md)}
@@ -844,8 +846,10 @@ table.workflows td:nth-child(2){min-width:260px}.wf-link{font-weight:600}
 .wf-about{margin:0 0 10px;font-size:var(--text-md)}.wf-usual{color:var(--muted)}
 
 .run-outcome-box .time-block{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}
+@keyframes hb-wf-row-streak{0%{background-position:100% 0}60%,100%{background-position:0 0}}
 @media (prefers-reduced-motion: no-preference){
-table.runs tbody tr:has(.sign-running)::after,.bar .fill.sign-running::after,.run-steps>span::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s var(--ease) infinite}
+table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 43.33%,var(--ca-2) 48.33%,var(--sheen) 50%,var(--ca-1) 51.67%,transparent 56.67%);background-size:300% 100%;animation:hb-wf-row-streak 4.5s var(--ease) infinite}
+.bar .fill.sign-running::after,.run-steps>span::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s var(--ease) infinite}
 :is(.timings,.lane-times) .fill{transform-origin:0 50%;animation:hb-wf-grow 1s var(--ease) both}
 }
 `;

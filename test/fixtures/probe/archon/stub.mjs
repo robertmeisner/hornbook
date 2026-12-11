@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A stand-in Archon for the offline probe tests, named by HB_TEST_ARCHON. It answers the commands the four free
 // probes run with the text of the installed 0.13.2, keeps one state file in ARCHON_HOME, and never calls a model.
+// Like Archon 0.18.0, `workflow run` refuses a workflow whose YAML names a provider ARCHON_HOME has not installed.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -53,6 +54,14 @@ if (args[0] === 'validate' && args[1] === 'workflows') {
 
 if (args[0] === 'workflow' && args[1] === 'run') {
   const name = args[2];
+  const yaml = path.join(process.cwd(), '.archon', 'workflows', 'probe', name, `${name}.yaml`);
+  const provider = fs.existsSync(yaml) ? fs.readFileSync(yaml, 'utf8').match(/^provider:\s*(\S+)/m)?.[1] : null;
+  if (provider && !fs.existsSync(path.join(home, 'plugins', `archon-provider-${provider}`))) {
+    const error = `Workflow '${name}' failed to load: Provider '${provider}' is not installed. Add it with: archon provider add ${provider}\n\nFix the YAML file and try again.`;
+    if (args.includes('--json')) out(JSON.stringify({ ok: false, error }, null, 2));
+    else err(`Error: ${error}`);
+    process.exit(1);
+  }
   if (name === 'probe-ignored-keys') {
     err("warning: the node sets env, baseUrl and apiKey; Archon ignores all three and passes only provider and model to a step");
     const base = process.env.ANTHROPIC_BASE_URL;

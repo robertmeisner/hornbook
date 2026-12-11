@@ -67,7 +67,7 @@ test('the page rests after a minute without input and wakes on the next input', 
   p.fire('window', 'scroll');
   p.fire('document', 'scroll');
   assert.equal(p.resting(), true, 'a scroll, such as a live update restoring the place, does not wake the page');
-  for (const type of INPUTS) assert.deepEqual(p.options.find(([t]) => t === type)?.[1], { passive: true }, `${type} is listened to passively`);
+  for (const type of INPUTS) assert.equal(p.options.find(([t]) => t === type)?.[1]?.passive, true, `${type} is listened to passively`);
   for (let i = 0; i < 1000; i++) p.fire('window', 'pointermove');
   assert.ok(p.timers.size <= 1, 'inputs leave one pending timer, not one each');
 });

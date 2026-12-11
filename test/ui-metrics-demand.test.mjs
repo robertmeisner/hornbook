@@ -52,7 +52,7 @@ const overviewAt = (p, read, signal, now = NOW) => OVERVIEW_VIEW.route({ project
 // Lets every settled fake read and the queue's next start run; the fakes settle within a few turns of the event loop.
 const drain = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 const tileValue = (body, label) => {
-  const at = body.indexOf(`<span class="tile-label">${label}</span>`);
+  const at = body.indexOf(`<span class="label">${label}</span>`);
   assert.ok(at >= 0, `the ${label} tile`);
   return /<span class="tile-value">([^<]*)<\/span>/.exec(body.slice(at))?.[1];
 };

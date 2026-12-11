@@ -71,7 +71,7 @@ const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/
 function tilesOf(html) {
   return Object.fromEntries([...html.matchAll(/<div class="tile"([^>]*)>([\s\S]*?)<\/div>/g)].map(([, attrs, inner]) => {
     const visible = decode(inner.replace(/<title>[\s\S]*?<\/title>/g, '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
-    const label = inner.match(/<span class="tile-label">([^<]*)<\/span>/)?.[1];
+    const label = inner.match(/<span class="label">([^<]*)<\/span>/)?.[1];
     return [label, { visible, title: decode(attrs.match(/ title="([^"]*)"/)?.[1] ?? ''), html: inner }];
   }));
 }
@@ -91,7 +91,7 @@ test('a tile shows only its label, its figure, the change line on the four compa
   });
   for (const [label, t] of Object.entries(tiles)) {
     assert.match(t.html, /<svg class="trend-line"/, `${label} has its six-week line`);
-    assert.ok(t.html.indexOf('class="tile-label"') < t.html.indexOf('class="tile-value"') && (!t.html.includes('tile-change') || t.html.indexOf('class="tile-value"') < t.html.indexOf('class="tile-change"')), `${label}: label, figure, change line in order`);
+    assert.ok(t.html.indexOf('class="label"') < t.html.indexOf('class="tile-value"') && (!t.html.includes('tile-change') || t.html.indexOf('class="tile-value"') < t.html.indexOf('class="tile-change"')), `${label}: label, figure, change line in order`);
     assert.ok(t.html.lastIndexOf('<svg class="trend-line"') > t.html.lastIndexOf('</span>'), `${label}: the line comes last`);
   }
 });

@@ -65,7 +65,7 @@ async function render(read, tail = '', search = '') {
   throw new Error(`/p/shop/metrics/${tail} still has a read pending`);
 }
 const tile = (html, label) => {
-  const at = html.indexOf(`<span class="tile-label">${label}</span>`);
+  const at = html.indexOf(`<span class="label">${label}</span>`);
   assert.ok(at >= 0, `the dashboard has the ${label} tile`);
   return html.slice(html.lastIndexOf('<div class="tile"', at), html.indexOf('</div>', at));
 };
@@ -106,7 +106,7 @@ test('Chart agrees: a 7-day window touching 8 UTC days counts, names and labels 
   Object.assign(report.projects[0].current, { since: '2026-12-02T10:00:00.000Z', until: '2026-12-09T10:00:00.000Z' });
   Object.assign(report.projects[0].previous, { since: '2026-11-25T10:00:00.000Z', until: '2026-12-02T10:00:00.000Z' });
   const html = await render(readerOf(report));
-  const panel = html.slice(html.indexOf('<section class="dash-panel line"'), html.indexOf('</section>', html.indexOf('<section class="dash-panel line"')));
+  const panel = html.slice(html.indexOf('<section class="panel line"'), html.indexOf('</section>', html.indexOf('<section class="panel line"')));
   assert.ok(panel.includes('Builds on 8 of 8 days'), 'the count is over the drawn days');
   const legend = panel.match(/<span class="solid">[^<]*?(\w{3} \d+) to (\w{3} \d+)<\/span>/);
   assert.ok(legend, `the legend names its dates: ${panel.slice(0, 400)}`);
@@ -125,7 +125,7 @@ test('Every choice works: each Step, Model and Class link carries the value its 
   for (const view of ['effort-ladder', 'class-ladder', 'provider']) {
     for (const search of ['', 'step=hornbook-task.review']) {
       const html = await render(read, view, search);
-      for (const [, name, links] of html.matchAll(/<div class="picker"><span class="picker-name">(\w+)<\/span>([\s\S]*?)<\/div>/g)) {
+      for (const [, name, links] of html.matchAll(/<div class="picker"><span class="label">(\w+)<\/span>([\s\S]*?)<\/div>/g)) {
         for (const [, href, label] of links.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)) {
           const query = new URL(href.replaceAll('&amp;', '&'), 'http://x').searchParams;
           assert.equal(query.get(name.toLowerCase()), label, `${view}?${search}: the ${name} link "${label}" carries it: ${href}`);
@@ -141,8 +141,8 @@ test('Every choice works: each Step, Model and Class link carries the value its 
 test('Tiles first: the first tile comes before the Period and the Cohort pickers', async () => {
   const html = await render(readerOf(reportOf({ usd: 1, pass: 0.5, lead: HOUR, cost: 1 }, {})));
   const first = html.indexOf('class="tile"');
-  const periodAt = html.indexOf('<span class="picker-name">Period</span>');
-  const cohortAt = html.indexOf('<span class="picker-name">Cohort</span>');
+  const periodAt = html.indexOf('<span class="label">Period</span>');
+  const cohortAt = html.indexOf('<span class="label">Cohort</span>');
   assert.ok(first >= 0 && periodAt >= 0 && cohortAt >= 0, 'the page has tiles and both pickers');
   assert.ok(first < periodAt, 'the tiles come before the Period picker');
   assert.ok(first < cohortAt, 'the tiles come before the Cohort picker');

@@ -12,6 +12,7 @@ const SAFE = '&lt;script&gt;&quot;&amp;';
 
 test('panel, label and tabs draw their part in one call and escape plain text', () => {
   assert.equal(panel('Runs', '<p>body</p>'), '<section class="panel"><h2>Runs</h2><p>body</p></section>');
+  assert.equal(panel('Runs', '', 'line'), '<section class="panel line"><h2>Runs</h2></section>', 'a view adds its own hook class');
   assert.equal(label('Lead time'), '<span class="label">Lead time</span>');
   assert.equal(tabs('Metrics views', [['/a', 'Cohorts'], ['/b', 'Steps']], '/b'),
     '<nav class="tabs" aria-label="Metrics views"><a class="tab" href="/a">Cohorts</a><a class="tab" href="/b" aria-current="page">Steps</a></nav>');
@@ -77,9 +78,6 @@ const CEILING = {
   //
   // Workflows and run pages (DH-1882)
   'ui-workflows.mjs': 28, 'ui-flow.mjs': 22, 'ui-run-detail.mjs': 14, 'ui-run-now.mjs': 5, 'ui-live.mjs': 1,
-  //
-  // Metrics and Improvements (DH-1883)
-  'ui-metrics.mjs': 42, 'ui-improvements.mjs': 16,
   //
   // Setup, Documents, Decisions, Help, the Manual and the page frame (DH-1884)
   'ui-setup.mjs': 13, 'ui-documents.mjs': 13, 'ui-decisions.mjs': 7, 'ui-help.mjs': 3, 'ui-manual.mjs': 1, 'ui-shell.mjs': 32,

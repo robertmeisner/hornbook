@@ -46,7 +46,7 @@ const between = (html, start, end) => {
 
 test('cohorts that differ only in their workflow get different names in the picker, the other cohorts and the chart', async () => {
   const html = await render();
-  const picker = between(html, '<span class="picker-name">Cohort</span>', '<details class="cohort-more">');
+  const picker = between(html, '<span class="label">Cohort</span>', '<details class="more">');
   const others = between(html, '<div class="cohort-links">', '</div>');
   const chart = between(html, '<ol class="cohort-chart"', '</ol>');
   assert.match(picker, />Builds · claude-opus-5-5 high<\/a>/, 'the picker names the busiest cohort by its work and setup');
@@ -62,7 +62,7 @@ test('cohorts that differ only in their workflow get different names in the pick
 
 test('hovering a cohort name lists each step as workflow.step provider/model effort', async () => {
   const html = await render();
-  const picker = between(html, '<span class="picker-name">Cohort</span>', '<details class="cohort-more">');
+  const picker = between(html, '<span class="label">Cohort</span>', '<details class="more">');
   const title = picker.match(/<a [^>]*title="([^"]*)"[^>]*>Builds/)?.[1];
   assert.ok(title, 'the picker name has a title');
   assert.ok(title.includes('hornbook-task.implement claude/claude-opus-5-5 effort high'));
@@ -73,7 +73,7 @@ test('hovering a cohort name lists each step as workflow.step provider/model eff
 
 // DH-1855: cohorts of the same work and setups that differ only in which step runs which setup share a base name; each then
 // ends in the steps that tell them apart, `<step> <model> <effort>` or `no <step>`.
-const namesIn = (html) => between(html, '<span class="picker-name">Cohort</span>', '</details>');
+const namesIn = (html) => between(html, '<span class="label">Cohort</span>', '</details>');
 
 test('build cohorts whose fix step differs in effort are named apart by their fix step', async () => {
   const html = await render([

@@ -135,7 +135,7 @@ test('the open lane is its own Running now row: tasks in lane order, its stage, 
 
 test('an unreadable lane state is a note in Running now and draws no lane row; the page still opens', async () => {
   const body = running(await render(fixture({ lane: '{ not json' })));
-  assert.match(body, /<li class="source-problem"><strong>Not shown:<\/strong> shop: the open lane&#39;s state cannot be read \([^)]+\)<\/li>/);
+  assert.match(body, /<li class="source-problem"><strong>Not shown:<\/strong> shop: the open lane&#39;s state cannot be read \(.+\)<\/li>/);
   assert.ok(!body.includes('ov-lane'), 'no lane row');
 });
 

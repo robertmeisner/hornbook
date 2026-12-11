@@ -26,11 +26,11 @@ Open the task's link to read what is asked, then give your answer in the chat wi
 
 ### What it shows
 
-One row per workflow run in progress, drawn as the same row as the Workflows list and a task's Workflow runs: the task and its title, the workflow (hover it for the run id), its state sign, the current step, when it started and how long it has run; a paused run is listed too, its state Paused. When reads as relative time, such as `9 min ago`; hover it for the exact time, such as `Started 9 Dec 2026, 04:10 UTC`. Elapsed reads as `45 s`, `9 min 35 s` or `1 h 05 min`. With nothing running the panel is one line.
+One row per workflow run in progress, drawn as the same row as the Workflows list and a task's Workflow runs: the task and its title, the workflow (hover it for the run id), its state sign, the current step, when it started and how long it has run; a paused run is listed too, its state Paused. When reads as relative time, such as `9 min ago`; hover it for the exact time, such as `Started 9 Dec 2026, 04:10 UTC`. Elapsed reads as `45 s`, `9 min 35 s` or `1 h 05 min`. Under each run's row a track shows its steps in order, each with its state sign: done, running (pulsing, the line into it flowing), waiting or not yet; hover a step for its id. A faded step's state was not read. A run with no task shows what its workflow is for in Title. The open lane, if there is one, has its own row: its tasks in lane order, its stage, how long it has been at that stage and a link to the Pipeline page. With nothing running and no open lane the panel is one line.
 
 ### The rule
 
-The rows come from the Archon console's list of active runs, matched with the project's run journal, read when the view opens. A project with no registered codebase runs nothing, and until the console is started from the sidebar the panel says that active runs are not shown. A console that cannot be read is named above the table, and the other projects still show.
+The rows come from the Archon console's list of active runs, matched with the project's run journal, read when the view opens. A project with no registered codebase runs nothing, and until the console is started from the sidebar the panel says that active runs are not shown. A console that cannot be read is named above the table, and the other projects still show. A track's step states come from the console's live detail of the newest 5 active runs; for the other runs only the step Archon's run list names has a state and the others are faded, never guessed. The Open lane row comes from the lane state the Pipeline page reads; a lane state that cannot be read is named above the table.
 
 ### How to use it
 

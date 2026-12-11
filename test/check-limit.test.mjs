@@ -1556,7 +1556,8 @@ test('every check the gate runs takes a slot and runs admitted: the implement qu
   assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(3), short: [true] }]);
 });
 
-test('the groom baseline checks run admitted and long, with and without check tiers', () => {
+// A tiered project's groom baseline runs its quick tier as a short check; without tiers it stays long (DH-1946).
+test('the groom baseline checks run admitted: short with check tiers, long without', () => {
   const home = heavyHome('groom');
   for (const tiered of [false, true]) {
     const p = tierProject(`groom-${tiered}`);
@@ -1569,7 +1570,7 @@ test('the groom baseline checks run admitted and long, with and without check ti
     const env = heavyEnv(home, `groom-${tiered}`, { HB_TEST_GROOM_RETENTION_MS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
     const res = spawnSync(process.execPath, [GATE, 'groom-baseline', art], { cwd: p.repo, encoding: 'utf8', env, windowsHide: true });
     assert.equal(res.status, 0, res.stdout + res.stderr);
-    assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1), short: [false] }], `tiered ${tiered}: ${res.stderr}`);
+    assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1), short: [tiered] }], `tiered ${tiered}: ${res.stderr}`);
     assert.deepEqual(fs.readdirSync(lockDir(home)), [], res.stderr);
   }
 });

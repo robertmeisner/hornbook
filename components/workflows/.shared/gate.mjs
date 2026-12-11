@@ -950,7 +950,7 @@ async function groomBaseline(outDir) {
         const available = !executable || (executable.includes('/') || executable.includes('\\')
           ? executableFile(path.resolve(worktree, executable))
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
-        const slot = available ? await admitHeavyCheck(root) : null;
+        const slot = available ? await admitHeavyCheck(root, !!tiers) : null;
         const load = slot ? loadAverage() : null;
         const recorded = available ? await runRecorded('groom-' + log, command, process.env, seconds, path.join(dir, log), { cwd: worktree, slot }) : null;
         const check = recorded ? recorded.res : { status: null, timedOut: false, stdout: '', stderr: 'cannot start ' + executable };

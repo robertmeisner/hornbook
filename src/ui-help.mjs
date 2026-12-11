@@ -116,7 +116,7 @@ export const HELP_VIEW = {
     + '.help-points{margin:0;padding-left:18px;font-size:var(--text-md)}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}'
     + '.photo-credits{margin:18px 0 0}.photo-credits ul{margin:6px 0 0;padding-left:18px;columns:2 300px;column-gap:28px;font-size:var(--text-sm)}.photo-credits li{margin:0 0 4px;break-inside:avoid}'
     + '@keyframes hb-focus{from{opacity:0;transform:scale(.97);filter:blur(8px) saturate(1.6)}}'
-    + '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.help-card,.help-box{animation:hb-focus linear both;animation-timeline:view();animation-range:entry 0% entry min(160px,100%)}}}'
+    + '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){:where(:root:not([data-theme=green])) .help-card,:where(:root:not([data-theme=green])) .help-box{animation:hb-focus linear both;animation-timeline:view();animation-range:entry 0% entry min(160px,100%)}}}'
     + '@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',
   route: ({ project, parts, named, views }) => (parts[2] === 'help' && parts.length === 3 ? helpPane({ project, named, views }) : null),
 };

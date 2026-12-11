@@ -30,6 +30,7 @@ const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 // DH-1857: Chromatic Motion: the bar, the list and the pane are glass; the pane is one sheet whose sections part on a
 // hairline, the history line trails each stage's colour down from its glowing dot, and its stage groups slide into focus.
+// DH-1942: the stacked pane (1100 px and below) does not clip its overflow, so its sections' view() reveal follows the page.
 const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
 .tasks-view.on-board{grid-template-columns:minmax(0,1fr) minmax(340px,440px)}
@@ -98,7 +99,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 details.question>summary{cursor:pointer}
 details.item-more{margin:2px 0 0}
 li:has(>details.item-more[open])>.item-lead{display:none}
-@media (max-width:1100px){.tasks-view,.tasks-view.on-board{grid-template-columns:1fr}.task-list,.tasks-view.on-board>.task-pane{position:static;max-height:none}.tasks-view>.task-pane{order:-1}.tasks-view>.task-pane.auto-pane{order:0}}
+@media (max-width:1100px){.tasks-view,.tasks-view.on-board{grid-template-columns:1fr}.task-list,.tasks-view.on-board>.task-pane{position:static;max-height:none}.tasks-view.on-board>.task-pane{overflow:visible}.tasks-view>.task-pane{order:-1}.tasks-view>.task-pane.auto-pane{order:0}}
 `;
 
 // The waiting item as one sentence naming whom it waits on when the task has one (a person's or an agent's, DH-1318),

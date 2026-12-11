@@ -13,6 +13,7 @@ import { compileProfiles } from '../src/models.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const KEY = 'CORI_CLAUDE_API_KEY';
@@ -141,7 +142,8 @@ function project() {
   return { root, p, subFolder };
 }
 
-// The Archon stand-in of test/provider-profiles-run.test.mjs: a link to this node binary that logs each call.
+// The Archon stand-in of test/provider-profiles-run.test.mjs: a link to this node binary (a launcher under Bun, DH-1911)
+// that logs each call.
 function standIn(root) {
   const home = path.join(root, 'home');
   const log = path.join(root, 'archon-calls.jsonl');
@@ -149,8 +151,7 @@ function standIn(root) {
   writeFile(shim, `const fs = require('fs'); const args = process.argv.slice(1); if (process.env.HB_SHIM_LOG) fs.appendFileSync(process.env.HB_SHIM_LOG, JSON.stringify(args) + '\\n'); const sub = process.argv[2]; const out = sub === 'runs' ? '{"runs":[],"total":0}' : sub === 'status' ? '{"runs":[]}' : require('path').basename(process.argv[1] ?? '') === 'project' ? '{"projects":[]}' : '{}'; process.stdout.write(out); process.exit(0);`);
   withEnv({ HB_HOME: home, ARCHON_HOME: path.join(root, 'archon-home'), HB_SHIM_LOG: log, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
   const tool = toolPath('archon', ARCHON);
-  fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.symlinkSync(process.execPath, tool);
+  placeStandIn(tool);
   const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
   return { tool, calls };
 }

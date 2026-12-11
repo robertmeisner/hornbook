@@ -10,7 +10,7 @@ const shims = [...(process.env.NODE_OPTIONS ?? '').matchAll(/(?:--require|--impo
 if (!shims.length) process.exit(require('child_process').spawnSync(process.execPath, rest, { stdio: 'inherit' }).status ?? 1);
 process.execPath = self;
 process.argv.splice(1, process.argv.length - 1, ...rest);
-// A shim BUN_OPTIONS preloaded already ran as plain Bun and did nothing; it runs again here as the stand-in.
+// A shim already loaded in this process ran as plain Bun and did nothing; it runs again here as the stand-in.
 for (const shim of shims) {
   delete require.cache[require.resolve(shim)];
   require(shim);

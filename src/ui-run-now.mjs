@@ -57,7 +57,7 @@ const COPY = `document.querySelectorAll('.now-copy').forEach(function(b){b.oncli
 (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied'},function(){b.textContent='Select and copy'});setTimeout(function(){b.textContent='Copy'},1500)}})`;
 
 // The block's own style, so the view's style (read when src/ui-workflows.mjs loads) needs nothing from this module.
-const STYLE = `.run-now{margin:0 0 12px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+const STYLE = `.run-now{margin:0 0 12px;padding:12px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
 .run-now h2{margin:0 0 8px;font-size:16px}
 .now-facts{display:grid;gap:6px;margin:0;font-size:14px}.now-facts div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:0 10px}
 .now-facts dt{color:var(--muted);font-weight:650}.now-facts dd{margin:0;overflow-wrap:anywhere}
@@ -65,6 +65,6 @@ const STYLE = `.run-now{margin:0 0 12px;padding:12px 16px;background:var(--panel
 .now-health.h-ok{background:var(--ok-bg);color:var(--ok)}.now-health.h-warn{background:var(--warn-bg);color:var(--warn)}.now-health.h-bad{background:var(--bad-bg);color:var(--bad)}
 .now-commands{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
 .now-commands li{display:flex;gap:8px;align-items:center;min-width:0}.now-cmd{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-size:13px}
-.now-copy{flex:none;padding:2px 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);color:var(--text);font-size:12px;cursor:pointer}
+.now-copy{flex:none;padding:2px 10px;border:1px solid var(--glass-line);border-radius:7px;background:var(--glass-2);color:var(--text);font-size:12px;cursor:pointer}
 @media (max-width:760px){.now-facts div{grid-template-columns:minmax(0,1fr)}}
 `;

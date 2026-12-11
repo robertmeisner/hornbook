@@ -17,24 +17,31 @@ import { runHref } from './ui-workflows.mjs';
 // chip is a plain link to its column's id, so the browser brings that column into view.
 const PICK = "const a=event.target.closest('a');if(!a||!matchMedia('(max-width:760px)').matches)return;event.preventDefault();for(const t of this.querySelectorAll('a'))if(t===a)t.setAttribute('aria-current','true');else t.removeAttribute('aria-current');const s=this.nextElementSibling.querySelector('.stage-board');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===a.dataset.stage)";
 
-// The board's own class names, apart from the shared `.card` rules.
+// The board's own class names, apart from the shared `.card` rules. DH-1857: Chromatic Motion: glass columns in a
+// faint tray, each header tinted by its stage colour (--dot) with a glowing dot and a light streak under it; the chips
+// are glass pills with their stage dot, and a chroma line under the hint follows the board's sideways scroll.
 export const BOARD_STYLE = `
-.stage-scroll{isolation:isolate;min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:0 10px 10px;border:1px solid var(--line);border-radius:var(--radius)}
+.stage-scroll{isolation:isolate;min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:0 10px 10px;background:color-mix(in srgb,var(--glass-2) 40%,transparent);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--glass-hi)}
 .stage-hint{position:sticky;left:0;margin:0;padding:8px 0;color:var(--muted);font-size:12px}
 .stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content}
-.stage-board::after{content:"";position:sticky;right:0;flex:0 0 32px;align-self:stretch;margin-left:-12px;background:linear-gradient(90deg,transparent,var(--bg));pointer-events:none}
-.stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
-.stage-col h2{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;margin:-10px -10px 8px;padding:10px;background:var(--panel-2);border-radius:var(--radius) var(--radius) 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
-.stage-col h2 .badge{margin-left:auto;background:var(--panel);color:var(--muted);border:1px solid var(--line)}
+.stage-board::after{content:"";position:sticky;right:0;flex:0 0 32px;align-self:stretch;margin-left:-12px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--bg) 80%,transparent));pointer-events:none}
+.stage-col[data-stage=needs-you],.stage-tabs [data-stage=needs-you]{--dot:var(--warn)}
+.stage-col[data-stage=with-agents],.stage-tabs [data-stage=with-agents]{--dot:var(--chroma-2)}
+.stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
+.stage-col h2{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:-10px -10px 8px;padding:11px 12px;background:color-mix(in srgb,var(--dot) 9%,var(--panel));border-radius:calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+.stage-col h2::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 3px color-mix(in srgb,var(--dot) 22%,transparent),0 0 12px var(--dot)}
+.stage-col h2::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--dot),color-mix(in srgb,var(--dot) 35%,transparent) 55%,transparent);pointer-events:none}
+.stage-col h2 .badge{margin-left:auto;background:var(--glass-2);color:var(--muted);border:1px solid var(--glass-line);font-variant-numeric:tabular-nums}
 .stage-col[data-stage=needs-you] h2{color:var(--warn)}
 .stage-cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.stage-card{display:flex;flex-direction:column;gap:2px;padding:7px 9px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:13px;line-height:1.35}
+.stage-card{display:flex;flex-direction:column;gap:2px;padding:8px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:10px;font-size:13px;line-height:1.35;transition:border-color .2s,box-shadow .2s}
+.stage-card:hover{border-color:color-mix(in srgb,var(--dot) 55%,transparent);box-shadow:0 6px 18px -8px color-mix(in srgb,var(--dot) 70%,transparent)}
 .stage-card-head{display:flex;align-items:center;gap:6px}
 .stage-card-head .task-link{font-weight:650;text-decoration:none}
 .stage-card .age{margin-left:auto;color:var(--muted);font-size:12px}
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.stage-card.selected{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
-.stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.stage-card.selected{border-color:var(--accent);background:var(--chroma-soft),var(--glass-2);box-shadow:inset 3px 0 0 var(--accent),var(--glow)}
+.stage-card .card-tag{align-self:flex-start;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--dot) 15%,transparent);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn);animation:hb-attention 1.2s ease-out 1}
 @media (prefers-reduced-motion: reduce){.stage-col[data-stage=needs-you] .stage-card{animation:none}}
 .stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:12px;text-decoration:none;overflow-wrap:anywhere}
@@ -43,9 +50,11 @@ export const BOARD_STYLE = `
 .stage-col .fold>summary{padding:4px 2px;font-size:12px}
 .stage-all{display:block;padding:4px 2px;font-size:12px}
 .stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
-.stage-tabs a{display:inline-flex;align-items:center;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font-size:13px;text-decoration:none}
-.stage-tabs a:hover{color:var(--text)}
-@media (max-width:760px){.stage-tabs [aria-current=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-col h2{position:static;margin:0 0 8px;padding:0;background:none}.stage-scroll{max-height:none;overflow:visible;padding:0;border:0}.stage-hint,.stage-board::after{display:none}.stage-board{width:auto}}
+.stage-tabs a{display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:4px 12px 4px 10px;border:1px solid var(--glass-line);border-radius:999px;background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);font-size:13px;text-decoration:none;transition:color .2s,border-color .2s,box-shadow .2s}
+.stage-tabs a::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--dot);box-shadow:0 0 8px var(--dot)}
+.stage-tabs a:hover{color:var(--text);border-color:color-mix(in srgb,var(--dot) 50%,transparent);box-shadow:var(--glass-hi),var(--glow)}
+@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.stage-hint::before,.stage-hint::after{content:"";position:absolute;left:0;right:0;bottom:2px;height:2px;border-radius:2px;background:var(--glass-line)}.stage-hint::after{background:var(--chroma);transform-origin:0 50%;transform:scaleX(0);animation:hb-grow linear both;animation-timeline:scroll(nearest inline)}}}
+@media (max-width:760px){.stage-tabs [aria-current=true]{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-col h2{position:relative}.stage-scroll{max-height:none;overflow:visible;padding:0;background:none;border:0;box-shadow:none}.stage-hint,.stage-board::after{display:none}.stage-board{width:auto}}
 `;
 
 // Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The

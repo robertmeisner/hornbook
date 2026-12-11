@@ -67,7 +67,7 @@ test('GET /p/<key>/tasks shows the stage columns in order, each task in its stag
   for (const c of cols) assert.equal(c.count, ['needs-you', 'with-agents'].includes(c.stage) ? c.cards.split('<li').length - 1 : c.ids.length, `the ${c.stage} count`);
   assert.deepEqual(at['needs-you'].ids, ['DH-3'], 'the waiting task is in Needs you');
   assert.ok(at['needs-you'].cards.includes('href="/p/shop/tasks?task=DH-3"'), 'with its id link, which selects it (DH-1441)');
-  assert.match(at['needs-you'].cards, /<span class="card-title">waits on human:robert for a decision: Pick &lt;b&gt;one&lt;\/b&gt;\?<\/span>/, 'and its reason as one sentence naming whom it waits on, escaped');
+  assert.match(at['needs-you'].cards, /<span class="card-title">Task 3<\/span><span class="card-wait">waits on human:robert for a decision: Pick &lt;b&gt;one&lt;\/b&gt;\?<\/span>/, 'its title, then one sentence naming whom it waits on, escaped (DH-1840)');
   assert.deepEqual(at['with-agents'].ids, [], 'nothing waits on an agent');
   for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!body.includes(agentText), `the Board has no "${agentText}"`);
   assert.match(at.REFINING.cards, /href="\/p\/shop\/tasks\?task=DH-1">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
@@ -137,8 +137,8 @@ test('Needs you holds the person items and a With agents column the agent items,
   const { needsYou, agentQueue } = splitWaiting(WAITING);
   const cols = columns(fake(tasks, new Map(), needsYou, 'abc123', agentQueue).body());
   assert.deepEqual(cols.slice(0, 2).map((c) => [c.stage, c.label, c.count, c.ids]), [['needs-you', 'Needs you', 2, ['DH-1', 'DH-2']], ['with-agents', 'With agents', 2, ['DH-3', 'DH-4']]]);
-  assert.ok(cols[0].cards.includes('<span class="age">2h</span></div><span class="card-title">waits on human:robert for PO approval: Two</span>'), 'a person card names whom it waits on, with its age');
-  assert.ok(cols[1].cards.includes('<span class="age">3d</span></div><span class="card-title">waits on claude:coord for a decision: Pick one</span>'), 'an agent card names the agent');
+  assert.ok(cols[0].cards.includes('<span class="age">2h</span></div><span class="card-title">Two</span><span class="card-wait">waits on human:robert for PO approval</span>'), 'a person card names whom it waits on, with its age');
+  assert.ok(cols[1].cards.includes('<span class="age">3d</span></div><span class="card-title">Pick one — write the decision on the question&#39;s line</span><span class="card-wait">waits on claude:coord for a decision: Pick one</span>'), 'an agent card names the agent');
   assert.ok(cols[1].cards.includes('<span class="age">5m</span>'));
   assert.deepEqual(cols.find((c) => c.stage === 'REFINING').ids, ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task stays in its stage column');
 });
@@ -167,8 +167,8 @@ test('Needs you comes first with one card per waiting item, its id link and reas
   assert.equal(cols[1].stage, 'with-agents', 'With agents follows, empty');
   assert.equal(cols[1].count, 0);
   assert.deepEqual(cols[0].ids, ['DH-2', 'DH-1']);
-  assert.ok(cols[0].cards.includes('<span class="card-title">waits for a decision from the owner or PO: Pick &lt;i&gt;a&lt;/i&gt;</span>'), 'a decision card is one sentence');
-  assert.ok(cols[0].cards.includes('<span class="card-title">waits for acceptance by the owner: One</span>'));
+  assert.ok(cols[0].cards.includes('<span class="card-title">Two</span><span class="card-wait">waits for a decision from the owner or PO: Pick &lt;i&gt;a&lt;/i&gt;</span>'), 'a decision card is its title and one sentence');
+  assert.ok(cols[0].cards.includes('<span class="card-title">One</span><span class="card-wait">waits for acceptance by the owner</span>'), 'an acceptance card does not repeat its title');
   for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!cols[0].cards.includes(agentText), `no "${agentText}"`);
   assert.deepEqual(cols.find((c) => c.stage === 'ACCEPTANCE').ids, ['DH-1'], 'a waiting task stays in its stage column');
 });
@@ -354,4 +354,48 @@ test('the Tasks route reads the runs in progress, finds each run’s task by its
   assert.equal(asked, 0, 'while the start report runs (the warm reads of every project), the board reads no runs');
   const journal = { launches: new Map([['r-1', { task: 'DH-1' }]]) };
   assert.deepEqual([...runsByTask([{ id: 'r-1', user_message: 'Backlog task DH-2 (x)' }, { id: 'r-2', user_message: 'other' }], journal).keys()], ['DH-1'], 'the journal row wins over the message, and a run with no task is left out');
+});
+
+// DH-1840 criterion 1: a claimant shows only when it is unusual: not the task's own coordinator, and not on a DONE card.
+test('a card shows "claimed by" only for a claimant other than its coordinator, and never on a DONE card', () => {
+  const tasks = [{ id: 'DH-1', title: 'Own', stage: 'IMPLEMENTING', claimant: 'claude:coord', coordinator: 'claude:coord', condition: 'blocked', ordinal: 1 },
+    { id: 'DH-2', title: 'Other', stage: 'IMPLEMENTING', claimant: 'codex:w2', coordinator: 'claude:coord', ordinal: 2 },
+    { id: 'DH-3', title: 'Done', stage: 'DONE', claimant: 'codex:w3', coordinator: 'claude:coord', ordinal: 3 }];
+  const body = fake(tasks).body();
+  assert.ok(!cardOf(body, 'DH-1').includes('claimed by'), "the coordinator's own claim shows no pill");
+  assert.ok(cardOf(body, 'DH-1').includes('<span class="card-tag">blocked</span>'), 'it shows its condition instead');
+  assert.ok(cardOf(body, 'DH-2').includes('<span class="card-tag">claimed by codex:w2</span>'), "another actor's claim still shows");
+  assert.ok(!cardOf(body, 'DH-3').includes('claimed by'), 'a DONE card shows no claimant');
+});
+
+// DH-1840 criterion 3: a waiting card leads with its task's title; whom it waits on follows on a muted line that does not
+// repeat the title, while a decision keeps its question.
+test('a waiting card leads with its title, then a muted line naming whom it waits on without repeating the title', () => {
+  const tasks = [{ id: 'DH-1', title: 'Approve me', stage: 'REFINING', ordinal: 1 }, { id: 'DH-2', title: 'Decide me', stage: 'REFINING', ordinal: 2 }];
+  const needs = [{ id: 'DH-1', outcome: 'PO approval', result: 'Approve me', waitsOn: 'human:robert', person: true },
+    { id: 'DH-2', outcome: 'Decision', result: 'Which layout? — write the decision on the question\'s line', waitsOn: 'human:robert', person: true },
+    { id: 'DH-9', outcome: 'Decision', result: 'Unlisted?', waitsOn: 'human:robert', person: true }];
+  const body = fake(tasks, new Map(), needs).body();
+  const card = (id) => /<li class="stage-card"[^>]*>[\s\S]*?<\/div>([\s\S]*?)<\/li>/.exec(columns(body)[0].cards.split('</li>').find((c) => c.includes(`>${id}</a>`)) + '</li>')[1];
+  assert.equal(card('DH-1'), '<span class="card-title">Approve me</span><span class="card-wait">waits on human:robert for PO approval</span>', 'the title first, and the PO approval line without it');
+  assert.equal(card('DH-2'), '<span class="card-title">Decide me</span><span class="card-wait">waits on human:robert for a decision: Which layout?</span>', 'the decision line ends with its question');
+  assert.equal(card('DH-9'), '<span class="card-title">Unlisted?</span><span class="card-wait">waits on human:robert for a decision</span>', 'a task the list lacks leads with the item text');
+  assert.match(BOARD_STYLE, /\.stage-card \.card-wait\{[^}]*color:var\(--muted\)/, 'the waits-on line is muted');
+});
+
+// DH-1840 criterion 4: with the start report read and nothing in Needs you, one muted line in place of the column, and no
+// fade at the board's right edge.
+test('an empty Needs you is one muted line inside the live board, with no column or chip, and the board has no fade', () => {
+  const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }];
+  const body = fake(tasks).body();
+  assert.ok(!columns(body).some((c) => c.stage === 'needs-you'), 'no Needs you column');
+  assert.ok(!chips(body).some((c) => c.stage === 'needs-you'), 'no Needs you chip');
+  assert.deepEqual(columns(body).slice(0, 2).map((c) => c.stage), ['with-agents', 'IDEA'], 'an empty With agents keeps its column');
+  const region = /<div data-live="board">([\s\S]*?)<div class="stage-board/.exec(body)?.[1] ?? '';
+  assert.equal((body.match(/Nothing needs you/g) ?? []).length, 1, 'one line');
+  assert.match(region, /<p class="muted stage-calm">Nothing needs you<\/p>/, 'muted, inside the live-updated region');
+  const loading = fake(tasks).body({ loading: true });
+  assert.ok(!loading.includes('Nothing needs you') && loading.includes('board-loading'), 'while the report loads, the loading line stays');
+  assert.ok(!fake(tasks, new Map(), [{ id: 'DH-1', outcome: 'Decision', result: 'Pick' }]).body().includes('Nothing needs you'), 'no line when something needs you');
+  assert.ok(!BOARD_STYLE.includes('.stage-board::after'), 'no right-edge fade');
 });

@@ -66,6 +66,8 @@ export const LIVE_SCRIPT = `(() => {
     // The focused element, as the keyed item it sits in and its place among that item's focusable elements.
     const f = document.activeElement, owner = f && f.closest && f.closest('[data-live]') === part ? f.closest('[data-key]') : null;
     const focusKey = owner && owner.getAttribute('data-key'), focusAt = owner ? [owner, ...owner.querySelectorAll(FOCUS)].indexOf(f) : -1;
+    // DH-1941: a resting page holds its highlights still, so an item lit during the rest stays lit until the page wakes.
+    const lit = document.documentElement.hasAttribute('data-rest') ? [...part.querySelectorAll('.live-changed')].map((e) => e.getAttribute('data-key')) : [];
     part.replaceChildren(...fresh(next));
     const again = focusKey && [...part.querySelectorAll('[data-key]')].find((e) => e.getAttribute('data-key') === focusKey);
     const target = again && focusAt >= 0 && [again, ...again.querySelectorAll(FOCUS)][focusAt];
@@ -73,7 +75,7 @@ export const LIVE_SCRIPT = `(() => {
     for (const [k, d] of folds(part)) if (k in open) d.open = open[k];
     const cols = [...part.querySelectorAll('.stage-col')];
     if (stage && cols.some((c) => c.getAttribute('data-stage') === stage)) for (const c of cols) c.classList.toggle('shown', c.getAttribute('data-stage') === stage);
-    const changed = new Set(changedKeys(before, texts(part, DRIFT)));
+    const changed = new Set([...changedKeys(before, texts(part, DRIFT)), ...lit]);
     for (const el of part.querySelectorAll('[data-key]')) if (changed.has(el.getAttribute('data-key')) && !el.querySelector('[data-key]')) el.classList.add('live-changed');
     // The page-open pulse plays once: an updated part stops it on the items that did not change.
     part.classList.add('live-updated');

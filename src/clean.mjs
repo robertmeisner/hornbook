@@ -350,27 +350,27 @@ function receiptRefs(list) {
 // Stages, each task file's baseline and integration, and the branches its receipts name, all at one ledger commit;
 // null when there is no backlog. L is origin/hb/backlog's commit as the fetch left it, from the same ref listing as
 // the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known.
-function backlog(project, L, { cachedTasks = false } = {}) {
+function backlog(project, L, taskCache) {
   if (!L) return null;
-  const stages = stagesAt(project, L, cachedTasks);
+  // Receipts first: a malformed one stops the plan before the task script reads, and so before a removal writes the task cache.
   const all = receipts(project, L);
-  return { stages, files: taskFiles(project, L), refs: receiptRefs(all), receipts: all };
+  const files = taskFiles(project, L);
+  return { stages: stagesAt(project, L, taskCache), files, refs: receiptRefs(all), receipts: all };
 }
 
 // Each task's stage at ledger commit L, CLOSED tasks included (--all), from the task script; throws when it cannot be read.
-function stagesAt(project, L, cachedTasks) {
+// taskCache 'read' (a listing) or 'write' (a removal and its recheck): how the script uses the project's task cache.
+function stagesAt(project, L, taskCache) {
   const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) throw new Error(`hb/backlog is fetched but ${stateRel(project, 'bin/task.mjs')} is missing: refusing to clean without the task script`);
-  // The task script keeps its disk cache in the repository's common git dir; pointing HB_PROJECT at a folder without
-  // .git (and git at the repository through GIT_DIR) keeps that cache in memory, so the listing writes no file. A
-  // retire (cachedTasks) reads through the project's own cache instead (DH-1801): at a fixed ledger commit it answers the same.
-  let cwd = path.resolve(project);
+  // Every call reads through the project's own task cache (DH-1801, DH-1906), so after an earlier task read it starts no
+  // git read of the ledger; at a fixed ledger commit it answers the same. A listing passes HB_TASK_CACHE=read, which reads
+  // the stored cache and writes no cache file; an older task script ignores it and keeps the cache as any task read does.
+  const cwd = path.resolve(project);
   const env = { ...process.env, HB_PROJECT: cwd };
-  if (cachedTasks) delete env.GIT_DIR;
-  else {
-    cwd = path.dirname(script);
-    Object.assign(env, { HB_PROJECT: cwd, GIT_DIR: must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim() });
-  }
+  delete env.GIT_DIR;
+  if (taskCache === 'read') env.HB_TASK_CACHE = 'read';
+  else delete env.HB_TASK_CACHE;
   const r = run(process.execPath, [script, 'list', '--all', '--json', '--ref', L], { cwd, env, ...startEnv(env), allowFail: true });
   if (!r.ok) throw new Error(`task list failed: ${tail(r)}`);
   let list;
@@ -456,7 +456,7 @@ export function cleanPlan(project, opts) {
 // re-read), the ledger commit the plan read, and the view of that commit a recheck starts from (origin's refs, task
 // files and receipts).
 // progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612).
-function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, cachedTasks = false } = {}) {
+function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read' } = {}) {
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
@@ -472,7 +472,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   }))];
   const checked = verdicts(project);
   const ledger = origin.get('hb/backlog');
-  const tasks = backlog(project, ledger, { cachedTasks });
+  const tasks = backlog(project, ledger, taskCache);
   phase('backlog');
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline, integration or receipt reason.
@@ -824,7 +824,7 @@ const LOCK_ATTEMPTS = 3;
 // the reason that now keeps it, ending "since the listing". Only the ledger facts the listing read are read again (a
 // name a task file or receipt gives the item's branch, the stages of an --archive item's tasks, an integration's verify
 // receipts), and stages only for the tasks the changed files concern. view (origin, files, receipts) moves to to.
-function recheck(project, from, to, view, items, cachedTasks) {
+function recheck(project, from, to, view, items) {
   const changed = from
     ? must(project, ['diff', '--name-only', '-z', '--no-renames', from, to, '--', 'tasks/', 'receipts/'], 'git diff failed').split('\0').filter(Boolean)
     : [...ledgerPaths(project, to, 'tasks/'), ...ledgerPaths(project, to, 'receipts/')];
@@ -850,7 +850,7 @@ function recheck(project, from, to, view, items, cachedTasks) {
     // A completed worktree's branch goes with it, and an archived one's branch must stay unprotected.
     const branch = ['branch', 'origin-branch'].includes(item.kind) ? item.name : item.kind === 'worktree' && (!retire || retire.mode === 'archive') ? item.branch : null;
     let why = branch && names.has(branch) ? (item.kind === 'worktree' ? `branch ${branch}: ${names.get(branch)}` : names.get(branch)) : null;
-    if (!why && retire?.mode === 'archive' && retire.tasks.some((t) => touched.has(t))) why = stageBarAt(stages ??= stagesAt(project, to, cachedTasks), retire.tasks);
+    if (!why && retire?.mode === 'archive' && retire.tasks.some((t) => touched.has(t))) why = stageBarAt(stages ??= stagesAt(project, to, 'write'), retire.tasks);
     if (!why && retire?.mode === 'integration' && receiptPaths.size) why = verifyProblem(view.receipts, retire.run, retire.evidence);
     if (why) out.set(item, `${why} since the listing`);
   }
@@ -957,8 +957,8 @@ function archiveWorktree(project, item, tips, now) {
 // beforeLock(attempt) runs before each lock attempt, from 1.
 export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
-  // only is retireRun's call, which reads the task list through the project's task cache; hb clean, --yes or not, never does.
-  const plan = completePlan(project, { cwd, archive, now, progress, cachedTasks: !!only });
+  // A removal (hb clean --yes, --archive --yes, a run's retire) keeps the project's task cache as any task read does.
+  const plan = completePlan(project, { cwd, archive, now, progress, taskCache: 'write' });
   const phase = timer(progress);
   const { remote } = plan;
   // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
@@ -998,7 +998,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
       try {
         must(project, ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], 'git fetch origin failed');
         const to = must(project, ['rev-parse', '--verify', 'refs/remotes/origin/hb/backlog^{commit}'], 'git rev-parse failed').trim();
-        const kept = recheck(project, ledger, to, remote.view, pending, !!only);
+        const kept = recheck(project, ledger, to, remote.view, pending);
         for (const [item, why] of kept) fail(item, why);
         pending = pending.filter((item) => !kept.has(item));
         ledger = to;

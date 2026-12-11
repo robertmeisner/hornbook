@@ -1,5 +1,6 @@
 // DH-1801: a run's retire reads the task list through the project's own task cache, so after an earlier task read it
 // starts no git read of the ledger; its lines stay the same, and the hb clean listing still writes no cache file.
+// DH-1906: the hb clean listing and a whole hb clean read through that cache too, the listing without writing it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, importCommits, makeProject, run, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { cleanPlan, retireRun } from '../src/clean.mjs';
+import { cleanPlan, cleanRemove, retireRun } from '../src/clean.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const EXE = path.basename(process.execPath);
@@ -98,4 +99,43 @@ test('clean plan writes no task cache', () => {
   const plan = cleanPlan(project);
   assert.equal(plan.keep.find((i) => i.kind === 'worktree' && i.path === one)?.reason, `branch hb/hornbook-task-5: named by receipt ${RECEIPT}`);
   assert.ok(!fs.existsSync(cache), `${cache} exists`);
+});
+
+// Fills the project's task cache with a task read and checks that it read the ledger.
+function warm(root, project) {
+  const reads = ledgerReads(root, () => {
+    const r = run(project, ['list', '--json'], { cli: true, env: { HB_FETCH_WINDOW: '0' } });
+    assert.equal(r.status, 0, r.stderr);
+  });
+  assert.ok(reads.length > 0, 'the cold task read is counted');
+}
+
+// Name, size and modification time of every file under dir.
+const files = (dir) => fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f)).filter((f) => fs.statSync(f).isFile()).sort()
+  .map((f) => { const s = fs.statSync(f); return [path.relative(dir, f), s.size, s.mtimeMs]; });
+
+test('clean plan answers from the warm task cache', () => {
+  const { root, project, dirs: [one] } = fixture();
+  warm(root, project);
+  let plan;
+  assert.deepEqual(ledgerReads(root, () => { plan = cleanPlan(project); }), []);
+  assert.equal(plan.keep.find((i) => i.kind === 'worktree' && i.path === one)?.reason, `branch hb/hornbook-task-5: named by receipt ${RECEIPT}`);
+});
+
+test('clean plan changes no file of the warm task cache', () => {
+  const { root, project, cache } = fixture();
+  warm(root, project);
+  const before = files(cache);
+  assert.ok(before.length > 0, 'the warm read stored files');
+  cleanPlan(project);
+  assert.deepEqual(files(cache), before);
+});
+
+test('clean removal answers from the warm task cache', () => {
+  const { root, project, dirs } = fixture();
+  warm(root, project);
+  let r;
+  assert.deepEqual(ledgerReads(root, () => { r = cleanRemove(project); }), []);
+  assert.ok(r.removed.some((i) => i.kind === 'worktree' && i.path === dirs[2]), 'the merged run worktree is removed');
+  assert.ok(fs.existsSync(dirs[0]) && fs.existsSync(dirs[1]));
 });

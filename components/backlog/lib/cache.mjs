@@ -115,8 +115,8 @@ export function historyAnswers(common, saveEvery = 2000) {
 
 // The parsed store (DH-1513): what buildModel computed for each task file and receipt, by blob id, in `file` (or in memory
 // only when null). The file is read once, on the first get; an unreadable file or an entry `check` refuses is a miss.
-// save(blobs) writes, only after a put, the entries of the given snapshot blobs that this store got or put.
-export function parsedStore(file) {
+// save(blobs) writes, only after a put, the entries of the given snapshot blobs that this store got or put; a readOnly store never writes.
+export function parsedStore(file, readOnly = false) {
   let disk = null;
   const kept = new Map();
   let misses = 0;
@@ -134,7 +134,7 @@ export function parsedStore(file) {
     },
     put(blob, entry) { kept.set(blob, entry); misses++; },
     save(blobs) {
-      if (!file || !misses) return;
+      if (!file || !misses || readOnly) return;
       const entries = {};
       for (const b of blobs) if (kept.has(b)) entries[b] = kept.get(b);
       writeFile(file, JSON.stringify({ entries }));
@@ -143,18 +143,19 @@ export function parsedStore(file) {
   };
 }
 
-// Without a common dir the cache keeps everything in memory for this command only.
-export function openCache(common, scriptHash, route) {
+// Without a common dir the cache keeps everything in memory for this command only. readOnly (DH-1906) reads the stored files
+// as usual but keeps new entries in memory only: it creates, touches and writes no file or folder.
+export function openCache(common, scriptHash, route, { readOnly = false } = {}) {
   const root = cacheRoot(common, route);
   const dir = root && path.join(root, scriptHash);
-  if (dir && !fs.existsSync(dir)) {
+  if (dir && !readOnly && !fs.existsSync(dir)) {
     attempt(() => fs.mkdirSync(dir, { recursive: true }));
     writeFile(path.join(dir, 'used'), '');
     // Several releases take turns on one repository (main checkout and worktrees); keep the most recently used few.
     const others = attempt(() => fs.readdirSync(root, { withFileTypes: true }), []).filter((e) => e.isDirectory() && e.name !== scriptHash)
       .map((e) => ({ name: e.name, used: mtime(path.join(root, e.name, 'used')) })).sort((a, b) => b.used - a.used);
     for (const o of others.slice(KEEP_VERSIONS - 1)) attempt(() => fs.rmSync(path.join(root, o.name), { recursive: true, force: true }));
-  } else if (dir) touch(path.join(dir, 'used'));
+  } else if (dir && !readOnly) touch(path.join(dir, 'used'));
 
   const snapshots = new Map();
   const hold = (s) => { snapshots.delete(s.commit); snapshots.set(s.commit, s); if (snapshots.size > MEMORY_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value); };
@@ -173,7 +174,7 @@ export function openCache(common, scriptHash, route) {
     if (!dir) return null;
     const s = readJson(snapFile(commit));
     if (!validSnapshot(s, commit)) return null;
-    touch(snapFile(commit));
+    if (!readOnly) touch(snapFile(commit));
     hold(s);
     return s;
   };
@@ -182,7 +183,7 @@ export function openCache(common, scriptHash, route) {
 
   return {
     snapshot,
-    parsed: () => (parsed ??= parsedStore(dir && path.join(dir, 'parsed.json'))),
+    parsed: () => (parsed ??= parsedStore(dir && path.join(dir, 'parsed.json'), readOnly)),
     // The newest stored snapshot (held in memory first, then the files by age) whose commit `accept` takes, other than
     // `except` (DH-994). `accept` judges a commit by its id alone, so only the chosen file is parsed; a stored file that is not
     // a valid snapshot is skipped. null when there is none.
@@ -198,7 +199,7 @@ export function openCache(common, scriptHash, route) {
     },
     putSnapshot(s) {
       hold(s);
-      if (!dir) return;
+      if (!dir || readOnly) return;
       writeFile(snapFile(s.commit), JSON.stringify(s));
       const old = snapFiles().map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t).slice(KEEP_SNAPSHOTS);
       for (const { f } of old) attempt(() => fs.rmSync(path.join(dir, f), { force: true }));
@@ -220,12 +221,12 @@ export function openCache(common, scriptHash, route) {
       const e = readJson(resultFile(key));
       if (!e || e.key !== key || typeof e.output !== 'string') return null;
       if (e.validUntil !== null && !(typeof e.validUntil === 'string' && now <= Date.parse(e.validUntil))) return null;
-      touch(resultFile(key));
+      if (!readOnly) touch(resultFile(key));
       return e.output;
     },
     // Stores one read's output; validUntil is an ISO time after which it is stale, or null. The newest 20 entries stay.
     putResult(key, output, validUntil = null) {
-      if (!dir || !isId(key) || shallow()) return;
+      if (!dir || readOnly || !isId(key) || shallow()) return;
       writeFile(resultFile(key), JSON.stringify({ key, validUntil, output }));
       const old = resultFiles().filter((f) => f !== `result-${key}.json`).map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t).slice(KEEP_RESULTS - 1);
       for (const { f } of old) attempt(() => fs.rmSync(path.join(dir, f), { force: true }));
@@ -236,7 +237,7 @@ export function openCache(common, scriptHash, route) {
     },
     remember(key, value) { loadAnswers().set(key, value); added.set(key, value); },
     flush() {
-      if (!dir || !added.size || fs.existsSync(path.join(common, 'shallow'))) return;
+      if (!dir || readOnly || !added.size || fs.existsSync(path.join(common, 'shallow'))) return;
       const disk = readJson(path.join(dir, 'answers.json'));
       const base = disk && typeof disk === 'object' && !Array.isArray(disk) && Object.keys(disk).length <= MAX_ANSWERS ? disk : {};
       writeFile(path.join(dir, 'answers.json'), JSON.stringify({ ...base, ...Object.fromEntries(added) }));

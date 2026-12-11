@@ -1,4 +1,4 @@
-# Connections
+# Links
 
 The Links layout of the Tasks view draws every task of the project and the links the ledger records between them. It opens from the Board, List and Links switch at `/p/<project>/tasks?links=1`; the old Connections address leads there. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 

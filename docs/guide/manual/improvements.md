@@ -1,6 +1,6 @@
 # Improvements
 
-The Improvements view shows what the harness tried, measured and suggested to make delivery faster or cheaper. It opens at `/p/<project>/improvements`, with a summary row of its counts first. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Improvements view shows how delivery is made faster or cheaper: what the harness tried, measured and suggested. It opens at `/p/<project>/improvements`, with a summary row of its counts first. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 Everything here is recorded text shown as data: the view changes nothing and runs nothing a suggestion names.
 
@@ -58,4 +58,4 @@ The last run is the newest passed `hornbook-retro` run in the run journal. The c
 
 ### How to use it
 
-When it says Due now, the next pump starts it, or the coordinator runs `hb run hornbook-retro`. Read its proposals and turn the ones worth doing into tasks.
+When it says Due now, the next pump starts it, or the coordinator runs `hb run hornbook-retro`. Read its proposals and turn the ones worth doing into tasks. To change it, set `deliveryRetro.everyHours`, `deliveryRetro.everyAccepted`, `deliveryRetro.everyLanded` or `deliveryRetro.off` in the project's `hornbook.json`; start one by hand with `hb run hornbook-retro --as <host>:<name>`.

@@ -1,5 +1,6 @@
 // DH-1461: the Delivery retrospective section of the hb ui Improvements view: the last passed hornbook-retro run, the
-// deliveryRetro cadence in words, the progress toward each threshold and how to change it, read-only and escaped.
+// deliveryRetro cadence in words and the progress toward each threshold, read-only and escaped; how to change it is in the
+// manual's improvements page (DH-1846).
 // Fixtures are plain folders with a settings file, a run journal, a lane record and a proposals file; the ledger read is
 // a stub and `now` is fixed, so no process starts and no wall clock is read.
 import assert from 'node:assert/strict';
@@ -68,18 +69,22 @@ test('due now: a reached threshold says so, and a threshold set to null is left 
   assert.doesNotMatch(s, /landed lanes/);
 });
 
-test('off: an off project says the cadence is off and shows the deliveryRetro keys', () => {
+// DH-1846: the section no longer carries a Change it row; the manual names the keys and the by-hand command.
+const MANUAL = fs.readFileSync(new URL('../docs/guide/manual/improvements.md', import.meta.url), 'utf8');
+
+test('off: an off project says the cadence is off; the manual names the deliveryRetro keys', () => {
   const s = retroSection(project('off', { deliveryRetro: { off: true } }));
   assert.match(s, /<dt>Cadence<\/dt><dd>Off/);
-  for (const key of ['everyHours', 'everyAccepted', 'everyLanded', 'off']) assert.ok(s.includes(`deliveryRetro.${key}`), `the section names deliveryRetro.${key}`);
-  assert.match(s, /hornbook\.json/);
+  assert.doesNotMatch(s, /<dt>Change it<\/dt>/);
+  for (const key of ['everyHours', 'everyAccepted', 'everyLanded', 'off']) assert.ok(MANUAL.includes(`deliveryRetro.${key}`), `the manual names deliveryRetro.${key}`);
+  assert.match(MANUAL, /hornbook\.json/);
   assert.doesNotMatch(s, /of 72 hours/);
 });
 
-test('never run: a project with no retrospective says never run and shows the by-hand command', () => {
+test('never run: a project with no retrospective says never run; the manual gives the by-hand command', () => {
   const s = retroSection(project('never', { retro: false }));
   assert.match(s, /Never run/);
-  assert.ok(s.includes('hb run hornbook-retro --as &lt;host&gt;:&lt;name&gt;'), 'the by-hand command, escaped');
+  assert.ok(MANUAL.includes('hb run hornbook-retro --as <host>:<name>'), 'the manual gives the by-hand command');
   // The period starts at the journal's first run, 2026-11-20 08:00, so the hours threshold is already reached.
   assert.match(s, /Due now/);
 });

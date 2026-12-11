@@ -10,7 +10,8 @@ import { REGISTERED } from '../src/ui-views.mjs';
 
 const project = { key: 'shop', name: 'Shop', ledger: 'abc123', menu: [{ url: 'http://127.0.0.1:6591/', title: 'Docs' }], needsYou: [], agentQueue: [] };
 const page = (content = '') => shell([project], project, 'tasks', content, { views: REGISTERED, pagePort: 4000, running: 0 });
-const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
+// The served style without its comments, so a comment above a rule is never read as part of its selector.
+const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
 
 // The bodies of every `@media (max-width:760px){...}` block; braces are balanced, so nested rules stay inside.
 function narrowBlocks(css) {
@@ -138,12 +139,12 @@ test('tables: a task id link in a cell stays on one line and a header word is no
 });
 
 // DH-1502: a data cell inherited `overflow-wrap:anywhere`, so Running now split step names ('revie / w') at 390 px, and a
-// run page's 'How this works' link wrapped between its words.
-test('words stay whole: a table data cell breaks only an over-long word and the How this works link does not wrap', () => {
+// run page's 'How this works' link wrapped between its words; DH-1846 made it one "?", still kept on one line.
+test('words stay whole: a table data cell breaks only an over-long word and the manual link does not wrap', () => {
   const all = rules(styleOf(page()));
   const has = (sel, decl) => all.some(([sels, body]) => sels.includes(sel) && body.split(';').includes(decl));
   assert.ok(has('td', 'overflow-wrap:break-word'), 'a table data cell is never narrower than its longest word');
-  assert.ok(has('.how-link', 'white-space:nowrap'), 'the How this works link stays on one line');
+  assert.ok(has('.how-link', 'white-space:nowrap'), 'the manual link stays on one line');
 });
 
 // DH-1388 repair: `.dash-charts` kept a 420 px track minimum, so the Metrics chart panels stayed 420 px wide and a

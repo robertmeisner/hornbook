@@ -6,7 +6,7 @@ The Documents view lists the project's committed Markdown, searches it and opens
 
 ### What it shows
 
-The project's reference documents in five groups: Start here (the README and the guide), Guide topics, Manual, Other documents in docs/ and Root documents. Each group lists its documents by title, in the order of those titles; words that several titles of a group start with, such as "Hornbook guide: ", are left out. Each row shows the document's title, the first sentence under it and its path; the badge counts the listed documents.
+The project's committed Markdown, read-only. The project's reference documents in five groups: Start here (the README and the guide), Guide topics, Manual, Other documents in docs/ and Root documents. Each group lists its documents by title, in the order of those titles; words that several titles of a group start with, such as "Hornbook guide: ", are left out. Each row shows the document's title, the first sentence under it and its path; the badge counts the listed documents.
 
 ### The rule
 

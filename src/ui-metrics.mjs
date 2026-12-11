@@ -391,7 +391,7 @@ const shown = (v, format) => (known(v) ? html(v, format) : '<span class="gap">mi
 const figure = (v, format) => shown(v, format).replace(/(\d) (?=[^\d\s<])/g, '$1\u00a0');
 const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === undefined;
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-// `how` is the panel's "How this works" link, right after its heading (DH-1464).
+// `how` is the panel's manual link, its "?" right after its heading (DH-1464, DH-1846).
 
 // The real cohorts (those the report lists) that ran in the current window, most runs first, ties by key order, each with its whole-cohort
 // `runs.count` value (null when the report gives none). A cohort ran when the window holds a row for it and its
@@ -708,7 +708,6 @@ async function metricsPage(project, query, read, signal, now) {
   const picker = periodPicker(project.key, when);
   // The Period picker sits in the head unless the dashboard draws it after its tiles.
   const head = (body, withPicker = true, pending = false) => live(`<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
-<p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period and over six weeks.</p>
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it, one report at a time, and kept; a request that finds a kept report ${esc(STALE_MS / 60000)} minutes old or more gets it at once and has it read again.</p>`)}
 ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
@@ -735,8 +734,8 @@ ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${part('metric
 // and periods below the first screen come into focus as they enter, done 200 px in or once fully in, whichever comes
 // first, so a block at the page's end finishes too. Both stop under reduced motion.
 const STYLE = `
-.picker a{padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);text-decoration:none;font-weight:600;font-size:var(--text-md);transition:background .25s var(--ease),color .25s,box-shadow .25s var(--ease)}
-.picker a:hover{background:var(--glass-2);color:var(--text);box-shadow:var(--glow)}
+.picker a:not(.how-link){padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);text-decoration:none;font-weight:600;font-size:var(--text-md);transition:background .25s var(--ease),color .25s,box-shadow .25s var(--ease)}
+.picker a:not(.how-link):hover{background:var(--glass-2);color:var(--text);box-shadow:var(--glow)}
 .picker a.on{background:var(--chroma-soft),var(--glass);color:var(--text);border-color:color-mix(in srgb,var(--chroma-2) 50%,transparent);font-weight:600}
 .picker{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
 .picker>.label{min-width:56px;margin:0}
@@ -807,8 +806,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:14px;margin:0 0 14px}
 .panel.line{--ink:var(--chroma-1)}.panel.bars{--ink:var(--chroma-2)}.panel.cohorts{--ink:var(--chroma-3)}.panel.compare{--ink:var(--chroma-4)}
 .dash-charts .panel{margin:0}
-.panel>.how-link{margin:0 0 6px;align-self:flex-start}
-.picker a.how-link,.picker a.how-link:hover{margin:0 4px 0 0;padding:0;border:0;background:none;box-shadow:none;color:var(--accent);font-size:var(--text-xs);font-weight:400}
+.picker .how-link{margin:0 4px 0 0}
 .dash-how{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px;font-size:var(--text-sm);color:var(--muted)}
 .dash-how .how-link{margin-left:4px}.dash-how .sep{margin:0 6px}
 .panel:is(.line,.bars,.cohorts,.compare) svg{width:100%;height:auto}

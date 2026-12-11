@@ -6,7 +6,7 @@ The Decisions view shows what waits for a decision and lists the project's recor
 
 ### What it shows
 
-First, Waiting for a decision: one line per task with an open question, with the task link, the question's first sentence and who decides; when nothing waits it is one line, with no heading. Then one row per decision in force: its date, its title and its task, and its status only when it is not accepted. The title says what was decided, so the decision's text shows once, in its record. The first 8 show and the rest fold behind Show N more. A click on a row unfolds its record, formatted like the rest of hb ui: the decision, its consequences, the decisions it replaces or is replaced by, the context in a fold and a link to its page. Decisions that a later one superseded in whole fold under Earlier decisions.
+What waits for a decision, then what the project has decided; decisions are made in chat, not on this page. First, Waiting for a decision: one line per task with an open question, with the task link, the question's first sentence and who decides; when nothing waits it is one line, with no heading. Then one row per decision in force: its date, its title and its task, and its status only when it is not accepted. The title says what was decided, so the decision's text shows once, in its record. The first 8 show and the rest fold behind Show N more. A click on a row unfolds its record, formatted like the rest of hb ui: the decision, its consequences, the decisions it replaces or is replaced by, the context in a fold and a link to its page. Decisions that a later one superseded in whole fold under Earlier decisions.
 
 ### The rule
 

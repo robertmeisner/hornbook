@@ -1,7 +1,8 @@
 // DH-1461: the Delivery retrospective section of the hb ui Improvements view: the last passed hornbook-retro run with a
 // link to its Workflows page and its proposals by kind and title, the deliveryRetro cadence in words, the progress toward each
-// threshold by DH-1459's due rule and how to change it. It reads the project's settings file, run journal and closed
-// lanes, the run's proposals.json and one pinned `report` read; it writes nothing and runs nothing. Text is escaped data.
+// threshold by DH-1459's due rule; the manual says how to change it (DH-1846). It reads the project's settings file, run
+// journal and closed lanes, the run's proposals.json and one pinned `report` read; it writes nothing and runs nothing.
+// Text is escaped data.
 import { journalLines } from './archon.mjs';
 import { landedLaneTimes } from './lane.mjs';
 import { deliveryRetroSetting, readProjectManifest } from './manifest.mjs';
@@ -12,7 +13,6 @@ import { chip, escapeHtml as esc, howLink, panel, problems } from './ui-componen
 import { runHref } from './ui-workflows.mjs';
 
 const HOUR = 3600000;
-const KEYS = ['everyHours', 'everyAccepted', 'everyLanded', 'off'];
 const UNITS = { hours: ['everyHours', 'hours'], accepted: ['everyAccepted', 'accepted tasks'], landed: ['everyLanded', 'landed lanes'] };
 const oneLine = (e) => String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable';
 const when = (iso) => (Number.isFinite(Date.parse(iso)) ? `${new Date(iso).toISOString().slice(0, 16).replace('T', ' ')} UTC` : String(iso));
@@ -85,8 +85,6 @@ export function retroSection(project, { read, now = Date.now() }) {
     }
     rows.push(['Next due', nextDue(f.setting, due)]);
   }
-  const keys = KEYS.map((k) => `<code>deliveryRetro.${k}</code>`);
-  rows.push(['Change it', `Set ${keys.slice(0, -1).join(', ')} or ${keys.at(-1)} in the project's <code>${esc(safeName(project.dir))}</code>; start one by hand with <code>${esc('hb run hornbook-retro --as <host>:<name>')}</code>.`]);
   let proposals = '';
   if (f.run) {
     try {
@@ -96,8 +94,4 @@ export function retroSection(project, { read, now = Date.now() }) {
     } catch (e) { f.problems.push(oneLine(e)); }
   }
   return panel('Delivery retrospective', `${howLink(project.key, 'improvements', 'delivery-retrospective')}${problems(f.problems)}<dl class="opt-facts">${rows.map(([dt, dd]) => `<dt>${dt}</dt><dd>${dd}</dd>`).join('')}</dl>${proposals}`, 'imp-card imp-retro');
-}
-
-function safeName(dir) {
-  try { return manifestName(dir); } catch { return 'hornbook.json'; }
 }

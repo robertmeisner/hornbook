@@ -49,8 +49,12 @@ export const markdown = (key, text) => renderMarkdown(text, { docs: { files: new
 export const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexOf('<p>', 3) < 0 ? html.slice(3, -5) : html);
 // One acceptance criterion as a list item with its checked or open mark; `body` replaces its rendered text.
 export const criterionLine = (key, item, body = unwrap(markdown(key, item.text))) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${body}</li>`;
-// DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs).
-export const howLink = (key, page, anchor) => `<a class="how-link" href="/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}">How this works</a>`;
+// DH-1259: the sidebar's view order (src/ui-shell.mjs); DH-1846: Help's cards and the Manual's page list follow it.
+export const NAV_ORDER = ['overview', 'tasks', 'pipeline', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
+// DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs). DH-1846: it shows a quiet
+// "?", and its accessible name and tooltip say How this works.
+export const manualHref = (key, page, anchor) => `/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
+export const howLink = (key, page, anchor) => `<a class="how-link" href="${manualHref(key, page, anchor)}" aria-label="How this works" title="How this works">?</a>`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
 // DH-1880: the shared parts the shell styles from tokens alone (docs/designs/ui-design-system.md, Parts). A panel with
 // its heading around trusted markup; a short uppercase label; a row of tabs, `items` as [href, text] pairs, the one

@@ -242,7 +242,6 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
     : needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.');
   // DH-1687: the whole Overview is its live part.
   return `<div data-live="overview"><h1>Overview</h1>${how('overview')}
-<p class="lead">Decisions, ${all ? 'a summary per project' : 'tasks per stage'}, active runs and work done in the last 24 hours.</p>
 ${problems(unread)}<section class="panel ov-needs" id="needs-you">${needsHtml}</section>
 ${all ? summary : readable.map((p, i) => stageRow(p, lists[i]) + flowRow(flows[i])).join('')}
 ${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`

@@ -84,7 +84,7 @@ test('a record page keeps its crumb line as its one breadcrumb and its tab names
   assert.equal(record.split('class="crumb"').length, 2, 'the crumb line stays, the only one');
   assert.equal(titleOf(record), 'my-flow · Workflows · shop — Hornbook');
   // A Documents crumb ends in a How this works link, which is not the record.
-  const doc = render('docs', '<p class="crumb"><a href="/p/shop/docs">Documents</a> / docs/guide.md<a class="how-link" href="/p/shop/manual/documents#a-document">How this works</a></p>');
+  const doc = render('docs', '<p class="crumb"><a href="/p/shop/docs">Documents</a> / docs/guide.md<a class="how-link" href="/p/shop/manual/documents#a-document" aria-label="How this works" title="How this works">?</a></p>');
   assert.equal(titleOf(doc), 'docs/guide.md · Documents · shop — Hornbook');
   const view = render('workflows', '<h1>Workflows</h1>');
   const trail = /<p class="breadcrumb">([\s\S]*?)<\/p>/.exec(barOf(view))?.[1] ?? '';

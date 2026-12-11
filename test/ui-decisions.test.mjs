@@ -226,15 +226,15 @@ test('fold: of 30 decisions 8 show, the rest in a closed Show 22 more toggle', a
   assert.ok(!html.includes('<details class="more" open'), 'the toggle is closed');
 });
 
-// DH-1728 replaced the Ledger toggle: the page shows no ledger revision, and Help states the revision rule.
-test('lead: one plain line with no read-when-started text, no ledger revision on the page, and the revision rule in Help', async () => {
+// DH-1728 replaced the Ledger toggle: the page shows no ledger revision, and Help states the revision rule. DH-1846 moved
+// the lead into the manual's Decisions page.
+test('title: no lead, no read-when-started text, no ledger revision on the page, and the revision rule in Help', async () => {
   const html = await decisionsView(many());
-  const lead = /<p class="lead">([^<]*)<\/p>/.exec(html);
-  assert.ok(lead, 'the lead is one plain line');
+  assert.ok(!html.includes('<p class="lead">'), 'the page opens with its content, no lead');
   assert.ok(!html.includes('read when this page started'), 'no read-when-started text');
   assert.ok(!html.includes('abc123def456') && !html.includes('ledger-more'), 'no ledger revision or Ledger toggle on the page');
   assert.match(DECISIONS_VIEW.help, /reads one ledger revision and checks for a newer one every minute/, 'Help names the revision rule');
-  assert.equal(html.split('class="how-link"').length - 1, 1, 'one How this works link');
+  assert.equal(html.split('class="how-link"').length - 1, 1, 'one "?" link');
 });
 
 test('DH-1377: the list fills the content width while the single decision keeps the capped .detail', async () => {

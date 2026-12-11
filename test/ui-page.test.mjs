@@ -125,7 +125,7 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   const landing = await readPage(url);
   assert.match(landing, /<h1>Overview<\/h1>/, 'the page opens on the project Overview');
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
-  assert.match(body, /<h1>Tasks<\/h1><a class="how-link" href="\/p\/shop\/manual\/tasks#stage-columns">How this works<\/a>\n<p class="lead">Every task of shop /, 'the project Tasks board has its address');
+  assert.match(body, /<h1>Tasks<\/h1><a class="how-link" href="\/p\/shop\/manual\/tasks#stage-columns" aria-label="How this works" title="How this works">\?<\/a>\n<details class="ledger-more">/, 'the project Tasks board has its address, with no lead (DH-1846)');
   assert.equal((body.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project has its Project switcher');
   assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the task card selects the task (DH-1441)');
   // DH-1259: the nav reads Tasks, Documents and Metrics; Help moved to the sidebar footer.
@@ -410,7 +410,8 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   assert.equal(said['DH-3'], 'waits on human:robert for PO approval', 'the refined task waits for PO approval');
   // DH-1320: a decision item is one sentence naming the task, the question and who answers it.
   assert.equal(said['DH-4'], 'waits on human:robert for a decision: Material-Question-Marker', 'the decision card is one plain sentence');
-  assert.match(body, /<p class="lead">[^<]*decisions happen in chat/, 'the page says decisions happen in chat');
+  // DH-1846: the manual's Stage columns section, not a lead on the page, says decisions happen in chat.
+  assert.ok(!body.includes('<p class="lead">'), 'the board opens with its content');
   // DH-1320: the instruction meant for agents is not on the Tasks board, list or task page.
   for (const route of ['/p/shop/tasks', '/p/shop/tasks?layout=list', '/p/shop/task/DH-4']) {
     const page = await readAt(new URL(route, url).toString());
@@ -642,7 +643,7 @@ test('no --project carries the current folder', async (t) => {
   const url = await pageUrl(out);
   assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
   const body = await readAt(new URL('/p/cwd-project/tasks', url).toString());
-  assert.ok(body.includes('<h1>Tasks</h1><a class="how-link" href="/p/cwd-project/manual/tasks#stage-columns">How this works</a>\n<p class="lead">Every task of cwd-project '), 'the current folder is the project');
+  assert.ok(body.includes('<h1>Tasks</h1><a class="how-link" href="/p/cwd-project/manual/tasks#stage-columns" aria-label="How this works" title="How this works">?</a>\n<details class="ledger-more">') && body.includes('<title>Tasks · cwd-project '), 'the current folder is the project');
   assert.ok(body.includes('/p/cwd-project/tasks?task=DH-1'));
   assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
   signals.emit('SIGINT');

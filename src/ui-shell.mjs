@@ -2,7 +2,7 @@
 // mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page address, Help and
 // the console link, and a top bar with the breadcrumb and live counters.
 import { BRAND_MARK } from './ui-brand-mark.mjs';
-import { dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
+import { NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
@@ -214,6 +214,15 @@ h3{font-size:var(--text-md)}
 .tab[aria-current=page]{color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
 .task-link{font-size:var(--text-sm);font-weight:var(--weight-strong)}
 .lead{color:var(--muted);margin:0 0 22px}
+/* DH-1463, DH-1846: a section's manual link (howLink) is one quiet round "?" that follows its heading as a sibling, so the
+   heading shrinks to its text and the mark sits beside it; the task pane's title keeps its line clamp and the mark takes
+   the next row of its header. */
+.how-link{display:inline-flex;flex:none;align-items:center;justify-content:center;width:1.6em;height:1.6em;margin-left:var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius-pill);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1;letter-spacing:0;white-space:nowrap;text-decoration:none;vertical-align:middle}
+.how-link:hover{border-color:var(--accent);color:var(--accent)}
+:is(h1,h2,h3):not(.pane-title):has(+.how-link){display:inline-block}
+.pane-head>.how-link{margin-left:0;align-self:flex-start}
+.panel:has(>h2:first-child+.how-link){flex-flow:row wrap;align-items:baseline}
+.panel:has(>h2:first-child+.how-link)>:not(h2:first-child,.how-link){flex-basis:100%;min-width:0}
 .crumb{font-size:var(--text-sm);color:var(--muted);margin:0 0 14px}
 .crumb a{text-decoration:none;font-weight:var(--weight-strong)}
 .needs-you{margin:0 0 28px;padding:18px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
@@ -357,10 +366,9 @@ function switcher(projects, current, view, views, all) {
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
-// DH-1259: the nav reads in the mockup order; any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
+// DH-1259: the nav reads in the mockup order (NAV_ORDER, src/ui-components.mjs); any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
 // On All projects the Overview links `/overview` and every other entry the first named project.
-const NAV_ORDER = ['overview', 'tasks', 'pipeline', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 function nav(views, view, key, all) {

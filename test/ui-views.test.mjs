@@ -14,6 +14,7 @@ import { REGISTERED } from '../src/ui-views.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { buildViews } from '../src/ui-views.mjs';
+import { NAV_ORDER } from '../src/ui-components.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -101,13 +102,15 @@ test('a view passed to openUi gets its nav link, its route inside the shell and 
   assert.equal((await page.get('/p/shop/fixture/extra')).status, 404, 'a path the view does not own is not found');
 });
 
-test('Help lists the view sentence after Documents and before Help, and load ran once per project', async (t) => {
+// DH-1846: Help's cards follow the sidebar, then a view the sidebar does not list, then the Manual; Help has no card.
+test('Help lists the view sentence after the sidebar views and before the Manual, and load ran once per project', async (t) => {
   const { view, loaded } = fixtureView();
   const page = await start(t, [view]);
   const help = (await page.get('/p/shop/help')).body;
   const at = (text) => help.indexOf(text);
   assert.ok(at('<strong>Tasks</strong> opens') > 0 && at('<strong>Tasks</strong> opens') < at('<strong>Documents</strong> lists'), 'built-in sentences keep their order');
-  assert.ok(at('<strong>Documents</strong> lists') < at(HELP) && at(HELP) < at('<strong>Help</strong> is this view.'), 'the fixture sentence sits between Documents and Help');
+  assert.ok(at('<strong>Documents</strong> lists') < at('<strong>Improvements</strong>') && at('<strong>Improvements</strong>') < at(HELP) && at(HELP) < at('<strong>Manual</strong> explains'), 'the fixture sentence sits after the sidebar views and before the Manual');
+  assert.ok(!help.includes('<strong>Help</strong> is this view.'), 'Help draws no card about itself');
   assert.ok(help.includes("<strong>Documents</strong> lists the project's committed reference Markdown, leaving out task- and issue-bound documents, and searches all of it, read-only.</p>"), 'the Documents sentence is unchanged in its card (DH-1395 text, DH-1478)');
   assert.deepEqual(loaded, ['shop'], 'load ran once for the one project, at start');
   await page.get('/p/shop/fixture');
@@ -119,13 +122,19 @@ test('Help lists the view sentence after Documents and before Help, and load ran
 const cardsOf = (body) => [...body.matchAll(/<article class="help-card">([\s\S]*?)<\/article>/g)].map((m) => m[1]);
 const wordsOf = (html) => html.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
 const outsideFold = (card) => card.replace(/<details[\s\S]*?<\/details>/g, '');
+// The card of view `id`: the one whose title links the view.
+const cardFor = (cards, id) => cards.find((c) => c.includes(`href="/p/shop/${id}"`)) ?? '';
+// The views in Help's card order (DH-1846): the sidebar's, then any other by label, then the Manual; Help has none.
+const helpOrder = (views) => [...NAV_ORDER.map((id) => views.find((v) => v.id === id)),
+  ...views.filter((v) => ![...NAV_ORDER, 'manual', 'help'].includes(v.id)).sort((a, b) => a.label.localeCompare(b.label)),
+  views.find((v) => v.id === 'manual')];
 
-test('Help shows one card per view, in registered order, with its icon, label and link (DH-1478)', async (t) => {
+test('Help shows one card per view but Help, in sidebar order, with its icon, label and link (DH-1478, DH-1846)', async (t) => {
   const { view } = fixtureView();
   const page = await start(t, [view]);
   const cards = cardsOf((await page.get('/p/shop/help')).body);
-  const views = buildViews([view]);
-  assert.equal(cards.length, views.length, 'exactly one card per registered view plus the fixture');
+  const views = helpOrder(buildViews([view]));
+  assert.equal(cards.length, views.length, 'exactly one card per registered view but Help, plus the fixture');
   views.forEach((v, n) => {
     assert.ok(cards[n].includes(v.icon), `card ${n + 1} carries the ${v.id} icon`);
     assert.match(cards[n], new RegExp(`<h3>.*${v.label}`), `card ${n + 1} is headed by the ${v.id} label`);
@@ -145,13 +154,14 @@ test('a view card shows help of at most 80 words whole and folds a longer one af
   for (const card of cards) {
     for (const [, para] of outsideFold(card).matchAll(/<p>([\s\S]*?)<\/p>/g)) assert.ok(wordsOf(para) <= 80, `a card paragraph outside a fold has at most 80 words: ${para.slice(0, 60)}`);
   }
-  const long = cards[views.findIndex((v) => v.id === 'long')] ?? '';
+  const long = cardFor(cards, 'long');
   assert.ok(outsideFold(long).includes(`<p>${first}</p>`), 'the first sentence is in the card');
   const fold = /<details class="more"><summary>More<\/summary>([\s\S]*?)<\/details>/.exec(long)?.[1] ?? '';
   assert.ok(fold.includes(second) && fold.includes(third), 'the other two sentences are inside the fold');
   assert.ok(!outsideFold(long).includes('Second-Sentence-Marker') && !outsideFold(long).includes('Third-Sentence-Marker'), 'and not outside it');
-  views.forEach((v, n) => {
-    if (wordsOf(v.help) <= 80) assert.ok(!cards[n].includes('<details') && cards[n].includes(v.help), `the ${v.id} card shows its help whole, unfolded`);
+  views.filter((v) => v.id !== 'help').forEach((v) => {
+    const card = cardFor(cards, v.id);
+    if (wordsOf(v.help) <= 80) assert.ok(!card.includes('<details') && card.includes(v.help), `the ${v.id} card shows its help whole, unfolded`);
   });
 });
 
@@ -169,13 +179,12 @@ test('a view card links the manual page its view declares, and the Manual card h
   const { view } = fixtureView({ manual: 'index' });
   const page = await start(t, [view]);
   const cards = cardsOf((await page.get('/p/shop/help')).body);
-  const views = buildViews([view]);
-  const fixture = cards[views.findIndex((v) => v.id === 'fixture')] ?? '';
+  const fixture = cardFor(cards, 'fixture');
   // The link names the page's title heading (`# The hb ui manual`), so every How this works link names a heading.
-  assert.match(fixture, /<a class="how-link" href="\/p\/shop\/manual\/index#the-hb-ui-manual">How this works<\/a>/, 'the fixture card links its manual page at its title');
-  const manual = cards[views.findIndex((v) => v.id === 'manual')] ?? '';
+  assert.match(fixture, /<a class="how-link" href="\/p\/shop\/manual\/index#the-hb-ui-manual" aria-label="How this works" title="How this works">\?<\/a>/, 'the fixture card links its manual page at its title');
+  const manual = cardFor(cards, 'manual');
   assert.equal((manual.match(/href="\/p\/shop\/manual[/"]/g) ?? []).length, 1, 'the Manual card links only its own view');
-  assert.ok(!manual.includes('how-link'), 'the Manual card carries no How this works link');
+  assert.ok(!manual.includes('how-link'), 'the Manual card carries no "?" link');
 });
 
 // Runs openUi with these views and returns the error it rejects with. A page that starts instead is stopped and
@@ -207,8 +216,9 @@ test('openUi refuses an id the page already uses and a view without an id or a l
   assert.match((await refusal([fixtureView({ label: '' }).view]))?.message ?? 'started', /nonempty label/);
 });
 
-// DH-1471: each index page leads with one short sentence saying what it is for; what a lead used to say about its data
-// sources, read times and read-only nature is in the view's Help sentence. Metrics and Setup get readers that answer.
+// DH-1471: what a lead used to say about its data sources, read times and read-only nature is in the view's Help
+// sentence. DH-1846: the one-sentence purpose left too, into the view's manual page, so an index page has no lead at
+// all. Metrics and Setup get readers that answer.
 const INDEX = ['overview', 'tasks', 'workflows', 'docs', 'metrics', 'decisions', 'improvements', 'setup'];
 const WORKING = {
   metrics: async () => ({ schemaVersion: 2, measures: {}, projects: [] }),
@@ -223,17 +233,15 @@ const MOVED = {
   decisions: ["approvals and acceptances are on each task's page"],
 };
 
-test('every index page leads with one sentence of at most 120 characters, and no title names the project', async (t) => {
+test('no index page has a lead, what moved to Help is in its Help sentence, and no title names the project', async (t) => {
   const page = await start(t, [], WORKING);
   for (const id of INDEX) {
     const res = await page.get(`/p/shop/${id}`);
     assert.equal(res.status, 200, `${id} answers`);
-    const lead = /<p class="lead">([\s\S]*?)<\/p>/.exec(res.body)?.[1];
-    assert.ok(lead !== undefined, `${id} has a lead`);
-    const text = plain(lead);
-    assert.ok(text.length <= 120, `${id}: the lead is at most 120 characters: ${text}`);
-    assert.match(text, /^[^.!?]+[.!?]$/, `${id}: the lead is one sentence: ${text}`);
-    for (const moved of MOVED[id] ?? []) assert.ok(!text.includes(plain(moved)), `${id}: the lead no longer says "${moved}"`);
+    const main = /<main class="main">([\s\S]*)<\/main>/.exec(res.body)?.[1] ?? '';
+    assert.ok(!main.includes('<p class="lead">'), `${id} has no lead`);
+    const help = plain(REGISTERED.find((v) => v.id === id).help);
+    for (const moved of MOVED[id] ?? []) assert.ok(help.includes(plain(moved)), `${id}: its Help sentence says "${moved}"`);
     const h1 = /<h1>[\s\S]*?<\/h1>/.exec(res.body)?.[0] ?? '';
     if (id === 'workflows' || id === 'decisions') assert.ok(h1 && !h1.includes('shop'), `${id}: the title does not name the project: ${h1}`);
   }

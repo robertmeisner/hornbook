@@ -395,7 +395,6 @@ export function improvementsView(project, deps) {
   const loaded = load(project, ctx);
   const { log, list, j, runs, known } = loaded;
   return `<h1>Improvements</h1>${ctx.how('improvements')}
-<p class="lead">What the harness tried, measured and suggested.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
 <div class="detail wide">${summaryRow(loaded)}${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div>${retroSection(project, deps)}</div>`;
 }

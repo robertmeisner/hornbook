@@ -3,7 +3,7 @@
 // and the checkout commands.
 import fs from 'node:fs';
 import path from 'node:path';
-import { details, escapeHtml as escape, howLink, panel } from './ui-components.mjs';
+import { NAV_ORDER, details, escapeHtml as escape, howLink, manualHref, panel } from './ui-components.mjs';
 import { slug } from './ui-documents.mjs';
 import { MANUAL_DIR } from './ui-manual.mjs';
 import { CREDITS } from './ui-photos.mjs';
@@ -21,7 +21,7 @@ const HELP_COMMANDS = [
 // DH-1478: a view's help is shown whole up to this many words; a longer one shows its first sentence, the rest folded.
 const WHOLE_WORDS = 80;
 
-// The id of a manual page's title heading, so a card's How this works link names a heading; none for a missing page.
+// The id of a manual page's title heading, so a card's manual link names a heading; none for a missing page.
 function titleId(page) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(page)) return undefined;
   try {
@@ -39,10 +39,11 @@ function viewCard(key, view) {
   const at = end ? end.index + 1 : view.help.length;
   const rest = view.help.slice(at).trim();
   const manual = view.manual && view.id !== 'manual';
-  const link = manual ? howLink(key, view.manual, titleId(view.manual)) : '';
+  const anchor = manual ? titleId(view.manual) : undefined;
+  const link = manual ? howLink(key, view.manual, anchor) : '';
   // DH-1738: More is one short point per sentence, ending with a link into the view's manual page.
   const points = rest ? rest.split(/(?<=[.!?])\s+(?=[A-Z<])/).map((s) => `<li>${s}</li>`) : [];
-  if (points.length && link) points.push(`<li>${link.replace('>How this works<', '>More in the manual<')}</li>`);
+  if (points.length && link) points.push(`<li><a href="${manualHref(key, view.manual, anchor)}">More in the manual</a></li>`);
   return `<article class="help-card"><h3><a href="/p/${encodeURIComponent(key)}/${encodeURIComponent(view.id)}">${view.icon} ${escape(view.label)}</a>${link && ` ${link}`}</h3>
 <p>${view.help.slice(0, at)}</p>${points.length ? details('More', `<ul class="help-points">${points.join('')}</ul>`) : ''}</article>`;
 }
@@ -57,6 +58,11 @@ function photoCredits() {
   return `<details class="more photo-credits"><summary>Photos</summary><p>The photo behind each view's title is a free photo from Unsplash, used under the <a href="${escape(CREDITS.licenceUrl)}">${escape(CREDITS.licence)}</a>. ${escape(CREDITS.grade)}</p><ul>${photos.map(item).join('')}</ul></details>`;
 }
 
+// DH-1846: the view cards in the sidebar's order, a view the sidebar does not list after them by name, the Manual last;
+// Help has no card of its own, as it is the page itself.
+const rank = (v) => (v.id === 'manual' ? NAV_ORDER.length + 1 : NAV_ORDER.includes(v.id) ? NAV_ORDER.indexOf(v.id) : NAV_ORDER.length);
+const cardOrder = (views) => views.filter((v) => v.id !== 'help').sort((a, b) => rank(a) - rank(b) || String(a.label).localeCompare(String(b.label)));
+
 function helpPane({ project, named, views }) {
   const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
@@ -65,7 +71,7 @@ function helpPane({ project, named, views }) {
 <p>New to this page? The <a href="/p/${encodeURIComponent(project.key)}/manual">manual</a> explains each part of it and defines the words it uses in a glossary.</p>
 <h2>What each view shows</h2>
 <section class="help-grid">
-${views.map((view) => viewCard(project.key, view)).join('\n')}
+${cardOrder(views).map((view) => viewCard(project.key, view)).join('\n')}
 <p class="help-wide">The <strong>Archon console</strong> link starts the console if needed and opens it in a new tab; the <strong>Backlog board</strong> link (on a copy of the ledger) starts the board if needed and opens it in this tab; neither is embedded. The top bar's <strong>need you</strong> and <strong>running</strong> counters link the Overview's Needs you and Running now panels. The theme switch's <strong>Auto</strong>, the default, follows the computer's setting; in Green, links in the page are underlined.</p>
 ${panel('Project selection and links', `<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project; its first choice, All projects, opens the Overview of every named project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe, and a name two projects share is shown with its folder.</p>
 `, 'help-box')}

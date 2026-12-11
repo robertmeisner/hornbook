@@ -4,7 +4,7 @@
 
 This manual explains the hb ui page: what each view and panel shows, where its numbers come from and what you can do about them. It ships with hb, so it always describes the release you are running. The [glossary](glossary.md) defines the words the page and the manual use, such as [stage](glossary.md#stage), [gate](glossary.md#gate) and [lane](glossary.md#lane).
 
-A view or panel that has a section here carries a small "How this works" link beside its title; it opens that section.
+A view or panel that has a section here carries a small round "?" beside its title, named "How this works"; it opens that section.
 
 ## How to read a section
 
@@ -20,13 +20,13 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 
 - [Overview](overview.md): Needs you, the project summary, Running now, Done, last 24 hours and Quality and cost.
 - [Tasks](tasks.md): the stage columns and a task's page, section by section.
+- [Links](connections.md): the links diagram of the Tasks Links layout.
 - [Pipeline](pipeline.md): tasks per stage, the open lane and the reviewed tasks waiting at VERIFY.
-- [Decisions](decisions.md): the project's recorded decisions and one decision's page.
 - [Documents](documents.md): the index, search and a document.
-- [Help](help.md): the page's short guide.
+- [Decisions](decisions.md): the project's recorded decisions and one decision's page.
 - [Workflows](workflows.md): the run list, the run panel, the step graph, a run's page and its steps, the installed workflows, and how to read any workflow's graph and describe your own steps.
 - [Metrics](metrics.md): the model cohort, the headline tiles, the six-week trend, the build-time chart and the measure tables.
-- [Improvements](improvements.md): the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective.
-- [Connections](connections.md): the links diagram of the Tasks Links layout.
 - [Setup](setup.md): the release, accounts, components, models, settings and roles.
+- [Improvements](improvements.md): the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective.
+- [Help](help.md): the page's short guide.
 - [Glossary](glossary.md): the words the page uses, one short definition each.

@@ -235,8 +235,9 @@ test('the board makes one task read and one date read for 3 or 30 tasks, and a f
   assert.deepEqual(columns(body()).find((c) => c.stage === 'IDEA').ids, ['DH-1'], 'the cards still show');
 });
 
-// DH-1480 criterion 2: beside an open pane the stage row sits in one bordered box that scrolls sideways and says so.
-test('with a pane open the stage row sits in one scroll box carrying the hint, and the style lets the box scroll', async () => {
+// DH-1480 criterion 2: beside an open pane the stage row sits in one bordered box that scrolls sideways; DH-1846 moved
+// its "Scroll sideways for more stages" hint into the manual.
+test('with a pane open the stage row sits in one scroll box with no hint, and the style lets the box scroll', async () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
   const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
   const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'task', 'DH-2'], query: new URLSearchParams(), ctx: { now: NOW },
@@ -244,7 +245,7 @@ test('with a pane open the stage row sits in one scroll box carrying the hint, a
   assert.ok(body.includes('<article class="task-pane">'), 'the pane is open');
   assert.equal(body.split('class="stage-scroll"').length, 2, 'one scroll box');
   const box = /<div class="stage-scroll"[^>]*>([\s\S]*)<\/div>\n<article class="task-pane">/.exec(body)?.[1] ?? '';
-  assert.ok(box.includes('Scroll sideways for more stages'), 'the box carries the hint');
+  assert.ok(!box.includes('Scroll sideways for more stages') && !box.includes('stage-hint'), 'the box carries no hint; the manual says it');
   assert.match(box, /<div class="stage-board[^"]*">(?:<section class="stage-col[^"]*" data-stage="[^"]+"[^>]*>[\s\S]*?<\/section>){9}<\/div><\/div><\/div>$/, 'and holds the whole stage row, an empty Needs you drawing no column (DH-1840)');
   assert.match(TASKS_VIEW.style, /\.stage-scroll\{[^}]*min-width:0;[^}]*overflow-x:auto/, 'the page style lets the box shrink and scroll sideways');
 });

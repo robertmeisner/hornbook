@@ -82,8 +82,11 @@ export function laneRow(p, columns, all, now) {
 
 // The track hangs under its run row; the line into the running step flows, only when motion is welcome.
 // DH-1937: a step's bubble is absolute with no offsets: it opens right under its dot, out of the row's flow so no dot
-// moves, and its containing block lies outside the table's sideways scroll box, which therefore never clips it.
+// moves, and its containing block lies outside the table's sideways scroll box, which therefore never clips it. Outside
+// Green the reveal animation makes each panel its own stacking context, so the panel holding an open bubble rises above
+// the next, still under the sticky top bar (z-index 2; Green's bar is 1 and its panels need no lift).
 export const TRACK_STYLE = `
+:where(:root:not([data-theme=green])) .panel:has(.ov-tip[open]){position:relative;z-index:1}
 table.ov-table tr:has(+tr.ov-track)>td{border-bottom:0}
 table.ov-table tr.ov-track>td{padding-top:0}
 .ov-steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;row-gap:4px;font-size:var(--text-xs);color:var(--muted)}

@@ -34,7 +34,8 @@ async function overviewFile() {
 }
 
 // Runs in the drawn page: sets the theme, opens the last step's bubble, scrolls it to the window's middle and returns
-// whether it reaches below its panel and each point of it that another element covers.
+// whether it reaches below its panel, each point of it that another element covers, and whether the top bar stays over
+// that panel when it is scrolled under the bar.
 function lastBubble(theme) {
   const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   document.documentElement.dataset.theme = theme;
@@ -48,7 +49,12 @@ function lastBubble(theme) {
       const at = document.elementFromPoint(x, y);
       if (!box.contains(at)) covered.push(`${Math.round(x)},${Math.round(y)} under ${at?.localName}.${[...(at?.classList ?? [])].join('.')} in ${at?.closest('.panel')?.className ?? 'no panel'}`);
     }
-    return { steps: tips.length, open: tip.open, below: Math.round(r.bottom - panel.bottom), covered };
+    const seen = { steps: tips.length, open: tip.open, below: Math.round(r.bottom - panel.bottom), covered };
+    // The open bubble's panel scrolled under the sticky top bar stays under it; a spacer lets the page scroll that far.
+    const bar = document.querySelector('.topbar'), b = bar.getBoundingClientRect();
+    document.querySelector('.main').append(Object.assign(document.createElement('div'), { style: 'height:200vh' }));
+    scrollBy(0, tip.closest('.panel').getBoundingClientRect().top + 40 - b.bottom);
+    return frame().then(() => ({ ...seen, barOnTop: bar.contains(document.elementFromPoint(b.left + 8, (b.top + b.bottom) / 2)) }));
   });
 }
 
@@ -67,6 +73,7 @@ test('an open bubble below the Running now panel is drawn over the panels after 
     assert.equal(seen.steps, STEPS.length, `${width} ${theme}: the track shows every step`);
     assert.ok(seen.open, `${width} ${theme}: the bubble opened`);
     assert.ok(seen.below > 0, `${width} ${theme}: the bubble reaches ${seen.below} px below its panel, so a later panel could cover it`);
+    assert.ok(seen.barOnTop, `${width} ${theme}: the top bar stays over the panel scrolled under it`);
     if (seen.covered.length) failures.push(`${width} ${theme}: ${seen.covered.length} points covered, first ${seen.covered[0]}`);
   }
   assert.deepEqual(failures, [], 'no later panel paints over an open bubble');

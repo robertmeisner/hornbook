@@ -221,6 +221,9 @@ function pushLedger(f, files) {
   }
 }
 
+// A ledger update that concerns no listed item: a note and a receipt naming another branch.
+const OTHER_UPDATE = { 'note.txt': 'moved\n', 'receipts/DH-77/20260101T000000000Z-claim-aaaaaaaa.json': JSON.stringify({ type: 'claim', task: 'DH-77', branch: 'hb/other-77', baseline: 'main' }) };
+
 // origin's hb/backlog commit, or null.
 function remoteLedger(f) {
   const r = spawnSync('git', ['rev-parse', '-q', '--verify', 'refs/heads/hb/backlog'], { cwd: f.remote, encoding: 'utf8', windowsHide: true });
@@ -870,17 +873,16 @@ describe('hb clean refuses when the fetched ledger cannot be read', () => {
 describe("hb clean locks origin's backlog from the snapshot to the last deletion", () => {
   for (const backlog of [false, true]) {
     const label = backlog ? 'with a backlog' : 'without a backlog';
-    test(`(m) a ledger update committed before verification stops every removal, ${label}`, () => {
+    // DH-1892: the update names another branch only, so the recheck keeps nothing and every removal goes ahead.
+    test(`(m) a ledger update committed before verification that concerns no listed item lets every removal go ahead, ${label}`, () => {
       const f = runBranchFixture({ backlog });
       let updated;
-      const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => { updated = pushLedger(f, { 'note.txt': 'moved\n' }); } }));
+      const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => { updated = pushLedger(f, OTHER_UPDATE); } }));
       assert.equal(updated.status, 0, updated.stderr);
-      assert.deepEqual(r.removed, []);
-      assert.deepEqual(pairs(r.failed), ['branch hb/hornbook-task-1001', 'origin-branch hb/hornbook-task-1001']);
-      const moved = backlog ? /^origin's hb\/backlog moved since the snapshot \(expected [0-9a-f]{40}, found [0-9a-f]{40}\)$/ : /^origin's hb\/backlog moved since the snapshot \(expected none, found [0-9a-f]{40}\)$/;
-      for (const i of r.failed) assert.match(i.reason, moved, i.reason);
-      assert.ok(branchNames(f.project).has('hb/hornbook-task-1001'));
-      assert.ok(branchNames(f.remote).has('hb/hornbook-task-1001'));
+      assert.deepEqual(r.failed, []);
+      assert.deepEqual(pairs(r.removed), ['branch hb/hornbook-task-1001', 'origin-branch hb/hornbook-task-1001']);
+      assert.ok(!branchNames(f.project).has('hb/hornbook-task-1001'));
+      assert.ok(!branchNames(f.remote).has('hb/hornbook-task-1001'));
     });
 
     test(`(n) a ledger update attempted while the lock is held is rejected and removals proceed, ${label}`, () => {
@@ -951,17 +953,17 @@ describe('hb clean re-reads a URL origin from the listing to the first removal',
       assert.deepEqual(records(f), rec);
     });
 
-    test(`(r) a ledger pushed after the listing stops every removal, ${label}`, () => {
+    // DH-1892: the recheck reads the moved ledger, finds nothing that concerns a listed item, and re-reads against it.
+    test(`(r) a ledger pushed after the listing that concerns no listed item lets every removal go ahead, ${label}`, () => {
       const f = urlFixture({ backlog });
       let updated;
-      const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => { updated = pushLedger(f, { 'note.txt': 'moved\n' }); } }));
+      const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => { updated = pushLedger(f, OTHER_UPDATE); } }));
       assert.equal(updated.status, 0, updated.stderr);
-      assert.deepEqual(r.removed, []);
-      assert.deepEqual(pairs(r.failed), pairs(r.remove));
-      const moved = backlog ? /^origin's hb\/backlog moved since the snapshot \(expected [0-9a-f]{40}, found [0-9a-f]{40}\)$/ : /^origin's hb\/backlog moved since the snapshot \(expected none, found [0-9a-f]{40}\)$/;
-      for (const i of r.failed) assert.match(i.reason, moved, i.reason);
-      assert.ok(branchNames(f.project).has('hb/hornbook-task-1001'));
-      assert.ok(fs.existsSync(f.wt('W1')));
+      assert.deepEqual(r.failed, []);
+      assert.deepEqual(pairs(r.removed), pairs(r.remove));
+      assert.deepEqual(pairs(r.removed), ['branch hb/hornbook-task-1001', `worktree ${f.wt('W1')}`].sort());
+      assert.ok(!branchNames(f.project).has('hb/hornbook-task-1001'));
+      assert.ok(!fs.existsSync(f.wt('W1')));
     });
   }
 

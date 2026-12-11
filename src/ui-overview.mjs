@@ -7,14 +7,14 @@
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import fs from 'node:fs';
 import path from 'node:path';
-import { errorView, fold, listArgs } from './ui-backlog.mjs';
+import { errorView, listArgs } from './ui-backlog.mjs';
 import { MONTHS, STAGES, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { flowFacts, flowLines } from './flow-pace.mjs';
 import { runRecordReader } from './runs.mjs';
-import { RUN_HEADERS, runCells } from './ui-run-row.mjs';
+import { RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
 
 // The report's Needs you kinds as one short action line.
@@ -57,8 +57,9 @@ function startedCell(ms, why) {
   const zone = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value ?? '';
   return `<td><time datetime="${d.toISOString()}" title="${esc(`${day} ${d.getFullYear()}, ${time}:${two(d.getSeconds())} ${zone}`.trim())}">${day} ${time}</time></td>`;
 }
-const titleCell = (titles, id) => `<td class="ov-title">${esc(id ? titles.get(id) ?? '' : '')}</td>`;
-const workflowLink = (p, run, workflow) => `<a class="run-link" href="${runHref(p, run)}">${esc(workflow ?? 'unnamed workflow')}</a>`;
+// DH-1837: Task and Title are a run list's lead cells, its first line on a phone; the workflow reads its short name.
+const titleCell = (titles, id) => `<td class="ov-title run-lead">${esc(id ? titles.get(id) ?? '' : '')}</td>`;
+const workflowLink = (p, run, workflow) => runLink(runHref(p, run), workflow, idTitle(run));
 
 // The shared run row with the task's title after its Task cell; DH-1687: each row carries its unique data-key.
 const runRows = (p, listed, titles, now) => listed.map((r) => { const [task, ...rest] = runCells(p, r, now); return `<tr${keyOf('run', p.key, r.run)}>${task}${titleCell(titles, r.task)}${rest.join('')}</tr>`; });
@@ -124,7 +125,7 @@ function doneRows(p, titles, journal) {
   return (p.done ?? []).map((d) => {
     const b = found.get(d.id);
     const elapsed = b?.start != null ? duration(Date.parse(d.at) - b.start) : null;
-    return `<tr${keyOf('done', p.key, d.id)}><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
+    return `<tr${keyOf('done', p.key, d.id)}><td class="run-lead">${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
   });
 }
 
@@ -163,7 +164,7 @@ function reasonCell(reason) {
   return `<td class="ov-reason"><details><summary>${esc(cut)}…</summary><div class="ov-reason-full">${esc(text)}</div></details></td>`;
 }
 
-const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${keyOf('failed', p.key, a.run)}><td>${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
+const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true"></span>';
@@ -232,9 +233,9 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
 <p class="lead">Decisions, ${all ? 'a summary per project' : 'tasks per stage'}, active runs and work done in the last 24 hours.</p>
 ${problems(unread)}<section class="ov-panel ov-needs" id="needs-you">${needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.')}</section>
 ${all ? summary : readable.map((p, i) => stageRow(p, lists[i]) + flowRow(flows[i])).join('')}
-<section class="ov-panel ov-running" id="running-now">${active.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${active.length ? scroll(table('ov-table', RUNNING_COLUMNS, active.join(''))) : ''}`
+<section class="ov-panel ov-running" id="running-now">${active.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${active.length ? runList('ov-table', RUNNING_COLUMNS, active, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
     : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>
-<section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? fold(done, (html) => scroll(table('ov-table', COLUMNS, html))) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${fold(failed, (html) => scroll(table('ov-table ov-failed-table', FAILED_COLUMNS, html)))}` : ''}</section>
+<section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div>`;
 }
 
@@ -292,6 +293,7 @@ table.ov-table td.ov-title{min-width:9em}
 @media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:12px}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .badge.ov-failed-badge{background:var(--trouble-bg);color:var(--trouble-text)}
 table.ov-table tr.ov-failed>td:first-child{box-shadow:inset 3px 0 0 var(--trouble)}
+@media (max-width:760px){table.ov-table tr.ov-failed{box-shadow:inset 3px 0 0 var(--trouble)}table.ov-table tr.ov-failed>td:first-child{box-shadow:none}}
 table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-reason summary{cursor:pointer}
 .ov-reason-full{margin-top:4px;white-space:pre-wrap;color:var(--muted)}

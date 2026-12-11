@@ -21,7 +21,8 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 ## How it moves
 
-- The colour fields drift by the clock, so a reload keeps their place.
+- The colour fields drift by the clock, so a reload keeps their place unless the page rested.
+- The page rests after a minute without use, or at once when its window is not in front: the drift, the streaks, the pulses, the waiting bars and the scroll motion stand still where they are, so the graphics card goes quiet. The next mouse move, key, touch or wheel turn, or the window coming back in front, wakes the page and everything goes on from where it stopped. The counting clocks and the live updates keep going while it rests.
 - In a browser with scroll timelines, scrolling moves the page. A chroma line under the top bar fills, and the title photo sinks and blurs away. The title splits into colour fringes as it leaves, the colours travel the spectrum, and cards and panels come into focus as they enter.
 - A browser without scroll timelines shows the same look without the scroll motion.
 - A system set to reduced motion (`prefers-reduced-motion: reduce`) stops every animation: the drift, the streaks and the scroll motion stand still, as the [signs of work happening now](ui-signs.md) do.

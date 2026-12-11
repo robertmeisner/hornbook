@@ -294,7 +294,7 @@ test('the narrow board starts on the selected task stage, else Needs you, With a
   assert.deepEqual(start(fake(tasks.slice(1)).body()), { current: ['READY'], shown: ['READY'], picked: true }, 'else the first stage holding a task');
 });
 
-// DH-1685: a task's run in progress, as Archon's run list gives it (ctx.ownRuns), started 3m 05s before NOW.
+// DH-1685: a task's run in progress, as Archon's run list gives it (ctx.ownRuns), started 3 min 05 s before NOW.
 const STARTED = new Date(NOW - 185000).toISOString();
 const run = (id, workflow, step, extra = {}) => ({ id, status: 'running', workflow_name: workflow, current_step_name: step, started_at: STARTED, ...extra });
 const cardOf = (body, id) => columns(body).flatMap((c) => c.cards.split('</li>')).find((c) => c.includes(`>${id}</a>`));
@@ -303,7 +303,7 @@ test('a task whose build is running shows building · implement with a pulsing d
   const tasks = [{ id: 'DH-7', title: 'Build me', stage: 'IMPLEMENTING', ordinal: 7 }, { id: 'DH-8', title: 'Idle', stage: 'READY', ordinal: 8 }];
   const live = new Map([['DH-7', run('a1b2c3d4-run', 'hornbook-task', 'implement')]]);
   const body = fake(tasks).body({ live });
-  assert.ok(cardOf(body, 'DH-7').includes(`<a class="card-live" href="/p/shop/workflows/run/a1b2c3d4-run" title="Run a1b2c3d4-run"><span class="live-dot" aria-hidden="true"></span>building · implement <time class="ticking" datetime="${STARTED}">3m 05s</time></a>`), cardOf(body, 'DH-7'));
+  assert.ok(cardOf(body, 'DH-7').includes(`<a class="card-live" href="/p/shop/workflows/run/a1b2c3d4-run" title="Run a1b2c3d4-run"><span class="live-dot" aria-hidden="true"></span>building · implement <time class="ticking" datetime="${STARTED}">3 min 05 s</time></a>`), cardOf(body, 'DH-7'));
   assert.ok(!cardOf(body, 'DH-8').includes('card-live'), 'a task with no run shows no live line');
   assert.match(BOARD_STYLE, /\.stage-card \.card-live\{/, 'the board styles the live line');
 });

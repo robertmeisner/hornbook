@@ -22,6 +22,7 @@ import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
+import { movesLines, nextMoves } from './brief-moves.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -663,9 +664,16 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const optimisation = part(() => optimisationOf(read, now));
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
+  const flow = flowPart(read, now);
+  // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
+  const moves = part(() => nextMoves({
+    flow, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
+    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as,
+  }, { age: (since) => elapsed(since, now) }));
   return {
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
-    release, runs, lane, staleBranches, backlog, flow: flowPart(read, now), changed,
+    nextMoves: moves,
+    release, runs, lane, staleBranches, backlog, flow, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
     quota: part(() => {
@@ -848,6 +856,7 @@ export function briefText(result, now = new Date().toISOString()) {
   if (apps?.entries?.length > 3) lines.push(appsLine(apps));
   else if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
   if (result.you) section(lines, 'you', youRows(result.you));
+  if (result.nextMoves) lines.push(...movesLines(result.nextMoves));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor));
   section(lines, 'release', releaseRows(result.release));

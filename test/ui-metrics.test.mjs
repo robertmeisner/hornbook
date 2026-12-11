@@ -355,7 +355,7 @@ test('a request while the read is pending answers at once with a notice that fil
 });
 
 // DH-1686: the waiting place shows the sliding bar, a clock from the read's start and a countdown to the next look.
-test('a report read started 130 seconds ago shows the sliding bar, 2m 10s so far and the countdown to the next look', async (t) => {
+test('a report read started 130 seconds ago shows the sliding bar, 2 min 10 s so far and the countdown to the next look', async (t) => {
   const reader = heldReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
   const clock = { at: Date.parse('2026-12-01T15:00:00Z') };
   await withPage(t, reader, async ({ at }) => {
@@ -364,8 +364,8 @@ test('a report read started 130 seconds ago shows the sliding bar, 2m 10s so far
     const { body } = await fetchPage(at('/p/shop/metrics'));
     const place = /<div class="waiting" role="status">[\s\S]*?<\/div>/.exec(body)?.[0] ?? assert.fail(`no waiting place: ${body}`);
     assert.match(place, /<span class="waiting-bar" aria-hidden="true"><\/span>/, 'the sliding bar');
-    assert.match(place, /The report is being computed: <time class="ticking" datetime="2026-12-01T15:00:00\.000Z">2m 10s<\/time> so far/, 'the clock counts from the read\'s start');
-    assert.match(place, /this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/, 'the countdown to the next look');
+    assert.match(place, /The report is being computed: <time class="ticking" datetime="2026-12-01T15:00:00\.000Z">2 min 10 s<\/time> so far/, 'the clock counts from the read\'s start');
+    assert.match(place, /this page looks again in <time class="countdown" datetime="PT5S">5 s<\/time>/, 'the countdown to the next look');
     assert.ok(!body.includes('http-equiv="refresh"'), 'DH-1748: the page no longer reloads; its script looks again every 5 seconds');
     assert.match(body, /<script id="live-clocks">/, 'the page carries the script that moves the clock and the countdown');
     reader.release();
@@ -621,7 +621,7 @@ test('dashboard comparison: the provider view by effort, a pending read leaves t
   await withPage(t, dashReader(() => gate.then(providerReport)), async ({ at }) => {
     const { body } = await ready(at('/p/shop/metrics'));
     // DH-1748: the pending comparison is a marked part with no reload tag; the finished report gives it a usual time.
-    assert.match(body, /<div id="metrics-compare" data-pending><section class="dash-panel compare"><h3>Model comparison<\/h3><div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="empty">The comparison is being computed \(usually about \d+ min\): <time class="ticking" [^>]*>[^<]*<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>/);
+    assert.match(body, /<div id="metrics-compare" data-pending><section class="dash-panel compare"><h3>Model comparison<\/h3><div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="empty">The comparison is being computed \(usually about \d+ min\): <time class="ticking" [^>]*>[^<]*<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5 s<\/time>/);
     assert.match(tile(body, 'Cost per task'), /\$7\.10/, 'the tiles render while the comparison is pending');
     assert.match(body, /class="line-chart"/);
     assert.match(body, /class="bar-chart"/);

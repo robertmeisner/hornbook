@@ -107,14 +107,14 @@ test('flow and time', () => {
   assert.match(build, /data-compressed/, 'the one step over half the wall time is compressed');
   assert.match(build, /class="axis-break"/, 'with an axis-break mark');
   assert.ok(!barOf(html, 'build').includes('axis-break'), 'which Flow does not draw');
-  assert.match(build, /<span class="dur">8m 00s<\/span>/, 'and its real duration as its label');
+  assert.match(build, /<span class="dur">8 min 00 s<\/span>/, 'and its real duration as its label');
   assert.ok(varOf(build, 'tw') < 80, 'its Time width is shorter than its share of the wall time');
   assert.ok(varOf(timeBarOf(time, 'finish'), 'tx') >= varOf(build, 'tx') + varOf(build, 'tw') - 0.01, 'a step starts at the end of the step it waited for');
   assert.match(timeBarOf(time, 'note'), /data-duration="none"/, 'a step with no duration is marked');
   assert.ok(varOf(timeBarOf(time, 'note'), 'tw') >= (pxOf(timeBarOf(time, 'note'), 'min') * 100) / trackOf(html, 'time'), 'and is as wide as its name needs');
   assert.equal(varOf(timeBarOf(time, 'note'), 'tx'), varOf(build, 'tx'), 'at its start, the end of its dependency');
   assert.ok(!timeBarOf(time, 'finish').includes('data-compressed'), 'other steps are not compressed');
-  assert.match(html, /wall time 10m 00s/, 'the wall time is the latest end in the schedule');
+  assert.match(html, /wall time 10 min 00 s/, 'the wall time is the latest end in the schedule');
   const even = renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run');
   assert.ok(!even.includes('data-compressed') && !even.includes('axis-break'), 'no step over half the wall time, no break');
 });
@@ -129,7 +129,7 @@ test('time to scale', () => {
   assert.ok(Math.abs(tw(chain, 'review') - 2 * tw(chain, 'fix')) <= 1, `review (${tw(chain, 'review')}%) is twice fix (${tw(chain, 'fix')}%)`);
   const implement = timeBarOf(timeOf(chain), 'implement');
   assert.match(implement, /class="axis-break"[^>]*>≈</, 'the long step carries the ≈ mark');
-  assert.match(implement, /<span class="dur">13m 30s<\/span>/, 'and its real time');
+  assert.match(implement, /<span class="dur">13 min 30 s<\/span>/, 'and its real time');
   assert.ok(tw(chain, 'implement') >= 2 * tw(chain, 'review') - 0.01, `implement (${tw(chain, 'implement')}%) is at least twice review (${tw(chain, 'review')}%)`);
   const close = renderFlow({ nodes: [step('ten', [], { durationMs: 10 * MIN }), step('nine', ['ten'], { durationMs: 9 * MIN })] }, 'run');
   assert.ok(tw(close, 'ten') <= (tw(close, 'nine') * 10) / 9 + 0.01, `the 10m bar (${tw(close, 'ten')}%) is never longer than it ran beside the 9m bar (${tw(close, 'nine')}%)`);
@@ -268,7 +268,7 @@ test('step card', () => {
   });
   const html = renderStepCard(g, 'risk-r1', { consoleUrl: 'http://127.0.0.1:9/', runId: 'run-1', stepHref: (id) => `?step=${id}` });
   const t = text(html);
-  for (const want of ['Reads the plan for risks.', 'opus, effort high', '2026-12-01 10:03:00 UTC', '1m 30s', '$0.2500', '1,540']) assert.ok(t.includes(want), `the card shows ${want}`);
+  for (const want of ['Reads the plan for risks.', 'opus, effort high', '2026-12-01 10:03:00 UTC', '1 min 30 s', '$0.2500', '1,540']) assert.ok(t.includes(want), `the card shows ${want}`);
   assert.deepEqual(listed(html, 'waited'), ['write-r1'], 'the steps it waited for');
   assert.deepEqual(listed(html, 'beside'), ['structure-r1'], 'the steps of its Flow level');
   assert.deepEqual(listed(html, 'led'), ['merge-r1'], 'the steps that waited for it');
@@ -321,10 +321,10 @@ const settledRun = () => ({ nodes: [
 test('header', () => {
   const t = text(renderRunHeader(settledRun(), { wallMs: 21 * MIN }));
   assert.ok(t.startsWith('settled in round 2'), t);
-  const at = ['Wall time 21m 00s', 'Model time 30m 00s', 'Cost $2.00', 'Time saved 10m 00s'].map((s) => t.indexOf(s));
+  const at = ['Wall time 21 min 00 s', 'Model time 30 min 00 s', 'Cost $2.00', 'Time saved 10 min 00 s'].map((s) => t.indexOf(s));
   assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `wall time, model time, cost and time saved in order: ${t}`);
   const own = text(renderRunHeader(settledRun()));
-  assert.ok(own.includes('Wall time 16m 00s') && own.includes('Time saved 15m 00s'), 'with no wallMs the chart wall time counts');
+  assert.ok(own.includes('Wall time 16 min 00 s') && own.includes('Time saved 15 min 00 s'), 'with no wallMs the chart wall time counts');
   const failed = settledRun();
   Object.assign(failed.nodes[4], { state: 'failed', reason: 'GATE FAILED: no criteria' });
   const f = text(renderRunHeader(failed, { wallMs: 40 * MIN }));
@@ -346,7 +346,7 @@ test('time block', () => {
   const html = renderTimeBlock({ nodes });
   assert.match(html, /Where the time went/);
   const lanes = [...html.matchAll(/<li data-lane="([^"]+)">[\s\S]*?<span class="lt-time">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(lanes, [['Prepare', '1m 00s'], ['Writer', '3m 00s'], ['Check', '17m 00s']], 'time per lane');
+  assert.deepEqual(lanes, [['Prepare', '1 min 00 s'], ['Writer', '3 min 00 s'], ['Check', '17 min 00 s']], 'time per lane');
   const lead = [...html.matchAll(/<p class="time-lead">([^<]*)<\/p>/g)].map((m) => m[1]);
   assert.equal(lead.length, 1, 'one line names the lane');
   assert.match(lead[0], /^Check took 81% /);

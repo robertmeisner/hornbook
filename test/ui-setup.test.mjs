@@ -561,7 +561,7 @@ test('pending doctor places: the top line and each place that waits for hb docto
     clock.at += 42_000;
     const body = main((await get(at('/p/shop/setup'))).body);
     const places = body.match(/<div class="waiting" role="status">[\s\S]*?<\/div>/g) ?? [];
-    const sign = /^<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="note">[^<]*: <time class="ticking" datetime="2026-12-10T09:00:00\.000Z">42s<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5s<\/time>\.<\/p><\/div>$/;
+    const sign = /^<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="note">[^<]*: <time class="ticking" datetime="2026-12-10T09:00:00\.000Z">42 s<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5 s<\/time>\.<\/p><\/div>$/;
     assert.match(places[0] ?? '', /Some parts are still being computed/, `the top line comes first: ${body}`);
     for (const place of places) assert.match(place, sign, 'the sliding bar, the clock from the read\'s start and the countdown');
     assert.match(partOf(body, 'profiles'), /<p class="part-def">[^<]*<\/p><div class="waiting"[^>]*>[\s\S]*?hb doctor is being computed/, 'the Run profiles place');

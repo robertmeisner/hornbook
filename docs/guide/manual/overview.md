@@ -26,7 +26,7 @@ Open the task's link to read what is asked, then give your answer in the chat wi
 
 ### What it shows
 
-One row per workflow run in progress: the task, the workflow, the current step and how long it has run; a paused run is listed too, marked Paused. With nothing running the panel is one line.
+One row per workflow run in progress, drawn as the same row as the Workflows list and a task's Workflow runs: the task and its title, the workflow (hover it for the run id), its state sign, the current step, when it started and how long it has run; a paused run is listed too, its state Paused. When reads as relative time, such as `9 min ago`; hover it for the exact time, such as `Started 9 Dec 2026, 04:10 UTC`. Elapsed reads as `45 s`, `9 min 35 s` or `1 h 05 min`. With nothing running the panel is one line.
 
 ### The rule
 

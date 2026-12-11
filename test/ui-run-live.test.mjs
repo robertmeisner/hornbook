@@ -65,7 +65,7 @@ test('live states without the console', async (t) => {
   assert.deepEqual(reads, [ID], 'the page reads the run once from Archon');
   const panel = panelOf(body);
   assert.ok(panel.includes('<dt>Current step</dt><dd>implement</dd>'), 'the panel names the running step');
-  assert.match(panel, /<li data-step="implement">[\s\S]*?<span class="t-time">4m 00s<\/span><\/li>/, 'the running step has run 4 minutes');
+  assert.match(panel, /<li data-step="implement">[\s\S]*?<span class="t-time">4 min 00 s<\/span><\/li>/, 'the running step has run 4 minutes');
   assert.ok(!body.includes('No console is running'), 'no console note');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });

@@ -6,12 +6,14 @@
 // (src/ui-workflows.mjs) and imports nothing from that file, which imports its helpers from here.
 import { bar as fillBar, escapeHtml as esc, newTab, sign, signIcon, signOf } from './ui-components.mjs';
 
+// DH-1766: one duration form on every page: '45 s', '9 min 35 s', '1 h 05 min'. The page's counting clock (src/ui-shell.mjs)
+// runs this function's own source, so it stays self-contained.
 export function duration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return null;
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
-  return m < 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
 }
 export const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
 
@@ -491,9 +493,10 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .fl-level{margin:0 0 8px}.fl-bracket{padding:2px 0 2px 10px;border-left:2px solid;border-image:linear-gradient(to bottom,var(--chroma-1),var(--chroma-3)) 1}
 .fl-note{display:block;margin:0 0 2px;font-size:12px;color:var(--muted)}
 .fl-beside{display:flex;flex-wrap:wrap;gap:6px}
-.fl-step{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border:1px solid var(--glass-line);border-radius:8px;background:var(--glass-2);color:var(--text);font-size:13px;text-decoration:none}
+.fl-step{position:relative;overflow:hidden;display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:4px 10px;border:1px solid var(--glass-line);border-radius:8px;background:var(--glass-2);color:var(--text);font-size:13px;text-decoration:none}
 .fl-step.hot{background:var(--bad-step);border-color:var(--bad)}
 .fl-step .name{font-family:var(--font-mono);font-weight:650}.fl-step .dur{color:var(--muted);font-variant-numeric:tabular-nums}
+.fl-step .st-word,.fl-step .dur{white-space:nowrap}
 .fl-step.fl-quiet{padding:1px 8px;font-size:12px;background:none;color:var(--muted)}.fl-quiet .name{font-weight:400}
 :is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-ai{border-left:4px solid var(--accent)}
 :is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-person{border-left:4px solid var(--ok)}

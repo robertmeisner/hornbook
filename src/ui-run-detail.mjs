@@ -10,23 +10,13 @@ import { archonBase } from './archon-home.mjs';
 import { isInsideDir } from './evidence.mjs';
 import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, normalizeArchonStep, readArchonLog, readClaudeStep, resolveStepBinding } from './metrics-tools.mjs';
 import { checkoutOf } from './report.mjs';
-import { chip, escapeHtml as esc, howLink, table } from './ui-components.mjs';
+import { ago, chip, dash, escapeHtml as esc, howLink, table } from './ui-components.mjs';
 import { bareFileName } from './util.mjs';
 
 export const DETAIL_LIMITS = { entries: 2000, text: 20000, files: 2000, fileBytes: 4 << 20, depth: 64 };
 const object = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const label = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
 const stampOf = (v) => { const ms = typeof v === 'number' ? v : Date.parse(v); return Number.isFinite(ms) ? ms : null; };
-// DH-1322: an empty value is a dash with its reason on hover, and a time is relative with the full time on hover.
-// shortcut: local to the Workflows and run pages until DH-1319's shared helpers land in ui-components.mjs, then use those.
-export const dash = (reason) => `<span class="dash" title="${esc(reason)}">—</span>`;
-export function ago(at, nowMs) {
-  const ms = Date.parse(at);
-  if (!Number.isFinite(ms)) return dash('no time recorded');
-  const min = Math.max(0, Math.floor((nowMs - ms) / 60000));
-  const text = min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`;
-  return `<span class="ago" title="${new Date(ms).toISOString()}">${text}</span>`;
-}
 
 // ---- the run's recorded sources ----
 
@@ -459,7 +449,7 @@ const lead = (f) => (/transcript|summary/i.test(path.basename(f.rel)) ? 0 : 1);
 function artifactsSection(project, id, listing, named, now) {
   const rows = [...listing.files.values()].sort((a, b) => lead(a) - lead(b)).map((f) => {
     const step = named.get(f.rel);
-    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now)}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
+    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now, 'Modified')}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
   });
   for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
   const list = rows.length ? `<details class="artifacts-fold"><summary>${many(rows.length)} file${rows.length === 1 ? '' : 's'}</summary>${table('detail-artifacts', ['File', 'Size', 'Modified', 'Step'], rows.join(''))}</details>` : '<p class="muted">The artifacts folder is empty.</p>';
@@ -554,7 +544,7 @@ export function artifactView(project, id, rel, { row, readRecord, q = '', now = 
       cut = listed.size > n;
     } finally { fs.closeSync(fd); }
   } catch (e) { return `${head}<p class="unavailable">${esc(name)} is unreadable${e.code ? ` (${esc(e.code)})` : ''}.</p>`; }
-  const meta = `<p class="muted">${esc(size(listed.size))} · modified ${ago(listed.mtime, now)} · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
+  const meta = `<p class="muted">${esc(size(listed.size))} · modified ${ago(listed.mtime, now, '')} · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
   let body;
   if (/\.json$/i.test(name) && !cut) {
     try { body = `<div class="json">${jsonTree(JSON.parse(text))}</div>`; } catch { body = `<p class="unavailable">Not valid JSON; shown as text.</p>${textView(text, q)}`; }

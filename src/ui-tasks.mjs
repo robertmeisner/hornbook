@@ -9,14 +9,15 @@
 // of the board, from the kept `list --all` read and the Workflows run states.
 import { BOARD_STYLE, LOADING_WAITING, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { MONTHS, badge, byStage, chip, criterionLine, dateTime, details, escapeHtml as esc, howLink, markdown, sign, stageChip, unwrap } from './ui-components.mjs';
+import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { findTasks } from './ui-find.mjs';
 import { historyCard, historyRuns } from './ui-history.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { runRecordReader } from './runs.mjs';
-import { LIMITS, readJournal, recordedRow, runHref, taskRunStates } from './ui-workflows.mjs';
+import { settledRow, taskRunsTable } from './ui-run-row.mjs';
+import { LIMITS, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
 
@@ -211,7 +212,7 @@ function factsRow(project, show, href) {
 // DH-1735: the Workflow runs card: the runs the journal records for the task (as the Workflows view reads them) and
 // every run its History receipts name, so the two never disagree; newest first. history: the history rows, or null
 // while they are read.
-function runsCard(project, taskId, history, ctx) {
+export function runsCard(project, taskId, history, ctx) {
   const journal = readJournal(project.dir);
   const readRecord = runRecordReader(project.dir);
   const { recent, taskRuns: scan } = ctx?.limits ?? LIMITS;
@@ -224,9 +225,8 @@ function runsCard(project, taskId, history, ctx) {
   const known = new Set(rows.map((r) => r.run));
   const all = [...rows, ...historyRuns(history).filter((r) => !known.has(r.run))]
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-  const line = (r) => `<li><a class="run-link" href="${runHref(project, r.run)}">${esc(`${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)}</a> ${esc(r.workflow ?? '')}${r.verdict ? ` ${sign(r.verdict)}` : ''} ${dateTime(r.at)}</li>`;
-  const list = all.length ? all.map(line).join('') : '<li class="empty">No recorded runs for this task.</li>';
-  return `<section><h2>Workflow runs</h2><ul class="task-runs">${list}</ul><p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
+  // DH-1766: the same six-cell row as the Workflows list and the Overview's Running now (src/ui-run-row.mjs).
+  return `<section><h2>Workflow runs</h2>${taskRunsTable(project, all.map((r) => settledRow(r)), ctx?.now ?? Date.now())}<p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
 // One task's detail: a header with the id and title, stage and condition chips, a facts row and the Copy link and Links

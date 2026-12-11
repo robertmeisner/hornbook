@@ -51,7 +51,7 @@ test('every stage count is a link to that stage on the Tasks board, and keeps it
 test('an unreadable task list on the Overview says missing with the reason, never zeros', async () => {
   const html = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx: { now: 0, ownRuns: async () => ({ runs: [] }) }, projects: [project], read: async (_, args) => { if (args[0] === 'list') throw new Error('list-failure-marker'); return { history: [] }; }, metrics: async () => ({}) });
   assert.deepEqual(strips(html), [], 'no tiles');
-  assert.match(html, /<section class="ov-panel ov-stages">[\s\S]*?missing[\s\S]*?list-failure-marker[\s\S]*?<\/section>/);
+  assert.match(html, /<section class="panel ov-stages">[\s\S]*?missing[\s\S]*?list-failure-marker[\s\S]*?<\/section>/);
 });
 
 // The style is read as served; each rule is `selectors{declarations}`.

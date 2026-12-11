@@ -35,10 +35,10 @@ const laboratory = () => project('laboratory-of-long-names', { needsYou: [{ id: 
 
 test('/overview orders Needs you, the project summary, Running now, then Done, last 24 hours', async () => {
   const body = await render([shop(), laboratory()]);
-  const at = ['<section class="ov-panel ov-needs"', 'ov-summary', '<section class="ov-panel ov-running"', '<h2>Done, last 24 hours'].map((s) => body.indexOf(s));
+  const at = ['<section class="panel ov-needs"', 'ov-summary', '<section class="panel ov-running"', '<h2>Done, last 24 hours'].map((s) => body.indexOf(s));
   assert.ok(at.every((i) => i >= 0), `every section is drawn: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'in this order');
-  assert.ok(body.indexOf('<section class="ov-panel ov-needs"') < body.indexOf('<table'), 'Needs you comes before any table');
+  assert.ok(body.indexOf('<section class="panel ov-needs"') < body.indexOf('<table'), 'Needs you comes before any table');
 });
 
 test('each Needs you card holds its task title beside the id link and the action line', async () => {
@@ -63,7 +63,7 @@ test('one aligned summary table: a row per project with Waiting on you, Running,
   const [waiting, running, paused, done] = rows[1].slice(1).map((c) => /href="([^"]*)"/.exec(c)?.[1]);
   assert.deepEqual([waiting, running, paused, done], ['/p/laboratory-of-long-names/tasks', '/p/laboratory-of-long-names/workflows', '/p/laboratory-of-long-names/workflows', '#done']);
   assert.ok(!body.includes('ov-figures'), 'no figures row');
-  assert.match(body, /<section class="ov-panel ov-done" id="done">/, '#done names the list');
+  assert.match(body, /<section class="panel ov-done" id="done">/, '#done names the list');
 });
 
 test('a paused run is counted apart: Running 1 and Paused 1, and Running now still lists it marked Paused', async () => {
@@ -91,9 +91,9 @@ test('a project Overview shows a count per open stage, each linking its Tasks bo
 test('a project whose task list cannot be read says so in place of the stage row and still draws Needs you and Running now', async () => {
   const body = await render([shop()], { one: true, read: async () => { throw new Error('list-failure-marker'); } });
   assert.deepEqual(stageRow(body), [], 'no counts, never zeros');
-  assert.match(body, /<section class="ov-panel ov-stages"[^>]*>[\s\S]*?missing[\s\S]*?list-failure-marker[\s\S]*?<\/section>/, 'the row names the failed read');
-  assert.match(body, /<section class="ov-panel ov-needs" id="needs-you">/, 'Needs you is drawn');
-  assert.match(body, /<section class="ov-panel ov-running" id="running-now">/, 'Running now is drawn');
+  assert.match(body, /<section class="panel ov-stages"[^>]*>[\s\S]*?missing[\s\S]*?list-failure-marker[\s\S]*?<\/section>/, 'the row names the failed read');
+  assert.match(body, /<section class="panel ov-needs" id="needs-you">/, 'Needs you is drawn');
+  assert.match(body, /<section class="panel ov-running" id="running-now">/, 'Running now is drawn');
 });
 
 test('the summary numbers are drawn in the link colour', () => {

@@ -43,7 +43,7 @@ function fixture(t, { recorded = [], running = [], done = [] } = {}) {
 const titles = (ids) => async () => ({ tasks: ids.map((id) => ({ id, title: `Title ${id}` })) });
 const overview = ({ project, ctx }, read = titles([])) => OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx, projects: [project], read });
 const workflows = ({ project, ctx }, q = '') => WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(q), ctx });
-const section = (body, cls) => body.slice(body.indexOf(`<section class="ov-panel ${cls}"`)).split('</section>')[0];
+const section = (body, cls) => body.slice(body.indexOf(`<section class="panel ${cls}"`)).split('</section>')[0];
 const tablesOf = (html) => html.match(/<table\b[\s\S]*?<\/table>/g) ?? [];
 const rowsOf = (html) => html.match(/<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?<td[\s\S]*?<\/tr>/g) ?? [];
 const text = (html) => html.replace(/<[^>]+>/g, '');

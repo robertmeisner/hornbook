@@ -92,6 +92,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
       return step ? { input: step.input, cacheRead: step.cacheRead, output: step.output, usd: step.costUsd ?? r.costUsd } : { ...r.tokens?.run, usd: r.costUsd };
     };
     return { runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => firstTime(workflow, e)).length,
+      probeBlocks: workflow === 'hornbook-selftest' ? entries.filter(({ record, verdict }) => isProbeBlock(record, verdict)).length : 0,
       wallMs: vals(activeWallMs, true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => totalsOf(r).usd), input: vals(r => totalsOf(r).input), cached: vals(r => totalsOf(r).cacheRead), nonCached: vals(r => { const t = totalsOf(r); return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => totalsOf(r).output) };
   };
   const rows = [...groups].map(([key, entries]) => {
@@ -159,14 +160,15 @@ export function blockCause(record) {
   return 'unclassified';
 }
 
-// A selftest run is passed, a probe block (blocked as designed: its probe gate failed and nothing else did) or other.
-function selftestKind(record, verdict) {
-  if (verdict === 'passed') return 'passed';
+// A selftest run's probe block: blocked as designed, its probe gate failed and nothing else did. Shared by the report and metrics.
+export function isProbeBlock(record, verdict) {
   const gates = objectOf(record?.gates);
-  const probe = verdict !== 'paused' && gates.provenance === 'completed' && (gates['required-check'] === 'failed' || gates['verdict-gate'] === 'failed')
+  return verdict !== 'passed' && verdict !== 'paused' && gates.provenance === 'completed' && (gates['required-check'] === 'failed' || gates['verdict-gate'] === 'failed')
     && problemsOf(record).every((p) => /^gate \S+ is (?:failed|skipped)$/.test(p));
-  return probe ? 'probeBlocks' : 'other';
 }
+
+// A selftest run is passed, a probe block or other.
+const selftestKind = (record, verdict) => verdict === 'passed' ? 'passed' : isProbeBlock(record, verdict) ? 'probeBlocks' : 'other';
 
 export function readRunJournal(project) {
   try { return fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); }
@@ -282,8 +284,8 @@ export function report(project, options = {}) {
 
 export function formatReport(r) {
   const cell = (v, runs) => v.value === null ? '–' : `${v.value}${v.count < runs ? ` (${v.count} of ${runs} runs)` : ''}`;
-  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
-  for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
+  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Probe blocks | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
+  for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, x.probeBlocks, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
   lines.push('', 'Day | Workflow | Step | Provider | Requested model | Effort | Runs');
   for (const x of r.steps) lines.push([x.day, x.workflow, x.step, x.provider ?? '–', x.model ?? '–', x.effort ?? '–', x.runs].join(' | '));
   lines.push('', 'Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Median tool calls | Steps without counts');

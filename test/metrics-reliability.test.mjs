@@ -130,6 +130,23 @@ test('durations fixture sums clipped elapsed time per run and reports missing en
   assert.match(text, /\| reliability 1 undated incidents$/m);
 });
 
+// DH-1916: a selftest run blocked as designed is no interruption; one blocked any other way still is.
+test('selftest fixture leaves a probe block out of incidents and time lost and keeps another selftest block', () => {
+  const f = fixture('selftest');
+  const selftest = 'hornbook-selftest';
+  const gates = (extra = {}) => ({ provenance: 'completed', 'required-check': 'failed', 'verdict-gate': 'skipped', ...extra });
+  const only = ['gate required-check is failed', 'gate final-gate is skipped'];
+  const probe = f.record('PB', { workflow: selftest, startedAt: at('01:00'), completedAt: at('01:10'), status: 'failed', verdict: 'blocked', gates: gates(), problems: only });
+  const broken = f.record('BR', { workflow: selftest, startedAt: at('02:00'), completedAt: at('02:10'), status: 'failed', verdict: 'blocked',
+    gates: gates({ provenance: 'failed' }), problems: ['gate provenance is failed', ...only] });
+  f.append({ launch: 'pb', run: 'PB', workflow: selftest, at: at('01:00') }, { run: 'PB', workflow: selftest, verdict: 'blocked', artifacts: probe, at: at('01:10') },
+    { launch: 'br', run: 'BR', workflow: selftest, at: at('02:00') }, { run: 'BR', workflow: selftest, verdict: 'blocked', artifacts: broken, at: at('02:10') });
+  const [p] = report(f.project).projects;
+  assert.deepEqual(incidents(p.current), { failed: 1, paused: 0, stopped: 0 });
+  assert.equal(series(p.current, 'reliability.causes', 'cause').unclassified, 1);
+  assert.deepEqual([row(p.current, 'reliability.timeLost').value, row(p.current, 'reliability.timeLost').sampleSize], [600000, 1]);
+});
+
 test('coverage fixture shows unavailable counts without a journal and zero counts for an empty one', () => {
   const missing = fixture('no-journal', { journal: false });
   const empty = fixture('empty-journal');

@@ -1,6 +1,7 @@
 // DH-1165: run interruptions (failed or blocked attempts, pauses and stops), their recorded causes and the elapsed time
 // they account for, from a project's runs.jsonl and the run records it links. Only categories and numbers leave here.
-import { runJournalRows } from './runs.mjs';
+import { isProbeBlock, runJournalRows } from './runs.mjs';
+import { currentWorkflow } from './names.mjs';
 
 const OUTCOMES = ['failed', 'paused', 'stopped'];
 const CAUSES = ['provider-limit', 'project-spend', 'launch-failure', 'coordinator-stop', 'operator-stop', 'duplicate', 'unclassified'];
@@ -74,6 +75,12 @@ export function readReliability(content, { timestamp, readRecord }) {
           const [{ incident: stop }] = pendingStops.splice(bound, 1);
           if (recordStart !== null) stop.start = recordStart;
           episodes.set(key, stop);
+          return;
+        }
+        // A selftest run blocked as designed proves its gates work: it is no interruption. Without its record it cannot be judged.
+        if (row.verdict === 'blocked' && record && isProbeBlock(record, row.verdict)
+          && currentWorkflow(text(record.workflow) ?? text(row.workflow)) === 'hornbook-selftest') {
+          episodes.set(key, {});
           return;
         }
         const cause = causeOf(row, record);

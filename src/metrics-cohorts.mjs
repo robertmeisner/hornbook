@@ -146,15 +146,20 @@ export function cohortWindow(sources, window, by) {
     return rest;
   };
   const cohorts = [...seen].sort();
+  // Check, wait and rerun times with no model work: the host part below reports them once for cohort `none`.
+  const HOST = new Set(['timing.suite.ms', 'timing.wait.ms', 'timing.rerun.ms']);
   // A window with no runs still reports its zero counts, under no cohort at all.
   for (const key of cohorts.length ? cohorts : ['none']) {
     const mine = (id) => id === key;
+    const none = key === 'none';
     const rest = part({ ...sources, ...noLedger, hostTiming: null,
       runs: sources.runs.filter((r) => mine(r.cohort)),
       reliability: { ...sources.reliability, incidents: sources.reliability.incidents.filter((i) => mine(cohortOfIncident(c, i))) } },
     // A run partition has no host checks: its empty lane and integration wait entries would only shadow the real ones below.
-    (row) => ['run', 'step'].includes(observedKind(row.measureId)) && !(row.measureId === 'timing.wait.ms' && !row.eligibleCount), { cohort: key });
+    (row) => ['run', 'step'].includes(observedKind(row.measureId)) && !(row.measureId === 'timing.wait.ms' && !row.eligibleCount)
+      && !(none && HOST.has(row.measureId)), { cohort: key });
     if (rest.timing?.waits) rest.timing.waits = rest.timing.waits.filter((w) => w.eligible);
+    if (none && rest.timing) for (const detail of ['suite', 'files', 'waits', 'reruns']) delete rest.timing[detail];
     merge(out, rest, { cohort: key });
   }
   // Tasks: every task the ledger or a build names, in the cohort of its builds and the size class of its text.
@@ -181,10 +186,11 @@ export function cohortWindow(sources, window, by) {
   // Reviewer steps: the whole ledger once, each row keeping the cohort of its receipt's run that qualityRows gave it.
   out.rows.push(...qualityRows({ ...sources, ...noRuns, lane: null }, window, by, { DAY, floorDiv, iso, timestamp })
     .filter((row) => observedKind(row.measureId) === 'reviewer'));
-  // No model work: lane failures, and what the lane and integration runs executed themselves: their check times, slot waits and reruns.
-  const HOST = new Set(['timing.suite.ms', 'timing.wait.ms', 'timing.rerun.ms']);
-  const rest = part({ ...sources, ...noRuns, ledger: null }, (row) => observedKind(row.measureId) === 'none' || HOST.has(row.measureId), { cohort: 'none' });
-  merge(out, { timing: rest.timing }, { cohort: 'none' });
+  // No model work: lane failures, and the check times, slot waits and reruns of the lane and integration runs and of the runs
+  // with no model work (such as a self-test) together. Those runs' builds, phases and steps come from their run partition alone.
+  const { suite, files, waits, reruns, gaps, hostTimed } = part({ ...sources, ...noRuns, runs: sources.runs.filter((r) => r.cohort === 'none'), ledger: null },
+    (row) => observedKind(row.measureId) === 'none' || HOST.has(row.measureId), { cohort: 'none' }).timing;
+  merge(out, { timing: { suite, files, waits, reruns, gaps: { host: gaps.host }, hostTimed } }, { cohort: 'none' });
   out.cohorts = cohorts;
   return out;
 }

@@ -432,13 +432,13 @@ function finding(now, before, format, better) {
 }
 
 const wholeRow = (w, id, key) => (w?.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
-// The project's own full-suite row (lane and integration runs), never a model cohort's build-side row.
+// The project's own full-suite row (lane and integration runs and runs with no model work), never a model cohort's build-side row.
 const suiteRow = (w) => (w?.rows ?? []).find((r) => r.measureId === 'timing.suite.ms' && r.cohort === 'none' && r.dimensions?.tier === 'full' && r.dimensions?.check === 'test' && Object.keys(r.dimensions).length === 2);
 // The six tiles, each reading its figure from one window for the shown cohort; three answer a question against the
 // previous period, and Spend (DH-1747, the cohort's whole task.usd row, never a sum across cohorts) is compared with it too.
 // `better` is the direction that is good; `project` marks the tile that reads the project's own row rather than the cohort's.
 const TILES = [
-  { label: 'Median lead time', get: (w, key) => w?.headline?.[key]?.leadTime, format: 'duration', question: 'Are builds faster?', better: 'lower' },
+  { label: 'Median lead time', get: (w, key) => w?.headline?.[key]?.leadTime, format: 'duration', question: 'Are tasks done sooner?', better: 'lower' },
   { label: 'First-pass build rate', get: (w, key) => wholeRow(w, 'quality.first_pass_builds', key), format: 'rate', question: 'Do more pass first time?', better: 'higher' },
   { label: 'Median review rounds', get: (w, key) => wholeRow(w, 'quality.review_rounds', key), format: 'rounds', better: 'lower' },
   { label: 'Cost per task', get: (w, key) => w?.headline?.[key]?.usdPerTask, format: 'usd', question: 'Are they cheaper?', better: 'lower' },

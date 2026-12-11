@@ -1190,10 +1190,19 @@ function briefPlan(model) {
 }
 
 // A paused task's READY approval counts for nothing until a person lifts the pause, so it is not asked for (DH-1773).
+// An unclaimed, unpaused task at REFINING with no children whose last groom left split drafts at its version waits for
+// hb task split, not for the READY approval hb task ready would refuse (DH-1274, DH-1909); runs.jsonl is read once.
 function briefDecisions(model, ordered) {
+  const runsFile = statePath(call.project, 'runs.jsonl');
+  let runs;
+  const read = () => (runs ??= fs.readFileSync(runsFile, 'utf8'));
   return ordered.flatMap((t) => {
     const d = model.derived(t.id);
-    return taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && d.condition === 'PAUSED'));
+    const split = d.stage === 'REFINING' && d.condition !== 'PAUSED' && !d.claim && !model.children.get(t.id)
+      && lastGroomSplit(countedReceipts(model, t.id).valid, t.id, t.version, runsFile, read);
+    const decisions = taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && (d.condition === 'PAUSED' || split)));
+    return split ? [...decisions, { task: t.id, kind: 'split', run: split.run, count: split.count,
+      text: `split into its ${split.count} children with hb task split ${t.id} --run ${split.run} --as <coordinator>` }] : decisions;
   });
 }
 

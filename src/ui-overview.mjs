@@ -296,7 +296,7 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-bar{display:block;flex:1 0 4em;max-width:8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}
 .ov-bar>span{display:block;height:100%;border-radius:inherit;background:var(--chroma)}
 .ov-usual.over .ov-bar>span{background:var(--warn)}
-.ov-over{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
+.ov-bar+.ov-over{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
 .ov-scroll{overflow-x:auto;max-width:100%}
 table.ov-table{width:100%;border-collapse:collapse;font-size:var(--text-md)}
 table.ov-table th,table.ov-table td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--glass-line)}

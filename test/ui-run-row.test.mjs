@@ -124,11 +124,33 @@ test('on a phone a run list keeps each time, date and duration on one line and s
   const outranks = (a, b) => a[0] > b[0] || (a[0] === b[0] && a[1] >= b[1]);
   const wrap = rules.find((r) => r.sels.includes('table.run-list td') && /white-space:normal/.test(r.decl));
   assert.ok(wrap, 'every run-list cell wraps on a phone');
-  for (const target of ['table.run-list time', 'table.run-list td.run-elapsed', 'table.run-list td.ov-nowrap']) {
-    const keep = rules.find((r) => r.sels.includes(target) && /white-space:nowrap/.test(r.decl));
-    assert.ok(keep, `${target} stays on one line`);
+  // A settled run's Elapsed is plain text (no <time>), so its cell keeps it whole: the cell itself, or since DH-1945 the
+  // cell without the usual-time note.
+  const settled = ['table.run-list td.run-elapsed', 'table.run-list td.run-elapsed:not(:has(.ov-usual))'];
+  for (const targets of [['table.run-list time'], settled, ['table.run-list td.ov-nowrap']]) {
+    const keep = rules.find((r) => /white-space:nowrap/.test(r.decl) && r.sels.some((s) => targets.includes(s)));
+    assert.ok(keep, `${targets.join(' or ')} stays on one line`);
+    const target = keep.sels.find((s) => targets.includes(s));
     assert.ok(keep.at > wrap.at && outranks(rank(target), rank('table.run-list td')), `${target} outranks the rule that wraps every cell`);
   }
   const sep = rules.find((r) => /content:" · "/.test(r.decl));
   assert.match(sep.decl, /white-space:normal/, 'the " · " between facts is still a place to break');
+});
+
+// DH-1945: on a phone an Elapsed cell holding the usual-time bar and "over usual by 48 min 42 s" note wraps, so they drop
+// under the time instead of running off the row; the time and the note's own duration stay whole, and wider every rule
+// outside the phone block holds.
+test('on a phone the Elapsed cell lets its usual-time note wrap under the time, and wider it stays on one line', async () => {
+  const { RUN_LIST_STYLE } = await import('../src/ui-run-row.mjs');
+  const [wide, phone] = RUN_LIST_STYLE.split('@media (max-width:760px){');
+  const nowrap = [...phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , decl]) => /white-space:nowrap/.test(decl)).flatMap(([, sel]) => sel.trim().split(','));
+  assert.ok(nowrap.includes('table.run-list time'), 'the time itself stays in one piece');
+  const usualCell = nowrap.filter((s) => /run-elapsed|\.ov-usual/.test(s) && !s.includes(':not(:has(.ov-usual))'));
+  assert.deepEqual(usualCell, [], 'no phone nowrap rule holds an Elapsed cell with its usual-time note on one line');
+  assert.ok(nowrap.includes('table.run-list .ov-over') || nowrap.includes('.ov-over'), `the note's own duration stays in one piece: ${nowrap.join(', ')}`);
+  assert.equal(wide.trim(), [
+    '.run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}',
+    'details.run-more>summary{margin:8px 0 0}',
+    '@media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason){white-space:nowrap}}',
+  ].join('\n'), 'the rules outside the phone block are unchanged, the Elapsed cell kept on one line on a wide window');
 });

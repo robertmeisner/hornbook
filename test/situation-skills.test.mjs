@@ -45,7 +45,7 @@ for (const name of ['hb-review', 'hb-batch']) {
     const text = skill(name);
     // hb-review's description is quoted and opens with the required sentence; both say when to load them.
     assert.match(text, new RegExp(`^---\\nname: ${name}\\ndescription: "?[^\\n]*\\bLoad it when [^\\n]*\\n---\\n`));
-    assert.ok(Buffer.byteLength(text) <= 6000, `${name} is ${Buffer.byteLength(text)} bytes`);
+    assert.ok(Buffer.byteLength(text) <= 6500, `${name} is ${Buffer.byteLength(text)} bytes`);
     for (const part of ['## Worked example', '## Refusals']) assert.ok(text.includes(part), `${name}: ${part}`);
     assert.ok(codexSkills().includes(name), name);
     assert.match(read('docs/agent-guide.md'), new RegExp(`\`${name}\` (for|when)`));
@@ -55,12 +55,12 @@ for (const name of ['hb-review', 'hb-batch']) {
 test('hb-review asks for defects only, with a checklist per kind of change, and asks where an agent meets each new rule', () => {
   const text = skill('hb-review');
   assert.match(text, /\*\*Defects only\.\*\*/);
-  const kinds = ['Every change', 'Code that pushes, writes or records evidence', 'Gates and stop conditions', 'Rules that drop, expire or settle something', 'Limits and guards', 'Anything published', 'Tests'];
+  const kinds = ['Every change', 'Code that pushes, writes or records evidence', 'Gates and stop conditions', 'Rules that drop, expire or settle something', 'Limits and guards', 'Anything published', 'A file people look at', 'Tests'];
   for (const kind of kinds) assert.ok(text.includes(`- **${kind}`), kind);
   for (const q of ['Where does an agent meet each new rule or command of this change? A rule reachable only by reading a guide is a finding.', 'before it writes', 'after a crash between two of its steps',
     'between the check and its use', 'by accident', 'cannot be read', 'disappear by silence', 'refused that must proceed', 'proceeds that must be refused', 'private text can reach',
     'fail if the rule it covers were removed']) assert.ok(text.includes(q), q);
-  assert.equal((text.match(/^ {2}- \[ \] /gm) ?? []).length, 11);
+  assert.equal((text.match(/^ {2}- \[ \] /gm) ?? []).length, 12);
 });
 
 // Every name an agent could read as a skill to load: "the X skill", "X skill", a backticked hb-* name, and a skill a

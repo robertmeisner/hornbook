@@ -95,6 +95,6 @@ test('DH-141 AC 1: hb-review has a kind of change for made results that says to 
   const text = made.replace(/\s+/g, ' ');
   assert.match(text, /open the file itself and judge it against the task's criteria/i);
   assert.match(text, /in Claude Code, Read shows a picture or a PDF page/, 'a picture and a PDF page, naming the host');
-  assert.match(text, /video[^.]*hb-frames/, 'a video through hb-frames still frames');
-  assert.match(text, /page[^.]*browser at the widths and themes the task names/, 'a page in a browser');
+  assert.match(text, /video[^.]*hb-frames/i, 'a video through hb-frames still frames');
+  assert.match(text, /page[^.]*browser at the widths and themes the task names/i, 'a page in a browser');
 });

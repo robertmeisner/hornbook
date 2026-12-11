@@ -117,3 +117,17 @@ test('approval move and JSON: a groomed task waiting only for PO approval gets t
   const start = text.indexOf('Best next moves');
   assert.deepEqual(text.slice(start + 1, start + 1 + result.nextMoves.length), result.nextMoves.map(moveLine));
 });
+
+test('split move: a groom that waits for its split ranks after the runs to record and before the PO approvals (DH-1909)', () => {
+  const split = 'eeeeeeee-1111-2222-3333-444444444444';
+  const moves = rankMoves({
+    flow: CALM, toRecord: [run('aaaaaaaa', at(2))],
+    backlog: { decisions: [
+      { task: 'DH-2', kind: 'po-approval', text: 'no PO approval for the current version' },
+      { task: 'DH-1', kind: 'split', run: split, count: 2, text: `split into its 2 children with hb task split DH-1 --run ${split} --as <coordinator>` },
+    ], plan: { parallel: [] }, claims: [] },
+  });
+  assert.deepEqual(moves.map((m) => m.action), ['record run aaaaaaaa of DH-9', 'split DH-1 into its 2 children', 'approve DH-2 READY']);
+  assert.equal(moves[1].command, `hb task split DH-1 --run ${split} --as <you>`);
+  assert.ok(moves[1].reason);
+});

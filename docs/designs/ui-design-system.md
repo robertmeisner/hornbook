@@ -55,6 +55,7 @@ Each palette has one working colour, and a status colour marks only its status.
   colour fields rise at their own speeds, the streaks stretch, and cards and `.reveal` blocks come into focus as they
   enter. All scroll motion sits inside `prefers-reduced-motion: no-preference` and `@supports (animation-timeline:
   scroll())`, and reduced motion stops the drift, streaks, pulse and loading bars.
+- **Scroll bars** are thin and take the theme's colours: every box sets `scrollbar-width:thin` and a thumb mixed from its own `--muted` on a transparent track (DH-1936).
 - **Light** is the lilac dawn: a pale lilac ground (`--bg`, `#f6f2fb`) with white glass, ink-violet text (`#1a1430`),
   violet links and actions (`--accent`, `#6b2bd9`), the plum brand word (`#3a1670`, drawn in the chroma gradient),
   muted `#5e5677`, done `#09704a` on `#d8f5e8`, waiting `#9a4d00` on `#fff0d9` and trouble `#b0124f` on `#ffe1ec`.

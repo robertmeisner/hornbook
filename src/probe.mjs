@@ -582,6 +582,12 @@ async function archonIgnoredKeys(ctx) {
   const dir = prepareArchon(ctx, 'archon-ignored-keys', 'ignored-keys');
   const res = ctx.archon.run('archon-ignored-keys', ['workflow', 'run', 'probe-ignored-keys', '--dry-run', '--json', '--exec-code'], { cwd: dir });
   const text = res.output;
+  // A probe workflow Archon cannot load says nothing about the finding: it is the probe's error, not a change.
+  if (/failed to load/i.test(text)) {
+    let reason;
+    try { reason = JSON.parse(res.stdout).error; } catch { /* not JSON: take the line from the output */ }
+    throw new Error(firstLines(String(reason ?? text).split(/\r?\n/).find((l) => /failed to load/i.test(l))).replace(/^Error:\s*/, ''));
+  }
   const warned = /ignor/i.test(text) && ['env', 'baseUrl', 'apiKey'].every((key) => text.includes(key));
   const base = ctx.env.ANTHROPIC_BASE_URL;
   const printed = base ? text.includes(`ANTHROPIC_BASE_URL=${base}`) : !/ANTHROPIC_BASE_URL=/.test(text);

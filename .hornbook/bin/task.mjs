@@ -64,7 +64,8 @@ function harness() {
 // --- model access ---
 
 const ownHash = () => (call.scriptHash ??= scriptHash());
-const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key));
+// HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file.
+const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read' }));
 const routeRef = (branch) => call.route.ref(branch);
 const routeName = () => call.route.alias;
 const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -1130,12 +1131,15 @@ function chatResume(model, id) {
 // findings, which keep the adjudication route alone (DH-1705).
 const repairBuild = (d) => d.stage === 'REVIEW' ? `, repair it with hb run hornbook-task --task ${d.id} --as <claimant>; if its repair is not code` : ' whose repair is not code';
 
+// The counted checkpoint that paused a task last.
+const latestPause = (model, id) => countedReceipts(model, id).valid.filter((r) => r.type === 'checkpoint' && r.condition === 'PAUSED').at(-1);
+
 function actionableTask(model, d) {
   const receipts = model.receipts.get(d.id) ?? [];
   const ref = (file) => model.files.has(file) ? [{ kind: 'ledger', value: `${model.commit}:${file}` }] : [];
   const blockers = [];
   if (d.condition === 'PAUSED') {
-    const pause = countedReceipts(model, d.id).valid.filter((r) => r.type === 'checkpoint' && r.condition === 'PAUSED').at(-1);
+    const pause = latestPause(model, d.id);
     blockers.push({ message: `Task ${d.id} is paused${pause?.reason ? `: ${pause.reason}` : ''}`, references: pause ? ref(pause.file) : [] });
   }
   if (d.children.length) {
@@ -1189,10 +1193,19 @@ function briefPlan(model) {
 }
 
 // A paused task's READY approval counts for nothing until a person lifts the pause, so it is not asked for (DH-1773).
+// An unclaimed, unpaused task at REFINING with no children whose last groom left split drafts at its version waits for
+// hb task split, not for the READY approval hb task ready would refuse (DH-1274, DH-1909); runs.jsonl is read once.
 function briefDecisions(model, ordered) {
+  const runsFile = call && statePath(call.project, 'runs.jsonl'); // briefOf called in-process has no project and no runs
+  let runs;
+  const read = () => (runs ??= fs.readFileSync(runsFile, 'utf8'));
   return ordered.flatMap((t) => {
     const d = model.derived(t.id);
-    return taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && d.condition === 'PAUSED'));
+    const split = d.stage === 'REFINING' && d.condition !== 'PAUSED' && !d.claim && !model.children.get(t.id)
+      && lastGroomSplit(countedReceipts(model, t.id).valid, t.id, t.version, runsFile, read);
+    const decisions = taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && (d.condition === 'PAUSED' || split)));
+    return split ? [...decisions, { task: t.id, kind: 'split', run: split.run, count: split.count,
+      text: `split into its ${split.count} children with hb task split ${t.id} --run ${split.run} --as <coordinator>` }] : decisions;
   });
 }
 
@@ -3552,7 +3565,7 @@ const commands = {
     // Who decides: the person whose words are recorded, else the actor (lib/state.mjs, decider).
     const who = decider({ actor, said });
     let same = null;
-    write(opts, actor, (model) => {
+    const res = write(opts, actor, (model) => {
       task(model, id);
       // The owner field, or the project's owner default while the field is empty (lib/state.mjs, ownerOf).
       const t = withOwner(model, model.tasks.get(id));
@@ -3588,8 +3601,12 @@ const commands = {
       return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none', ...ownerInForce(model, model.tasks.get(id)), ...(same && { note: same }), ...(said && { said }) }, actor, 'owner')] };
     });
     if (same) out('stderr', `note: ${same}\n`);
-    commands.status({ ...opts, _: [id], noFetch: true });
+    // Read at the commit this write made, not the tracking ref another fetch may have moved since (DH-1864).
+    const at = { ...opts, _: [id], [LEDGER_COMMIT]: res.commit };
+    commands.status(at);
     printNext(opts, [id], actor);
+    const d = load(at).derived(id);
+    if (d.stage !== 'DONE') throw new Error(`${id} is at ${d.stage}, not DONE: ${d.gates.find((g) => !g.ok)?.reasons.join('; ') || d.condition || 'the acceptance does not count'}`);
   },
 
   // Sets every task's ticks and Final Summary record from its owner decision, in one ledger commit. It writes no receipt,
@@ -3738,7 +3755,7 @@ const commands = {
     const model = load(opts);
     const row = (t, depth) => {
       const d = model.derived(t.id);
-      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, declined: d.declined ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
+      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, declined: d.declined ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null, coordinator: d.roles?.coordinator?.holder || null,
         labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), groomHold: d.groomHold ?? null, depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
@@ -4082,7 +4099,7 @@ const commands = {
     try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }
     try { parallelMax = parallelSettings(model.hb).max; } catch (e) { parallelError = e.message; }
     const lease = model.lease(d.id);
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, dependencyWaits: dependencyWaits(model, d.id), lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.fastLane?.next ? `\n  fast lane: ${d.fastLane.reason}; inspect the diff and attest it with ${d.fastLane.next}` : ''}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, dependencyWaits: dependencyWaits(model, d.id), lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}${d.condition === 'PAUSED' ? `\npaused: ${latestPause(model, d.id)?.reason || 'no reason recorded'}` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.fastLane?.next ? `\n  fast lane: ${d.fastLane.reason}; inspect the diff and attest it with ${d.fastLane.next}` : ''}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
     // The one clock the output reads: a stored result is stale once the lease could expire (DH-1272).
     return lease && !lease.expired ? lease.expires : null;
   },
@@ -4115,7 +4132,7 @@ const commands = {
     // aside), computed for that task alone so an unfiltered read keeps its cost (DH-811).
     const counted = only && only !== '*' ? new Set(countedReceipts(model, only).valid.map((r) => r.file)) : null;
     const adjudication = (r) => r.type === 'adjudication' && { run: r.run ?? null, ...(counted && { counted: counted.has(r.file) }) };
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...adjudication(r) })))
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...(r.reason != null && { reason: r.reason }), ...(r.type === 'owner-decision' && r.outcome === 'reject' && { returnTo: r.returnTo ?? null }), ...adjudication(r) })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
     print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');
@@ -4758,7 +4775,7 @@ function prepare(args, sync) {
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
   const config = workflowConfig(call.project, git);
   call.manifestError = config.manifestError;
-  // Clean reads a pinned origin snapshot with GIT_DIR from the installed script directory to avoid disk cache writes.
+  // A pinned origin snapshot may be read with GIT_DIR from a folder without .git, as hb clean did before DH-1906.
   const pinnedSnapshot = config.alias === 'origin' && cmd === 'list' && opts.ref && !commonDir(call.project);
   if (!pinnedSnapshot) guardWorkflowGitContext(call.env);
   if (config.alias !== 'origin') {

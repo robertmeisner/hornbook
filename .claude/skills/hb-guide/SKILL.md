@@ -75,13 +75,13 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.422`.
-- Lock fingerprint: `c592995a035a56cc72c676108abaadaf7cc2f6b4ca51153c6495657319617624`.
-- Builder version: `0.12.422`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.423`.
+- Lock fingerprint: `893b4e54580259cfa38cbd7c01e62ed02641f3282ce2a1fa0e39e617cfb1a5b1`.
+- Builder version: `0.12.423`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
-- `archon`: tool, version 0.17.2, enabled.
+- `archon`: tool, version 0.18.0, enabled.
 - `rtk`: tool, version 1.3.0, enabled.
 - `pi`: tool, version 1.9.0, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
@@ -90,10 +90,10 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-7f227a23c4c1, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-9a794c232a37, enabled.
-- `backlog`: backlog, version local-54b6595b30bb, enabled.
-- `delivery`: plugin, version local-b31c886818ed, enabled.
-- `workflows`: workflows, version local-4b8e9cacb44e, enabled.
-- `authoring`: skills, version local-e9ce83c47eb0, enabled.
+- `backlog`: backlog, version local-6e3ee083e1d6, enabled.
+- `delivery`: plugin, version local-07011c3597ed, enabled.
+- `workflows`: workflows, version local-758135a97bf1, enabled.
+- `authoring`: skills, version local-cb9bbe394db1, enabled.
 
 ### Workflows
 
@@ -109,7 +109,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-maintain`.
 - `hornbook-recheck`: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-recheck`.
-- `hornbook-retro`: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.
+- `hornbook-retro`: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list, hb task history) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-retro`.
 - `hornbook-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run hornbook-selftest`.

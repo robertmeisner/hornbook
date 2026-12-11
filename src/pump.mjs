@@ -35,7 +35,6 @@ import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
-import { optimiseReview } from './optimise-review.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
@@ -171,8 +170,9 @@ export function launchOutcomes(project) {
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
-//   optimiseReview?() -> { counts, needsCoordinator } of hb optimise review (DH-1742), or throws; optional, and without it
-//   the pump reviews nothing
+//   optimiseReview?() -> { counts, needsCoordinator } of hb optimise review (DH-1742), or a promise of it, or throws; the
+//   real one is a promise of hb optimise review run as a process of its own (DH-1869); optional, and without it the pump
+//   reviews nothing
 //   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
 //   history?(id) -> the task's receipt rows in the ledger's order (hb task history); optional, and without it no code
 //   adjudication is started or confirmed
@@ -918,18 +918,18 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
 
   // (g) The optimisation review (DH-1743): on the first cycle of each UTC day, and on the first cycle after a landing
   // that landed tasks, while no landing or its release is in flight. It is marked done before it runs, so a review that
-  // fails is said once per message and tried again the next day or after the next landing, not every cycle.
+  // fails is said once per message and tried again the next day or after the next landing, not every cycle. It runs
+  // beside the cycles (DH-1869): memo.review is the review in flight, and no second one starts until it settles.
   const day = new Date(now).toISOString().slice(0, 10);
-  if (io.optimiseReview && !memo.landing && (memo.reviewDay !== day || memo.landedSinceReview)) {
+  if (io.optimiseReview && !memo.landing && !memo.review && (memo.reviewDay !== day || memo.landedSinceReview)) {
     memo.reviewDay = day;
     memo.landedSinceReview = false;
-    try {
-      const { counts: c, needsCoordinator = [] } = io.optimiseReview();
+    memo.review = new Promise((resolve) => resolve(io.optimiseReview())).then(({ counts: c, needsCoordinator = [] }) => {
       say(`optimisation review: ${c.measured} measured, ${c.kept} kept, ${c.dropped} dropped, ${c.stillMeasuring} still measuring, ${c.improvementsFiled} improvements filed, ${c.draftsWritten} hb drafts`);
       for (const line of needsCoordinator) say(line);
-    } catch (e) {
+    }).catch((e) => {
       need(`optimise-review:${e.message}`, `the optimisation review failed: ${String(e.message).slice(0, 300)}; run hb optimise review --as ${actor} once the cause is fixed`);
-    }
+    }).finally(() => { memo.review = null; });
   }
 
   // (h) DH-1758: when DH-1757's flow facts name landing as the bottleneck, one NEEDS COORDINATOR line at most once per 24
@@ -1563,7 +1563,12 @@ export function projectIo(project, actor) {
     recordOutcome: (row) => appendRunsLine(project, row),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
     retro: () => readRetroFacts(project),
-    optimiseReview: () => optimiseReview(project, { actor }),
+    // hb optimise review as a process of its own, so cycles go on beside it (DH-1869); its result, or its last stderr line.
+    async optimiseReview() {
+      const r = await runAsync(process.execPath, [HB, 'optimise', 'review', '--as', actor, '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
+      if (!r.ok) throw new Error(r.error?.message ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`));
+      return JSON.parse(r.stdout);
+    },
     releaseOn: () => pumpReleaseOn(project),
     // DH-1856: the commit time of hb release's newest "Activate <release>" commit on origin's integration branch, as the
     // last fetch or the release's own push left it; null when there is none or it cannot be read. Nothing is fetched.
@@ -1640,8 +1645,10 @@ export async function pump(project, actor, {
       // An activation leaves this process on the old hb, whose every launch is refused: hand over to the current hb.
       const why = c > 1 && hbDrift(seen, drift());
       if (why) {
-        // A landing in flight ends before the hand-over, so the new pump never meets this pump's lane.
+        // A landing in flight ends before the hand-over, so the new pump never meets this pump's lane; a review in flight
+        // ends too, so the new pump's first review never runs beside it.
         await memo.landing;
+        await memo.review;
         const left = limit - c + 1;
         say(`${why}; the pump re-executes on the current hb for the ${left} cycle${left === 1 ? '' : 's'} left`);
         held = false;
@@ -1654,6 +1661,7 @@ export async function pump(project, actor, {
       if (c < limit) await sleep(intervalMs);
     }
     await memo.landing;
+    await memo.review;
     say(`pump ended after its limit of ${limit} cycle${limit === 1 ? '' : 's'}, with ${places.builds ?? 'unknown'} builds and ${places.grooms ?? 'unknown'} grooms running; start it again or the places will empty`);
     return places;
   } finally { if (held) await release(); }

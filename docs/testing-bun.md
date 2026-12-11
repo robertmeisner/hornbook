@@ -26,4 +26,15 @@ npm run test:bun -- --dh1753 "runner (mock API)"
 - **Report.** One line per file (`pass`, `FAIL`, `stopped`, or `missing` for a file that does not exist), a summary line, then the output of each file that failed or was stopped.
 - **Exit.** 0 when every file passed; 1 when a file failed, was stopped or is missing; 2 when the request is refused (no `HB_TEST_BUN`, no files, an unknown cause, or not Linux x64).
 
+## Fakes that reach the code under both runtimes
+
+Bun reads no `NODE_OPTIONS`, ignores Node's `--import` flag, and its `syncBuiltinESMExports` does not reach named imports of a patched built-in. `test/runtime-fakes.cjs` gives a test the form each runtime reads (DH-1912):
+
+- `syncBuiltins()` after a test sets a member of `child_process`, `fs`, `os` or `crypto` (`cp.spawnSync = fake`): Node's `syncBuiltinESMExports`, and under Bun `bun:test`'s `mock.module`, which also updates modules already loaded. A preload file can require it too.
+- `preloadEnv(file, env)` for a preload into hb or a gate it starts: `NODE_OPTIONS` (`--require`, or `--import` for an `.mjs` file) and `BUN_OPTIONS` (`--preload`, which takes no quotes, so a path with a space is not preloaded under Bun).
+- `preloadArgs(file)` for the arguments before a script: `--import` or `--require` under Node, `--preload` under Bun.
+- `nodeProgram()` for a process only a `NODE_OPTIONS` preload reaches, such as a stand-in tool: this Node, or under Bun the `node` on `PATH`, since a copy of Bun takes the tool's first argument as a script name before any preload runs.
+
+Two cases skip under Bun with the Bun behaviour that causes them: `test/metrics-cli.test.mjs` "a long read reports progress" (Bun drops stdout still queued for a pipe when hb exits, so the long JSON report arrives cut) and `test/dh-787-cli-first-run.test.mjs` "a stdout write error" (Bun's `console.log` raises no stdout `error` event on a write error).
+
 The six files that test Node's own test runner (`node --test`) skip under Bun with that reason, since that runner stays on Node; the checks gate never runs `test:bun`.

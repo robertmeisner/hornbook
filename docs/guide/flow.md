@@ -61,7 +61,7 @@ Best next moves
 2. Finished runs wait to be recorded: `hb run --check <run id> --as <you>`, one move per run, oldest first.
 3. A groom left split drafts on a task that waits for its children (the ledger brief's `split` decision, see [Splitting a task](tasks.md#splitting-a-task)): `split <id> into its <n> children` with `hb task split <id> --run <run> --as <you>`, one move per task.
 4. A groomed task waits only for PO approval: the command the brief prints as that task's next action (the `you` section's `next` line), else the PO's `hb task ready` line.
-5. READY tasks can be built together now: `hb task next --parallel <n>`, where `n` counts the READY tasks the backlog's plan can run at once.
+5. READY tasks can be built together now: `hb task next --parallel <n>`, where `n` counts the READY tasks the backlog's plan can run at once. While the pump is working or idle with `builds` above 0, it claims and starts those builds itself, so the move reads `let the pump start <n> builds` with `hb watch --all --as <you>`, and the coordinator watches the builds instead of claiming them.
 
 With no applicable move the section is the one line `Best next moves: none`. The moves come only from parts the brief already reads.
 

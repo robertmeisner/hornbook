@@ -1,11 +1,14 @@
 // Offline, read-only historical ledger replay for metrics (DH-1162).
 // Pins the configured route's local ledger tip once per project, replays first-parent commits
 // incrementally without writing refs or working files, and derives leaf stage stays,
-// human decision waits, completions and explicit coverage gaps. Its one write is the git answers file that
-// cache.mjs historyAnswers keeps between reads (DH-1671).
+// human decision waits, completions and explicit coverage gaps. Its writes are the git answers file that
+// cache.mjs historyAnswers keeps between reads (DH-1671) and the finished replay cache.mjs keptReplay keeps (DH-1925).
 import { spawnSync } from 'node:child_process';
-import { STATUSES, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
-import { commonDir, historyAnswers, isId } from './cache.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { NORMATIVE_SECTIONS, STATUSES, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
+import { commonDir, historyAnswers, isId, keptReplay } from './cache.mjs';
 import { BRANCH } from './ledger.mjs';
 import { patchId as computePatchId } from './patch-id.mjs';
 import { resolveWorkflowRoute, workflowConfig } from './remotes.mjs';
@@ -191,9 +194,13 @@ function readBlobsOffline(repo, oids) {
   return { texts, utf8Valid, missing };
 }
 
+const commitPresent = (repo, a) => offlineGit(repo, ['cat-file', '-e', `${a}^{commit}`]).ok;
+
 // `disk` (cache.mjs historyAnswers) answers from earlier reads and is given every kept answer; it keeps only the stable kinds.
+// `absent` holds the commits it found absent from the repository.
 function offlineAsker(repo, commitIndex, disk) {
   const store = new Map();
+  const absent = new Set();
   const ask = (kind, a, b, query) => {
     const key = isId(a) && isId(b) ? `${kind}:${a}:${b}` : null;
     if (key && store.has(key)) return store.get(key);
@@ -205,12 +212,14 @@ function offlineAsker(repo, commitIndex, disk) {
   };
   return {
     store: { answer: (k) => store.get(k), remember: (k, v) => store.set(k, v) },
+    absent,
     hasCommit: (a) => {
       if (!isId(a)) return false;
       if (commitIndex.has(a)) return true;
       return ask('e', a, a, () => {
-        const res = offlineGit(repo, ['cat-file', '-e', `${a}^{commit}`]);
-        return { value: res.ok, keep: true };
+        const value = commitPresent(repo, a);
+        if (!value) absent.add(a);
+        return { value, keep: true };
       });
     },
     isAncestor: (a, b) => {
@@ -318,13 +327,56 @@ function emptyHistory(status, route = null, extra = {}) {
   };
 }
 
-// saveEvery: new git answers after which the answers file is saved, so a stopped read keeps what it asked.
-export function readLedgerHistory(project, { saveEvery = 2000 } = {}) {
-  const answers = historyAnswers(commonDir(project), saveEvery);
-  try { return replayLedger(project, answers); } finally { answers.save(); }
+// The task file and config.yml at a ledger commit, from the replay's logs.
+function replayPoint(commitIndex, configTextLog, taskPointLog) {
+  return {
+    read(requests) {
+      return requests.map((q) => {
+        const idx = commitIndex.get(q.commit);
+        if (idx === undefined) return { config: null, task: null, broken: false };
+        const cfg = latestAtOrBefore(configTextLog, idx)?.text ?? null;
+        const tEntry = latestAtOrBefore(taskPointLog.get(q.id), idx);
+        return { config: cfg, task: tEntry?.task ?? null, broken: Boolean(tEntry?.broken) };
+      });
+    },
+  };
 }
 
-function replayLedger(project, answers) {
+// The tip model's fields that are data; the others are readers and caches a reused replay builds anew.
+const MODEL_DATA = ['tasks', 'receipts', 'errors', 'taskErrors', 'newer', 'versions', 'versionRaw', 'config', 'hb', 'hbError', 'defaults',
+  'parents', 'children', 'linkProblems', 'parentLoops'];
+// The tip model with its readers and empty caches, as the replay builds it.
+const tipModelOf = (data, ask, point, route) => ({
+  ...data, ask, point, route, refs: new Map(), releaseClass: new Map(), pointLenient: true, pointState: { memo: new Map(), prefetched: true, receipts: data.receipts },
+});
+
+const LIB = path.dirname(fileURLToPath(import.meta.url));
+let ownCode = null;
+// The replay's code: every module beside this one, so a release that changes a replay rule never reuses an older replay.
+const replayCode = () => (ownCode ??= sha256(fs.readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort()
+  .map((f) => `${f}\0${sha256(fs.readFileSync(path.join(LIB, f)))}\n`).join('')));
+
+// The kept replay (DH-1925) when this code made it for this tip and route and every commit it found absent is absent still;
+// null otherwise, a kept value of the wrong shape included.
+function reuseReplay(project, kept, tip, route, answers) {
+  try {
+    if (kept?.code !== replayCode() || kept.tip !== tip || kept.route !== route.alias || !kept.absent.every((a) => isId(a) && !commitPresent(project, a))) return null;
+    const { result, model, configTextLog, taskPointLog } = kept;
+    const commitIndex = new Map(result.commits.map((c, idx) => [c.sha, idx]));
+    return { ...result, tipModel: tipModelOf(model, offlineAsker(project, commitIndex, answers), replayPoint(commitIndex, configTextLog, taskPointLog), route) };
+  } catch {
+    return null;
+  }
+}
+
+// saveEvery: new git answers after which the answers file is saved, so a stopped read keeps what it asked.
+export function readLedgerHistory(project, { saveEvery = 2000 } = {}) {
+  const common = commonDir(project);
+  const answers = historyAnswers(common, saveEvery);
+  try { return replayLedger(project, answers, keptReplay(common)); } finally { answers.save(); }
+}
+
+function replayLedger(project, answers, kept) {
   const inRepo = offlineGit(project, ['rev-parse', '--git-common-dir']);
   if (!inRepo.ok || !inRepo.out) return emptyHistory('missing');
 
@@ -340,6 +392,8 @@ function replayLedger(project, answers) {
   const tipRes = offlineGit(project, ['rev-parse', '--verify', '--quiet', `${route.ref(BRANCH)}^{commit}`]);
   if (!tipRes.ok || !tipRes.out) return emptyHistory('missing', route.alias);
   const tip = tipRes.out;
+  const reused = reuseReplay(project, kept.read(), tip, route, answers);
+  if (reused) return reused;
 
   const logRes = offlineGit(project, [
     'log', '--first-parent', '--reverse', '--root', '--raw', '--no-renames', '--no-abbrev', '-z',
@@ -417,17 +471,7 @@ function replayLedger(project, answers) {
   const configTextLog = [];
   const taskPointLog = new Map(); // id -> [{ idx, task, broken }]
 
-  const point = {
-    read(requests) {
-      return requests.map((q) => {
-        const idx = commitIndex.get(q.commit);
-        if (idx === undefined) return { config: null, task: null, broken: false };
-        const cfg = latestAtOrBefore(configTextLog, idx)?.text ?? null;
-        const tEntry = latestAtOrBefore(taskPointLog.get(q.id), idx);
-        return { config: cfg, task: tEntry?.task ?? null, broken: Boolean(tEntry?.broken) };
-      });
-    },
-  };
+  const point = replayPoint(commitIndex, configTextLog, taskPointLog);
 
   const tasks = new Map();
   const fileToTaskId = new Map();
@@ -470,7 +514,9 @@ function replayLedger(project, answers) {
     reverseDeps = next;
   };
 
-  const model = {
+  // The replay marks an unreadable task file or receipt as a data gap; deriving a snapshot must not abort the report,
+  // so a historical point read leaves missing owner evidence unknown instead of throwing (pointLenient).
+  const model = tipModelOf({
     tasks,
     receipts,
     errors: [],
@@ -486,16 +532,7 @@ function replayLedger(project, answers) {
     children: links.children,
     linkProblems: links.linkProblems,
     parentLoops: links.parentLoops,
-    ask,
-    point,
-    route,
-    refs: new Map(),
-    releaseClass: new Map(),
-    // The replay marks an unreadable task file or receipt as a data gap; deriving a snapshot must not abort the report,
-    // so a historical point read leaves missing owner evidence unknown instead of throwing.
-    pointLenient: true,
-    pointState: { memo: new Map(), prefetched: true, receipts },
-  };
+  }, ask, point, route);
 
   const memo = new Map();
   const prevStage = new Map();
@@ -1020,7 +1057,7 @@ function replayLedger(project, answers) {
   }
   if (openDataGapStart !== null) dataGapSpans.push([openDataGapStart, null]);
 
-  return {
+  const result = {
     coverage: {
       status: 'readable',
       tip,
@@ -1044,6 +1081,21 @@ function replayLedger(project, answers) {
     authorityGapSpans,
     branchGapSpans,
     backwardSpans,
-    tipModel: model,
   };
+  // A replay that could not read the whole log or every blob is not kept: a later read may read more.
+  if (logRes.ok && !missingBlobs.size) {
+    // The point log keeps of each task file what a point read uses: its fields and normative sections.
+    const pointTask = (t) => t && { meta: t.meta, sections: Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, t.sections[k]])) };
+    kept.keep({
+      code: replayCode(),
+      tip,
+      route: route.alias,
+      absent: [...ask.absent],
+      result,
+      model: Object.fromEntries(MODEL_DATA.map((k) => [k, model[k]])),
+      configTextLog,
+      taskPointLog: new Map([...taskPointLog].map(([id, log]) => [id, log.map((e) => ({ ...e, task: pointTask(e.task) }))])),
+    });
+  }
+  return { ...result, tipModel: model };
 }

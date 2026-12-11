@@ -1,5 +1,6 @@
 // Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, the parsed store (DH-1513), answers about fixed
-// commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers-<format>.json (DH-1671, DH-1809). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
+// commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers-<format>.json (DH-1671, DH-1809)
+// and history-replay-<format>.json (DH-1925). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -115,6 +116,32 @@ export function historyAnswers(common, saveEvery = 2000) {
       if (added.size >= saveEvery) save();
     },
     save,
+  };
+}
+
+// The finished ledger-history replay (DH-1925), one per repository in history-replay-<format>.json: flow-history.mjs decides
+// when it may be reused. Its BigInts, Maps, Sets and undefined values are written as objects tagged with a NUL key. None in
+// a shallow repository or without a common dir; a missing, unreadable, corrupt or other-format file reads as null.
+const REPLAY_FORMAT = 1;
+const TAG = '\0';
+const encode = (k, v) => (typeof v === 'bigint' ? { [TAG]: 'b', v: String(v) } : v instanceof Map ? { [TAG]: 'm', v: [...v] }
+  : v instanceof Set ? { [TAG]: 's', v: [...v] } : v === undefined ? { [TAG]: 'u' } : v);
+function decode(v) {
+  if (Array.isArray(v)) return v.map(decode);
+  if (!v || typeof v !== 'object') return v;
+  if (!Object.hasOwn(v, TAG)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, decode(x)]));
+  if (v[TAG] === 'b') return BigInt(v.v);
+  if (v[TAG] === 'm') return new Map(v.v.map(([k, x]) => [decode(k), decode(x)]));
+  if (v[TAG] === 's') return new Set(v.v.map(decode));
+  if (v[TAG] === 'u') return undefined;
+  throw new Error('unknown tag');
+}
+export function keptReplay(common) {
+  const file = common && !fs.existsSync(path.join(common, 'shallow')) ? path.join(common, `hb/cache/history-replay-${REPLAY_FORMAT}.json`) : null;
+  return {
+    read: () => (file ? attempt(() => { const d = decode(JSON.parse(fs.readFileSync(file, 'utf8'))); return d?.format === REPLAY_FORMAT ? d.replay ?? null : null; }) : null),
+    // A replay too large for one string is not kept.
+    keep: (replay) => { if (file) attempt(() => writeFile(file, JSON.stringify({ format: REPLAY_FORMAT, replay }, encode))); },
   };
 }
 

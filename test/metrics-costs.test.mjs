@@ -52,10 +52,12 @@ function ledger(project, receipts) {
   git('--work-tree', source, 'add', '-A');
   git('update-ref', 'refs/remotes/origin/hb/backlog', git('commit-tree', git('write-tree'), '-m', 'ledger'));
 }
+// The kept ledger replay (DH-1925) and the folders its save creates are the read's one allowed write.
+const kept = [path.join('.git', 'hb'), path.join('.git', 'hb', 'cache'), path.join('.git', 'hb', 'cache', 'history-replay-1.json')];
 const snapshot = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => {
   const file = path.join(e.parentPath, e.name);
   return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
-}).sort();
+}).filter(([rel]) => !kept.includes(rel)).sort();
 
 test('task fixture groups input by task and UTC day, scoped per project, with missing and conflicting links unattributed', () => {
   const a = fixture('project-a');

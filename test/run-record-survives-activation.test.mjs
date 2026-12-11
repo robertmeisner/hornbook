@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
@@ -39,7 +40,7 @@ const CONTROL = path.join(root, 'control');
 const RELEASE = path.join(p, '.hornbook/releases/test');
 const bin = path.join(home, `.dev-harness/tools/archon/test/${path.basename(process.execPath)}`);
 const plat = `${process.platform}-${process.arch}`;
-const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
+const PIPE = socketAddress(root, 'ipc');
 const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
 const HELLO_GRANDCHILD = `process.exit(0);`;
 const FAST = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
@@ -140,7 +141,7 @@ const server = net.createServer((sock) => {
     buf = null;
   });
 });
-await new Promise((r) => server.listen(PIPE, r));
+await listenOn(server, PIPE);
 after(() => { server.close(); for (const sock of sockets) sock.destroy(); });
 
 const artifacts = path.join(STATE, 'arch/artifacts/runs', UUID);

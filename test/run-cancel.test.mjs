@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { runWorkflow, staleRuns, unconfirmedCleanup } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -37,7 +38,7 @@ const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
 // The stand-in run and its descendant connect here and say who they are; their connection closes when they end.
-const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
+const PIPE = socketAddress(root, 'ipc');
 const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
 // A started grandchild records its own pid and start time in the file it is given, and says hello with the same record.
 const HELLO_GRANDCHILD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { const record = { pid: process.pid, startTime: startTimeOf(process.pid) }; require('fs').writeFileSync(process.argv[1], JSON.stringify(record)); require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', ...record }) + '\\n'); }); setTimeout(() => process.exit(), 120000);`;
@@ -106,7 +107,7 @@ const server = net.createServer((sock) => {
     arrived.emit('new');
   });
 });
-await new Promise((r) => server.listen(PIPE, r));
+await listenOn(server, PIPE);
 after(() => { for (const x of peers) x.sock.destroy(); server.close(); });
 // The next stand-in process of a role that has said hello; each is handed out once.
 const peer = async (role) => {

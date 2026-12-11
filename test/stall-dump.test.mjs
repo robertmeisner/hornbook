@@ -2,13 +2,13 @@
 // Limits here are shortened to a few hundred milliseconds; the real limit is 120 s (QUIET_MS).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import nodeTest, { describe as nodeDescribe } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { listenOn, shownAddress, socketAddress } from './socket-address.mjs';
 import { stallDumpDir } from './run-suite.mjs';
 import { MAX_ENTRIES, QUIET_MS, listFolder, processForest, stallFolder, stallWatch } from './stall-dump.mjs';
 
@@ -64,9 +64,8 @@ test('#1 a case still running at its limit leaves one dump, with the test main t
   fs.mkdirSync(work);
   fs.writeFileSync(path.join(work, 'marker.txt'), 'x');
   const held = fs.openSync(path.join(work, 'held-open.txt'), 'w');
-  const socket = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(dir)}` : path.join(work, 's');
-  const server = net.createServer().listen(socket);
-  await once(server, 'listening');
+  const socket = socketAddress(work, 's');
+  const server = await listenOn(net.createServer(), socket);
   const watch = stallWatch({ file: import.meta.filename, dir: out, folders: [work], quietMs: 200 });
   t.after(() => { watch.stop(); server.close(); fs.closeSync(held); });
   watch.start('the blocked case');
@@ -86,7 +85,7 @@ test('#1 a case still running at its limit leaves one dump, with the test main t
   }
   assert.match(part(text, 'open files'), /^\d+ -> .*held-open\.txt$/m, 'an open file in the fd entries');
   assert.match(part(text, 'process tree'), new RegExp(`^\\s*${process.pid}\\s.*<- the test process$`, 'm'), 'the test pid in the process tree');
-  if (HAS_SS) assert.ok(part(text, 'unix sockets').split('\n').some((l) => l.includes('LISTEN') && l.includes(socket)), 'a listening unix socket in the ss output');
+  if (HAS_SS) assert.ok(part(text, 'unix sockets').split('\n').some((l) => l.includes('LISTEN') && l.includes(shownAddress(socket))), 'a listening unix socket in the ss output');
 });
 
 // A generated test file per case, run together by node --test: a stall in a body, in a t.after hook of a case whose body

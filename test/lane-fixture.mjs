@@ -12,8 +12,9 @@ const BOTH = PARAGRAPH.replace('one long line', 'one very long line').replace('n
 // DH-1 and DH-2 at VERIFY for main. Each adds a file of its own; with `file`, each instead changes other words of the
 // one long line of that file. `third` adds DH-3; `third: 'edits'` has it change other words of that line too. `mark` has
 // DH-2's change bring a conflict marker into the line. `adds` maps a task to files ({ path: text }) its branch adds
-// in place of its src/dh-N/DH-N.txt, so the fixture check passes there only with FAKE_CHECK_PASS.
-function build({ file = null, second = COORD, third = false, mark = false, adds = {} } = {}) {
+// in place of its src/dh-N/DH-N.txt, so the fixture check passes there only with FAKE_CHECK_PASS. `lock` is the text of a
+// harness.lock.json the fixture commit holds, so every task branch is cut from it (DH-1901).
+function build({ file = null, second = COORD, third = false, mark = false, adds = {}, lock = null } = {}) {
   const p = setup(third ? 3 : 2);
   const { project } = p;
   if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
@@ -33,7 +34,8 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', integration: { allow: [{ target: 'main', actors: [COORD] }] } }, null, 2)}\n`);
   for (const f of ['guide.md', 'app.mjs']) fs.writeFileSync(path.join(project, f), `# Guide\n\n${PARAGRAPH}\n`);
-  git(project, 'add', 'harness.json', 'guide.md', 'app.mjs');
+  if (lock !== null) fs.writeFileSync(path.join(project, 'harness.lock.json'), lock);
+  git(project, 'add', 'harness.json', 'guide.md', 'app.mjs', ...(lock === null ? [] : ['harness.lock.json']));
   git(project, 'commit', '-qm', 'fixture');
   git(project, 'push', '-q', 'origin', 'main');
   const edits = { 'DH-1': ['one long line', 'one very long line'], 'DH-2': ['never touch', mark ? 'do not touch <<<<<<< ours' : 'do not touch'], ...(third === 'edits' ? { 'DH-3': ['the way the guide', 'as the guide'] } : {}) };
@@ -76,7 +78,9 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
 // This file's own hash is in the key, so a change to the builder is never read from an older template.
 const LANE_FIXTURE_KEY = createHash('sha256').update(fs.readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
 function fixture(opts = {}) {
-  const p = sharedSnapshot(`lane ${LANE_FIXTURE_KEY} ${JSON.stringify(opts)}`, () => build(opts));
+  // Long options (a lock's text) are named by their hash, so the template's folder name stays within the file name limit.
+  const named = JSON.stringify(opts);
+  const p = sharedSnapshot(`lane ${LANE_FIXTURE_KEY} ${named.length > 120 ? createHash('sha256').update(named).digest('hex').slice(0, 16) : named}`, () => build(opts));
   // build() names the release check by absolute path, so each copy must point at its own check script, not the one in the
   // process that built the template.
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');

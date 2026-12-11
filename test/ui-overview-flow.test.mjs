@@ -29,7 +29,7 @@ function render(history) {
 
 const text = (html) => html.replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const flowRow = (html) => {
-  const m = html.match(/<section class="ov-panel ov-flow"[^>]*>([\s\S]*?)<\/section>/g) ?? [];
+  const m = html.match(/<section class="panel ov-flow"[^>]*>([\s\S]*?)<\/section>/g) ?? [];
   assert.equal(m.length, 1, 'one Flow row');
   return [...m[0].matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((x) => text(x[1]));
 };
@@ -47,7 +47,7 @@ test('Flow row: below the stage row, started and landed per day, VERIFY with lan
   assert.match(lines[0], /landed 20\/day/);
   assert.match(lines[0], /VERIFY 70, landing behind starts/);
   assert.match(lines[0], /estimate: about 5 days for 100 open tasks at 20\/day/);
-  order(html, ['<section class="ov-panel ov-needs"', '<section class="ov-panel ov-stages"', '<section class="ov-panel ov-flow"', '<section class="ov-panel ov-running"']);
+  order(html, ['<section class="panel ov-needs"', '<section class="panel ov-stages"', '<section class="panel ov-flow"', '<section class="panel ov-running"']);
   // One history read pinned to the page's ledger revision, and the page's kept task list; nothing replays the ledger.
   assert.deepEqual(reads.filter((r) => r[0] === 'history'), [['history', '--ref', 'abc', '--no-fetch']]);
   assert.equal(reads.filter((r) => r[0] === 'list').length, 1, 'the kept task list is read once');
@@ -67,7 +67,7 @@ test('Bottleneck: the bottleneck fixture adds DH-1757\'s bottleneck line, and a 
 test('Unreadable: a failing history read shows one Flow unavailable line, and Needs you and Running now still render', async () => {
   const { html } = await render(new Error('history unreadable\nmore detail'));
   assert.deepEqual(flowRow(html), ['Flow: unavailable (history unreadable)']);
-  order(html, ['<section class="ov-panel ov-needs"', '<section class="ov-panel ov-flow"', '<section class="ov-panel ov-running"']);
+  order(html, ['<section class="panel ov-needs"', '<section class="panel ov-flow"', '<section class="panel ov-running"']);
   assert.match(html, /<li class="ov-card attention"[^>]*>[\s\S]*?href="\/p\/shop\/task\/DH-1"/, 'the Needs you card');
   assert.match(html, /<tr data-key="run:shop:run-1">/, 'the Running now row');
 });

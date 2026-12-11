@@ -113,3 +113,22 @@ test('runList folds rows past eight into one table behind a keyed toggle that ca
   const whole = runList('runs', ['Task'], rows, { box: 'runs-scroll', key: 'fold:running', limit: Infinity });
   assert.ok(!whole.includes('<details') && !whole.includes('run-rest'), 'a list without a limit draws no toggle');
 });
+
+// DH-1899: on a phone line two breaks between facts, never inside a time, a date or a duration.
+test('on a phone a run list keeps each time, date and duration on one line and still breaks between facts', async () => {
+  const { RUN_LIST_STYLE } = await import('../src/ui-run-row.mjs');
+  const phone = RUN_LIST_STYLE.split('@media (max-width:760px){')[1];
+  const rules = [...phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, decl], at) => ({ sels: sel.trim().split(','), decl, at }));
+  // [classes and pseudo-classes, types and pseudo-elements] of one selector; no ids in these rules.
+  const rank = (s) => [(s.match(/[.:](?!:)[\w-]+/g) || []).length - (s.match(/::[\w-]+/g) || []).length, (s.match(/(^|[\s>+~(])[a-z]+/g) || []).length + (s.match(/::[\w-]+/g) || []).length];
+  const outranks = (a, b) => a[0] > b[0] || (a[0] === b[0] && a[1] >= b[1]);
+  const wrap = rules.find((r) => r.sels.includes('table.run-list td') && /white-space:normal/.test(r.decl));
+  assert.ok(wrap, 'every run-list cell wraps on a phone');
+  for (const target of ['table.run-list time', 'table.run-list td.run-elapsed', 'table.run-list td.ov-nowrap']) {
+    const keep = rules.find((r) => r.sels.includes(target) && /white-space:nowrap/.test(r.decl));
+    assert.ok(keep, `${target} stays on one line`);
+    assert.ok(keep.at > wrap.at && outranks(rank(target), rank('table.run-list td')), `${target} outranks the rule that wraps every cell`);
+  }
+  const sep = rules.find((r) => /content:" · "/.test(r.decl));
+  assert.match(sep.decl, /white-space:normal/, 'the " · " between facts is still a place to break');
+});

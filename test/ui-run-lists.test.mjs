@@ -43,7 +43,7 @@ function fixture(t, { recorded = [], running = [], done = [] } = {}) {
 const titles = (ids) => async () => ({ tasks: ids.map((id) => ({ id, title: `Title ${id}` })) });
 const overview = ({ project, ctx }, read = titles([])) => OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx, projects: [project], read });
 const workflows = ({ project, ctx }, q = '') => WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(q), ctx });
-const section = (body, cls) => body.slice(body.indexOf(`<section class="ov-panel ${cls}"`)).split('</section>')[0];
+const section = (body, cls) => body.slice(body.indexOf(`<section class="panel ${cls}"`)).split('</section>')[0];
 const tablesOf = (html) => html.match(/<table\b[\s\S]*?<\/table>/g) ?? [];
 const rowsOf = (html) => html.match(/<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?<td[\s\S]*?<\/tr>/g) ?? [];
 const text = (html) => html.replace(/<[^>]+>/g, '');
@@ -97,7 +97,7 @@ test('every run list is a run-list table whose Task and Title cells lead, and on
   assert.match(declarations(phone, 'table.run-list td'), /display:inline/, 'cells flow as lines');
   assert.match(declarations(phone, 'table.run-list td.run-lead:not(:has(+td.run-lead))::after'), /content:"\\A";white-space:pre/, 'the lead cells end line one');
   assert.match(declarations(phone, 'table.run-list td:not(.run-lead)'), /color:var\(--muted\)/, 'line two is muted');
-  assert.match(phone, /td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)~td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)::before\{content:" · "\}/, 'line two is joined by " · "');
+  assert.match(phone, /td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)~td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)::before\{content:" · "[;}]/, 'line two is joined by " · "');
   assert.match(declarations(phone, 'table.run-list td:not(.run-lead):has(>.dash:only-child)'), /display:none/, 'a dash-only cell is left out');
 });
 

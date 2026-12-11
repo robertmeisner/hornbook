@@ -122,7 +122,7 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
     // DH-1748: the Metrics pages fill the part in place; only the Overview keeps the refresh tag.
     assert.ok(!body.includes(REFRESH) && body.includes('<div id="metrics-report" data-pending>'), `the ${name} answer marks its pending part and does not reload`);
   }
-  assert.match(overview, /<section class="ov-panel ov-quality"[\s\S]*class="ov-value ov-wait"/, 'the Overview answer holds the Quality and cost placeholder');
+  assert.match(overview, /<section class="panel ov-quality"[\s\S]*class="ov-value ov-wait"/, 'the Overview answer holds the Quality and cost placeholder');
   assert.ok(overview.includes(REFRESH), 'and the refresh tag');
   assert.deepEqual(reader.calls, [['a', []]], 'nothing ran beside the held read');
   reader.release();

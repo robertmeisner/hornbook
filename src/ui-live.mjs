@@ -117,7 +117,7 @@ export const LIVE_STATUS = '<span class="live-status" id="live-status"></span>';
 // A live part lays out as its content would (display:contents keeps the board's sticky hint and scroll). A changed or new
 // item's highlight fades over two seconds, a static outline under reduced motion; an updated part stops the page-open
 // pulse of the Needs you cards that did not change. DH-1844: below 760 px the status line hangs on a small pill under the
-// header row's right edge, over the page's top margin, so the row stays one line.
+// header row's right edge, over the page's top margin, so the row stays one line; DH-1900: on the opaque panel colour, so scrolled text never reads through it.
 export const LIVE_STYLE = `
 [data-live]{display:contents}
 .live-status{color:var(--muted);font-size:var(--text-xs);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -125,5 +125,5 @@ export const LIVE_STYLE = `
 @keyframes hb-live{from{background-color:var(--accent-soft);outline-color:var(--accent)}to{background-color:transparent;outline-color:transparent}}
 .live-updated .attention:not(.live-changed),.live-updated .stage-card:not(.live-changed){animation:none}
 @media (prefers-reduced-motion: reduce){.live-changed{animation:none;outline-color:var(--accent)}}
-@media (max-width:760px){.live-status{position:absolute;top:100%;right:14px;margin-top:2px;padding:0 8px;line-height:16px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass)}}
+@media (max-width:760px){.live-status{position:absolute;top:100%;right:14px;margin-top:2px;padding:0 8px;line-height:16px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel)}}
 `;

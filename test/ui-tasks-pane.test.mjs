@@ -471,7 +471,7 @@ test('DH-1749 bare board: the first click wraps the board and the Find results b
 test('DH-1698 list: the route carries the script; a row click swaps the pane and the layout switch, and a pane above the window is scrolled to', async () => {
   const to = tasksHref('shop', { task: 'DH-6', list: true });
   const page = live(await listPage('DH-5'), to.replace('DH-6', 'DH-5'), { [to]: await listPage('DH-6') }, { paneTop: -300 });
-  const switchHrefs = () => page.doc.querySelector('.layout-switch').children.map((a) => a.getAttribute('href'));
+  const switchHrefs = () => page.doc.querySelector('.tabs').children.map((a) => a.getAttribute('href'));
   assert.ok(switchHrefs().every((h) => h.includes('task=DH-5')), 'the switch keeps DH-5 first');
   const list = page.doc.querySelector('.task-list');
   fire(page.cardLink('DH-6'), 'click');

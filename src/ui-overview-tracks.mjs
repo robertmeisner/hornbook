@@ -55,9 +55,9 @@ export function laneRow(p, columns, all, now) {
 export const TRACK_STYLE = `
 table.ov-table tr:has(+tr.ov-track)>td{border-bottom:0}
 table.ov-table tr.ov-track>td{padding-top:0}
-.ov-steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;row-gap:4px;font-size:12px;color:var(--muted)}
+.ov-steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;row-gap:4px;font-size:var(--text-xs);color:var(--muted)}
 .ov-step{display:inline-flex;align-items:center;gap:4px}
-.ov-step+.ov-step::before{content:"";width:14px;height:2px;margin:0 4px;border-radius:2px;background:var(--glass-line)}
+.ov-step+.ov-step::before{content:"";width:14px;height:2px;margin:0 4px;border-radius:var(--radius-sm);background:var(--glass-line)}
 .ov-step.ov-unread .sign-icon{opacity:.5}
 .ov-step-id{color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .ov-step.ov-flowing::before{background:var(--chroma-2)}

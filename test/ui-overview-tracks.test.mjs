@@ -60,7 +60,7 @@ function render(dir, { list = [], fetchImpl = null } = {}) {
   return OVERVIEW_VIEW.route({ project, parts: ['overview'], query: new URLSearchParams(), ctx, projects: [project], read, metrics: async () => { throw new Error('no metrics read expected'); } });
 }
 
-const running = (body) => { const m = /<section class="ov-panel ov-running"[^>]*>([\s\S]*?)<\/section>/.exec(body); assert.ok(m, 'the Running now panel'); return m[1]; };
+const running = (body) => { const m = /<section class="panel ov-running"[^>]*>([\s\S]*?)<\/section>/.exec(body); assert.ok(m, 'the Running now panel'); return m[1]; };
 const rowOf = (html, key) => { const m = new RegExp(`<tr[^>]*data-key="${key}"[^>]*>([\\s\\S]*?)</tr>`).exec(html); return m?.[0] ?? null; };
 // Each step of a track: its sign class, hover and accessible name.
 const steps = (row) => [...row.matchAll(/<span class="sign-icon sign-([a-z-]+)"([^>]*)>/g)].map(([, sign, attrs]) => ({

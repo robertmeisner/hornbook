@@ -63,7 +63,7 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
 }
 
 const read = async (url, rel) => { const res = await fetch(new URL(rel, url)); assert.equal(res.status, 200, rel); return res.text(); };
-const section = (body, cls) => { const m = new RegExp(`<section class="ov-panel ${cls}"[^>]*>([\\s\\S]*?)</section>`).exec(body); assert.ok(m, `the ${cls} section`); return m[1]; };
+const section = (body, cls) => { const m = new RegExp(`<section class="panel ${cls}"[^>]*>([\\s\\S]*?)</section>`).exec(body); assert.ok(m, `the ${cls} section`); return m[1]; };
 const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card attention"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
 const rows = (html) => [...html.matchAll(/<tr(?: data-key="[^"]*")?>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
 const text = (html) => html.replace(/<[^>]+>/g, '');
@@ -307,6 +307,8 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   // DH-1837: short columns keep to one line on a wide window (src/ui-run-row.mjs), never the title; nothing is cut.
   // DH-1836: only the Elapsed cell keeps its duration on one line in the Overview's own style; a title still wraps.
   assert.doesNotMatch(OVERVIEW_VIEW.style, /^\.ov-title\{[^}]*white-space:nowrap|text-overflow/m, 'no cell is cut to one line');
+  // DH-1881 (DH-1836-R1): every one-line rule in the Overview's own style is the Elapsed cell's .ov-nowrap.
+  assert.deepEqual([...OVERVIEW_VIEW.style.matchAll(/([^{}]+)\{[^{}]*white-space:nowrap/g)].map((m) => m[1].trim()), ['.ov-nowrap'], 'only .ov-nowrap keeps text on one line');
   assert.doesNotMatch(RUN_LIST_STYLE, /text-overflow/, 'no run list cuts text');
   // DH-1679, DH-1694: with no recorded run of the task, Workflow, Started and Elapsed are a dash.
   assert.deepEqual(head(landed), COLUMNS, 'the Started column follows Step');
@@ -410,7 +412,7 @@ async function settle(url, rel, done = (b) => !waiting(b)) {
 }
 const blocks = (body) => Object.fromEntries(section(body, 'ov-quality').split('<div class="ov-trend"><h4>').slice(1).map((b) => [b.slice(0, b.indexOf('</h4>')), b]));
 const figure = (block, label) => {
-  const at = block.indexOf(`<span class="ov-trend-label">${label}</span>`);
+  const at = block.indexOf(`<span class="label">${label}</span>`);
   assert.ok(at >= 0, `the ${label} figure`);
   const html = block.slice(at, block.indexOf('</figure>', at));
   return { points: [...html.matchAll(/<circle class="trend-point" data-week="(\d)" data-value="([^"]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]), finding: /<figcaption class="trend-finding">([\s\S]*?)<\/figcaption>/.exec(html)?.[1] ?? '' };
@@ -421,7 +423,7 @@ test('Trend, last six weeks: one project shows its cohort and the Median lead ti
   const reader = stubReader({ shop: weeks });
   const s = await start(t, [{ dir: fixture(), name: 'shop' }], { metrics: reader.read });
   const body = await settle(s.url, '/p/shop/overview?quality=1');
-  assert.ok(body.indexOf('<section class="ov-panel ov-done"') < body.indexOf('<section class="ov-panel ov-quality"'), 'Quality and cost follows Done, last 24 hours');
+  assert.ok(body.indexOf('<section class="panel ov-done"') < body.indexOf('<section class="panel ov-quality"'), 'Quality and cost follows Done, last 24 hours');
   assert.match(section(body, 'ov-quality'), /<h2>Quality and cost<\/h2>[\s\S]*<h3>Trend, last six weeks<\/h3>/);
   const shop = blocks(body).shop;
   assert.ok(shop, 'a block names the project');
@@ -537,7 +539,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
   });
   const body = await shop.render(true);
   assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
-  assert.match(body, /<section class="ov-panel ov-done" id="done">/, 'the done figure links the list on this page');
+  assert.match(body, /<section class="panel ov-done" id="done">/, 'the done figure links the list on this page');
   const open = await settleView(() => shop.render(false, [], 'quality=1'));
   assert.deepEqual(qualityOf(open), [['shop', ['/p/shop/metrics', '75%'], ['/p/shop/metrics', '$4.20']]]);
   // All projects: one row per project, with its own rate and cost.
@@ -556,7 +558,7 @@ test('with nothing waiting and nothing running, one line says so as the first pa
   for (const all of [false, true]) {
     const body = await settleView(() => shop.render(all), () => true);
     const first = /<p class="lead">[^<]*<\/p>\s*(<section[^>]*>[\s\S]*?<\/section>)/.exec(body)?.[1];
-    assert.equal(first, '<section class="ov-panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you">How this works</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the lead`);
+    assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you">How this works</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the lead`);
     assert.ok(!body.includes('ov-running') && body.split('id="running-now"').length === 2, 'no Running now panel, one running-now anchor');
   }
   assert.match(OVERVIEW_VIEW.style, /^\.ov-line\{(?:[^}]*;)?display:flex[;}]/m, 'the heading and its link sit side by side');

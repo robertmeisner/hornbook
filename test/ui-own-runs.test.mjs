@@ -191,7 +191,7 @@ test("runs under another Archon home the journal names count in Running now and 
   const ownRuns = ownRunsReader({ timeoutMs: 60000, now: () => T0 });
   assert.deepEqual(await own.runningCount([w], ownRuns), { count: 2, paused: 0 }, 'the default home run and the other home run');
   const body = await OVERVIEW_VIEW.route({ project: w, parts: ['p', w.key, 'overview'], query: new URLSearchParams(), ctx: { now: T0, ownRuns }, projects: [w], read: async () => ({ tasks: [] }) });
-  const running = /<section class="ov-panel ov-running"[^>]*>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
+  const running = /<section class="panel ov-running"[^>]*>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
   for (const id of [ID(1), ID(2)]) assert.ok(running.includes(runHref(w, id)), `Running now lists ${id}`);
   for (const id of [ID(3), ID(4)]) assert.ok(!running.includes(id), `Running now leaves out ${id}`);
 });

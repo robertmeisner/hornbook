@@ -169,7 +169,8 @@ const PAGE = (() => {
   const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], agentQueue: [] };
   return shell([p], p, 'overview', '', { views: REGISTERED, pagePort: 1, running: 0 });
 })();
-const rule = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join(';');
+// A rule's declarations by its exact selector, comments left out.
+const rule = (css, selector) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join(';');
 
 test('DH-1915 criterion 1: a heading a "?" follows leaves room on its line for the mark', () => {
   const body = rule(PAGE, ':is(h1,h2,h3):not(.pane-title):has(+.how-link)');

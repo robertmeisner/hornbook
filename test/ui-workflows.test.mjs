@@ -1361,8 +1361,8 @@ test('measured', async (t) => {
     run(5, 'tidy', 1, 1), run(6, 'tidy', 3, 1),
   ]);
   const list = await page(s.url, '/p/shop/workflows');
-  assert.equal(catalogueRow(list, 'hornbook-groom')[4], 'usual time 4 min 00 s, cost $2.00', 'the medians of the three passed runs');
-  assert.equal(catalogueRow(list, 'tidy')[4], 'not measured yet', 'two runs are not enough');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[3], 'usual time 4 min 00 s, cost $2.00', 'the medians of the three passed runs');
+  assert.equal(catalogueRow(list, 'tidy')[3], 'not measured yet', 'two runs are not enough');
   const def = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
   assert.match(aboutLine(def), /<span class="wf-usual">usual time 4 min 00 s, cost \$2\.00<\/span>/);
   const tidy = await page(s.url, '/p/shop/workflows/def/tidy');

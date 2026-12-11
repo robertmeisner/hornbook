@@ -48,8 +48,10 @@ function project({ review = () => ({ entries: [], needsCoordinator: [], counts: 
     },
   };
   const memo = { said: new Set(), tried: new Set() };
-  const cycle = (now, land = false) => pumpCycle({ actor: PO, builds: 0, grooms: 0, io, memo, now, land, say: (l) => lines.push(l) });
-  return { io, memo, lines, cycle, inRelease, reviews: () => reviews, settle: () => { for (const s of waiting.splice(0)) s(); },
+  // `start` only runs the cycle; `cycle` also waits for the review it started, so its lines are said (DH-1869).
+  const start = (now, land = false) => pumpCycle({ actor: PO, builds: 0, grooms: 0, io, memo, now, land, say: (l) => lines.push(l) });
+  const cycle = async (now, land) => { const out = await start(now, land); await memo.review; return out; };
+  return { io, memo, lines, start, cycle, inRelease, reviews: () => reviews, settle: () => { for (const s of waiting.splice(0)) s(); },
     summaries: () => lines.filter((l) => l.startsWith('optimisation review: ')), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
 }
 
@@ -102,4 +104,39 @@ test('a review that throws prints one NEEDS COORDINATOR line per message and the
   assert.deepEqual(p.summaries(), []);
   assert.equal(p.needs().length, 1, p.lines.join('\n'));
   assert.match(p.needs()[0], /optimisation review failed: the ledger is locked/);
+});
+
+// A review that answers only when the test lets it: the pump's real review is a child process that runs for minutes.
+function pending() {
+  let settle;
+  const answer = new Promise((resolve) => { settle = () => resolve({ entries: [], needsCoordinator: [], counts: COUNTS }); });
+  return { answer, settle };
+}
+
+test('the cycle returns before the review ends', async () => {
+  const r = pending();
+  const p = project({ review: () => r.answer });
+  const out = await p.start(DAY1);
+  assert.deepEqual(out, { builds: 0, grooms: 0 });
+  assert.equal(p.reviews(), 1);
+  assert.deepEqual(p.needs(), [], 'the cycle read the pending review as a failure');
+  assert.deepEqual(p.summaries(), [], 'the summary was said before the review ended');
+  r.settle();
+  await p.memo.review;
+  assert.deepEqual(p.summaries(), [SUMMARY]);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('no second review while one runs', async () => {
+  const first = pending();
+  const p = project({ review: (n) => (n === 1 ? first.answer : { entries: [], needsCoordinator: [], counts: COUNTS }) });
+  await p.start(DAY1);
+  assert.equal(p.reviews(), 1);
+  await p.start(at('2026-12-02T00:01:00Z'));
+  assert.equal(p.reviews(), 1, 'a second review started while the first ran');
+  first.settle();
+  await p.memo.review;
+  await p.cycle(at('2026-12-02T00:02:00Z'));
+  assert.equal(p.reviews(), 2, 'the next due cycle after the review ended did not review');
+  assert.deepEqual(p.summaries(), [SUMMARY, SUMMARY]);
 });

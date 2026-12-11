@@ -25,7 +25,7 @@ Hornbook lets a team hand work to AI coding agents and land only the changes tha
 > **For AI agents:** read [AGENTS.md](AGENTS.md), the [operating reference](docs/readme-reference.md), the [guide](docs/guide.md) and the [hb-guide skill source](docs/agent-guide.md) before you act. Those documents carry the exact commands and rules; this page is written for people.
 
 <p align="center">
-  <img src="docs/assets/hero.png" alt="The Hornbook monogram and wordmark above one brass ribbon that joins six stations in order: groom, build, review, integrate, verify and accept" width="740">
+  <img src="docs/assets/hero.png" alt="The Hornbook monogram and wordmark above a magenta, violet and cyan light trail linking six stations in order: groom, build, review, integrate, verify and accept" width="740">
 </p>
 <p align="center"><em>The full route a task takes, from grooming to the owner's acceptance. “Integrate” means preparing the candidate; it lands only after verification.</em></p>
 

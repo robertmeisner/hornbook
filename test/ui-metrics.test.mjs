@@ -1099,7 +1099,7 @@ test('dashboard charts: with 99 releases in the period every day is marked with 
     const top = dash((await settled(at('/p/shop/metrics'))).body);
     const panel = lineOf(top);
     assert.deepEqual(countsOf(top), ['16', '16', '16', '16', '16', '16', '3'], 'each day says how many releases it had');
-    assert.ok(!/class="axis count alt"/.test(panel), 'with 8 days or fewer no count is hidden on a narrow screen');
+    assert.ok(!/class="axis count[^"]*wide/.test(panel), 'over 7 days every count fits on a narrow chart');
     assert.match(panel, /<line class="release"[^>]*><title>Nov 30 · 3 releases: 0\.12\.296, 0\.12\.297, 0\.12\.298<\/title><\/line>/);
     const fold = foldOf(top);
     assert.equal(fold.open, false, 'the fold is closed');
@@ -1112,20 +1112,40 @@ test('dashboard charts: with 99 releases in the period every day is marked with 
   });
 });
 
-test('dashboard charts: over more than 8 drawn days every second count is marked to hide on a narrow screen, its line kept', async (t) => {
-  const reader = editedReader((report) => {
-    const p = report.projects[0];
-    p.current.headline[OPUS].buildDays = days('2026-11-21', [300000, null, null, 300000, null, 420000, 360000, null, 900000, 480000]);
-    return report;
-  });
-  await withPage(t, reader, async ({ at }) => {
-    const panel = lineOf(dash((await settled(at('/p/shop/metrics'))).body));
-    assert.equal(svgOf(panel, 'line-chart').match(/<line class="release"/g)?.length, 7, 'every release day keeps its line');
-    // The releases fall on drawn days 3 to 9; the odd ones are hidden on a narrow screen like the alternate day labels.
-    assert.deepEqual([...panel.matchAll(/<span class="(axis count[^"]*)"/g)].map((m) => m[1]),
-      ['axis count alt', 'axis count', 'axis count alt', 'axis count', 'axis count alt', 'axis count', 'axis count alt']);
-    assert.match(METRICS_VIEW.style, /@media \(max-width:600px\)\{\.line-plot \.axis\.alt\{display:none\}\}/, 'alt labels hide under 600 px');
-  });
+// DH-1939: the coordinator's 30-day look at 1440 px (chart 477 px wide) and 390 px (chart 283 px) found counts that ran
+// together and one that covered the top axis label. Each shown count, 9 px a digit of 12 px type (two bold digits measure
+// 16.7 px), keeps clear of the others and of the top axis label at both widths, with one release day a day.
+test('dashboard charts: over 7, 14 and 29 days the shown counts overlap neither each other nor the top axis label at 477 and 283 px', async (t) => {
+  for (const n of [7, 14, 29]) {
+    const first = Date.parse('2026-11-02T00:00:00.000Z');
+    const reader = editedReader((report) => {
+      const p = report.projects[0];
+      Object.assign(p.current, { since: new Date(first).toISOString(), until: new Date(first + n * 86400000).toISOString() });
+      p.current.headline[OPUS].buildDays = days('2026-11-02', Array.from({ length: n }, (_, d) => 300000 + d * 1000));
+      let k = 0;
+      p.releases = Array.from({ length: n }, (_, d) => Array.from({ length: 10 + (d % 16) }, (_, h) => ({ release: `hornbook-0.13.${k++}`, at: new Date(first + d * 86400000 + h * HOUR).toISOString() }))).flat();
+      return report;
+    });
+    await withPage(t, reader, async ({ at }) => {
+      const top = dash((await settled(at('/p/shop/metrics'))).body);
+      const panel = lineOf(top);
+      assert.equal(svgOf(panel, 'line-chart').match(/<line class="release"/g)?.length, n, `${n} days: every release day keeps its line`);
+      assert.equal(foldOf(top).lines.length, n, `${n} days: the fold names every release day`);
+      const topY = [...panel.matchAll(/<span class="axis y" style="right:([\d.]+)%;top:([\d.]+)%">/g)].sort((a, b) => a[2] - b[2])[0];
+      const counts = [...panel.matchAll(/<span class="(axis count[^"]*)" style="left:([\d.]+)%[^"]*">(\d+)<\/span>/g)].map((m) => ({ cls: m[1].split(' '), left: Number(m[2]), text: m[3] }));
+      for (const [px, least] of [[477, Math.min(n, 10)], [283, Math.min(n, 5)]]) {
+        // Below 400 px of chart a `wide` count is hidden, as the style's container rule says.
+        const shown = counts.filter((c) => px >= 400 || !c.cls.includes('wide')).map((c) => {
+          const w = 9 * c.text.length, at = (c.left * px) / 100;
+          return c.cls.includes('start') ? [at, at + w] : [at - w / 2, at + w / 2];
+        });
+        assert.ok(shown.length >= least, `${n} days at ${px} px: ${shown.length} counts shown, at least ${least}`);
+        assert.ok(shown[0][0] >= px - (Number(topY[1]) * px) / 100, `${n} days at ${px} px: the first count clears the top axis label`);
+        shown.slice(1).forEach(([l], i) => assert.ok(l >= shown[i][1], `${n} days at ${px} px: count ${i + 2} clears count ${i + 1}`));
+      }
+    });
+  }
+  assert.match(METRICS_VIEW.style, /@container \(max-width:399px\)\{\.line-plot \.axis\.count\.wide\{display:none\}\}/, 'wide counts hide on a chart under 400 px');
 });
 
 // DH-1903: the Metrics style is served on every page, so its chart sizing must not reach the step graph's edge layer,

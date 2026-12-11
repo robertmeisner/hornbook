@@ -115,7 +115,7 @@ test('Help lists the view sentence after Documents and before Help, and load ran
   assert.equal(loaded.length, 1, 'a request does not load again');
 });
 
-// DH-1478: Help's "What each view shows" is a grid of one card per view; the other sections are `help-box` cards.
+// DH-1478: Help's "What each view shows" is a grid of one card per view; the other sections are `help-box` panels.
 const cardsOf = (body) => [...body.matchAll(/<article class="help-card">([\s\S]*?)<\/article>/g)].map((m) => m[1]);
 const wordsOf = (html) => html.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
 const outsideFold = (card) => card.replace(/<details[\s\S]*?<\/details>/g, '');
@@ -153,6 +153,16 @@ test('a view card shows help of at most 80 words whole and folds a longer one af
   views.forEach((v, n) => {
     if (wordsOf(v.help) <= 80) assert.ok(!cards[n].includes('<details') && cards[n].includes(v.help), `the ${v.id} card shows its help whole, unfolded`);
   });
+});
+
+// DH-1884: the `help-box` sections are the shared panel, each under its own heading and in their order.
+test('Help draws its other sections as the shared panel (DH-1884)', () => {
+  const help = REGISTERED.find((v) => v.id === 'help');
+  const body = help.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'help'], named: [], views: [] });
+  const boxes = [...body.matchAll(/<(\w+) class="([^"]*)"><h2>([^<]*)<\/h2>/g)].filter((m) => m[2].includes('help-box'));
+  assert.deepEqual(boxes.map((m) => m[3]), ['Project selection and links', 'How to read the backlog', 'Who decides what',
+    'When something looks wrong or stale', 'Commands for a project checkout'], 'the five help boxes keep their headings and order');
+  for (const [open, , cls, title] of boxes) assert.ok(open.startsWith('<section class="panel') && cls.split(' ').includes('help-box'), `${title} is a panel: ${open}`);
 });
 
 test('a view card links the manual page its view declares, and the Manual card has no second manual link (DH-1478)', async (t) => {

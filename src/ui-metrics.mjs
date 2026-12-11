@@ -730,9 +730,10 @@ ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${part('metric
 // DH-1857: Chromatic Motion. Every surface is glass with a light streak along its top edge in its own hue (--ink): the
 // six tiles split the chroma spectrum from magenta through violet to cyan, as a prism splits light, and each chart panel
 // takes one hue for its series. The better and worse marks keep their done and trouble colours; series and bars, whose
-// colour says nothing good or bad, are chroma. The bars sweep in once on load; where scroll timelines exist, the panels
-// and periods below the first screen come into focus as they enter, done 200 px in or once fully in, whichever comes
-// first, so a block at the page's end finishes too. Both stop under reduced motion.
+// colour says nothing good or bad, are chroma. The bars sweep in once on load; where scroll timelines exist, the periods
+// below the first screen come into focus as they enter, done 200 px in or once fully in, whichever comes first, so a
+// block at the page's end finishes too; the panels do so through the shell's shared rule (DH-1938). Both stop under
+// reduced motion.
 const STYLE = `
 .picker a:not(.how-link){padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);text-decoration:none;font-weight:600;font-size:var(--text-md);transition:background .25s var(--ease),color .25s,box-shadow .25s var(--ease)}
 .picker a:not(.how-link):hover{background:var(--glass-2);color:var(--text);box-shadow:var(--glow)}
@@ -871,7 +872,7 @@ table.metrics.compare td{white-space:nowrap;font-variant-numeric:tabular-nums}
 .bar-chart li:nth-child(5) .bar,.cohort-chart li:nth-child(5) .cohort-bar{animation-delay:.28s}
 .bar-chart li:nth-child(n+6) .bar,.cohort-chart li:nth-child(n+6) .cohort-bar{animation-delay:.35s}
 @supports (animation-timeline: scroll()){
-.panel.cohorts,.periods .period{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
+.periods .period{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
 .panel.compare{animation:cm-split linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
 }}
 @media (prefers-reduced-motion: reduce){.tile{transition:none}.tile:hover{transform:none}}

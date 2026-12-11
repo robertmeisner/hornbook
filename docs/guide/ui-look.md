@@ -22,7 +22,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 ## How it moves
 
 - The colour fields drift by the clock, so a reload keeps their place.
-- In a browser with scroll timelines, scrolling moves the page. A chroma line under the top bar fills, and the title photo sinks and blurs away. The title splits into colour fringes as it leaves, the colours travel the spectrum, and cards and panels come into focus as they enter.
+- In a browser with scroll timelines, scrolling moves the page. A chroma line under the top bar fills, and the title photo sinks and blurs away. The title splits into colour fringes as it leaves, the colours travel the spectrum, and cards, every view's panels and the sections of a task's detail pane come into focus as they enter, finished 200 px in or once fully in.
 - A browser without scroll timelines shows the same look without the scroll motion.
 - A system set to reduced motion (`prefers-reduced-motion: reduce`) stops every animation: the drift, the streaks and the scroll motion stand still, as the [signs of work happening now](ui-signs.md) do.
 

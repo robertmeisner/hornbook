@@ -52,8 +52,10 @@ Each palette has one working colour, and a status colour marks only its status.
 - **Motion.** The colour fields drift by the clock from `--drift-at`, which the head script sets, so a reload keeps
   their place. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
   the photo sinks and blurs away, the title splits into colour fringes as it leaves, the hue travels the spectrum, the
-  colour fields rise at their own speeds, the streaks stretch, and cards and `.reveal` blocks come into focus as they
-  enter. All scroll motion sits inside `prefers-reduced-motion: no-preference` and `@supports (animation-timeline:
+  colour fields rise at their own speeds, the streaks stretch, and cards, `.reveal` blocks, every view's panels
+  (`.panel`) and a task's detail sections (`.task-pane .detail>section`) come into focus as they enter, finished 200 px
+  in or once fully in, through one shared rule. The Step graph panel (`.graph-section`) is left out because it holds a
+  window-pinned card, which a transform on the panel would pin to the panel instead. All scroll motion sits inside `prefers-reduced-motion: no-preference` and `@supports (animation-timeline:
   scroll())`, and reduced motion stops the drift, streaks, pulse and loading bars.
 - **Light** is the lilac dawn: a pale lilac ground (`--bg`, `#f6f2fb`) with white glass, ink-violet text (`#1a1430`),
   violet links and actions (`--accent`, `#6b2bd9`), the plum brand word (`#3a1670`, drawn in the chroma gradient),

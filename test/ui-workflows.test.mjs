@@ -140,7 +140,7 @@ test('runs table: one row per active run and journal row, with the mockup column
   assert.ok(row(ID(51)).includes(RUNNING));
   assert.ok(row(ID(52)).includes(SIGN('paused', 'Paused')));
   assert.ok(row(ID(53)).includes(SIGN('failed', 'Blocked')));
-  assert.deepEqual(cells(ID(53)).slice(6), ['1,500', '$0.5000'], 'a record\'s input plus output and its cost');
+  assert.deepEqual(cells(ID(53)).slice(6), ['<span title="1,500 tokens">1.5k</span>', '$0.50'], 'a record\'s input plus output and its cost');
   assert.deepEqual(cells(ID(54)).slice(6), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
   assert.ok(!/Settled<|Hornbook verdict<|Reported USD|Archon status</.test(head), 'the old columns are gone');
 });
@@ -278,7 +278,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w kind-ai sign-failed hot"/, 'the failing step is highlighted');
   assert.match(hover(barOf(chart, 'synthesis-r3')), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
   const grill = barOf(chart, 'grill-structure-r2');
-  assert.equal(hover(grill), 'duration 1 min 00 s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
+  assert.equal(hover(grill), 'duration 1 min 00 s · cost $0.12 · AI step, gpt-6.2-sol-resolved');
   assert.match(grill, /<span class="dur">1 min 00 s<\/span>/, 'the bar shows its duration');
   // DH-1425: on the run page a bar opens the step's card, and the card links its transcript in Archon, in a new tab.
   // DH-1794: the card is on the page, so the link names it and loads nothing.
@@ -317,7 +317,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   assert.match(chart, /<p class="muted round-skip" data-round="3">Round 3 skipped, not needed \(2 steps not drawn\)<\/p>/, 'round 3, all skipped, is one line with no band');
   assert.match(chart, /<div class="cycle pos w" data-cycle="rounds"[^>]*>rounds · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
   assert.match(barOf(chart, 'verify'), /class="shield"/, 'a gate has the shield icon');
-  assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.4321 · AI step, sonnet-resolved');
+  assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.43 · AI step, sonnet-resolved');
   assert.equal(hover(barOf(chart, 'fix-r2')), 'duration 0 s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(barOf(chart, 'fix-r2')).includes('output =='), 'the raw skip condition is not in the bar');
   assert.ok(markIds(chart).some(([id]) => id === 'provenance'), 'a completed script step that is no gate is a mark in the chart (DH-1793)');
@@ -797,7 +797,7 @@ test('recorded build, no console', async (t) => {
       assert.match(bar, new RegExp(`data-state="${x.state}"`), `${n} has its recorded status`);
       if (x.ms) assert.equal(fact(bar, 'duration'), duration(x.ms), `${n} has its recorded duration`);
       if (!x.model) continue;
-      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(4)}`, `${n} has its cost`);
+      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(2)}`, `${n} has its cost`);
       if (n !== 'implement') assert.ok(hover(bar).includes(`AI step, claude-${x.model}-5-5`), `${n} names its model`);
     }
     assert.match(barOf(body, 'verify'), /class="shield"/, 'a recorded gate has its shield');

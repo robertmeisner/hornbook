@@ -52,7 +52,9 @@ function ledger(project, receipts) {
   git('--work-tree', source, 'add', '-A');
   git('update-ref', 'refs/remotes/origin/hb/backlog', git('commit-tree', git('write-tree'), '-m', 'ledger'));
 }
-const snapshot = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => {
+// DH-1924: the metrics read may keep its run reads in <git common dir>/hb/cache/; nothing else changes.
+const kept = path.join('.git', 'hb', 'cache', 'metrics-runs-1.json');
+const snapshot = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !`${kept}${path.sep}`.startsWith(`${path.relative(dir, path.join(e.parentPath, e.name))}${path.sep}`)).map((e) => {
   const file = path.join(e.parentPath, e.name);
   return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
 }).sort();

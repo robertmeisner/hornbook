@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // hornbook-retro's script steps (DH-1458). `gather` writes evidence.json for a period and the one before it from hb's
-// read-only commands (hb runs report, hb metrics, hb task list); `save` writes the report step's output as
+// read-only commands (hb runs report, hb metrics, hb task list, hb task history); `save` writes the report step's output as
 // retro-report.md and proposals.json; `check` is the shape gate. Nothing here writes the backlog or leaves the machine.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -34,11 +34,12 @@ const sum = (xs) => (xs.some((x) => typeof x === 'number') ? Number(xs.filter((x
 // hb metrics gives one row per model cohort and task size; a count or total is the sum of the rows with these dimensions.
 const pick = (rows, measureId, dimensions = {}) => rows.filter((r) => r.measureId === measureId && same(r.dimensions ?? {}, dimensions));
 const value = (rows, measureId, dimensions) => sum(pick(rows, measureId, dimensions).map((r) => r.value));
-// How complete a count is: the least complete of its rows' sourceCoverage, so an empty count says unavailable, not zero.
-const COVERAGE = ['complete', 'partial', 'unavailable'];
+// How complete a summed count is (DH-1917): unavailable when no row holds a value, so an empty count says unknown, not
+// zero; complete when every row is; partial otherwise, as when an empty cohort row sits beside rows that hold the value.
 const coverage = (rows, measureId, dimensions) => {
-  const ranks = pick(rows, measureId, dimensions).map((r) => (COVERAGE.includes(r.sourceCoverage) ? COVERAGE.indexOf(r.sourceCoverage) : 2));
-  return COVERAGE[ranks.length ? Math.max(...ranks) : 2];
+  const picked = pick(rows, measureId, dimensions);
+  if (!picked.some((r) => typeof r.value === 'number')) return 'unavailable';
+  return picked.every((r) => r.sourceCoverage === 'complete') ? 'complete' : 'partial';
 };
 // The hb metrics counts of a period, by the name evidence.json gives each.
 const MEASURES = {
@@ -48,8 +49,9 @@ const MEASURES = {
   rechecks: ['quality.recheck_receipts'], timeLostMs: ['reliability.timeLost'], usd: ['task.usd'],
 };
 
-// One period's counts: the metrics window's rows and the runs report of the same days.
-export function periodEvidence(window, rows, report) {
+// One period's counts: the metrics window's rows and the runs report of the same days; `rejectedTasks` is the period's
+// owner rejections from hb task history, or null when it could not be read.
+export function periodEvidence(window, rows, report, rejectedTasks = null) {
   const byWorkflow = new Map();
   for (const r of report?.rows ?? []) {
     const w = byWorkflow.get(r.workflow) ?? { workflow: r.workflow, runs: 0, passed: 0, usd: [], days: [] };
@@ -80,6 +82,7 @@ export function periodEvidence(window, rows, report) {
       paused: value(rows, 'reliability.incidents', { outcome: 'paused' }),
       stalled: value(rows, 'reliability.incidents', { outcome: 'stopped' }),
     },
+    rejectedTasks,
     runs: {
       total, passed, probeBlocks, failed: report ? total - passed - probeBlocks : null,
       repeated: rows.length ? perTask.reduce((a, t) => a + Math.max(0, t.runs - 1), 0) : null,
@@ -98,17 +101,24 @@ export function periodEvidence(window, rows, report) {
   };
 }
 
-// evidence.json from the three read outputs; a source that could not be read is named in sources and leaves its fields null.
-export function evidence({ days, current, previous }, { metrics, reports, tasks }, sources) {
+// evidence.json from the read outputs; a source that could not be read is named in sources and leaves its fields null.
+export function evidence({ days, current, previous }, { metrics, reports, tasks, history }, sources) {
   const project = metrics?.projects?.[0];
   const ran = new Set((project?.current?.rows ?? []).filter((r) => r.measureId === 'task.usd').map((r) => r.dimensions?.task));
   const list = tasks?.tasks ?? [];
+  const rows = Array.isArray(history?.history) ? history.history : null;
+  // Every recorded owner rejection dated in the window, with the reason and the stage it sent the task back to.
+  const within = (at, since, until) => Date.parse(at) >= Date.parse(since) && Date.parse(at) < Date.parse(until);
+  const rejected = ({ since, until }) => rows && rows.filter((r) => r.type === 'owner-decision' && r.outcome === 'reject' && within(r.at, since, until))
+    .map((r) => ({ task: r.task, at: r.at, reason: r.reason ?? null, returnTo: r.returnTo ?? null }));
+  // A paused task's latest pause checkpoint gives its reason and since when.
+  const pauses = new Map((rows ?? []).filter((r) => r.type === 'checkpoint').map((r) => [r.task, r]));
   return {
     days, sources,
     definitions: {
       accepted: 'tasks first DONE in the period (hb metrics flow.throughput)',
-      rejected: 'tasks the owner rejected (quality.owner_rejections)',
-      paused: 'run pauses (reliability.incidents, paused), not paused tasks: the tasks paused today are now.pausedTasks',
+      rejected: 'tasks the owner rejected (quality.owner_rejections); rejectedTasks lists each owner rejection recorded in the period with its reason and the stage it returned the task to (hb task history), so in rare cases it holds one more entry than the count, which leaves out unauthorized rejections',
+      paused: 'run pauses (reliability.incidents, paused), not paused tasks: the tasks paused today are now.pausedTasks, each with the reason and time of its latest pause (hb task history)',
       stalled: 'runs stopped before they ended (reliability.incidents, stopped); stalledNow lists tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children',
       failed: 'runs that did not pass (hb runs report), leaving out designed self-test probe blocks (probeBlocks)',
       probeBlocks: 'hornbook-selftest runs blocked as designed: their probe gate (required-check or verdict-gate) failed and nothing else did; they are not failures (hb runs report, Selftest probe blocks)',
@@ -116,13 +126,13 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks 
       time: 'timeLostMs: time lost to interruptions (reliability.timeLost); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait, see needsCoordinator); each workflow\'s days carry its median run wall time (hb runs report)',
       cost: 'USD of the period\'s runs (hb metrics task.usd, else hb runs report)',
       needsCoordinator: 'decisionWaitMs: time tasks waited on a decision while a person alone holds the role that makes it (flow.human_decision_wait), so it is 0 where agents hold PO and owner, paused tasks included; coordinatorStops: runs stopped by the coordinator',
-      coverage: 'how complete each hb metrics count is (its rows\' sourceCoverage, the least complete when rows are added): complete, partial or unavailable; an unavailable count is unknown, not zero',
+      coverage: 'how complete each hb metrics count is, from its rows\' sourceCoverage: unavailable when no row holds a value, complete when every row is complete, partial otherwise; an unavailable count is unknown, not zero',
       rechecks: 'recorded recheck receipts', conflictRepairs: 'hornbook-conflict runs',
     },
-    current: periodEvidence(current, project?.current?.rows ?? [], reports.current),
-    previous: periodEvidence(previous, project?.previous?.rows ?? [], reports.previous),
+    current: periodEvidence(current, project?.current?.rows ?? [], reports.current, rejected(current)),
+    previous: periodEvidence(previous, project?.previous?.rows ?? [], reports.previous, rejected(previous)),
     now: {
-      pausedTasks: list.filter((t) => t.condition === 'PAUSED').map((t) => t.id),
+      pausedTasks: tasks ? list.filter((t) => t.condition === 'PAUSED').map((t) => ({ task: t.id, reason: pauses.get(t.id)?.reason ?? null, since: pauses.get(t.id)?.at ?? null })) : null,
       stalledNow: tasks ? list.filter((t) => WORKING.has(t.stage) && t.condition !== 'PAUSED' && !t.children?.length && !ran.has(t.id)).map((t) => t.id) : null,
     },
   };
@@ -161,7 +171,9 @@ function gather(outDir, args) {
   };
   const metrics = read('metrics', ['metrics', '--since', windows.current.since, '--until', windows.current.until]);
   const tasks = read('taskList', ['task', 'list']);
-  const out = evidence(windows, { metrics, reports, tasks }, sources);
+  // Ledger-wide: the owner rejections of both periods and the pause of each paused task (DH-1917).
+  const history = read('taskHistory', ['task', 'history']);
+  const out = evidence(windows, { metrics, reports, tasks, history }, sources);
   fs.writeFileSync(path.join(outDir, 'evidence.json'), `${JSON.stringify(out, null, 2)}\n`);
   const unread = Object.entries(sources).filter(([, s]) => !s.read).map(([k]) => k);
   console.log(`evidence.json written for ${windows.current.since} to ${windows.current.until}${unread.length ? `; not read: ${unread.join(', ')}` : ''}`);

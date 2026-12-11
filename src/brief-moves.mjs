@@ -19,14 +19,20 @@ export function landingBatch(tasks, size) {
     .slice(0, size).map((t) => t.id);
 }
 
+// A pump read (src/pump-monitor.mjs) of a pump that claims and starts READY builds itself: working or idle, with a
+// recorded builds setting above 0. A stalled, quota-held, unavailable or stopped pump may not start them soon.
+const pumpStartsBuilds = (read) => ['working', 'idle'].includes(read?.pump?.state)
+  && typeof read.settings?.builds === 'number' && read.settings.builds > 0;
+
 // The command the brief prints as the task's next action (the `you` part), else the PO's approval line.
 const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
   || `hb task ready ${id} --channel "<the PO's words and where they said them>" --as <po>`;
 
 // Every applicable move in the Scope order: landing when it is the bottleneck, runs to record (oldest first), groomed
-// tasks waiting for hb task split (DH-1909), tasks waiting only for PO approval, then READY builds.
+// tasks waiting for hb task split (DH-1909), tasks waiting only for PO approval, then READY builds; while a pump starts
+// builds (`pump`, briefMonitor's read), the build move says the pump starts them and offers the watch (DH-1919).
 // `age(since)` says how long a run waits, or null.
-export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as } = {}, { age = () => null } = {}) {
+export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
   // A lane already open is finished first (hb lane status); prep would be refused.
@@ -61,7 +67,11 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
       command: approvalCommand(d.task, you) });
   }
   const parallel = Array.isArray(backlog?.plan?.parallel) ? backlog.plan.parallel : [];
-  if (parallel.length) {
+  if (parallel.length && pumpStartsBuilds(pump)) {
+    moves.push({ action: `let the pump start ${plural(parallel.length, 'build')}`,
+      reason: `${plural(parallel.length, 'READY task')} can be built together now (${parallel.join(', ')}); the pump is ${pump.pump.state} with ${plural(pump.settings.builds, 'build place')} and claims and starts them itself`,
+      command: `hb watch --all --as ${who}` });
+  } else if (parallel.length) {
     const claims = Array.isArray(backlog.claims) ? backlog.claims.length : 0;
     moves.push({ action: `start ${plural(parallel.length, 'build')}`,
       reason: `${plural(parallel.length, 'READY task')} can be built together now (${parallel.join(', ')}); ${plural(claims, 'claim')} in flight`,

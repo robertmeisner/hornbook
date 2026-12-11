@@ -1,0 +1,45 @@
+// DH-1886: the stage strip hb ui draws on a project's Overview and in Pipeline's Stages panel, one row of tiles IDEA to
+// ACCEPTANCE, each the stage's task count and a link to that stage's column on the Tasks board. The in-flight stages
+// (REFINING to ACCEPTANCE) carry a bar scaled to the largest of their counts, and the fullest of them (the later on a tie)
+// piles up. The shell adds STAGE_STRIP_STYLE to every page once, so both views draw it alike.
+import { STAGES, escapeHtml as esc } from './ui-components.mjs';
+
+const OPEN = STAGES.slice(0, -1);
+const FLIGHT = OPEN.slice(1);
+
+// `list` is the page's task list `{ tasks }`, or `{ error }` when it cannot be read: then the strip says missing with the
+// reason, never zeros.
+export function stageStrip(projectKey, list) {
+  if (list.error) return `<p class="strip-none">Tasks per stage: <span class="gap">missing</span> (the task list cannot be read: ${esc(list.error)})</p>`;
+  const count = new Map(OPEN.map((s) => [s, 0]));
+  for (const t of list.tasks ?? []) if (count.has(t.stage)) count.set(t.stage, count.get(t.stage) + 1);
+  const max = Math.max(0, ...FLIGHT.map((s) => count.get(s)));
+  const pile = max ? FLIGHT.findLast((s) => count.get(s) === max) : null;
+  const base = `/p/${encodeURIComponent(projectKey)}/tasks#stage-`;
+  const tiles = OPEN.map((s) => {
+    const n = count.get(s), on = s === pile;
+    const bar = FLIGHT.includes(s) ? `<span class="strip-bar"><span style="width:${max ? Math.round((n / max) * 100) : 0}%"></span></span>` : '';
+    return `<li data-stage="${s}" data-key="${esc(`stage:${projectKey}:${s}`)}"><a class="strip-tile${on ? ' strip-pile' : ''}" href="${base}${s}"><span class="strip-name">${s}</span><span class="strip-count">${n}</span>${bar}${on ? '<span class="strip-note">piles up here</span>' : ''}</a></li>`;
+  });
+  return `<ol class="stage-strip" aria-label="Tasks per stage">${tiles.join('')}</ol>`;
+}
+
+// Pipeline's light trail (DH-1857): glass tiles, one hairline through the in-flight stages (each bar's track reaches half
+// the gap past its tile, 12 px padding + 1 px border + 4 px, so neighbours meet), chroma bars and the warning colour on the
+// pile-up; each name is led by its stage-colour dot and each count is in the link colour. A tile is never narrower than its
+// name, a name never breaks, and tiles wrap.
+export const STAGE_STRIP_STYLE = `
+.stage-strip{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.stage-strip>li{display:flex;flex:1 1 0;min-width:max-content}
+.strip-tile{position:relative;flex:1;display:flex;flex-direction:column;gap:4px;padding:10px 12px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);color:inherit;text-decoration:none;transition:border-color .25s,box-shadow .25s}
+.strip-tile:hover{border-color:color-mix(in srgb,var(--dot) 55%,transparent);box-shadow:var(--glow)}
+.strip-name{display:flex;align-items:center;gap:5px;font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:.06em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}
+.strip-name::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--dot)}
+.strip-count{color:var(--accent);font-family:var(--font-title);font-size:var(--text-xl);font-weight:var(--weight-title);line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.strip-bar{display:block;height:4px;margin:2px -17px 0;padding:0 17px;background:linear-gradient(var(--glass-line),var(--glass-line)) 0 50%/100% 2px no-repeat}
+.strip-bar>span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,transparent,var(--chroma-1) 35%,var(--chroma-2) 70%,var(--chroma-3));box-shadow:0 0 10px color-mix(in srgb,var(--chroma-3) 70%,transparent)}
+.strip-pile{border-color:var(--warn);box-shadow:inset 0 -3px 0 var(--warn),0 10px 28px -14px var(--warn)}
+.strip-pile .strip-bar>span{background:linear-gradient(90deg,transparent,var(--warn) 60%);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 70%,transparent)}
+.strip-note{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
+.strip-none{margin:0;color:var(--muted)}
+`;

@@ -9,6 +9,7 @@ import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { SCENES, viewPhoto } from './ui-photos.mjs';
 import { restartScript } from './ui-restart.mjs';
+import { STAGE_STRIP_STYLE } from './ui-stage-strip.mjs';
 import { stopScript } from './ui-stop.mjs';
 
 // DH-1017: the page's glyphs are drawn inline in code and the logo is embedded as a data address (DH-1314), so it
@@ -452,7 +453,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
 ${THEME_SCRIPT}
-<style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
+<style>${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
 <body>
 <div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
 <div class="app">

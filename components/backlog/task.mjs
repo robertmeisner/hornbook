@@ -1193,7 +1193,7 @@ function briefPlan(model) {
 // An unclaimed, unpaused task at REFINING with no children whose last groom left split drafts at its version waits for
 // hb task split, not for the READY approval hb task ready would refuse (DH-1274, DH-1909); runs.jsonl is read once.
 function briefDecisions(model, ordered) {
-  const runsFile = statePath(call.project, 'runs.jsonl');
+  const runsFile = call && statePath(call.project, 'runs.jsonl'); // briefOf called in-process has no project and no runs
   let runs;
   const read = () => (runs ??= fs.readFileSync(runsFile, 'utf8'));
   return ordered.flatMap((t) => {

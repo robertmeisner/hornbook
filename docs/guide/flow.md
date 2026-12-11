@@ -44,3 +44,24 @@ NEEDS COORDINATOR: landing is the bottleneck: (fewer landed than started 2 days 
 ```
 
 The warning is advice: the pump goes on starting and landing as before. The time of the last warning is kept in the status file as `flowWarnedAt`, so a pump started again on the same checkout, for example after a release, stays quiet until the 24 hours have passed.
+
+## Best next moves
+
+`hb brief` leads with `Best next moves`: at most three ranked moves, each on one numbered line with the action, the numbers it rests on and the exact command to run. It comes right after the `app worktrees behind` warning and the `you` section, before `ui`, `monitor:` and `release`, so a coordinator starts with the action that speeds delivery most. The brief only prints the commands; it runs none.
+
+```
+Best next moves
+  1. land 2 tasks at VERIFY in one lane (landing is the bottleneck: started 50/day, landed 20/day, VERIFY 70; a lane takes up to 2 (pump.lane)): hb lane prep DH-2 DH-3
+  2. record run 1a2b3c4d of DH-9 (3 finished runs wait to be recorded; this hornbook-task run ended completed 5h 00m ago): hb run --check 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d --as <you>
+```
+
+**The ranking.** The first applicable kinds come first, and the list stops at three:
+
+1. Landing is the bottleneck (the `bottleneck: landing` line above) and no lane is open: `hb lane prep <ids>` with the tasks at VERIFY the pump's lane would take: highest priority first, ledger order within a priority, paused tasks skipped, up to `pump.lane` in `hornbook.json` (default 5).
+2. Finished runs wait to be recorded: `hb run --check <run id> --as <you>`, one move per run, oldest first.
+3. A groomed task waits only for PO approval: the command the brief prints as that task's next action (the `you` section's `next` line), else the PO's `hb task ready` line.
+4. READY tasks can be built together now: `hb task next --parallel <n>`, where `n` counts the READY tasks the backlog's plan can run at once.
+
+With no applicable move the section is the one line `Best next moves: none`. The moves come only from parts the brief already reads.
+
+**Under `--json`.** The same moves are `nextMoves`, a list of `{ action, reason, command }` in the printed order; a part that cannot be ranked gives `{ unavailable: <reason> }` and prints `Best next moves: unavailable: <reason>`.

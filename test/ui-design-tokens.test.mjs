@@ -1,12 +1,14 @@
-// DH-1328, DH-1569: the hb ui design system. The document docs/designs/ui-design-system.md and the shell's base style
-// carry one token set in four palettes: the neutral Light and Dark (with no choice, picked by the system setting) and
+// DH-1328, DH-1569, DH-1859: the hb ui design system. The document docs/designs/ui-design-system.md and the shell's base
+// style carry one token set in four palettes: Chromatic Motion's Light and Dark (with no choice, picked by the system setting) and
 // Green in its light and dark variants (picked by the system setting); the colour pairs meet WCAG AA in each, and the
 // style fetches no font or asset (DH-1017). The style is read in-process from the page `shell` renders, with no view
 // styles added.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { CREDITS, SCENES } from '../src/ui-photos.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
 
 const DOC = new URL('../docs/designs/ui-design-system.md', import.meta.url);
 const project = { key: 'p', name: 'P' };
@@ -65,11 +67,19 @@ test('the design document has a section for each part of the system and a token 
   assert.match(doc, /^\| Token \| Light \| Dark \| Green \| Green dark \|/m, 'the token table has a column per palette');
 });
 
-test('Light and Dark are the neutral grey and blue palette, Green the green one, and each is distinct', () => {
-  assert.equal(light['--bg'], '#f5f6f8', 'the Light ground is the neutral grey');
-  assert.equal(light['--accent'], '#2563eb', 'the Light accent is blue');
-  assert.equal(dark['--bg'], '#0d1117', 'the Dark ground is the neutral near-black');
-  assert.equal(dark['--accent'], '#82b1ff', 'the Dark accent is light blue');
+test('Light and Dark are Chromatic Motion, Green the green one, and each is distinct', () => {
+  assert.equal(light['--bg'], '#f6f2fb', 'the Light ground is the lilac dawn');
+  assert.equal(light['--accent'], '#6b2bd9', 'the Light accent is violet');
+  assert.equal(dark['--bg'], '#07060e', 'the Dark ground is the ink night');
+  assert.equal(dark['--accent'], '#c6aaff', 'the Dark accent is lavender');
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) {
+    assert.match(set['--glass'] ?? '', /^rgba\(/, `${name} glass is translucent`);
+    assert.match(set['--chroma'] ?? '', /^linear-gradient\(100deg,/, `${name} has the chroma gradient`);
+  }
+  for (const [name, set] of [['Green', green], ['Green dark', greenDark]]) {
+    assert.ok(HEX.test(set['--glass'] ?? ''), `${name} glass is opaque`);
+    for (const k of ['--aura-opacity', '--streak-opacity', '--grain-opacity', '--photo-opacity']) assert.equal(set[k], '0', `${name} turns ${k} off`);
+  }
   assert.equal(green['--accent'], '#00463c', 'Green on a light system uses the deep green');
   assert.equal(green['--band'], '#00463c', 'and the deep-green sidebar band');
   assert.equal(green['--trouble'], '#d9452f', 'and the coral trouble mark');
@@ -84,8 +94,8 @@ test('Light and Dark are the neutral grey and blue palette, Green the green one,
   assert.ok(!('--band' in light) && !('--band' in dark), 'the band tokens belong to Green alone');
 });
 
-test('the neutral sidebar is the panel and only Green paints the band', () => {
-  assert.match(style, /\n\.sidebar\{[^}]*background:var\(--panel\);border-right:1px solid var\(--line\)/, 'the sidebar takes the panel ground and line');
+test('the Chromatic sidebar is glass and only Green paints the band', () => {
+  assert.match(style, /\n\.sidebar\{[^}]*background:var\(--glass\);border-right:1px solid var\(--glass-line\)/, 'the sidebar takes the glass ground and line');
   assert.ok(!/\n\.sidebar\{[^}]*--band/.test(style), 'the base sidebar rule names no band token');
   assert.match(style, /\n:root\[data-theme=green\] \.sidebar\{background:var\(--band\);color:var\(--band-text\);color-scheme:dark;--text:var\(--band-text\);[^}]*--line:var\(--band-line\)\}/,
     'under Green the sidebar takes the band ground, text and lines');
@@ -130,4 +140,156 @@ test('the shell style has type, spacing, radius and elevation tokens, the shared
   assert.match(style, /\n\.empty-state\{/, 'the shared .empty-state class is defined');
   assert.match(style, /\n\.is-loading\{/, 'the shared .is-loading class is defined');
   for (const banned of ['@font-face', 'url(', 'http']) assert.ok(!style.includes(banned), `the style has no ${banned}`);
+});
+
+test('Chromatic Motion moves gently, by the clock and by scrolling, and stops for reduced motion', () => {
+  // The backdrop drifts by the clock from --drift-at, which the head script sets, so a reload keeps its place.
+  assert.match(style, /\n\.aura\{[^}]*animation:hb-drift var\(--drift\)/, 'the colour fields drift');
+  assert.match(page, /<div class="backdrop" data-scene="[a-z]+" aria-hidden="true">/, 'the page carries the backdrop with its scene');
+  // Scroll motion lives only inside the no-preference and scroll-timeline guards.
+  const guard = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
+  const at = style.indexOf(guard);
+  assert.ok(at > 0, 'the scroll-driven rules are guarded');
+  const outside = style.slice(0, at) + style.slice(style.indexOf('}}', style.indexOf('hb-reveal linear both', at)) + 2);
+  assert.ok(!/animation-timeline:/.test(outside), 'no scroll timeline outside the guard');
+  for (const name of ['hb-grow', 'hb-photo', 'hb-split', 'hb-hue', 'hb-reveal']) assert.ok(style.slice(at).includes(name), `the guard runs ${name}`);
+  // Under reduced motion every time-based animation stops.
+  const reduce = /@media \(prefers-reduced-motion: reduce\)\{([^{]*)\{animation:none\}/.exec(style)?.[1] ?? '';
+  for (const part of ['.is-loading', '.live-dot', '.waiting-bar', '.aura', '.streaks']) assert.ok(reduce.split(',').includes(part), `reduced motion stops ${part}`);
+});
+
+// DH-1859: every view carries the backdrop and, behind its title, its family's photo in both grades; the families are the
+// ones credits.json names, so a view's label is in its scene's family (All projects is the Setup family's).
+test("every view carries the backdrop and its family's title photo", () => {
+  const family = new Map(CREDITS.files.map((f) => [f.file.slice(0, f.file.lastIndexOf('-')), f.family]));
+  assert.match(style, /\n\.view-photo::after\{[^}]*background:linear-gradient\([^}]*var\(--bg\)/, 'a scrim of the ground colour lies over the photo where the title sits');
+  const pages = [...REGISTERED.filter((v) => v.label).map((v) => [v.id, v.label, false]), ['overview', 'All projects', true]];
+  for (const [id, label, all] of pages) {
+    const html = shell([project], project, id, '', { views: REGISTERED, pagePort: 1, running: 0, all });
+    const scene = SCENES[all ? 'all' : id];
+    assert.ok(family.get(scene)?.includes(label), `${label}: its scene ${scene} serves the family ${family.get(scene)}`);
+    assert.ok(html.includes(`<div class="backdrop" data-scene="${scene}" aria-hidden="true">`), `${label}: the backdrop of its scene`);
+    for (const mode of ['dark', 'light']) assert.ok(html.includes(`<img class="photo-${mode}" src="/hb-ui/photo/${scene}-${mode}.webp"`), `${label}: the ${mode} photo`);
+  }
+});
+
+// DH-1859: glass is translucent, so each text colour is measured on the glass (and inner rows on --glass-2 over it)
+// composited over every colour the backdrop shows: the --ground stops, and each colour field at --aura-opacity over
+// them, turned by each scene's hue and along the hue the scroll travels (the grain, at a few per cent, is left out).
+const rgba = (c) => {
+  const m = /^rgba?\(([^)]*)\)$/.exec(c);
+  if (m) { const [r, g, b, a = 1] = m[1].split(',').map(Number); return [r, g, b, a]; }
+  let h = c.slice(1);
+  if (h.length === 3) h = [...h].map((x) => x + x).join('');
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).concat(1);
+};
+const over = (top, bottom) => [0, 1, 2].map((i) => top[i] * top[3] + bottom[i] * (1 - top[3])).concat(1);
+const hex = (c) => `#${c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+// The CSS hue-rotate() matrix (Filter Effects), clamped to the colour range.
+function hueRotate([r, g, b, a], deg) {
+  const t = (deg * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+  const m = [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928,
+    0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283,
+    0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072];
+  return [0, 3, 6].map((i) => Math.min(255, Math.max(0, m[i] * r + m[i + 1] * g + m[i + 2] * b))).concat(a);
+}
+
+test('every Light and Dark text colour reaches WCAG AA on the glass over each backdrop colour', () => {
+  const scenes = [0, ...[...style.matchAll(/\.backdrop\[data-scene=[a-z]+\]\{--scene-hue:(-?\d+)deg\}/g)].map((m) => Number(m[1]))];
+  const travel = Number(/@keyframes hb-hue\{[^}]*\}to\{filter:hue-rotate\(calc\(var\(--scene-hue,0deg\) \+ (\d+)deg\)\)\}\}/.exec(style)?.[1]);
+  assert.ok(scenes.length > 1 && travel > 0, `the scene hues (${scenes}) and the scroll hue travel (${travel}deg) are read from the style`);
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) {
+    const stops = (set['--ground'] ?? '').match(/#[0-9a-f]{3,6}\b/g) ?? [];
+    assert.ok(stops.length >= 2, `${name} --ground is a gradient of colours`);
+    const aura = Number(set['--aura-opacity']);
+    assert.ok(aura > 0, `${name} shows its colour fields`);
+    const backdrop = stops.map(rgba).flatMap((g) => [g, ...['--chroma-1', '--chroma-2', '--chroma-3'].map((k) => over([...rgba(set[k]).slice(0, 3), aura], g))]);
+    for (const hue of scenes.flatMap((h) => [h, h + travel / 2, h + travel])) {
+      for (const colour of backdrop.map((c) => hueRotate(c, hue))) {
+        const glass = over(rgba(set['--glass']), colour);
+        for (const [surface, ground] of [['--glass', glass], ['--glass-2', over(rgba(set['--glass-2']), glass)]]) {
+          for (const fg of ['--text', '--muted', '--accent', '--warn', '--done', '--trouble-text']) {
+            const ratio = contrast(set[fg], hex(ground));
+            assert.ok(ratio >= 4.5, `${name} ${fg} on ${surface} over ${hex(colour)} (hue ${hue}deg) is ${ratio.toFixed(2)}:1, under 4.5:1`);
+          }
+        }
+      }
+    }
+  }
+});
+
+// The style's rules outside the scroll guard, each as [selectors, declarations], selectors split at top-level commas.
+function rules(css) {
+  return [...css.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim().split(/,(?![^(]*\))/).map((s) => s.trim()), m[2]]);
+}
+
+test('the backdrop moves slowly, and reduced motion stops every animation the style declares', () => {
+  const guard = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
+  const at = style.indexOf(guard);
+  const end = style.indexOf('}}', style.indexOf('hb-reveal linear both', at)) + 2;
+  const outside = style.slice(0, at) + style.slice(end);
+  const reduce = new Set((/@media \(prefers-reduced-motion: reduce\)\{([^{]*)\{animation:none\}/.exec(style)?.[1] ?? '').split(/,(?![^(]*\))/));
+  const animated = rules(outside.replace(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g, ''))
+    .filter(([, body]) => /(?:^|;)animation:(?!none)/.test(body));
+  assert.ok(animated.length >= 5, `the style declares its animations: ${animated.map(([s]) => s).join(' | ')}`);
+  for (const [selectors] of animated) for (const s of selectors) assert.ok(reduce.has(s), `reduced motion stops ${s}`);
+  // Every time-based backdrop animation, inside the guard or not, runs 20 seconds or longer.
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) {
+    const backdrop = rules(style).filter(([selectors, body]) => selectors.some((s) => /^\.(?:backdrop|aura|streaks|grain)/.test(s)) && /(?:^|;)animation:(?!none)/.test(body));
+    assert.ok(backdrop.length >= 2, 'the backdrop has animations');
+    for (const [selectors, body] of backdrop) {
+      for (const item of /(?:^|;)animation:([^;]*)/.exec(body)[1].split(/,(?![^(]*\))/)) {
+        const time = /\s(var\(--[\w-]+\)|\d*\.?\d+m?s)(?=\s|$)/.exec(item)?.[1];
+        if (!time) { assert.match(body, /animation-timeline:/, `${selectors}: ${item} without a duration follows the scroll`); continue; }
+        const value = time.startsWith('var(') ? set[time.slice(4, -1)] : time;
+        const seconds = value?.endsWith('ms') ? parseFloat(value) / 1000 : parseFloat(value);
+        assert.ok(seconds >= 20, `${name} ${selectors}: ${item.trim()} runs ${value}, under 20s`);
+      }
+    }
+  }
+});
+
+test('the backdrop is drawn without an image address', () => {
+  const backdrop = page.slice(page.indexOf('<div class="backdrop"'), page.indexOf('<div class="app">'));
+  assert.ok(backdrop.includes('<i class="grain"></i>'), 'the backdrop carries the grain');
+  assert.ok(!backdrop.includes('url('), `the backdrop markup names no url(): ${backdrop}`);
+  const grain = /\n\.grain\{([^}]*)\}/.exec(style)?.[1] ?? '';
+  assert.match(grain, /repeating-(?:radial|conic)-gradient\(/, 'the grain is drawn from gradients');
+});
+
+// DH-1859: Green stays as it was. The value a Green page gets for a selector's property: the last declaration in the
+// base style for that exact selector, or the same selector under :where(:root[data-theme=green]), outside any media
+// block; a rule scoped to Light and Dark does not count.
+function underGreen(selector, prop) {
+  const flat = style.replace(/\/\*[^]*?\*\//g, '').replace(/@(?:media|supports)[^{]*\{(?:[^{}]*\{[^{}]*\})*\}/g, '').replace(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g, '');
+  let value;
+  for (const [selectors, body] of rules(flat)) {
+    if (!selectors.some((s) => s === selector || s === `:where(:root[data-theme=green]) ${selector}`)) continue;
+    const m = new RegExp(`(?:^|;)${prop.replace(/[-[\]]/g, '\\$&')}:([^;]*)`).exec(body);
+    if (m) value = m[1];
+  }
+  return value;
+}
+
+test('Green keeps its earlier shape, buttons, stage dots, titles and focus ring, with no scroll motion', () => {
+  for (const [name, set] of [['Green', green], ['Green dark', greenDark]]) {
+    assert.equal(set['--radius'], '10px', `${name} keeps its 10px radius`);
+    assert.equal(set['--radius-lg'], '14px', `${name} keeps its 14px large radius`);
+  }
+  for (const [selector, prop, value] of [
+    ['button.control', 'background', 'var(--accent)'], ['button.control', 'color', 'var(--panel)'], ['button.control', 'box-shadow', 'none'],
+    ['button.control:hover', 'filter', 'none'],
+    ['[data-stage=IMPLEMENTING]', '--dot', '#2563eb'], ['[data-stage=ACCEPTANCE]', '--dot', '#c2410c'], ['[data-stage=IDEA]', '--dot', '#64748b'],
+    ['[data-stage=READY]', '--dot', '#0d9488'], ['[data-stage=DONE]', '--dot', '#16a34a'],
+    ['h1', 'font-size', '22px'], ['h1', 'font-weight', '650'], ['h1', 'text-shadow', 'none'],
+    ['.section-link.on', 'box-shadow', 'none'], ['.section-link.on', 'color', 'var(--accent)'],
+    ['.needs-list li', 'border-left', '4px solid var(--warn)'], ['.needs-you', 'border-radius', 'var(--radius)'],
+    ['.card', 'border-radius', '12px'], ['.card', 'background', 'var(--panel)'], ['.card::after', 'content', 'none'],
+    ['.main', 'padding', 'clamp(20px,3vw,32px)'],
+  ]) assert.equal(underGreen(selector, prop), value, `under Green ${selector} keeps ${prop}: ${value}`);
+  assert.ok(!/(?:^|\})\s*:focus-visible\{[^}]*box-shadow/.test(style), 'the base focus ring has no halo');
+  assert.match(style, /:where\(:root:not\(\[data-theme=green\]\)\) :focus-visible\{box-shadow:/, 'the halo is Light and Dark only');
+  const guard = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
+  const inside = style.slice(style.indexOf(guard) + guard.length, style.indexOf('}}', style.indexOf('hb-reveal linear both', style.indexOf(guard))) + 1);
+  for (const [selectors] of rules(inside)) for (const s of selectors) assert.ok(s.startsWith(':where(:root:not([data-theme=green])) '), `scroll motion skips Green: ${s}`);
 });

@@ -1,10 +1,11 @@
 # The hb ui design system
 
 This is the one design system for the `hb ui` page. It names the colours, type, spacing, icons, states and chart rules
-every view follows, so the page looks like one product. There are three themes: the neutral Light and Dark (a grey
-ground with blue links) and Green (a white ground, ink text and one deep green as the working colour). The tokens live in
+every view follows, so the page looks like one product. There are three themes: Chromatic Motion's Light and Dark (a lilac dawn and an ink night
+under drifting colour, DH-1859) and Green (a white ground, ink text and one deep green as the working colour). The tokens live in
 the base style of `src/ui-shell.mjs`, so every view inherits them; `test/ui-design-tokens.test.mjs` checks that the
-token table below and the shell agree, and that the colour pairs reach WCAG AA in every palette.
+token table below and the shell agree, and that the colour pairs reach WCAG AA in every palette (in Light and Dark also
+on the glass composited over every colour the backdrop shows).
 
 A view's own style uses these tokens (`var(--accent)`, `var(--space-4)`) and never a raw colour, size or shadow. A view
 rebuilt by a later task replaces its hard-coded colours with tokens as it goes; the stage dots keep their own colours
@@ -26,15 +27,44 @@ Each palette has one working colour, and a status colour marks only its status.
   `:root[data-theme=light]` tokens; Dark uses `:root[data-theme=dark]`, and with no choice a dark computer gets the same
   values from the `prefers-color-scheme: dark` block. Green uses `:root[data-theme=green]`, and its dark variant on a
   dark computer.
-- **Light** is the neutral palette of Hornbook 0.12.327: a grey ground (`--bg`, `#f5f6f8`) with white panels, ink
-  text (`#111827`), blue links and actions (`--accent`, `#2563eb`) and the ink-navy brand word (`#1b2a41`). Muted text
-  is `#6a707f`, one step darker than the historic `#6b7280`, which fell just short of 4.5:1 on `--panel-2`. Done is
-  green (`#15803d` on `#dcfce7`), waiting amber (`#b45309` on `#fef3c7`) and trouble red (`#b91c1c` on `#fee2e2`).
-- **Dark** is the neutral dark palette: a near-black ground (`#0d1117`), light text (`#eef1f5`), light blue
-  (`#82b1ff`), the brass brand word (`#b08d57`), done `#86efac`, waiting `#fbbf6a` and trouble `#fca5a5`.
-- **The neutral sidebar** is a panel: `--panel` ground with a `--line` rule; the current item is `--accent` on
-  `--accent-soft`.
-- **Green** is the green specification. Deep green (`--accent`, `#00463c`) is the one working colour: the sidebar band
+- **Chromatic Motion** (DH-1859, the owner's look: colour, motion blur and surreal photography, soft gradients,
+  dreamlike textures, a cinematic atmosphere) is Light and Dark. The page sits on a fixed backdrop: the `--ground`
+  gradient, three colour fields in the chroma (`--chroma-1` magenta, `--chroma-2` violet, `--chroma-3` cyan) drifting
+  over `--drift`, thin light streaks and a film grain (fine repeating gradients, with no image address). Surfaces are glass: `--glass` with a
+  `--glass-line` hairline and the `--glass-hi` highlight, inner rows on `--glass-2`; only the sidebar and top bar blur
+  what lies behind them. `--chroma` draws lines, bars and progress, `--chroma-strong` fills primary buttons under white
+  text, `--chroma-soft` marks the selected item, `--glow` lifts what is hovered, and the title carries a faint
+  chromatic fringe (`--ca-1`, `--ca-2`). Each family of views has a scene (`src/ui-photos.mjs`, by the families
+  credits.json names): a free Unsplash photo graded in the chroma, a dark and a light version, behind its title, and a
+  hue its colour fields start from. Light shows the `-light` file and Dark the `-dark` one, both from `/hb-ui/photo/`;
+  a scrim fades the photo out toward the title and the page, so the title stays readable. The view-family photo map:
+
+  | Scene | Photos | Views | Hue |
+  | --- | --- | --- | --- |
+  | figure | `figure-light.webp`, `figure-dark.webp` | Overview, Pipeline | 0deg |
+  | trails | `trails-light.webp`, `trails-dark.webp` | Tasks and task pages, Decisions | 30deg |
+  | tunnel | `tunnel-light.webp`, `tunnel-dark.webp` | Workflows and run pages | -50deg |
+  | dancer | `dancer-light.webp`, `dancer-dark.webp` | Documents, the Manual, Help | -25deg |
+  | prism | `prism-light.webp`, `prism-dark.webp` | Metrics, Improvements | 150deg |
+  | horizon | `horizon-light.webp`, `horizon-dark.webp` | Setup, All projects | 60deg |
+
+- **Motion.** The colour fields drift by the clock from `--drift-at`, which the head script sets, so a reload keeps
+  their place. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
+  the photo sinks and blurs away, the title splits into colour fringes as it leaves, the hue travels the spectrum, the
+  colour fields rise at their own speeds, the streaks stretch, and cards and `.reveal` blocks come into focus as they
+  enter. All scroll motion sits inside `prefers-reduced-motion: no-preference` and `@supports (animation-timeline:
+  scroll())`, and reduced motion stops the drift, streaks, pulse and loading bars.
+- **Light** is the lilac dawn: a pale lilac ground (`--bg`, `#f6f2fb`) with white glass, ink-violet text (`#1a1430`),
+  violet links and actions (`--accent`, `#6b2bd9`), the plum brand word (`#3a1670`, drawn in the chroma gradient),
+  muted `#5e5677`, done `#09704a` on `#d8f5e8`, waiting `#9a4d00` on `#fff0d9` and trouble `#b0124f` on `#ffe1ec`.
+- **Dark** is the ink night: a near-black violet ground (`#07060e`), light text (`#f4f1ff`), lavender links
+  (`#c6aaff`), the rose brand word (`#ffc2e6`, drawn in the chroma gradient), done `#7cf0c4`, waiting `#ffc36e` and
+  trouble `#ff9db5`.
+- **The Chromatic sidebar** is glass: `--glass` with a `--glass-line` rule and a backdrop blur; the current item is
+  `--text` on `--chroma-soft` with a violet edge and an accent icon.
+- **Green** is the green specification, flat, and stays as it was before Chromatic Motion: its glass is opaque, the
+  backdrop, photos, scroll motion and focus halo are off, and a block at the end of the base style gives every shared
+  rule the Chromatic look restyled its earlier Green values back (`:where()` keeps their specificity). Deep green (`--accent`, `#00463c`) is the one working colour: the sidebar band
   (`--band`), links, focus rings, primary actions, the selected item and the first chart series. Ink (`#0d1f1b`) is the
   text on a white ground, with a soft green-grey second panel and hairlines (`#dfe6e3`). Done and running use
   lime-white `#e6f5c8` behind `#2f5d12`. Trouble uses coral: `--trouble` (`#d9452f`) is the mark colour for dots, bars
@@ -48,28 +78,28 @@ Each palette has one working colour, and a status colour marks only its status.
   green (`#2bb39a`), lime `#c9ec9a` on `#1e3a2c` for done, coral `#ff8a76` for trouble and amber `#f0c36a` for waiting;
   the band is a deeper green.
 
-Shades were moved only as far as AA needs: Green's trouble text took a darker coral, and Light's muted text one step
-darker grey. Each pair the test checks, with its contrast ratio (a dash: the palette has no such pair):
+Shades were moved only as far as AA needs: Green's trouble text took a darker coral. Light and Dark were chosen for AA
+with room to spare on glass. Each pair the test checks, with its contrast ratio (a dash: the palette has no such pair):
 
 | Pair | Light | Dark | Green | Green dark |
 | --- | --- | --- | --- | --- |
-| text on bg / panel / panel-2 | 16.41 / 17.74 / 16.12 | 16.70 / 15.27 / 13.64 | 17.09 / 17.09 / 15.68 | 15.94 / 14.52 / 12.97 |
-| muted on bg / panel / panel-2 | 4.58 / 4.96 / 4.50 | 8.33 / 7.61 / 6.80 | 6.27 / 6.27 / 5.76 | 8.31 / 7.57 / 6.76 |
-| accent on bg / panel / panel-2 | 4.78 / 5.17 / 4.70 | 8.73 / 7.98 / 7.12 | 10.82 / 10.82 / 9.92 | 6.99 / 6.37 / 5.69 |
-| warn on bg / panel / panel-2 | 4.64 / 5.02 / 4.56 | 11.50 / 10.51 / 9.39 | 5.93 / 5.93 / 5.44 | 11.09 / 10.10 / 9.02 |
-| done on bg / panel / panel-2 | 4.64 / 5.02 / 4.56 | 13.48 / 12.32 / 11.00 | 7.79 / 7.79 / 7.15 | 13.91 / 12.67 / 11.31 |
-| trouble-text on bg / panel / panel-2 | 5.98 / 6.47 / 5.88 | 9.97 / 9.11 / 8.14 | 5.42 / 5.42 / 4.97 | 7.98 / 7.27 / 6.49 |
-| accent on accent-soft | 4.75 | 6.48 | 9.18 | 5.09 |
-| warn on warn-bg | 4.51 | 8.88 | 5.37 | 8.85 |
-| done on done-bg | 4.57 | 10.19 | 6.77 | 9.40 |
-| trouble-text on trouble-bg | 5.30 | 8.47 | 4.70 | 6.84 |
-| brand on panel (the neutral sidebar) | 14.44 | 5.60 | — | — |
+| text on bg / panel / panel-2 | 16.02 / 17.70 / 15.29 | 18.12 / 16.74 / 15.33 | 17.09 / 17.09 / 15.68 | 15.94 / 14.52 / 12.97 |
+| muted on bg / panel / panel-2 | 6.19 / 6.83 / 5.90 | 9.10 / 8.41 / 7.70 | 6.27 / 6.27 / 5.76 | 8.31 / 7.57 / 6.76 |
+| accent on bg / panel / panel-2 | 6.40 / 7.06 / 6.10 | 10.17 / 9.40 / 8.61 | 10.82 / 10.82 / 9.92 | 6.99 / 6.37 / 5.69 |
+| warn on bg / panel / panel-2 | 5.53 / 6.11 / 5.28 | 12.75 / 11.78 / 10.79 | 5.93 / 5.93 / 5.44 | 11.09 / 10.10 / 9.02 |
+| done on bg / panel / panel-2 | 5.55 / 6.13 / 5.29 | 14.52 / 13.41 / 12.28 | 7.79 / 7.79 / 7.15 | 13.91 / 12.67 / 11.31 |
+| trouble-text on bg / panel / panel-2 | 6.24 / 6.90 / 5.96 | 10.31 / 9.53 / 8.73 | 5.42 / 5.42 / 4.97 | 7.98 / 7.27 / 6.49 |
+| accent on accent-soft | 5.83 | 7.59 | 9.18 | 5.09 |
+| warn on warn-bg | 5.45 | 9.58 | 5.37 | 8.85 |
+| done on done-bg | 5.29 | 11.01 | 6.77 | 9.40 |
+| trouble-text on trouble-bg | 5.66 | 8.31 | 4.70 | 6.84 |
+| brand on panel (the glass sidebar) | 13.74 | 12.51 | — | — |
 | band-text on band | — | — | 10.82 | 12.41 |
 | brand on band | — | — | 9.41 | 10.82 |
 | band-muted on band | — | — | 6.75 | 7.25 |
 | band-text on band-soft | — | — | 7.89 | 9.52 |
 | band-muted on band-soft | — | — | 4.93 | 5.57 |
-| trouble (mark, 3:1) on bg | 5.98 | 9.97 | 4.34 | 7.98 |
+| trouble (mark, 3:1) on bg | 5.32 | 9.38 | 4.34 | 7.98 |
 
 A new colour token that carries text joins these pairs in the test.
 
@@ -90,8 +120,8 @@ A new colour token that carries text joins these pairs in the test.
 
 - **Spacing** is a 4px grid: `--space-1` 4px, `--space-2` 8px, `--space-3` 12px, `--space-4` 16px, `--space-5` 24px,
   `--space-6` 32px. Gaps inside a card use 1 to 3; padding of panels uses 3 to 5; gaps between sections use 5 or 6.
-- **Radius**: `--radius-sm` 6px (chips, code, focus rings), `--radius` 10px (panels, sections), `--radius-lg` 14px
-  (large cards, dialogs), `--radius-pill` 999px (badges, counters).
+- **Radius**: `--radius-sm` 6px (chips, code, focus rings), `--radius` 12px (panels, sections), `--radius-lg` 18px
+  (large cards, dialogs), 10px and 14px under Green, `--radius-pill` 999px (badges, counters).
 - **Elevation** has three steps: `--elev-1` for resting panels and cards, `--elev-2` for a hovered card or a raised
   menu, `--elev-3` for an overlay. `--shadow` and `--lift` are the older names of steps 1 and 2 and keep working.
 
@@ -159,8 +189,8 @@ styles that use it follow the palette without edits.
 | `--space-5` | `24px` | `24px` | `24px` | `24px` | spacing step 5 |
 | `--space-6` | `32px` | `32px` | `32px` | `32px` | spacing step 6 |
 | `--radius-sm` | `6px` | `6px` | `6px` | `6px` | chips, code, focus |
-| `--radius` | `10px` | `10px` | `10px` | `10px` | panels |
-| `--radius-lg` | `14px` | `14px` | `14px` | `14px` | large cards |
+| `--radius` | `12px` | `12px` | `10px` | `10px` | panels |
+| `--radius-lg` | `18px` | `18px` | `14px` | `14px` | large cards |
 | `--radius-pill` | `999px` | `999px` | `999px` | `999px` | badges, counters |
 | `--shadow` | `var(--elev-1)` | `var(--elev-1)` | `var(--elev-1)` | `var(--elev-1)` | older name of elevation step 1 |
 | `--lift` | `var(--elev-2)` | `var(--elev-2)` | `var(--elev-2)` | `var(--elev-2)` | older name of elevation step 2 |
@@ -170,31 +200,55 @@ styles that use it follow the palette without edits.
 | `--bad-bg` | `var(--trouble-bg)` | `var(--trouble-bg)` | `var(--trouble-bg)` | `var(--trouble-bg)` | older name of trouble background |
 | `--state-ok` | `var(--done)` | `var(--done)` | `var(--done)` | `var(--done)` | older name of done text |
 | `--state-ok-bg` | `var(--done-bg)` | `var(--done-bg)` | `var(--done-bg)` | `var(--done-bg)` | older name of done background |
-| `--bg` | `#f5f6f8` | `#0d1117` | `#ffffff` | `#0b1714` | page ground |
-| `--panel` | `#fff` | `#161b22` | `#ffffff` | `#11211d` | panels and cards |
-| `--panel-2` | `#f3f4f6` | `#1e252e` | `#f2f6f4` | `#172b26` | soft panel, rows, hover |
-| `--line` | `#e5e7eb` | `#2b333e` | `#dfe6e3` | `#24403a` | hairlines and borders |
-| `--text` | `#111827` | `#eef1f5` | `#0d1f1b` | `#e9f1ee` | ink text |
-| `--muted` | `#6a707f` | `#a3adba` | `#52645f` | `#9fb3ad` | secondary text |
-| `--accent` | `#2563eb` | `#82b1ff` | `#00463c` | `#2bb39a` | the working colour: links, focus, primary actions, bars |
-| `--accent-soft` | `#eff6ff` | `#1c2b4a` | `#e3efeb` | `#12352e` | selected background |
-| `--brand` | `#1b2a41` | `#b08d57` | `#e6f5c8` | `#c9ec9a` | the brand word |
-| `--done` | `#15803d` | `#86efac` | `#2f5d12` | `#c9ec9a` | done and running text |
-| `--done-bg` | `#dcfce7` | `#12301e` | `#e6f5c8` | `#1e3a2c` | done and running background |
-| `--trouble` | `#b91c1c` | `#fca5a5` | `#d9452f` | `#ff8a76` | trouble mark: dots, bars, borders |
-| `--trouble-text` | `#b91c1c` | `#fca5a5` | `#c03a25` | `#ff8a76` | trouble text |
-| `--trouble-bg` | `#fee2e2` | `#3a1616` | `#fdebe7` | `#3a1a15` | trouble background |
-| `--warn` | `#b45309` | `#fbbf6a` | `#8a5a00` | `#f0c36a` | waiting text |
-| `--warn-bg` | `#fef3c7` | `#33270f` | `#fff3d6` | `#33270f` | waiting background |
-| `--elev-1` | `0 1px 2px rgba(16,24,40,.05)` | `0 1px 2px rgba(0,0,0,.5)` | `0 1px 2px rgba(13,31,27,.06)` | `0 1px 2px rgba(0,0,0,.5)` | resting panel |
-| `--elev-2` | `0 4px 12px rgba(16,24,40,.08)` | `0 6px 18px rgba(0,0,0,.45)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover, raised menu |
-| `--elev-3` | `0 12px 32px rgba(16,24,40,.14)` | `0 16px 40px rgba(0,0,0,.55)` | `0 12px 32px rgba(13,31,27,.16)` | `0 16px 40px rgba(0,0,0,.55)` | overlay |
-| `--dot` | `#64748b` | `#8b97a7` | `#5f716c` | `#8fa39d` | default stage dot |
-| `--ok-step` | `#f0fdf4` | `#11251a` | `#f3faea` | `#14271f` | passed step background |
-| `--ok-step-line` | `#bbf7d0` | `#1f5133` | `#cfe8ad` | `#2c5a3a` | passed step border |
-| `--bad-step` | `#fef2f2` | `#2a1414` | `#fdf1ee` | `#2a1512` | failed step background |
+| `--bg` | `#f6f2fb` | `#07060e` | `#ffffff` | `#0b1714` | page ground |
+| `--panel` | `#ffffff` | `#13111f` | `#ffffff` | `#11211d` | panels and cards |
+| `--panel-2` | `#f2ecf9` | `#1c1930` | `#f2f6f4` | `#172b26` | soft panel, rows, hover |
+| `--line` | `#e4daf1` | `#2c2846` | `#dfe6e3` | `#24403a` | hairlines and borders |
+| `--text` | `#1a1430` | `#f4f1ff` | `#0d1f1b` | `#e9f1ee` | ink text |
+| `--muted` | `#5e5677` | `#b1aacb` | `#52645f` | `#9fb3ad` | secondary text |
+| `--accent` | `#6b2bd9` | `#c6aaff` | `#00463c` | `#2bb39a` | the working colour: links, focus, primary actions, bars |
+| `--accent-soft` | `#efe5ff` | `#2a1d52` | `#e3efeb` | `#12352e` | selected background |
+| `--brand` | `#3a1670` | `#ffc2e6` | `#e6f5c8` | `#c9ec9a` | the brand word |
+| `--done` | `#09704a` | `#7cf0c4` | `#2f5d12` | `#c9ec9a` | done and running text |
+| `--done-bg` | `#d8f5e8` | `#0e2a22` | `#e6f5c8` | `#1e3a2c` | done and running background |
+| `--trouble` | `#c2185b` | `#ff8fab` | `#d9452f` | `#ff8a76` | trouble mark: dots, bars, borders |
+| `--trouble-text` | `#b0124f` | `#ff9db5` | `#c03a25` | `#ff8a76` | trouble text |
+| `--trouble-bg` | `#ffe1ec` | `#3a1224` | `#fdebe7` | `#3a1a15` | trouble background |
+| `--warn` | `#9a4d00` | `#ffc36e` | `#8a5a00` | `#f0c36a` | waiting text |
+| `--warn-bg` | `#fff0d9` | `#33230b` | `#fff3d6` | `#33270f` | waiting background |
+| `--elev-1` | `0 1px 2px rgba(46,20,96,.06)` | `0 1px 2px rgba(0,0,0,.5)` | `0 1px 2px rgba(13,31,27,.06)` | `0 1px 2px rgba(0,0,0,.5)` | resting panel |
+| `--elev-2` | `0 8px 24px rgba(66,32,140,.1)` | `0 10px 28px rgba(0,0,0,.5)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover, raised menu |
+| `--elev-3` | `0 20px 48px rgba(66,32,140,.16)` | `0 22px 52px rgba(0,0,0,.6)` | `0 12px 32px rgba(13,31,27,.16)` | `0 16px 40px rgba(0,0,0,.55)` | overlay |
+| `--dot` | `#6d6488` | `#9a92b8` | `#5f716c` | `#8fa39d` | default stage dot |
+| `--ok-step` | `#eefaf4` | `#0f2620` | `#f3faea` | `#14271f` | passed step background |
+| `--ok-step-line` | `#b7ebd3` | `#1f5a45` | `#cfe8ad` | `#2c5a3a` | passed step border |
+| `--bad-step` | `#fff0f5` | `#2b1220` | `#fdf1ee` | `#2a1512` | failed step background |
 | `--band` | — | — | `#00463c` | `#0e3029` | sidebar ground |
 | `--band-soft` | — | — | `#0d5c4f` | `#174438` | sidebar hover and current item |
 | `--band-line` | — | — | `#1f6a5d` | `#215548` | sidebar rules and borders |
 | `--band-text` | — | — | `#ffffff` | `#e9f1ee` | sidebar text |
 | `--band-muted` | — | — | `#b4d3ca` | `#9fc0b6` | sidebar secondary text |
+| `--ease` | `cubic-bezier(.2,.8,.2,1)` | `cubic-bezier(.2,.8,.2,1)` | `cubic-bezier(.2,.8,.2,1)` | `cubic-bezier(.2,.8,.2,1)` | the ease of hover and reveal motion |
+| `--drift` | `64s` | `64s` | `64s` | `64s` | one drift of the colour fields |
+| `--blur-glass` | `18px` | `18px` | `18px` | `18px` | the blur behind the sidebar and top bar |
+| `--glass` | `rgba(255,255,255,.72)` | `rgba(19,17,31,.74)` | `#ffffff` | `#11211d` | translucent surface of panels, sections and cards |
+| `--glass-2` | `rgba(246,240,252,.8)` | `rgba(30,27,52,.72)` | `#f2f6f4` | `#172b26` | inner rows and sub-items on glass |
+| `--glass-line` | `rgba(91,45,170,.14)` | `rgba(255,255,255,.09)` | `#dfe6e3` | `#24403a` | hairline border of glass |
+| `--glass-hi` | `inset 0 1px 0 rgba(255,255,255,.85)` | `inset 0 1px 0 rgba(255,255,255,.06)` | `0 0 0 transparent` | `0 0 0 transparent` | inset top highlight of glass |
+| `--sheen` | `rgba(255,255,255,.6)` | `rgba(255,255,255,.07)` | `transparent` | `transparent` | the light that sweeps a card on hover |
+| `--chroma-1` | `#ff5fa2` | `#ff2e88` | `#00463c` | `#2bb39a` | chroma: magenta |
+| `--chroma-2` | `#a78bfa` | `#7c5cff` | `#2f8f6f` | `#2f8f6f` | chroma: violet |
+| `--chroma-3` | `#5ec8ff` | `#22d3ee` | `#7cc9a8` | `#7cc9a8` | chroma: cyan |
+| `--chroma-4` | `#ffb38a` | `#ffb347` | `#c9ec9a` | `#c9ec9a` | chroma: amber |
+| `--chroma` | `linear-gradient(100deg,#ff5fa2,#a78bfa 48%,#5ec8ff)` | `linear-gradient(100deg,#ff2e88,#7c5cff 48%,#22d3ee)` | `linear-gradient(100deg,#00463c,#2f8f6f)` | `linear-gradient(100deg,#2bb39a,#7cc9a8)` | bright chroma gradient for lines, bars and progress |
+| `--chroma-strong` | `linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490)` | `linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490)` | `linear-gradient(100deg,#00463c,#00463c)` | `linear-gradient(100deg,#0e5f52,#0e5f52)` | dark chroma fill under white text |
+| `--chroma-soft` | `linear-gradient(100deg,rgba(255,95,162,.16),rgba(167,139,250,.16) 50%,rgba(94,200,255,.16))` | `linear-gradient(100deg,rgba(255,46,136,.18),rgba(124,92,255,.18) 50%,rgba(34,211,238,.18))` | `linear-gradient(100deg,#e3efeb,#e3efeb)` | `linear-gradient(100deg,#12352e,#12352e)` | selected and active background |
+| `--brand-text` | `linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490)` | `linear-gradient(100deg,#ff7ac0,#c6aaff 50%,#67e8f9)` | `linear-gradient(100deg,#e6f5c8,#e6f5c8)` | `linear-gradient(100deg,#c9ec9a,#c9ec9a)` | the gradient of the brand word |
+| `--glow` | `0 8px 28px rgba(124,58,237,.18)` | `0 10px 34px rgba(124,92,255,.28)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover and active glow |
+| `--ca-1` | `rgba(255,46,136,.28)` | `rgba(255,46,136,.45)` | `transparent` | `transparent` | the title's magenta fringe |
+| `--ca-2` | `rgba(34,170,238,.28)` | `rgba(34,211,238,.45)` | `transparent` | `transparent` | the title's cyan fringe |
+| `--ground` | `linear-gradient(160deg,#fcf8ff,#f6f0fb 45%,#eef4fd)` | `linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12)` | `#ffffff` | `#0b1714` | the backdrop's ground |
+| `--aura-opacity` | `.55` | `.4` | `0` | `0` | strength of the drifting colour fields |
+| `--streak-opacity` | `.5` | `.55` | `0` | `0` | strength of the light streaks |
+| `--grain-opacity` | `.05` | `.09` | `0` | `0` | strength of the film grain |
+| `--photo-opacity` | `.92` | `.82` | `0` | `0` | strength of the photo behind the title |

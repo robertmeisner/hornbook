@@ -69,10 +69,10 @@ test('now and next', async (t) => {
   assert.ok(block, 'the running run has a Now and next block');
   assert.ok(body.indexOf('<section class="run-now"') < body.indexOf('<aside class="run-panel"'), 'the block sits above the run panel');
   assert.ok(block.includes('<code class="now-step">review-r2</code>'), 'it names the current step');
-  assert.ok(block.includes('6m 00s of usual 10m 00s'), 'the step has run 6 minutes against its usual 10, a median over each recorded round');
+  assert.ok(block.includes('6 min 00 s of usual 10 min 00 s'), 'the step has run 6 minutes against its usual 10, a median over each recorded round');
   assert.ok(block.includes('round 2 of 3'), 'the round out of the definition\'s highest round');
   assert.match(block, /<dt>Next<\/dt><dd>fix-r2, review-r3<\/dd>/, 'the next two pending steps by name, in the definition\'s order');
-  assert.match(block, /<dt>Last activity<\/dt><dd><span class="ago" title="[^"]+">6 min ago<\/span><\/dd>/, 'the newest step start, as time ago');
+  assert.match(block, /<dt>Last activity<\/dt><dd><time datetime="[^"]+" title="1 Dec 2026, 10:54 UTC">6 min ago<\/time><\/dd>/, 'the newest step start, as time ago');
   assert.ok(block.includes('on track'), 'it is on track');
 });
 

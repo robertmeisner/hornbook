@@ -156,7 +156,8 @@ test('children case: a parent lists its children as links with their stages and 
 test('dates case: a run\'s date in Workflow runs and in All receipts reads plainly, never raw', async () => {
   const history = [{ type: 'run', at: AT, outcome: 'passed', actor: { kind: 'agent', id: 'claude:builder', session: RUN } }];
   const pane = await paneFor({ id: 'DH-1612', meta: { title: 'T' }, sections: { description: 'D' }, derived: { stage: 'DONE' } }, history);
-  assert.ok(section(pane, 'Workflow runs').includes('>9 Dec 2026, 04:10<'), 'the run shows its date plainly');
+  // DH-1766: the shared run row: When is relative, the exact time plainly on hover.
+  assert.ok(section(pane, 'Workflow runs').includes(`<td class="when"><time datetime="${AT}" title="Ended 9 Dec 2026, 04:10 UTC">just now</time></td>`), 'the run shows its date plainly on hover');
   assert.ok(/All receipts[\s\S]*>9 Dec 2026, 04:10</.test(section(pane, 'History')), 'the receipt shows its date plainly');
   assert.ok(!pane.includes(`>${AT}<`), 'no date shows raw');
 });

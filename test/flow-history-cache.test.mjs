@@ -12,11 +12,14 @@ const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
 const answersFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-answers-2.json');
 const readAnswers = (f) => JSON.parse(fs.readFileSync(answersFile(f), 'utf8'));
 
-// The gate git processes (their arguments) readLedgerHistory starts; `onGate(args, n)` runs before the nth one starts.
+// The gate git processes (their arguments) readLedgerHistory starts, and its `git cat-file -e` processes in `exists`;
+// `onGate(args, n)` runs before the nth gate starts.
 function read(f, { onGate, ...opts } = {}) {
   const gates = [];
+  const exists = [];
   const original = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && args[0] === 'cat-file' && args[1] === '-e') exists.push(args);
     if (command === 'git' && GATES.includes(args[0])) {
       gates.push(args);
       onGate?.(args, gates.length);
@@ -26,7 +29,7 @@ function read(f, { onGate, ...opts } = {}) {
   syncBuiltinESMExports();
   try {
     const { tipModel, ...history } = readLedgerHistory(f.project, opts);
-    return { history, gates };
+    return { history, gates, exists };
   } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
 }
 
@@ -134,6 +137,15 @@ test('AC #5 no answer about a commit absent from the repository is kept', () => 
   const keys = Object.keys(readAnswers(f).answers);
   assert.ok(keys.length > 0);
   assert.deepEqual(keys.filter((k) => k.includes(absent)), []);
+});
+
+test('DH-1923 AC #1 a second read asks git no "is this commit present" question an earlier read answered yes', () => {
+  const f = deliveredTask('present');
+  const cold = read(f);
+  assert.ok(cold.exists.some((args) => args[2].startsWith(f.c1)), 'the first read asks whether the code commit is present');
+  const warm = read(f);
+  assert.deepEqual(warm.history, cold.history);
+  assert.deepEqual(warm.exists, []);
 });
 
 test('a shallow repository reads and writes no answers file', () => {

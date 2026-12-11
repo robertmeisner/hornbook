@@ -4,7 +4,7 @@
 // their recorded conflicts share. It reads the page's kept task list and the lane state files under the project's state
 // folder (laneState, laneConflicts); it starts no process and offers no action: decisions are made in chat.
 import { age, listArgs, errorView } from './ui-backlog.mjs';
-import { dateText, escapeHtml as esc, howLink, taskLink } from './ui-components.mjs';
+import { dateText, escapeHtml as esc, howLink, panel as sharedPanel, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
 import { laneConflicts, laneState } from './lane.mjs';
@@ -17,8 +17,9 @@ const when = (at) => (at ? `<time datetime="${esc(at)}">${esc(String(at).replace
 // DH-1887: how long ago a conflict left its task out, in the Tasks board's age form, the exact UTC time on hover.
 const leftOut = (at, now) => { const a = age(at, now); return a ? `left out <time datetime="${esc(at)}" title="${esc(dateText(at))} UTC">${a} ago</time>` : `left out ${when(at)}`; };
 const files = (list) => list.map((f) => `<code>${esc(f)}</code>`).join(' ');
-const oneLine = (key, title, anchor, text) => `<section class="pl-panel"><div class="pl-line"><h2>${title}</h2>${howLink(key, 'pipeline', anchor)}<span class="pl-none">${text}</span></div></section>`;
-const panel = (key, title, anchor, html) => `<section class="pl-panel"><div class="pl-head"><h2>${title}</h2>${howLink(key, 'pipeline', anchor)}</div>${html}</section>`;
+// DH-1881: the shared panel; an empty one is its heading and one line beside it.
+const oneLine = (key, title, anchor, text) => `<section class="panel pl-panel"><div class="pl-line"><h2>${title}</h2>${howLink(key, 'pipeline', anchor)}<span class="pl-none">${text}</span></div></section>`;
+const panel = (key, title, anchor, html) => sharedPanel(title, `${howLink(key, 'pipeline', anchor)}${html}`, 'pl-panel');
 
 // A node marker: a filled circle with a tick for a clean merge, a ring with a bang for a differing patch or a task left out.
 const MARK = {
@@ -71,25 +72,24 @@ function verifyPanel(key, tasks, state, conflicts, now) {
 // DH-1857: Chromatic Motion. The stage strip's light trail is the shared strip's (src/ui-stage-strip.mjs); the lane's
 // steps are joined by chroma links. The open lane's conflicts and the task to repair first keep the warning colour
 // (DH-1887: a waiting conflict group's card does not).
-export const PIPELINE_STYLE = `.pl-panel{margin:0 0 18px;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.pl-head,.pl-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.pl-head{margin:0 0 12px}.pl-panel h2{margin:0;font-size:var(--text-lg)}
-.pl-none,.pl-sub{color:var(--muted);font-size:14px}.pl-sub{margin:0 0 8px}
+export const PIPELINE_STYLE = `.pl-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}.pl-line>h2{margin:0;font-size:var(--text-lg)}
+.pl-none,.pl-sub{color:var(--muted);font-size:var(--text-md)}.pl-sub{margin:0 0 8px}
 .pl-panel .task-link{white-space:nowrap;overflow-wrap:normal;flex:none}
 .pl-track{list-style:none;margin:0;padding:4px 0;display:flex;flex-wrap:wrap;gap:0}
-.pl-node{display:flex;align-items:center;gap:6px;font-size:14px}.pl-node .pl-state{min-width:0}.pl-offs .pl-node{align-items:flex-start}
+.pl-node{display:flex;align-items:center;gap:6px;font-size:var(--text-md)}.pl-node .pl-state{min-width:0}.pl-offs .pl-node{align-items:flex-start}
 .pl-track .pl-node{flex:0 1 auto;min-width:0;padding:8px 0}
-.pl-track .pl-node::after{content:"";flex:0 0 26px;height:2px;margin:0 8px 0 2px;border-radius:2px;background:linear-gradient(90deg,var(--chroma-1),var(--chroma-2),var(--chroma-3));box-shadow:0 0 8px color-mix(in srgb,var(--chroma-2) 60%,transparent)}.pl-track .pl-node:last-child::after{display:none}
+.pl-track .pl-node::after{content:"";flex:0 0 26px;height:2px;margin:0 8px 0 2px;border-radius:var(--radius-sm);background:linear-gradient(90deg,var(--chroma-1),var(--chroma-2),var(--chroma-3));box-shadow:0 0 8px color-mix(in srgb,var(--chroma-2) 60%,transparent)}.pl-track .pl-node:last-child::after{display:none}
 .pl-mark{flex:0 0 16px}.pl-state{color:var(--muted)}.pl-differs .pl-state,.pl-off .pl-state{color:var(--warn)}
 .pl-offs{list-style:none;margin:8px 0 0 24px;padding:8px 0 0 12px;border-left:2px dashed var(--warn);display:flex;flex-direction:column;gap:6px}
-.pl-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:14px}.pl-facts dt{color:var(--muted)}.pl-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
-.pl-panel h3{margin:0 0 8px;font-size:14px}.pl-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
-.pl-chips li{padding:2px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:999px;transition:border-color .2s,box-shadow .2s}.pl-chips li:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);box-shadow:var(--glow)}
+.pl-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:var(--text-md)}.pl-facts dt{color:var(--muted)}.pl-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.pl-panel h3{margin:0 0 8px;font-size:var(--text-md)}.pl-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.pl-chips li{padding:2px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius-pill);transition:border-color .2s,box-shadow .2s}.pl-chips li:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);box-shadow:var(--glow)}
 .pl-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));align-items:start;gap:10px;margin-top:14px}
 .pl-group{padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);min-width:0}
-.pl-members{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:14px}.pl-members .pl-state{display:block;font-size:13px}
-.pl-first{color:var(--warn);font-size:12px}.pl-panel code{overflow-wrap:anywhere}
+.pl-members{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:var(--text-md)}.pl-members .pl-state{display:block;font-size:var(--text-sm)}
+.pl-first{color:var(--warn);font-size:var(--text-xs)}.pl-panel code{overflow-wrap:anywhere}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.pl-panel:nth-of-type(2),.pl-ready,.pl-group{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(160px,100%)}.pl-group:nth-child(even){animation-range:entry min(40px,25%) entry min(200px,100%)}}}
-@media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid;border-image:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3)) 1}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:12px}.pl-facts{grid-template-columns:1fr}}`;
+@media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid;border-image:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3)) 1}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:var(--space-3)}.pl-facts{grid-template-columns:1fr}}`;
 
 // What the page shows on `/p/<project>/pipeline`; `now` is the page clock that ages closed lanes' conflicts.
 export function pipelineView(project, { read, now }) {

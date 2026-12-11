@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { errorView, listArgs } from './ui-backlog.mjs';
-import { MONTHS, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
+import { MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -88,7 +88,7 @@ async function tasksOf(p, read, running, all) {
 }
 
 // DH-1737, DH-1886: a project's tasks per open stage, the shared stage strip; an unreadable list is missing, never 0.
-const stageRow = (p, list) => `<section class="ov-panel ov-stages">${stageStrip(p.key, list)}</section>`;
+const stageRow = (p, list) => `<section class="panel ov-stages">${stageStrip(p.key, list)}</section>`;
 
 // DH-1760: a project's flow, hb brief's flow facts (DH-1757), from one kept history read of the page's ledger revision and
 // the kept task list, which holds every open stage; one line saying why when either cannot be read.
@@ -101,7 +101,7 @@ async function flowOf(p, read, list, now) {
     return { unavailable: String(e?.message ?? e ?? 'unknown error').split('\n')[0] };
   }
 }
-const flowRow = (f) => `<section class="ov-panel ov-flow" aria-label="Flow">${f.unavailable ? `<p class="ov-none">Flow: unavailable (${esc(f.unavailable)})</p>`
+const flowRow = (f) => `<section class="panel ov-flow" aria-label="Flow">${f.unavailable ? `<p class="ov-none">Flow: unavailable (${esc(f.unavailable)})</p>`
   : flowLines(f).map((l) => `<p${l.startsWith('bottleneck') ? ' class="ov-bottleneck"' : ''}>${esc(l)}</p>`).join('')}</section>`;
 
 const BUILD = 'hornbook-task';
@@ -194,7 +194,7 @@ function trendBlock(p, metrics, ctx, signal) {
   const t = overviewTrend(p, metrics, ctx.now, signal);
   const head = `<h4>${esc(p.name)}</h4>`;
   if (t.line) return `<div class="ov-trend">${head}${t.line}${t.pending ? TREND_WAIT : ''}</div>`;
-  const figures = t.figures.map((f) => `<div class="ov-trend-figure"><span class="ov-trend-label">${esc(f.label)}</span>${f.html}</div>`).join('');
+  const figures = t.figures.map((f) => `<div class="ov-trend-figure">${label(f.label)}${f.html}</div>`).join('');
   return `<div class="ov-trend">${head}<p class="ov-trend-cohort">${esc(t.title)}</p>${t.pending ? TREND_WAIT : figures ? `<div class="ov-trend-figures">${figures}</div>` : ''}${t.note}</div>`;
 }
 
@@ -203,14 +203,14 @@ function trendBlock(p, metrics, ctx, signal) {
 // it), then its six-week trend.
 function quality(readable, open, how, metrics, ctx, signal, self) {
   const title = `<h2>Quality and cost</h2>${how('quality-and-cost')}`;
-  if (!open) return `<section class="ov-panel ov-quality" id="quality"><div class="ov-line">${title}<a class="ov-open" href="${self}?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div></section>`;
+  if (!open) return `<section class="panel ov-quality" id="quality"><div class="ov-line">${title}<a class="ov-open" href="${self}?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div></section>`;
   const rows = readable.map((p) => {
     const h = overviewHeadline(p, metrics, ctx.now, signal);
     const value = (v) => `<td class="ov-num"><a href="/p/${encodeURIComponent(p.key)}/metrics">${h.pending ? WAIT : v}</a></td>`;
     return `<tr><td>${esc(p.name)}</td>${value(h.rate)}${value(h.cost)}</tr>`;
   }).join('');
   const rates = scroll(table('ov-table ov-quality-table', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows));
-  return `<section class="ov-panel ov-quality" id="quality">${title}${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
+  return `<section class="panel ov-quality" id="quality">${title}${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
 }
 
 async function overviewView(projects, ctx, all, read, metrics, signal, query) {
@@ -234,7 +234,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const needs = readable.flatMap((p, i) => (once(p) ? (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])) : []));
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
-  const summary = `<section class="ov-panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')))}</section>`;
+  const summary = `<section class="panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')))}</section>`;
   const notes = [...runs.flatMap((r) => r.notes), ...lanes.flatMap((l) => (l.note ? [l.note] : []))];
   // DH-1887: with nothing waiting and nothing running, one line in Needs you's place says both, holding both anchors.
   const quiet = !needs.length && !rowsNow.length && !notes.length;
@@ -243,11 +243,11 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   // DH-1687: the whole Overview is its live part.
   return `<div data-live="overview"><h1>Overview</h1>${how('overview')}
 <p class="lead">Decisions, ${all ? 'a summary per project' : 'tasks per stage'}, active runs and work done in the last 24 hours.</p>
-${problems(unread)}<section class="ov-panel ov-needs" id="needs-you">${needsHtml}</section>
+${problems(unread)}<section class="panel ov-needs" id="needs-you">${needsHtml}</section>
 ${all ? summary : readable.map((p, i) => stageRow(p, lists[i]) + flowRow(flows[i])).join('')}
-${quiet ? '' : `<section class="ov-panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
+${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
     : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>`}
-<section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
+<section class="panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div>`;
 }
 
@@ -256,13 +256,11 @@ ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, al
 // project summary and Quality and cost come into focus as they scroll in, within their first 180 px or their own height
 // when shorter, so the last panel finishes at the page end.
 const OVERVIEW_STYLE = `
-.ov-panel{margin:0 0 18px;padding:18px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.ov-panel h2{font-size:var(--text-lg);margin:0 0 12px}
-.ov-panel h3{font-size:var(--text-md);margin:18px 0 8px}
+.ov-done h3,.ov-quality h3{font-size:var(--text-md);margin:18px 0 8px}
 .ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
 .ov-value.ov-wait{display:inline-block;width:3em;height:1.1em;vertical-align:middle}
 table.ov-table td.ov-num,table.ov-summary th:not(:first-child),table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
-table.ov-table .ov-project{color:inherit;font-weight:650;text-decoration:none}
+table.ov-table .ov-project{color:inherit;font-weight:var(--weight-strong);text-decoration:none}
 table.ov-table .ov-project:hover{color:var(--accent)}
 table.ov-table td.ov-num a{color:var(--accent);font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;text-decoration:none}
 table.ov-table td.ov-num a:hover{text-decoration:underline}
@@ -272,30 +270,29 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-flow .ov-bottleneck{color:var(--warn);font-weight:600}
 .ov-trend-wait{height:96px;margin:0 0 8px}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
-.ov-line h2{margin:0}
+.ov-line>h2{margin:0;font-size:var(--text-lg)}
 .ov-none{color:var(--muted)}
 .ov-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
 .ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-left:3px solid var(--warn);border-radius:var(--radius);box-shadow:var(--shadow)}
-.ov-tag{padding:1px 8px;border-radius:var(--radius-pill);background:var(--chroma-soft);color:var(--text);font-size:12px;font-weight:600}
-.ov-card .task-link{font-size:15px;font-weight:700;text-decoration:none}
+.ov-tag{padding:1px 8px;border-radius:var(--radius-pill);background:var(--chroma-soft);color:var(--text);font-size:var(--text-xs);font-weight:var(--weight-strong)}
+.ov-card .task-link{text-decoration:none}
 .ov-title{overflow-wrap:anywhere}
 .ov-nowrap{white-space:nowrap}
-.ov-action{font-size:13px;color:var(--muted)}
+.ov-action{font-size:var(--text-sm);color:var(--muted)}
 .ov-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:4px}
 .ov-bar{display:block;flex:1 0 4em;max-width:8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}
 .ov-bar>span{display:block;height:100%;border-radius:inherit;background:var(--chroma)}
 .ov-usual.over .ov-bar>span{background:var(--warn)}
-.ov-over{font-size:12px;font-weight:600;color:var(--warn)}
+.ov-over{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
 .ov-scroll{overflow-x:auto;max-width:100%}
-table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
+table.ov-table{width:100%;border-collapse:collapse;font-size:var(--text-md)}
 table.ov-table th,table.ov-table td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--glass-line)}
-table.ov-table th{padding-top:4px;font-size:12px;font-weight:600;color:var(--muted)}
+table.ov-table th{padding-top:4px;font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--muted)}
 table.ov-table tbody tr{transition:background-color .2s}
 table.ov-table tbody tr:hover{background:var(--glass-2)}
 table.ov-table tbody tr:last-child>td{border-bottom:0}
-table.ov-table .task-link{font-weight:650}
 table.ov-table td.ov-title{min-width:9em}
-@media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:12px}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
+@media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:var(--text-xs)}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .badge.ov-failed-badge{background:var(--trouble-bg);color:var(--trouble-text)}
 table.ov-table tr.ov-failed>td:first-child{box-shadow:inset 3px 0 0 var(--trouble)}
 @media (max-width:760px){table.ov-table tr.ov-failed{box-shadow:inset 3px 0 0 var(--trouble)}table.ov-table tr.ov-failed>td:first-child{box-shadow:none}}
@@ -303,18 +300,17 @@ table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-reason summary{cursor:pointer}
 .ov-reason-full{margin-top:4px;white-space:pre-wrap;color:var(--muted)}
 .ov-trend{margin:0 0 14px}
-.ov-trend h4{margin:0 0 2px;font-size:14px}
-.ov-trend-cohort{margin:0 0 8px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.ov-trend h4{margin:0 0 2px;font-size:var(--text-md)}
+.ov-trend-cohort{margin:0 0 8px;font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
 .ov-trend-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:0 0 8px}
 .ov-trend-figure{display:flex;flex-direction:column;gap:2px;min-width:0;padding:10px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius)}
-.ov-trend-label{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .ov-trend .trend{margin:0;display:flex;flex-direction:column;gap:2px}
 .ov-trend .trend-line{width:100%;height:auto;max-height:56px}
 .ov-trend .trend-series{fill:none;stroke:var(--accent);stroke-width:2}
 .ov-trend .trend-point{fill:var(--accent)}
 .ov-trend .trend-release{stroke:var(--warn);stroke-dasharray:2 2}
-.ov-trend .trend-finding{font-size:12px;color:var(--muted)}
-.ov-trend .trend-note{margin:0 0 6px;font-size:13px;color:var(--muted)}
+.ov-trend .trend-finding{font-size:var(--text-xs);color:var(--muted)}
+.ov-trend .trend-note{margin:0 0 6px;font-size:var(--text-sm);color:var(--muted)}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
 .ov-projects,.ov-running,.ov-quality{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(180px,100%)}
 }}

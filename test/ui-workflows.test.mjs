@@ -1227,9 +1227,11 @@ test('available workflows', async (t) => {
   const section = /<section class="catalogue">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
   assert.match(section, /<h2>Available workflows<\/h2>/);
   const head = section.slice(section.indexOf('<thead>')).split('</thead>')[0];
-  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost']);
-  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Hornbook', String(GROOM_IDS.length), 'not measured yet']);
-  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'This project', '1', 'not measured yet']);
+  // DH-1847: no Source column; a project's own workflow says so beside its name, a Hornbook one names no source.
+  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Steps', 'Usual time and cost']);
+  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, String(GROOM_IDS.length), 'not measured yet']);
+  assert.ok(!catalogueRow(section, 'hornbook-groom').join('').includes('Hornbook'), 'a Hornbook workflow names no source');
+  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a> <span class="chip">This project</span>', '<span class="muted">no description</span>', '1', 'not measured yet']);
   assert.ok(body.indexOf('<table class="runs"') < 0 || body.indexOf('<table class="runs"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
@@ -1244,6 +1246,21 @@ test('available workflows: a workflow with no # hb:about line shows its descript
   const body = await page(s.url, '/p/shop/workflows');
   assert.equal(catalogueRow(body, 'hornbook-old')[1], 'Builds the task.', 'the description: value, not no description');
   assert.equal(catalogueRow(body, 'hornbook-groom')[1], GROOM_ABOUT, 'the marker\'s text, not the description: value');
+});
+
+// DH-1847: the list shows a description up to the end of its first sentence; the workflow's own page keeps it whole.
+test('available workflows: one sentence on the list, the whole text on its own page', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const about = 'Reads v1.2 notes and builds the task. Then it lands the branch.';
+  const file = path.join(s.dir, '.archon', 'workflows', 'mine', 'brief', 'brief.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `name: brief\n# hb:about ${about}\nnodes:\n  - id: sweep\n    bash: |\n      true\n`);
+  const list = await page(s.url, '/p/shop/workflows');
+  assert.equal(catalogueRow(list, 'brief')[1], 'Reads v1.2 notes and builds the task.', 'the first sentence; a dot inside a word ends none');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[1], GROOM_ABOUT, 'a one-sentence description stays whole');
+  const def = await page(s.url, '/p/shop/workflows/def/brief');
+  assert.match(aboutLine(def) ?? '', new RegExp(`^${about.replaceAll('.', '\\.')} · `), 'both sentences on its own page');
 });
 
 test('definition page', async (t) => {
@@ -1321,11 +1338,12 @@ test('project workflows', async (t) => {
   ownWorkflowsProject(s.dir);
   const list = await page(s.url, '/p/shop/workflows');
   const row = (name) => catalogueRow(list, name);
-  assert.deepEqual(row('diary-acceptance'), ['<a class="wf-link" href="/p/shop/workflows/def/diary-acceptance">diary-acceptance</a>', 'Independent assessment of one integrated Diary task.', 'This project', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
-  assert.equal(row('nightly')[2], 'This project', 'a workflow at the root');
-  assert.equal(row('tidy')[2], 'This project', 'a workflow in a pack of its own');
-  assert.equal(row('diary-review')[2], 'This project', 'a workflow from the project\'s own workflows component');
-  assert.equal(row('hornbook-groom')[2], 'Hornbook', 'a workflow Hornbook ships');
+  const own = (name) => `<a class="wf-link" href="/p/shop/workflows/def/${name}">${name}</a> <span class="chip">This project</span>`;
+  assert.deepEqual(row('diary-acceptance'), [own('diary-acceptance'), 'Independent assessment of one integrated Diary task.', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
+  assert.equal(row('nightly')[0], own('nightly'), 'a workflow at the root');
+  assert.equal(row('tidy')[0], own('tidy'), 'a workflow in a pack of its own');
+  assert.equal(row('diary-review')[0], own('diary-review'), 'a workflow from the project\'s own workflows component');
+  assert.ok(!row('hornbook-groom').join('').includes('Hornbook') && !row('hornbook-groom').join('').includes('This project'), 'a workflow Hornbook ships names no source');
   const def = await page(s.url, '/p/shop/workflows/def/diary-acceptance');
   assert.match(def, /<h1>diary-acceptance<\/h1><p class="wf-source">Source: This project<\/p>/);
   assert.match(def, /Read from <code>\.archon\/workflows\/diary-acceptance\/diary-acceptance\.yaml<\/code>/);

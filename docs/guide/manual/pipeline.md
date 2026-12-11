@@ -8,7 +8,7 @@ The view only reads: it reads the task list and the lane state files under the p
 
 ### What it shows
 
-One block per [stage](glossary.md#stage) from IDEA to DONE with its task count; closed tasks are left out. The stages where work is in flight, REFINING to ACCEPTANCE, each carry a bar scaled to the largest of their counts, and the fullest of them says `piles up here`.
+The stage strip, the same as on the project's Overview: one tile per open [stage](glossary.md#stage) from IDEA to ACCEPTANCE with its task count; done and closed tasks are left out. The stages where work is in flight, REFINING to ACCEPTANCE, each carry a bar scaled to the largest of their counts, and the fullest of them says `piles up here`. Each tile is a link to that stage's column on the Tasks board.
 
 ### The rule
 
@@ -16,7 +16,7 @@ The counts come from the task list at the page's ledger revision, the same list 
 
 ### How to use it
 
-Look at the stage that piles up first: work waiting there holds up what comes after it. Open the Tasks view for the tasks behind a count.
+Look at the stage that piles up first: work waiting there holds up what comes after it. Click a tile for the tasks behind its count: the Tasks board opens on that stage's column, on a phone too.
 
 ## Open lane
 

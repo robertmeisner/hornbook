@@ -809,7 +809,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .picker a.how-link,.picker a.how-link:hover{margin:0 4px 0 0;padding:0;border:0;background:none;box-shadow:none;color:var(--accent);font-size:var(--text-xs);font-weight:400}
 .dash-how{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px;font-size:var(--text-sm);color:var(--muted)}
 .dash-how .how-link{margin-left:4px}.dash-how .sep{margin:0 6px}
-.panel svg{width:100%;height:auto}
+.panel:is(.line,.bars,.cohorts,.compare) svg{width:100%;height:auto}
 .line-plot{position:relative;margin:0 0 14px 1.5em}
 .line-plot svg{display:block}
 .line-plot .axis{position:absolute;font-size:var(--text-xs);line-height:1.2;white-space:nowrap;color:var(--muted)}

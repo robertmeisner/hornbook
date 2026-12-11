@@ -146,19 +146,19 @@ function pair(before, after, by, outside) {
   });
 }
 
-// projects: [{ project, activation }]. now: milliseconds since the epoch, the end of everything observed.
+// projects: [{ project, activation, sources? }], sources being readMetricSources' result when already read. now: milliseconds since the epoch, the end of everything observed.
 export function compareReport(projects, change, by, now) {
   const nowNs = BigInt(now) * NS_PER_MS;
   const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source, target }]) => [id, { name, definition, unit, source, ...(target !== undefined && { target }), observed: observedKind(id) }]));
   return {
     schemaVersion: 2, measures, change: { selector: change.text, windowDays: change.days },
-    projects: projects.map(({ project, activation }) => {
+    projects: projects.map(({ project, activation, sources: read }) => {
       const anchor = resolveAnchor(project, change, activation);
       const windows = anchor.at === undefined ? null : windowsAround(anchor.at, change.span);
       if (!windows) {
         return { project, anchor: { status: 'unavailable', reason: anchor.reason ?? 'the windows around the anchor are outside the representable date range' } };
       }
-      const sources = readMetricSources(project, activation);
+      const sources = read ?? readMetricSources(project, activation);
       const starts = observedStarts(sources);
       const outside = (side, measureId) => {
         const [since, until] = windows[side === 'before' ? 'previous' : 'current'];

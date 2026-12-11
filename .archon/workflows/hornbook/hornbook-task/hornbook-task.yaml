@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.433 be65b8a7c2069ef09cfde2aedc63f6c1bdcdf78306621f77d09a5c36beecfddd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.434 13ca5f7f24187791d83adbde82680e76577fd3ab42da7b977dcdfe607248f4ec
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -1631,7 +1631,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.433 be65b8a7c2069ef09cfde2aedc63f6c1bdcdf78306621f77d09a5c36beecfddd
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.434 13ca5f7f24187791d83adbde82680e76577fd3ab42da7b977dcdfe607248f4ec
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

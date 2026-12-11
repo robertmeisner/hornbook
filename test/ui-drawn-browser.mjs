@@ -1,131 +1,26 @@
-// DH-1661: a headless Chrome or Chromium for test/ui-drawn.test.mjs, driven over the Chrome DevTools protocol through a
-// pipe with Node's own modules. Not a test file; `npm test` runs only files named *.test.mjs.
-// findBrowser looks a browser up, openBrowser starts it once with a profile in the test temp folder, measure draws a page
-// at one width and colour scheme and returns the defects the three rules find, and close ends the browser by its pid.
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
+// DH-1661: a headless Chrome or Chromium for test/ui-drawn.test.mjs. Not a test file; `npm test` runs only files named
+// *.test.mjs. The lookup and the DevTools-protocol driver are hb ui inspect's (src/ui-inspect.mjs, DH-1943); this helper
+// reads HB_TEST_UI_BROWSER and HB_TEST_REAL_HOME, keeps the browser profile in the test temp folder, and measure draws a
+// page at one width and colour scheme and returns the defects the three rules find.
+import * as shared from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-
-const NAMES = ['chrome-headless-shell', 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'];
-const EXE = process.platform === 'win32' ? '.exe' : '';
-const executable = (file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } };
 
 // The browser to draw with: HB_TEST_UI_BROWSER, a known name on PATH, else the newest Playwright headless shell under the
 // account's home. Returns { binary } or { binary: null, reason }; a HB_TEST_UI_BROWSER that names no file throws.
-export function findBrowser(env = process.env) {
-  const named = env.HB_TEST_UI_BROWSER;
-  if (named) {
-    if (!executable(named)) throw new Error(`HB_TEST_UI_BROWSER names ${named}, which is not an executable file`);
-    return { binary: named };
-  }
-  const dirs = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
-  for (const name of NAMES) for (const dir of dirs) if (executable(path.join(dir, name + EXE))) return { binary: path.join(dir, name + EXE) };
-  const cache = path.join(env.HB_TEST_REAL_HOME || env.HOME || '', '.cache', 'ms-playwright');
-  const shells = (fs.existsSync(cache) ? fs.readdirSync(cache) : [])
-    .map((name) => [name, /^chromium_headless_shell-(\d+)$/.exec(name)?.[1]]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
-  for (const [name] of shells) {
-    const dir = path.join(cache, name);
-    for (const sub of fs.readdirSync(dir).filter((s) => s.startsWith('chrome-headless-shell-'))) {
-      const binary = path.join(dir, sub, `chrome-headless-shell${EXE}`);
-      if (executable(binary)) return { binary };
-    }
-  }
-  return { binary: null, reason: `none found: no HB_TEST_UI_BROWSER, no ${NAMES.join(', ')} on PATH and no chromium_headless_shell-* under ${cache}` };
-}
+export const findBrowser = (env = process.env) => shared.findBrowser({ env, variable: 'HB_TEST_UI_BROWSER', home: env.HB_TEST_REAL_HOME || env.HOME || '' });
 
-// Starts the browser with a fresh profile and returns { pid, send, on, measure, close }. Every command fails at its deadline
-// or when the browser exits, so a hung browser fails the case instead of the file's time budget.
+// Starts the browser with a fresh profile in the test temp folder and returns { pid, profile, send, on, measure, close }.
 export async function openBrowser(binary, { commandMs = 30000 } = {}) {
-  const profile = fs.mkdtempSync(path.join(TEST_TMP, 'ui-drawn-profile-'));
-  const child = spawn(binary, [
-    '--headless', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
-    '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
-    '--disable-default-apps', '--mute-audio', '--hide-scrollbars', '--no-proxy-server', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
-  let stderr = '';
-  child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
-  const pending = new Map();
-  const listeners = new Set();
-  let exited = null;
-  const failAll = (e) => { for (const { reject } of pending.values()) reject(e); pending.clear(); };
-  const exit = new Promise((resolve) => child.on('exit', (code, signal) => {
-    exited = new Error(`the browser exited (${signal ?? code}) ${stderr.trim().split('\n').at(-1) ?? ''}`.trim());
-    failAll(exited);
-    resolve();
-  }));
-  child.on('error', (e) => { exited = e; failAll(e); });
-  // A crash of the test process still ends the browser it started.
-  const onExit = () => { if (!exited) try { process.kill(child.pid, 'SIGKILL'); } catch {} };
-  process.on('exit', onExit);
-  let buffer = Buffer.alloc(0);
-  child.stdio[4].on('data', (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    for (let end = buffer.indexOf(0); end >= 0; end = buffer.indexOf(0)) {
-      const message = JSON.parse(buffer.subarray(0, end).toString('utf8'));
-      buffer = buffer.subarray(end + 1);
-      if (message.id !== undefined) {
-        const waiting = pending.get(message.id);
-        pending.delete(message.id);
-        if (message.error) waiting?.reject(new Error(`${waiting.method}: ${message.error.message}`));
-        else waiting?.resolve(message.result);
-      } else for (const listen of listeners) listen(message);
-    }
-  });
-  let next = 0;
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    if (exited) return reject(exited);
-    const id = ++next;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method}: no answer within ${commandMs} ms`)); }, commandMs);
-    const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
-    pending.set(id, { method, resolve: done(resolve), reject: done(reject) });
-    child.stdio[3].write(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }) + '\0');
-  });
-  const on = (listen) => { listeners.add(listen); return () => listeners.delete(listen); };
-  const close = async () => {
-    process.off('exit', onExit);
-    if (!exited) {
-      try { process.kill(child.pid, 'SIGTERM'); } catch {}
-      const late = setTimeout(() => { try { process.kill(child.pid, 'SIGKILL'); } catch {} }, 5000);
-      await exit;
-      clearTimeout(late);
-    }
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10 });
-  };
-  try { await send('Browser.getVersion'); } catch (e) { await close(); throw e; }
-  const browser = { pid: child.pid, profile, send, on, close, commandMs };
+  const browser = await shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs });
   browser.measure = (url, options) => measure(browser, url, options);
   return browser;
 }
 
 // Draws url in a new tab at `width` (390 as a phone, else a desktop window) in the `scheme` colour scheme with reduced
 // motion, waits for its load and fonts, and returns the defects the three rules find in the drawn page.
-export async function measure({ send, on, commandMs }, url, { width, scheme }) {
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-  try {
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    const phone = width <= 480;
-    await send('Emulation.setDeviceMetricsOverride', { width, height: phone ? 844 : 900, deviceScaleFactor: phone ? 3 : 1, mobile: phone }, sessionId);
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, sessionId);
-    await send('Page.enable', {}, sessionId);
-    let off, timer;
-    const loaded = new Promise((resolve, reject) => {
-      off = on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') resolve(); });
-      timer = setTimeout(() => reject(new Error(`${url}: not loaded within ${commandMs} ms`)), commandMs);
-    });
-    loaded.catch(() => {});
-    try {
-      const { errorText } = await send('Page.navigate', { url }, sessionId);
-      if (errorText) throw new Error(`${url}: ${errorText}`);
-      await loaded;
-    } finally { off(); clearTimeout(timer); }
-    const expression = `document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => (${defects})())`;
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
-    if (exceptionDetails) throw new Error(`measuring ${url}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
-    return result.value;
-  } finally {
-    await send('Target.closeTarget', { targetId }).catch(() => {});
-  }
+export function measure(browser, url, { width, scheme }) {
+  const features = [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }];
+  return shared.withPage(browser, url, { width, features }, ({ evaluate }) => evaluate(`(${defects})()`));
 }
 
 // The three rules, run inside the drawn page; each defect is { rule, selector, detail }, one per rule and selector.

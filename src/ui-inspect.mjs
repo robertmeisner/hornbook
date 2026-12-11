@@ -1,0 +1,302 @@
+// DH-1943: `hb ui inspect <address>` and the headless browser it drives. A view of a running hb ui is drawn at 1440 x 900
+// and as a 390 x 844 phone, each in Light, Dark and Green; each shot saves a screenshot of the window and lists what four
+// rules find in the drawn page. The browser is driven over the Chrome DevTools protocol through a pipe with Node's own
+// modules (moved from the DH-1661 test helper, test/ui-drawn-browser.mjs, which imports it), so no npm dependency is needed.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const NAMES = ['chrome-headless-shell', 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'];
+const EXE = process.platform === 'win32' ? '.exe' : '';
+const executable = (file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } };
+
+// The browser to draw with: the `variable` setting, a known name on PATH, else the newest Playwright headless shell under
+// `home`. Returns { binary } or { binary: null, reason }; a `variable` that names no executable file throws.
+export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', home = env.HOME || '' } = {}) {
+  const named = env[variable];
+  if (named) {
+    if (!executable(named)) throw new Error(`${variable} names ${named}, which is not an executable file`);
+    return { binary: named };
+  }
+  const dirs = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  for (const name of NAMES) for (const dir of dirs) if (executable(path.join(dir, name + EXE))) return { binary: path.join(dir, name + EXE) };
+  const cache = path.join(home, '.cache', 'ms-playwright');
+  const shells = (fs.existsSync(cache) ? fs.readdirSync(cache) : [])
+    .map((name) => [name, /^chromium_headless_shell-(\d+)$/.exec(name)?.[1]]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+  for (const [name] of shells) {
+    const dir = path.join(cache, name);
+    for (const sub of fs.readdirSync(dir).filter((s) => s.startsWith('chrome-headless-shell-'))) {
+      const binary = path.join(dir, sub, `chrome-headless-shell${EXE}`);
+      if (executable(binary)) return { binary };
+    }
+  }
+  return { binary: null, reason: `none found: no ${variable}, no ${NAMES.join(', ')} on PATH and no chromium_headless_shell-* under ${cache}` };
+}
+
+// Starts the browser with a fresh profile folder made under `profileIn` and returns { pid, profile, send, on, close,
+// commandMs }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of hanging.
+export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000 } = {}) {
+  const profile = fs.mkdtempSync(path.join(profileIn, prefix));
+  const child = spawn(binary, [
+    '--headless', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
+    '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+    '--disable-default-apps', '--mute-audio', '--hide-scrollbars', '--no-proxy-server', 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+  const pending = new Map();
+  const listeners = new Set();
+  let exited = null;
+  const failAll = (e) => { for (const { reject } of pending.values()) reject(e); pending.clear(); };
+  const exit = new Promise((resolve) => child.on('exit', (code, signal) => {
+    exited = new Error(`the browser exited (${signal ?? code}) ${stderr.trim().split('\n').at(-1) ?? ''}`.trim());
+    failAll(exited);
+    resolve();
+  }));
+  child.on('error', (e) => { exited = e; failAll(e); });
+  // A crash of this process still ends the browser it started.
+  const onExit = () => { if (!exited) try { process.kill(child.pid, 'SIGKILL'); } catch {} };
+  process.on('exit', onExit);
+  let buffer = Buffer.alloc(0);
+  child.stdio[4].on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (let end = buffer.indexOf(0); end >= 0; end = buffer.indexOf(0)) {
+      const message = JSON.parse(buffer.subarray(0, end).toString('utf8'));
+      buffer = buffer.subarray(end + 1);
+      if (message.id !== undefined) {
+        const waiting = pending.get(message.id);
+        pending.delete(message.id);
+        if (message.error) waiting?.reject(new Error(`${waiting.method}: ${message.error.message}`));
+        else waiting?.resolve(message.result);
+      } else for (const listen of listeners) listen(message);
+    }
+  });
+  child.stdio[3].on('error', () => {});
+  let next = 0;
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    if (exited) return reject(exited);
+    const id = ++next;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method}: no answer within ${commandMs} ms`)); }, commandMs);
+    const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
+    pending.set(id, { method, resolve: done(resolve), reject: done(reject) });
+    child.stdio[3].write(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }) + '\0');
+  });
+  const on = (listen) => { listeners.add(listen); return () => listeners.delete(listen); };
+  const close = async () => {
+    process.off('exit', onExit);
+    if (!exited) {
+      try { process.kill(child.pid, 'SIGTERM'); } catch {}
+      const late = setTimeout(() => { try { process.kill(child.pid, 'SIGKILL'); } catch {} }, 5000);
+      await exit;
+      clearTimeout(late);
+    }
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10 });
+  };
+  try { await send('Browser.getVersion'); } catch (e) { await close(); throw e; }
+  return { pid: child.pid, profile, send, on, close, commandMs };
+}
+
+const FRAMES = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))';
+
+// Opens url in a new tab at `width` (480 or less as a phone at scale 3, else a desktop window) with the emulated media
+// `features`, runs `preload` before the page's own scripts, waits for its load, fonts and two frames, gives the tab's
+// { sessionId, evaluate } to `use` and closes the tab after it.
+export async function withPage({ send, on, commandMs }, url, { width, features = [], preload }, use) {
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  try {
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const phone = width <= 480;
+    await send('Emulation.setDeviceMetricsOverride', { width, height: phone ? 844 : 900, deviceScaleFactor: phone ? 3 : 1, mobile: phone }, sessionId);
+    if (phone) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId);
+    await send('Emulation.setEmulatedMedia', { features }, sessionId);
+    await send('Page.enable', {}, sessionId);
+    if (preload) await send('Page.addScriptToEvaluateOnNewDocument', { source: preload }, sessionId);
+    let off, timer;
+    const loaded = new Promise((resolve, reject) => {
+      off = on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') resolve(); });
+      timer = setTimeout(() => reject(new Error(`${url}: not loaded within ${commandMs} ms`)), commandMs);
+    });
+    loaded.catch(() => {});
+    try {
+      const { errorText } = await send('Page.navigate', { url }, sessionId);
+      if (errorText) throw new Error(`${url}: ${errorText}`);
+      await loaded;
+    } finally { off(); clearTimeout(timer); }
+    const evaluate = async (expression) => {
+      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+      if (exceptionDetails) throw new Error(`${url}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+      return result.value;
+    };
+    await evaluate(`document.fonts.ready.then(() => ${FRAMES})`);
+    return await use({ sessionId, evaluate });
+  } finally {
+    await send('Target.closeTarget', { targetId }).catch(() => {});
+  }
+}
+
+export const SHOTS = [1440, 390].flatMap((width) => ['light', 'dark', 'green'].map((theme) => ({ shot: `${width}-${theme}`, width, theme })));
+
+// Draws url in each of the six shots, taps `tap` first when given, saves `<shot>.png` into `out` and returns one row per
+// shot: { shot, width, theme, dataTheme, animations, file, findings }, each finding { shot, rule, element, detail }.
+export async function inspect(browser, url, { out, tap }) {
+  const rows = [];
+  for (const { shot, width, theme } of SHOTS) {
+    // The stored choice hb ui's theme switch reads (src/ui-shell.mjs), with Green on its light colour scheme.
+    const preload = `try{localStorage.setItem('hb-theme',${JSON.stringify(theme)})}catch(e){}`;
+    const features = [{ name: 'prefers-color-scheme', value: theme === 'dark' ? 'dark' : 'light' }];
+    rows.push(await withPage(browser, url, { width, features, preload }, async ({ sessionId, evaluate }) => {
+      if (tap) {
+        const at = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(tap)}); if (!el) return null;
+          el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+        if (!at) throw new Error(`no element matches --tap ${tap} in ${url}`);
+        // A phone gets a touch: Input.synthesizeTapGesture gives no click there. A desktop window gets a mouse click.
+        if (width <= 480) {
+          for (const type of ['touchStart', 'touchEnd']) await browser.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: at.x, y: at.y }] }, sessionId);
+        } else {
+          for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, sessionId);
+        }
+        await evaluate(FRAMES);
+      }
+      const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      const file = path.join(out, `${shot}.png`);
+      fs.writeFileSync(file, Buffer.from(data, 'base64'));
+      const page = await evaluate(`(${rules})()`);
+      return { shot, width, theme, dataTheme: page.dataTheme, animations: page.animations, file, findings: page.findings.map((f) => ({ shot, ...f })) };
+    }));
+  }
+  return rows;
+}
+
+// The four rules, run inside the drawn page; each finding is { rule, element, detail }, one per rule and element.
+// Only visible elements count: a box larger than 2 x 2 px, not hidden, transparent or inside a closed details element.
+function rules() {
+  const doc = document.documentElement;
+  const width = doc.clientWidth;
+  const height = doc.clientHeight;
+  const found = new Map();
+  const add = (rule, el, detail) => { const element = name(el); if (!found.has(`${rule} ${element}`)) found.set(`${rule} ${element}`, { rule, element, detail }); };
+  function name(el) {
+    const part = (e) => e.localName + (e.id ? `#${e.id}` : '') + [...e.classList].slice(0, 2).map((c) => `.${c}`).join('');
+    if (el === doc) return 'html';
+    const parts = [];
+    for (let e = el; e && e !== doc && parts.length < 3; e = e.parentElement) parts.unshift(part(e));
+    return parts.join(' > ');
+  }
+  const visible = (el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width <= 2 || box.height <= 2) return false;
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    return !el.closest('details:not([open]) > :not(summary)');
+  };
+  const scrollsSideways = (el) => {
+    for (let e = el.parentElement; e && e !== doc && e !== document.body; e = e.parentElement) {
+      const x = getComputedStyle(e).overflowX;
+      if ((x === 'auto' || x === 'scroll') && e.scrollWidth > e.clientWidth) return true;
+    }
+    return false;
+  };
+  const quote = (el) => `"${el.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)}"`;
+  if (doc.scrollWidth > width + 1) add('sideways-scroll', doc, `the page is ${doc.scrollWidth} px wide in a ${width} px window`);
+  // Each visible element with text of its own, with the rectangles its own text is drawn in.
+  const texts = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName)) continue;
+    const nodes = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
+    if (!nodes.length || !visible(el)) continue;
+    const rects = nodes.flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; }).filter((r) => r.width > 0 && r.height > 0);
+    texts.push({ el, rects });
+    const left = Math.min(...rects.map((r) => r.left));
+    const right = Math.max(...rects.map((r) => r.right));
+    if ((right > width + 1 || left < -1) && !scrollsSideways(el)) add('cut-off', el, `${quote(el)} spans ${Math.round(left)} to ${Math.round(right)} px in a ${width} px window`);
+    // hb ui shortens some text with an ellipsis on purpose, so only a box that hides its overflow without one counts.
+    const style = getComputedStyle(el);
+    const hides = (v) => v === 'hidden' || v === 'clip';
+    const across = hides(style.overflowX) && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== 'ellipsis';
+    const down = hides(style.overflowY) && el.scrollHeight > el.clientHeight + 1 && style.webkitLineClamp === 'none';
+    if (across || down) add('cut-off', el, `${quote(el)} needs ${el.scrollWidth} x ${el.scrollHeight} px in a box of ${el.clientWidth} x ${el.clientHeight} that hides the rest`);
+  }
+  // overlap: text rectangles bucketed by 40 px bands of the page, so a long page stays quick.
+  const bands = new Map();
+  for (const t of texts) for (const r of t.rects) {
+    for (let b = Math.floor(r.top / 40); b <= Math.floor(r.bottom / 40); b += 1) {
+      if (!bands.has(b)) bands.set(b, []);
+      bands.get(b).push({ t, r });
+    }
+  }
+  for (const list of bands.values()) {
+    for (let i = 0; i < list.length; i += 1) for (let j = i + 1; j < list.length; j += 1) {
+      const [a, b] = [list[i], list[j]];
+      if (a.t === b.t || a.t.el.contains(b.t.el) || b.t.el.contains(a.t.el)) continue;
+      const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+      const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+      if (x > 2 && y > 2) add('overlap', a.t.el, `${quote(a.t.el)} crosses ${quote(b.t.el)} (${name(b.t.el)}) by ${Math.round(x)} x ${Math.round(y)} px`);
+    }
+  }
+  // covered: a floating element with text where, at its centre or an inset corner inside the window, an element neither
+  // inside it nor one of its ancestors comes first in elementsFromPoint. A click-through (pointer-events: none) element is
+  // left out of hit testing, so it and its subtree take pointer events for the probe and lose them after.
+  const probe = document.createElement('style');
+  probe.textContent = '[data-hb-inspect-probe],[data-hb-inspect-probe] *{pointer-events:auto!important}';
+  document.head.append(probe);
+  try {
+    for (const el of document.body.querySelectorAll('*')) {
+      const style = getComputedStyle(el);
+      const floating = style.position === 'absolute' || style.position === 'fixed' || el.matches(':popover-open, dialog[open], [role=tooltip]');
+      if (!floating || !el.textContent.trim() || !visible(el)) continue;
+      el.setAttribute('data-hb-inspect-probe', '');
+      try {
+        const b = el.getBoundingClientRect();
+        const inset = Math.min(4, b.width / 4, b.height / 4);
+        const points = [[b.left + b.width / 2, b.top + b.height / 2], [b.left + inset, b.top + inset], [b.right - inset, b.top + inset], [b.left + inset, b.bottom - inset], [b.right - inset, b.bottom - inset]]
+          .filter(([x, y]) => x >= 0 && y >= 0 && x < width && y < height);
+        for (const [x, y] of points) {
+          const stack = document.elementsFromPoint(x, y);
+          const own = stack.findIndex((e) => el.contains(e));
+          const over = stack.slice(0, own < 0 ? 0 : own).find((e) => !e.contains(el));
+          if (over) { add('covered', el, `${quote(el)} lies under ${name(over)} at ${Math.round(x)}, ${Math.round(y)}`); break; }
+        }
+      } finally { el.removeAttribute('data-hb-inspect-probe'); }
+    }
+  } finally { probe.remove(); }
+  const animations = document.getAnimations().filter((a) => a.playState === 'running').length;
+  return { dataTheme: doc.getAttribute('data-theme'), animations, findings: [...found.values()] };
+}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+// `hb ui inspect`: reads the address (a path goes against http://127.0.0.1:<port>), refuses one off this machine before a
+// browser starts, finds the browser, makes the output folder, prints the shots and findings and returns the exit code:
+// 0 with no findings, 1 with any or when it cannot run. `print` and `fail` take one line or text each.
+export async function inspectCommand(address, { port = 3090, out, tap, json = false, env = process.env, print = console.log, fail = console.error } = {}) {
+  let url;
+  try { url = new URL(address.startsWith('/') ? `http://127.0.0.1:${port}${address}` : address); } catch { url = null; }
+  if (!url || !['http:', 'https:'].includes(url.protocol) || !LOOPBACK.has(url.hostname)) {
+    fail(`hb: ui inspect refuses ${address}: it opens only pages on this machine (http or https on 127.0.0.1, localhost or ::1)`);
+    return 1;
+  }
+  let lookup;
+  try { lookup = findBrowser({ env }); } catch (e) { lookup = { binary: null, reason: e.message }; }
+  if (!lookup.binary) { fail(`hb: ui inspect has no browser: ${lookup.reason}`); return 1; }
+  let browser;
+  try {
+    browser = await openBrowser(lookup.binary);
+    const folder = out === undefined ? fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ui-inspect-')) : (fs.mkdirSync(out, { recursive: true }), path.resolve(out));
+    const shots = await inspect(browser, url.href, { out: folder, tap });
+    const findings = shots.flatMap((s) => s.findings);
+    if (json) print(JSON.stringify({ address: url.href, out: folder, findings: findings.length, shots }, null, 2));
+    else {
+      print(`${url.href}: ${shots.length} shots in ${folder}, ${findings.length ? `${findings.length} finding${findings.length === 1 ? '' : 's'}` : 'no findings'}`);
+      for (const s of shots) {
+        print(`${s.shot}: ${s.file} (data-theme ${s.dataTheme ?? 'none'}, ${s.animations} running animation${s.animations === 1 ? '' : 's'})`);
+        for (const f of s.findings) print(`  ${f.rule}: ${f.element}: ${f.detail}`);
+      }
+    }
+    return findings.length ? 1 : 0;
+  } catch (e) {
+    fail(`hb: ui inspect ${url.href}: ${e.message}`);
+    return 1;
+  } finally {
+    await browser?.close();
+  }
+}

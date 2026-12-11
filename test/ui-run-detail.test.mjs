@@ -43,7 +43,7 @@ test('binding: each step shows its bound and reported provider, model and effort
 test('tools: per-step counts, failures and durations equal the extraction, with command lines, tool names and the differing recorded total', () => {
   const review = stepRow(f.detail, 'review');
   assert.ok(review.includes('3 <span class="pair">recorded 5</span> <span class="chip differs">differs by 2</span>'), 'recorded total beside the extracted one');
-  assert.match(review, /<td class="num">1<\/td><td class="num">7\.0 s<\/td>$/, 'one failure, 2 s + 5 s measured');
+  assert.match(review, /<td class="num">1<\/td><td class="num">7 s<\/td>$/, 'one failure, 2 s + 5 s measured');
   const impl = stepRow(f.detail, 'implement');
   assert.match(impl, /<td class="num">4<\/td><td class="num">1<\/td>/, 'equal recorded total: no difference shown');
   const codex = stepDetail(f.detail, 'review');

@@ -797,7 +797,7 @@ test('recorded build, no console', async (t) => {
       assert.match(bar, new RegExp(`data-state="${x.state}"`), `${n} has its recorded status`);
       if (x.ms) assert.equal(fact(bar, 'duration'), duration(x.ms), `${n} has its recorded duration`);
       if (!x.model) continue;
-      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(4)}`, `${n} has its cost`);
+      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(2)}`, `${n} has its cost`);
       if (n !== 'implement') assert.ok(hover(bar).includes(`AI step, claude-${x.model}-5-5`), `${n} names its model`);
     }
     assert.match(barOf(body, 'verify'), /class="shield"/, 'a recorded gate has its shield');

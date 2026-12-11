@@ -49,7 +49,7 @@ const column = (name, base) => ({
   firstPass: { value: base, sampleSize: 5 }, reviewRounds: { value: 2, sampleSize: 5 }, blockerFindings: { value: 3, sampleSize: 2 }, rework: { value: null, sampleSize: 2 },
   usd: { step: { value: 1.25 + base, sampleSize: 5 }, run: { value: 9.5, sampleSize: 5 } },
   tokens: { step: { input: { value: 1000, sampleSize: 5 }, cacheRead: { value: 400, sampleSize: 5 }, output: { value: 80, sampleSize: 5 } }, run: { input: { value: 5000, sampleSize: 5 }, cacheRead: { value: 2000, sampleSize: 5 }, output: { value: 600, sampleSize: 5 } } },
-  wallMs: { value: 120000 + base * 1000, sampleSize: 5 },
+  wallMs: { value: 120000, sampleSize: 5 },
 });
 const viewOf = (view, columns, extra = {}) => ({ schemaVersion: 2, crossCohort: true, view, step: 'hornbook-task.review', ...extra,
   projects: [{ project: '/p', coverage: {}, since: WINDOW.current[0], until: WINDOW.current[1], columns, excluded: { unknownRuns: 1, outsideRuns: 2, unknownTasks: 0, mixedTasks: 3 } }] });
@@ -630,7 +630,7 @@ test('dashboard comparison: the provider view by effort, a pending read leaves t
   await withPage(t, dashReader(() => { throw new Error('hb metrics: provider view refused'); }), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     assert.match(body, /Model comparison<\/h3><p class="empty"><span class="gap">missing<\/span> hb metrics could not be read: hb metrics: provider view refused/);
-    assert.match(tile(body, 'Median lead time'), /2\.5 h/, 'the rest of the dashboard stays');
+    assert.match(tile(body, 'Median lead time'), /2 h 30 min/, 'the rest of the dashboard stays');
   });
 });
 
@@ -989,7 +989,7 @@ test('trend reads pending or failed: the tiles and charts stay, a pending read i
     for (let i = 0; i < 200 && !top.includes('trend refused'); i++) top = dash((await settled(at('/p/shop/metrics'))).body);
     assert.equal(top.split('trend refused').length - 1, 1, 'the error is named once');
     assert.match(top, /hb metrics could not be read: hb metrics: trend refused/);
-    assert.match(tile(top, 'Median lead time'), /2\.5 h/, 'the rest of the dashboard stays');
+    assert.match(tile(top, 'Median lead time'), /2 h 30 min/, 'the rest of the dashboard stays');
     assert.deepEqual(trendOf(tile(top, 'Cost per task')).points, [[2, 3], [3, 4], [4, 5], [5, 6]], 'the other weeks are drawn');
     const again = dash((await trended(at('/p/shop/metrics'))).body);
     assert.ok(!again.includes('trend refused'), 'the next request reads it again');

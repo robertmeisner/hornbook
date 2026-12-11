@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import cp, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { preloadArgs, syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
@@ -11,7 +11,7 @@ import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, staleRef
 import { clone, fixtures, git, makeProject, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
+const COUNTER = preloadArgs(path.join(HERE, 'count-git.mjs'));
 const NOW = ['--now', '2026-11-04T12:00:00.000Z'];
 // A read after a change made in another clone fetches whatever the age of the fixture's last fetch (backlog-helpers.mjs, run).
 const FETCH = { HB_FETCH_WINDOW: '0' };
@@ -35,9 +35,9 @@ function counted(project, args, { as, env = {}, script } = {}) {
     if (command === 'git') gits.push({ args: a, status: result.status });
     return result;
   };
-  syncBuiltinESMExports();
+  syncBuiltins();
   let res;
-  try { res = run(project, args, { as, env }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  try { res = run(project, args, { as, env }); } finally { cp.spawnSync = original; syncBuiltins(); }
   assert.equal(res.status, 0, res.stderr);
   return { out: res.stdout, gits, cmds: gits.map((g) => g.args[0]) };
 }
@@ -55,8 +55,8 @@ function gitCalls(cwd, fn) {
     if (command === 'git' && options?.cwd === cwd) calls.push(args);
     return original.call(this, command, args, options);
   };
-  syncBuiltinESMExports();
-  try { return { result: fn(), calls }; } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  syncBuiltins();
+  try { return { result: fn(), calls }; } finally { cp.spawnSync = original; syncBuiltins(); }
 }
 
 describe('ledger cache', () => {

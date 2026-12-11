@@ -5,14 +5,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import * as ledger from '../components/backlog/lib/ledger.mjs';
 import * as refLock from '../components/backlog/lib/ref-lock.mjs';
 import { clone, git, ledgerTip, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { preloadArgs } from './runtime-fakes.cjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
-const COUNTER = ['--import', pathToFileURL(path.join(import.meta.dirname, 'count-git.mjs')).href];
+const COUNTER = preloadArgs(path.join(import.meta.dirname, 'count-git.mjs'));
 const REF = 'refs/remotes/origin/hb/backlog';
 const AS = 'claude:coord';
 

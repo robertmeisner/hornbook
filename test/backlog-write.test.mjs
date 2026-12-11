@@ -4,9 +4,9 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import cp, { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { preloadArgs, syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { RECOVERY, casWrite, clearRefs, gitPath } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -15,9 +15,14 @@ import { clone, fixtures, git, makeProject, run, setup, sharedSnapshot, task, tm
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
-// Stops the clock of a task process at HB_TEST_NOW, so two processes write the same receipts.
-const FREEZE = ['--import', `data:text/javascript,${encodeURIComponent('const T = Date.parse(process.env.HB_TEST_NOW); const D = Date; globalThis.Date = class extends D { constructor(...a) { super(...(a.length ? a : [T])); } static now() { return T; } };')}`];
+const COUNTER = preloadArgs(path.join(HERE, 'count-git.mjs'));
+// Stops the clock of a task process at HB_TEST_NOW, so two processes write the same receipts. A file, as Bun preloads
+// only files.
+const FREEZE = () => {
+  const file = path.join(tmp(), 'freeze.mjs');
+  fs.writeFileSync(file, 'const T = Date.parse(process.env.HB_TEST_NOW); const D = Date; globalThis.Date = class extends D { constructor(...a) { super(...(a.length ? a : [T])); } static now() { return T; } };');
+  return preloadArgs(file);
+};
 const HB_ENV = { GIT_AUTHOR_NAME: 'hb task', GIT_AUTHOR_EMAIL: 'hb@localhost', GIT_COMMITTER_NAME: 'hb task', GIT_COMMITTER_EMAIL: 'hb@localhost' };
 const BUILD = ['read-tree', 'hash-object', 'update-index', 'write-tree', 'commit-tree'];
 
@@ -71,8 +76,8 @@ function spawnsIn(cwd, fn) {
     if (command === 'git' && options?.cwd === cwd) calls.push(args[0]);
     return original.call(this, command, args, options);
   };
-  syncBuiltinESMExports();
-  try { return { result: fn(), calls }; } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  syncBuiltins();
+  try { return { result: fn(), calls }; } finally { cp.spawnSync = original; syncBuiltins(); }
 }
 
 describe('ledger commit builder', () => {
@@ -83,6 +88,8 @@ describe('ledger commit builder', () => {
     const env = { ...process.env, ...HB_ENV };
     delete env.GIT_AUTHOR_DATE;
     delete env.GIT_COMMITTER_DATE;
+    // bun test runs this process in UTC unless TZ is set, while git keeps the machine's zone: give git this process's.
+    if (process.versions.bun) env.TZ ??= Intl.DateTimeFormat().resolvedOptions().timeZone;
     const empty = execFileSync('git', ['mktree'], { cwd: reference, input: '', encoding: 'utf8', windowsHide: true }).trim();
     const zone = execFileSync('git', ['cat-file', 'commit', execFileSync('git', ['commit-tree', empty, '-m', 'zone'], { cwd: reference, env, encoding: 'utf8', windowsHide: true }).trim()], { cwd: reference, encoding: 'utf8', windowsHide: true })
       .match(/^committer .* ([+-]\d{4})$/m)[1];
@@ -259,7 +266,7 @@ describe('backlog writes', () => {
       if (cache === 'without') fs.rmSync(path.join(commonDir(project), 'hb/cache'), { recursive: true, force: true });
       const dh1 = taskFile(project, 'DH-1');
       fs.writeFileSync(dh1, fs.readFileSync(dh1, 'utf8').replace('Do DH-1.', 'Do DH-1, edited.'));
-      const res = ok(counted(project, ['save', 'DH-1'], { as: 'claude:w', nodeArgs: FREEZE, env: { HB_TEST_NOW: '2026-11-05T12:00:00.000Z' } }));
+      const res = ok(counted(project, ['save', 'DH-1'], { as: 'claude:w', nodeArgs: FREEZE(), env: { HB_TEST_NOW: '2026-11-05T12:00:00.000Z' } }));
       return { res, tree: git(project, 'rev-parse', `${tipOf(project)}^{tree}`), files: checkoutFiles(project), receipts: git(project, 'diff-tree', '--no-commit-id', '--name-only', '-r', tipOf(project)) };
     });
     const [without, withCache] = saves;

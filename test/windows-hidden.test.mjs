@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import cp, { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -624,12 +624,12 @@ test('run() starts its process with windowsHide: true even when the caller passe
     seen.push(options);
     return { status: 0, stdout: '', stderr: '' };
   };
-  syncBuiltinESMExports();
+  syncBuiltins();
   try {
     run(process.execPath, ['-e', ''], { windowsHide: false });
   } finally {
     cp.spawnSync = original;
-    syncBuiltinESMExports();
+    syncBuiltins();
   }
   assert.equal(seen.length, 1);
   assert.equal(seen[0].windowsHide, true);

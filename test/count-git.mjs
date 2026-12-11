@@ -1,8 +1,8 @@
-// Counts git processes: `node --import <file URL of this file> task.mjs ...` with HB_TEST_GIT_LOG naming a file
+// Counts git processes: `node --import <file URL of this file> task.mjs ...` (Bun: `--preload <this file>`) with HB_TEST_GIT_LOG naming a file
 // appends one JSON line per git process. Without it, and when node --test loads this file, it does nothing.
 import fs from 'node:fs';
 import cp from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
+import { syncBuiltins } from './runtime-fakes.cjs';
 
 const log = process.env.HB_TEST_GIT_LOG;
 // HB_TEST_GIT_HOLD names a git command: once one fails, this process waits until the file HB_TEST_GIT_RELEASE exists, so
@@ -30,5 +30,5 @@ if (log) {
     if (command === 'git' && hold && args[0] === hold && res.status !== 0) waitForRelease();
     return res;
   };
-  syncBuiltinESMExports();
+  syncBuiltins();
 }

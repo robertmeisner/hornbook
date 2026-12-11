@@ -195,7 +195,7 @@ test('evidence: every line sits in a collapsed Evidence fold with date, actor, e
     const cards = logCards(body);
     assert.ok(!/<details open/.test(section(body, 'Optimisation log')), 'the evidence is collapsed');
     for (const [id, card] of Object.entries(cards)) {
-      const fold = card.match(/<details class="opt-evidence"><summary>Evidence<\/summary><ul class="evidence">([\s\S]*?)<\/ul><\/details>/)?.[1];
+      const fold = card.match(/<details class="more"><summary>Evidence<\/summary><ul class="evidence">([\s\S]*?)<\/ul><\/details>/)?.[1];
       assert.ok(fold, `${id} folds its evidence under Evidence`);
       const lines = fold.split('<li>').slice(1);
       assert.equal(lines.length, entries[id].evidence.length, `${id} shows every evidence line`);
@@ -244,7 +244,7 @@ test('lesson: the two cards sit in one container, and each open improvement or i
     const body = await readPage(at('/p/shop/improvements'));
     const cards = body.slice(body.indexOf('<div class="imp-cards">'));
     assert.ok(body.includes('<div class="imp-cards">'), 'the cards share one side-by-side container');
-    assert.match(cards, /^<div class="imp-cards"><section class="imp-card"><h2>Suggestions from runs<\/h2>[\s\S]*?<\/section><section class="imp-card"><h2>Lessons on tasks<\/h2>/);
+    assert.match(cards, /^<div class="imp-cards"><section class="panel imp-card"><h2>Suggestions from runs<\/h2>[\s\S]*?<\/section><section class="panel imp-card"><h2>Lessons on tasks<\/h2>/);
     const items = section(body, 'Lessons on tasks').split('<li class="imp-row">').slice(1);
     assert.equal(items.length, 2);
     assert.match(items[0], /<strong class="imp-title">[^<]+<\/strong><span class="imp-ref">[^]*?href="\/p\/shop\/task\/DH-1"[^]*?<\/span><p class="imp-why">2026-11-05: Claims go stale after a release<\/p>/, 'the newest lesson, not the newer goal-fit line');
@@ -293,7 +293,7 @@ test('rows: of 30 log entries every one is a row of its own, the 5 newest shown 
   assert.equal(log.split('<details class="opt-row">').length - 1, 30, 'one row per entry');
   // DH-1476: no entry records a last confirmed day, so the later log position is the newer.
   assert.deepEqual(Object.keys(logCards(log)), entries.map((e) => e.id).reverse(), 'every card, newest first');
-  assert.equal((log.match(/<details class="fold"><summary>Show 25 more<\/summary>/g) ?? []).length, 1, 'one closed fold for the rest');
+  assert.equal((log.match(/<details class="more"><summary>Show 25 more<\/summary>/g) ?? []).length, 1, 'one closed fold for the rest');
 });
 
 // DH-1392: kept, still-measuring, dropped, flagged and unknown entries in log order, each with a task id on the ledger in
@@ -392,7 +392,7 @@ test('open: a row opens to the full card with its option, id, facts and evidence
   const card = all.O1.body;
   assert.match(card, /^<article class="opt-entry" id="entry-O1"><header><h3 class="opt-title">DH-12: Cache the suite between builds<\/h3> <small class="opt-id">O1<\/small><\/header>/, 'the full option stays the card title');
   assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd><dt>Measured<\/dt><dd><ul class="ba"><li>Pass rate 10% → 20%<\/li>/, 'the card keeps its own Measured output');
-  assert.match(card, /<details class="opt-evidence"><summary>Evidence<\/summary>[\s\S]*<a class="task-link" href="\/p\/shop\/task\/DH-12">DH-12<\/a>/, 'the evidence fold keeps its task links');
+  assert.match(card, /<details class="more"><summary>Evidence<\/summary>[\s\S]*<a class="task-link" href="\/p\/shop\/task\/DH-12">DH-12<\/a>/, 'the evidence fold keeps its task links');
 });
 
 // DH-1476: a throwaway project folder whose journal the test fills with recordRun.
@@ -416,10 +416,10 @@ test('folds: each group shows its 5 newest entries by last confirmed day and fol
   const newest = [...keep].sort((a, b) => b.lastConfirmed.localeCompare(a.lastConfirmed)).map((e) => e.id);
   const shown = outsideDetails(group.replace(/<details class="opt-row">[\s\S]*?<\/article><\/details>/g, (row) => `<i>${row.match(/id="entry-(\w+)"/)[1]}</i>`));
   assert.deepEqual([...shown.matchAll(/<i>(\w+)<\/i>/g)].map((m) => m[1]), newest.slice(0, 5), 'the 5 newest are the visible rows, newest first');
-  const folds = [...group.matchAll(/<details class="fold"( open)?><summary>Show (\d+) more<\/summary>/g)];
+  const folds = [...group.matchAll(/<details class="more"( open)?><summary>Show (\d+) more<\/summary>/g)];
   assert.equal(folds.length, 1, 'one fold');
   assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '35'], 'closed, holding 35');
-  assert.deepEqual(Object.keys(rows(group.slice(group.indexOf('<details class="fold">')))), newest.slice(5), 'the fold holds the other 35, newest first');
+  assert.deepEqual(Object.keys(rows(group.slice(group.indexOf('<details class="more"><summary>Show ')))), newest.slice(5), 'the fold holds the other 35, newest first');
 });
 
 // DH-1504: the log's local cap is 5 per group, below the shared fold's 8.
@@ -428,7 +428,7 @@ test('log cap: with 40 entries of one decision the log shows exactly 5 rows outs
   const log = section(viewOf(entries, t), 'Optimisation log');
   const shown = outsideDetails(log.replace(/<details class="opt-row">[\s\S]*?<\/article><\/details>/g, '<i>row</i>'));
   assert.equal(shown.split('<i>row</i>').length - 1, 5, 'exactly 5 rows outside the fold');
-  assert.equal([...log.matchAll(/<details class="fold"( open)?><summary>Show (\d+) more<\/summary>/g)].map((m) => `${m[1] ?? ''}${m[2]}`).join(), '35', 'one closed Show 35 more fold');
+  assert.equal([...log.matchAll(/<details class="more"( open)?><summary>Show (\d+) more<\/summary>/g)].map((m) => `${m[1] ?? ''}${m[2]}`).join(), '35', 'one closed Show 35 more fold');
 });
 
 test('failures: run-read failures are one muted line with their count, folding the per-run reasons, and only real suggestions are cards', (t) => {
@@ -438,7 +438,7 @@ test('failures: run-read failures are one muted line with their count, folding t
   const card = section(improvementsView({ key: 'shop', dir, ledger: 'failures' }, { read: (args) => (args[0] === 'optimise' ? { entries: [] } : { tasks: [] }) }), 'Suggestions from runs');
   assert.equal(card.split('<li class="imp-row">').length - 1, 2, 'two suggestion cards');
   assert.ok(!card.includes('source-problem'), 'no amber problem line for a run');
-  const fold = card.match(/<details class="imp-failures muted"><summary>15 runs could not be read<\/summary>([\s\S]*?)<\/details>/);
+  const fold = card.match(/<details class="more"><summary>15 runs could not be read<\/summary>([\s\S]*?)<\/details>/);
   assert.ok(fold, 'one muted, closed line with the count');
   const reasons = [...fold[1].matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
   assert.equal(reasons.length, 15, 'the fold holds the 15 per-run reasons');
@@ -454,7 +454,7 @@ test('other runs fold: 30 linked runs beyond the shown suggestions sit in one cl
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.includes('"verdict"')).map((l) => `${l}\n`).join(''));
   const card = section(improvementsView({ key: 'shop', dir, ledger: 'others' }, { read: (args) => (args[0] === 'optimise' ? { entries: [] } : { tasks: [] }) }), 'Suggestions from runs');
   assert.equal(card.split('<li class="imp-row">').length - 1, 8, 'the 8 suggestions of the newest run are shown');
-  const folds = [...card.matchAll(/<details class="imp-failures muted"><summary>(\d+ other runs?)<\/summary>([\s\S]*?)<\/details>/g)];
+  const folds = [...card.matchAll(/<details class="more"><summary>(\d+ other runs?)<\/summary>([\s\S]*?)<\/details>/g)];
   assert.equal(folds.length, 1, 'one closed fold for the other runs');
   assert.equal(folds[0][1], '30 other runs');
   const links = [...folds[0][2].matchAll(/href="\/p\/shop\/improvements\/run\/(other-\d+)"/g)].map((m) => m[1]);
@@ -520,12 +520,12 @@ test('cards: at most 8 suggestions newest run first, at most 4 lessons, a failed
   assert.deepEqual([...suggestions.matchAll(/<strong class="imp-title">([^<]+)</g)].map((m) => m[1]), ['Change 3.0', 'Change 3.1', 'Change 3.2', 'Change 3.3', 'Change 2.0', 'Change 2.1', 'Change 2.2', 'Change 2.3']);
   // DH-1832: a run link reads its workflow, with the run id as its title.
   assert.ok(suggestions.includes('<a class="task-link" href="/p/shop/improvements/run/run-3" title="run-3">hornbook-task</a>'), 'with no known task the run is the link');
-  assert.match(suggestions, /<details class="imp-failures muted"><summary>2 other runs<\/summary><p><a href="\/p\/shop\/improvements\/run\/retro-only" title="retro-only">hornbook-task<\/a>, <a href="\/p\/shop\/improvements\/run\/run-1" title="run-1">hornbook-task<\/a><\/p><\/details>/, 'every other run keeps a link, the retrospective-only one included');
+  assert.match(suggestions, /<details class="more"><summary>2 other runs<\/summary><p><a href="\/p\/shop\/improvements\/run\/retro-only" title="retro-only">hornbook-task<\/a>, <a href="\/p\/shop\/improvements\/run\/run-1" title="run-1">hornbook-task<\/a><\/p><\/details>/, 'every other run keeps a link, the retrospective-only one included');
   const lessons = section(body, 'Lessons on tasks');
   assert.equal(lessons.split('<li class="imp-row">').length - 1, 4, 'at most 4 lessons');
   assert.match(lessons, /<p class="imp-why">2026-11-04: Lesson of DH-1 &lt;b&gt;raw&lt;\/b&gt;<\/p>/, 'the lesson is escaped');
   assert.match(lessons, /href="\/p\/shop\/task\/DH-2">DH-2<\/a><\/span><p class="imp-why"><span class="source-problem"><strong>Not shown:<\/strong> the lesson cannot be read: show DH-2: broken<\/span><\/p>/, 'a failed read is named, never No lesson');
-  assert.match(lessons, /<details class="imp-failures muted"><summary>6 more open improvement or intake tasks<\/summary>/);
+  assert.match(lessons, /<details class="more"><summary>6 more open improvement or intake tasks<\/summary>/);
   assert.deepEqual(shows, ['DH-1', 'DH-2', 'DH-3', 'DH-4']);
   improvementsView(project, { read });
   assert.deepEqual(shows.slice(4), ['DH-2'], 'a reload at the same revision reads again only the lesson that failed');
@@ -546,7 +546,7 @@ test('lessons cap: with 40 open improvement tasks 4 items sit outside one closed
   };
   const lessons = section(improvementsView({ key: 'shop', dir: path.join(root, 'project'), ledger: 'cap' }, { read }), 'Lessons on tasks');
   assert.equal(outsideDetails(lessons).split('<li').length - 1, 4, 'exactly 4 items outside a fold');
-  const folds = [...lessons.matchAll(/<details class="imp-failures muted"( open)?><summary>([^<]*)<\/summary>([\s\S]*?)<\/details>/g)];
+  const folds = [...lessons.matchAll(/<details class="more"( open)?><summary>([^<]*)<\/summary>([\s\S]*?)<\/details>/g)];
   assert.equal(folds.length, 1, 'one fold');
   assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '36 more open improvement or intake tasks'], 'closed, counting the rest');
   assert.deepEqual([...folds[0][3].matchAll(/href="\/p\/shop\/task\/(DH-\d+)"/g)].map((m) => m[1]), tasks.slice(4).map((x) => x.id), 'it holds the other 36 task links');

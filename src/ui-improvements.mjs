@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { statePath } from './names.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, chip, escapeHtml as esc, howLink, problems, stableLink, taskLink } from './ui-components.mjs';
+import { badge, chip, details, escapeHtml as esc, fold, howLink, panel, problems, stableLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { retroReads, retroSection } from './ui-retro.mjs';
 
@@ -115,14 +115,13 @@ function context(project, { read }) {
   const key = encodeURIComponent(project.key);
   const text = (v) => (v === undefined || v === null ? '' : esc(typeof v === 'string' ? v : JSON.stringify(v)));
   const cell = (v, reason) => (v === undefined || v === null || v === '' ? dash(reason) : text(v));
-  const taskHref = (id) => `/p/${key}/task/${encodeURIComponent(id)}`;
   const link = (id) => (TASK_ID.test(String(id)) ? taskLink(project.key, id) : text(id));
   const how = (anchor) => howLink(project.key, 'improvements', anchor);
-  return { read, key, text, cell, taskHref, link, how, ref: pinned(project) };
+  return { read, key, text, cell, link, how, ref: pinned(project) };
 }
 
 function linkIds(ctx, text, known) {
-  return ctx.text(text).replace(/\b[A-Za-z][A-Za-z0-9]*-\d+\b/g, (id) => (known.has(id) ? `<a class="task-link" href="${ctx.taskHref(id)}">${id}</a>` : id));
+  return ctx.text(text).replace(/\b[A-Za-z][A-Za-z0-9]*-\d+\b/g, (id) => (known.has(id) ? ctx.link(id) : id));
 }
 
 function evidenceLine(ctx, e, known) {
@@ -236,8 +235,6 @@ function summaryRow({ log, list, j, runs }) {
 // DH-1476: newest last confirmed day first, ties by the later log position.
 const newestFirst = (entries) => entries.map((e, i) => [e, i]).sort(([a, i], [b, k]) => String(b.lastConfirmed ?? '').localeCompare(String(a.lastConfirmed ?? '')) || k - i).map(([e]) => e);
 
-// The first LOG_SHOWN rows, then the rest behind a closed "Show N more", as the shared fold of ui-backlog.mjs does at 8.
-const logFold = (rows) => rows.slice(0, LOG_SHOWN).join('') + (rows.length > LOG_SHOWN ? `<details class="fold"><summary>Show ${rows.length - LOG_SHOWN} more</summary>${rows.slice(LOG_SHOWN).join('')}</details>` : '');
 
 function logSection(ctx, log, known) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${problems([log.problem])}</section>`;
@@ -250,13 +247,13 @@ function logSection(ctx, log, known) {
     const title = e.option === undefined || e.option === null || e.option === '' ? dash('No option recorded') : esc(shortTitle(e.option));
     const card = `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
 <dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
-${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
+${evidence.length ? details('Evidence', `<ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul>`) : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
     // DH-1832: the group heading names the decision, so only an Overdue or Other row shows its chip.
     const group = groupOf(e);
     const chipped = group === GROUPS[0] || group === GROUPS[4] ? `${decision} ` : '';
     rows.get(group).push(`<details class="opt-row">${row('summary', `<strong class="opt-short">${title}</strong>`, `${chipped}<span class="opt-next">${rowCheck(e, halfLifeDays)}</span>`, `<span class="imp-why opt-pairs">${rowLatest(evidence)}</span>`)}${card}</details>`);
   }
-  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${logFold(list)}`).join('');
+  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${fold(list, (r) => r, LOG_SHOWN)}`).join('');
   return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
@@ -271,11 +268,11 @@ const runHref = (ctx, id) => `/p/${ctx.key}/improvements/run/${encodeURIComponen
 const runLink = (ctx, r, cls) => `<a${cls ? ` class="${cls}"` : ''} href="${runHref(ctx, r.id)}" title="${ctx.text(r.id)}">${ctx.text(r.workflow ?? r.id)}</a>`;
 
 function suggestionsCard(ctx, j, runs) {
-  if (j.problem) return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems([j.problem])}</section>`;
+  if (j.problem) return panel('Suggestions from runs', `${ctx.how('suggestions-from-runs')}${problems([j.problem])}`, 'imp-card');
   const notes = j.unreadable ? [`${j.unreadable} of the latest ${MAX_ROWS} journal rows cannot be read`] : [];
   // DH-1476: a run that could not be read is no suggestion: one muted line with the count, folding each run's reasons.
   const failed = runs.filter((x) => x.problems.length);
-  const failures = failed.length ? `<details class="imp-failures muted"><summary>${failed.length} ${failed.length === 1 ? 'run' : 'runs'} could not be read</summary><ul>${failed.map((r) => `<li>${esc(`run ${r.id}: ${r.problems.join('; ')}`)}</li>`).join('')}</ul></details>` : '';
+  const failures = failed.length ? details(`${failed.length} ${failed.length === 1 ? 'run' : 'runs'} could not be read`, `<ul>${failed.map((r) => `<li>${esc(`run ${r.id}: ${r.problems.join('; ')}`)}</li>`).join('')}</ul>`) : '';
   const shown = runs.flatMap((r) => r.suggestions.map((s) => ({ s, r }))).slice(0, MAX_ITEMS);
   const items = shown.map(({ s, r }) => {
     const run = runLink(ctx, r, r.task ? 'run-ref' : 'task-link');
@@ -284,7 +281,7 @@ function suggestionsCard(ctx, j, runs) {
   // Every other run that left something keeps a link to its page, retrospective-only runs included, in one closed counted fold (DH-1492).
   const linked = new Set(shown.map((x) => x.r.id));
   const others = runs.filter((r) => r.left && !linked.has(r.id)).map((r) => runLink(ctx, r));
-  return `<section class="imp-card"><h2>Suggestions from runs</h2>${ctx.how('suggestions-from-runs')}${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<details class="imp-failures muted"><summary>${others.length} other ${others.length === 1 ? 'run' : 'runs'}</summary><p>${others.join(', ')}</p></details>` : ''}</section>`;
+  return panel('Suggestions from runs', `${ctx.how('suggestions-from-runs')}${problems(notes)}${failures}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? details(`${others.length} other ${others.length === 1 ? 'run' : 'runs'}`, `<p>${others.join(', ')}</p>`) : ''}`, 'imp-card');
 }
 
 // The newest dated line of a task's Implementation Notes that is a lesson, not a goal-fit or PO-answer record.
@@ -320,7 +317,7 @@ export function dropLessons(project, ledger) {
 const openImprovements = (tasks) => tasks.filter((t) => !ENDED.has(t.stage) && (t.labels ?? []).some((l) => LABELS.includes(l)));
 
 function lessonsCard(project, ctx, list) {
-  if (list.problem) return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${problems([list.problem])}</section>`;
+  if (list.problem) return panel('Lessons on tasks', `${ctx.how('lessons-on-tasks')}${problems([list.problem])}`, 'imp-card');
   const open = openImprovements(list.value);
   const items = open.slice(0, LESSONS_SHOWN).map((t) => {
     const read = attempt('the lesson cannot be read', () => lessonOf(project, ctx, t.id));
@@ -332,8 +329,8 @@ function lessonsCard(project, ctx, list) {
   }).join('');
   // DH-1504: the other open tasks, title and link only with no `show` read, in one closed counted fold.
   const rest = open.slice(LESSONS_SHOWN);
-  const more = rest.length ? `<details class="imp-failures muted"><summary>${rest.length} more open improvement or intake tasks</summary><ul>${rest.map((t) => `<li>${ctx.text(t.title)} ${ctx.link(t.id)}</li>`).join('')}</ul></details>` : '';
-  return `<section class="imp-card"><h2>Lessons on tasks</h2>${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more}</section>`;
+  const more = rest.length ? details(`${rest.length} more open improvement or intake tasks`, `<ul>${rest.map((t) => `<li>${ctx.text(t.title)} ${ctx.link(t.id)}</li>`).join('')}</ul>`) : '';
+  return panel('Lessons on tasks', `${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more}`, 'imp-card');
 }
 
 // DH-1832: every entry is one .imp-row grid: its title wraps to at most two lines, ending with '…' (DH-1476 cut it to one),
@@ -344,28 +341,28 @@ function lessonsCard(project, ctx, list) {
 // decision group opens with a chroma dash, an opened entry and every card carry a soft chroma edge, and decisions keep
 // their status colours. Group headings sweep in and the cards come into focus as they scroll in.
 const IMPROVEMENTS_STYLE = `
-.imp-summary{margin:0;padding:10px 18px 10px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);font-size:15px;line-height:1.85;color:var(--muted)}.imp-summary strong{font-family:var(--font-title);font-size:20px;font-weight:700;line-height:1;color:var(--text);font-variant-numeric:tabular-nums}
-.imp-failures{margin:4px 0;font-size:13px}.imp-failures>summary{cursor:pointer}.imp-failures ul{margin:4px 0 0;padding-left:18px}
-.imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:4px 0 0;font-size:12px;overflow-wrap:anywhere}
-.opt-group{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.opt-group::before{content:"";flex:none;width:18px;height:2px;border-radius:2px;background:var(--chroma)}.opt-group::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--glass-line),transparent)}
+.imp-summary{margin:0;padding:10px 18px 10px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);font-size:var(--text-md);line-height:1.85;color:var(--muted)}.imp-summary strong{font-family:var(--font-title);font-size:var(--text-xl);font-weight:700;line-height:1;color:var(--text);font-variant-numeric:tabular-nums}
+.imp-card details.more{margin:4px 0}.imp-card details.more ul{margin:4px 0 0;padding-left:18px}
+.imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:4px 0 0;font-size:var(--text-xs);overflow-wrap:anywhere}
+.opt-group{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:var(--text-xs);font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.opt-group::before{content:"";flex:none;width:18px;height:2px;border-radius:var(--radius-sm);background:var(--chroma)}.opt-group::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--glass-line),transparent)}
 .opt-row{border-bottom:1px solid var(--glass-line)}.opt-row>.imp-row{margin:0 -10px;padding:5px 10px;border-radius:var(--radius-sm);cursor:pointer;transition:background-color .2s}.opt-row>.imp-row:hover{background:var(--glass-2)}
 .opt-short,.imp-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.opt-pairs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-next{white-space:nowrap}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
-.opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:13px}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--glass-line)}.opt-row>.opt-entry{margin:10px 0 14px}
+.opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:var(--text-sm)}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--glass-line)}.opt-row>.opt-entry{margin:10px 0 14px}
 .opt-entry{padding:16px 18px 16px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glow)}
-.opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
-.opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:14px}.opt-facts dt{color:var(--muted);font-size:13px;white-space:nowrap}.opt-facts dd{margin:0}
-.opt-evidence summary{cursor:pointer;color:var(--muted);font-size:13px}.opt-evidence .evidence{font-size:13px}
-.opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:var(--radius-pill);font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
+.opt-title{display:inline;margin:0;font-size:var(--text-lg)}.opt-id{color:var(--muted);font-size:var(--text-xs)}
+.opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:var(--text-md)}.opt-facts dt{color:var(--muted);font-size:var(--text-sm);white-space:nowrap}.opt-facts dd{margin:0}
+.opt-entry .evidence{font-size:var(--text-sm)}
+.opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:600;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:var(--ok-bg);color:var(--ok)}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:var(--bad-bg);color:var(--bad)}
 .ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
-.opt-evidence{margin:0;color:var(--muted);font-size:13px}
+.opt-evidence{margin:0;color:var(--muted);font-size:var(--text-sm)}
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
-.imp-card{position:relative;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}.imp-card::before{content:"";position:absolute;top:-1px;left:24px;right:24px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--chroma-1),var(--chroma-2),var(--chroma-3),transparent)}
+.imp-cards>.panel{margin:0}
 .imp-items{list-style:none;margin:0;padding:0}
 .imp-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:baseline}.imp-row>.imp-ref{grid-column:2;grid-row:1}.imp-row>:not(.imp-ref):not(:first-child){grid-column:1/-1}
-.imp-items>.imp-row{padding:7px 0;border-bottom:1px solid var(--glass-line)}.imp-items>.imp-row:last-child{border-bottom:0}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
+.imp-items>.imp-row{padding:7px 0;border-bottom:1px solid var(--glass-line)}.imp-items>.imp-row:last-child{border-bottom:0}.imp-why{margin:2px 0 0;color:var(--muted);font-size:var(--text-sm)}
 .imp-cards>:first-child .imp-why{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.imp-ref{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
+.imp-ref{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.imp-ref .run-ref{color:var(--muted);font-size:var(--text-xs)}
 @keyframes imp-sweep{from{opacity:0;transform:translate3d(-24px,0,0);filter:blur(3px)}}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
 .opt-group{animation:imp-sweep linear both;animation-timeline:view();animation-range:entry 0px entry min(120px,100%)}

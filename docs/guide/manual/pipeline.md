@@ -36,7 +36,7 @@ The next step names the command the coordinator runs. A task marked `patch diffe
 
 ### What it shows
 
-The reviewed tasks at VERIFY that are not steps of the open lane. A parent task is not listed: its stage follows its children, and only they land. `Ready for the next lane` lists those with no recorded conflict. The others form conflict groups: each group lists the files its tasks conflict on and its tasks, with the task to repair first marked, and when each was left out of a lane. With no task waiting the panel says so in one line.
+The reviewed tasks at VERIFY that are not steps of the open lane. A parent task is not listed: its stage follows its children, and only they land. Each task reads as its id link and its title. `Ready for the next lane` lists those with no recorded conflict. The others form conflict groups: each group lists once the files its tasks conflict on, then its tasks. The task to repair first is marked `repair first`, the only mark in the warning colour; under each task a muted line gives its priority and how long ago a lane left it out, such as `high · left out 2h ago`, and hovering the age shows the exact time in UTC. With no task waiting the panel says so in one line.
 
 ### The rule
 

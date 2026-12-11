@@ -92,6 +92,8 @@ test('verify groups', async () => {
   const ready = /<div class="pl-ready">([\s\S]*?)<\/div>/.exec(verify)?.[1] ?? '';
   assert.match(ready, /Ready for the next lane/);
   assert.deepEqual([...ready.matchAll(/task\/(DH-\d+)"/g)].map((m) => m[1]), ['DH-14'], 'D only: its conflict is 25 hours old');
+  // DH-1887: each waiting task reads as its id link and its title.
+  assert.match(text(ready), /DH-14 Title DH-14/, 'a ready task shows its title after its id');
   const groups = [...verify.matchAll(/<article class="pl-group">([\s\S]*?)<\/article>/g)].map((m) => m[1]);
   assert.equal(groups.length, 2);
   const ab = groups.find((g) => g.includes('task/DH-11"'));
@@ -100,9 +102,19 @@ test('verify groups', async () => {
   assert.match(text(ab), /DH-12 repair first/, 'B is marked to repair first');
   assert.equal(ab.split('repair first').length - 1, 1, 'one task is marked');
   assert.ok(ab.includes(`datetime="${ago(1)}"`), 'with the time each was left out');
+  // DH-1887: a member is its id, its title and a muted `<priority> · left out <age> ago`; the age is the board's form in a
+  // time element whose hover is the exact UTC time, and the line names no file: the Files line lists them once.
+  const members = [...ab.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  assert.deepEqual(members.map(text), ['DH-12 repair first Title DH-12 high · left out 1h ago', 'DH-11 Title DH-11 medium · left out 1h ago']);
+  for (const m of members) {
+    assert.match(m, new RegExp(`<span class="pl-state">[a-z ]+ · left out <time datetime="${ago(1)}" title="10 Dec 2026, 11:00 UTC">1h ago</time></span>`), 'the left-out line with its time element');
+    assert.ok(!m.includes('<code>') && !/\.mjs/.test(m), `a member line names no file: ${m}`);
+  }
+  assert.equal(text(ab).split('x.mjs').length - 1, 1, 'each file is listed once per group');
   const c = groups.find((g) => !g.includes('task/DH-11"'));
   assert.deepEqual([...c.matchAll(/task\/(DH-\d+)"/g)].map((m) => m[1]), ['DH-13']);
   assert.match(text(c), /Files: z\.mjs/);
+  assert.equal(text(c).replace(/.*Files: z\.mjs /, ''), 'DH-13 repair first Title DH-13 no priority · left out 1h ago', 'with no priority, it says so');
   assert.ok(!verify.includes('task/DH-15"'), 'E, a step of the open lane, is in neither part');
   assert.ok(!verify.includes('task/DH-16"'), 'a task outside VERIFY is not listed');
 });
@@ -183,4 +195,12 @@ test('a parent is never ready for the next lane', async () => {
   const body = await render(fixture(), [parent, task('DH-21', 'VERIFY'), task('DH-22', 'DONE')]);
   const verify = panel(body, 'Waiting at VERIFY');
   assert.deepEqual([...verify.matchAll(/task\/(DH-\d+)"/g)].map((m) => m[1]), ['DH-21'], 'its child is listed, the parent is not');
+});
+
+// DH-1887: only the task to repair first is amber; a conflict group's card has no warning edge and keeps its own height.
+test('only the task to repair first is amber', () => {
+  const group = decl(wide, '.pl-group', 'border-left').concat(decl(wide, '.pl-group', 'border'), decl(wide, '.pl-group', 'border-color'));
+  assert.ok(group.length && group.every((v) => !v.includes('--warn')), `the group card has no warning-colour border: ${group}`);
+  assert.deepEqual(decl(wide, '.pl-groups', 'align-items'), ['start'], 'the groups grid does not stretch a card to its row');
+  assert.deepEqual(decl(wide, '.pl-first', 'color'), ['var(--warn)'], 'repair first keeps the warning colour');
 });

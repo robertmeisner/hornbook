@@ -13,6 +13,8 @@ import { clone, git, ledgerTip, run, setup, sharedSnapshot, task, tmp, writeJson
 
 const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
 const REF = 'refs/remotes/origin/hb/backlog';
+// The fetch's private copy of the ledger, which the fetch itself writes; hb then moves REF from it (DH-1864).
+const FETCHED = 'refs/hb/fetched/origin/hb/backlog';
 const MAIN = '+refs/heads/main:refs/remotes/origin/main';
 const AS = 'claude:coord';
 
@@ -134,7 +136,7 @@ describe('ledger fetch race', () => {
 
   test('a write and a read survive a fetch that lost the race', async () => {
     const p = race();
-    const lock = lockOf(p.project, REF);
+    const lock = lockOf(p.project, FETCHED);
     task(p.other, ['new', 'Other'], { as: AS });
     fs.writeFileSync(path.join(commonDir(p.project), 'hb/last-fetch'), `${Date.now()}\n`);
     hold(lock);
@@ -153,7 +155,7 @@ describe('ledger fetch race', () => {
 
   test('a lock held throughout fails after five fetches; no race or another failure is not retried', () => {
     const p = race();
-    const lock = lockOf(p.project, REF);
+    const lock = lockOf(p.project, FETCHED);
     task(p.other, ['new', 'Other'], { as: AS });
     const before = ledgerTip(p.remote);
     hold(lock);

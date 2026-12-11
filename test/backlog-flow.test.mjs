@@ -70,7 +70,8 @@ describe('backlog flow', () => {
     const integrated = git(project, 'rev-parse', 'HEAD');
     task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
     assert.equal(read(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
-    task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'claude:coord' });
+    // The receipt is written, and the accept fails because it leaves the task short of DONE (DH-1864).
+    assert.match(task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'claude:coord', fail: true }), /DH-1 is at ACCEPTANCE, not DONE: claude:coord is not the owner/);
     assert.match(gate(project, 'DH-1', 'DONE').reasons.join(), /is not the owner/);
     task(project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'not yet', '--channel', 'chat: no'], { as: 'human:robert' });
     const after = read(project, ['status', 'DH-1', '--json']);

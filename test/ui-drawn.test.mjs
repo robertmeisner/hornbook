@@ -1,0 +1,175 @@
+// DH-1661: every hb ui view drawn in a real headless browser at 390 and 1440 px, in light and dark, and checked against
+// three rules in the drawn page: the page scrolls sideways, visible text is drawn under 12 px, or a visible element with
+// text ends past the window's edge outside any box that scrolls sideways. The page is a real one over a fixture project
+// with long titles and many rows; the console is a fake child process and the metrics and doctor readers are injected,
+// so no network or real Archon is used. Without a browser the drawn cases are skipped with the lookup's reason.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import test, { after, before, describe } from 'node:test';
+import { makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { bigLedger, boxFor, install, optionsFor, output, readyUrl } from './ui-page-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { openUi } from '../src/ui.mjs';
+import { runScript } from '../src/ui-reads.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
+
+const WIDTHS = [1440, 390];
+const SCHEMES = ['light', 'dark'];
+
+// Defects a current view has that a small style change in that view cannot mend: { view, rule, reason }, each listed for a
+// follow-up task. Empty while every view passes.
+const EXCEPTIONS = [];
+
+// Every view in the page's route table at its address; Tasks is drawn as its board, its list and one task's detail.
+const ROUTES = REGISTERED.flatMap(({ id, label }) => (id === 'tasks'
+  ? [['Tasks board', '/p/shop/tasks'], ['Tasks list', '/p/shop/tasks?layout=list'], ["One task's detail", '/p/shop/task/DH-1']]
+  : [[label, `/p/shop/${id}`]]));
+
+const LONG = 'keep every read-only page of the selected project small, fast to open and easy to read for a person on a phone or a wide window';
+// DH-1 waits on a question, DH-2 is READY and claimed, DH-3 READY and DH-4 an idea; every title and description is long.
+const fixture = () => snapshot('ui-drawn-shop', () => {
+  const p = setup(0);
+  for (let i = 1; i <= 4; i += 1) task(p.project, ['new', `Drawn task ${i}: ${LONG}`], { as: 'claude:coord' });
+  for (const id of ['DH-1', 'DH-2', 'DH-3']) refine(p.project, id, 'claude:coord', { description: `${id} should ${LONG}. `.repeat(6) });
+  makeReady(p.project, 'DH-2');
+  makeReady(p.project, 'DH-3');
+  task(p.project, ['claim', 'DH-2'], { as: 'codex:dh-worker-with-a-long-name' });
+  task(p.project, ['lesson', `A long note: ${LONG}`, '--task', 'DH-1'], { as: 'claude:coord' });
+  return p;
+});
+
+// Every list read also carries the 1,300 synthetic tasks with long titles, so the board and the list draw many rows.
+const manyRows = (project, args, opts) => runScript(project, args, opts).then((answer) => (args[0] !== 'list' || !Array.isArray(answer?.tasks) ? answer : {
+  ...answer, tasks: [...answer.tasks, ...bigLedger().filter((row) => !answer.tasks.some((own) => own.id === row.id))],
+}));
+
+// The hb metrics reports the Metrics view reads: two cohorts with a few measures, and a provider comparison.
+const OPUS = 'hornbook-task.review=claude/claude-opus-5-5 high';
+const SONNET = 'hornbook-task.review=claude/claude-sonnet-5-5 medium';
+const MEASURES = {
+  'quality.first_pass_builds': { name: 'First-pass build rate', definition: 'Builds that passed review the first time', unit: 'rate', source: 'runs.jsonl', observed: 'run' },
+  'step.usd': { name: 'USD by workflow step', definition: 'Cost of a step', unit: 'USD', source: 'run-record.json tokens.nodes', observed: 'step' },
+  'timing.suite.ms': { name: 'Check execution time', definition: 'Time the checks ran', unit: 'ms', source: 'timing.jsonl and checks.json', observed: 'run' },
+};
+const row = (measureId, cohort, value) => ({ measureId, dimensions: {}, value, sampleSize: 4, eligibleCount: 4, sourceCoverage: 'complete', cohort });
+const steps = (model, effort, cls) => [{ step: 'review', provider: 'claude', model, class: cls, effort }];
+const window = (since, until, rows) => ({ since, until, rows });
+const report = () => ({
+  schemaVersion: 2, measures: MEASURES,
+  projects: [{
+    project: '/p', coverage: { journal: { status: 'readable', invalid: 0 }, ledger: { status: 'readable', commits: 9 } },
+    cohorts: [{ key: OPUS, workflow: 'hornbook-task', steps: steps('claude-opus-5-5', 'high', 'frontier') }, { key: SONNET, workflow: 'hornbook-task', steps: steps('claude-sonnet-5-5', 'medium', 'mid') }],
+    cohortChange: { onlyCurrent: [], onlyPrevious: [] },
+    current: window('2026-11-24T00:00:00.000Z', '2026-12-01T00:00:00.000Z', [row('quality.first_pass_builds', OPUS, 0.5), row('step.usd', OPUS, 12.5), row('timing.suite.ms', 'none', 61000)]),
+    previous: window('2026-11-17T00:00:00.000Z', '2026-11-24T00:00:00.000Z', [row('quality.first_pass_builds', OPUS, 0.75)]),
+  }],
+});
+const column = (name, base) => ({
+  column: name, cohorts: [name], runs: 5, tasks: ['DH-1', 'DH-2'],
+  firstPass: { value: base, sampleSize: 5 }, reviewRounds: { value: 2, sampleSize: 5 }, blockerFindings: { value: 3, sampleSize: 2 }, rework: { value: null, sampleSize: 2 },
+  usd: { step: { value: 1.25 + base, sampleSize: 5 }, run: { value: 9.5, sampleSize: 5 } },
+  tokens: { step: { input: { value: 1000, sampleSize: 5 }, cacheRead: { value: 400, sampleSize: 5 }, output: { value: 80, sampleSize: 5 } }, run: { input: { value: 5000, sampleSize: 5 }, cacheRead: { value: 2000, sampleSize: 5 }, output: { value: 600, sampleSize: 5 } } },
+  wallMs: { value: 120000 + base * 1000, sampleSize: 5 },
+});
+const metrics = async (project, args) => (!args.includes('--view') ? report() : {
+  schemaVersion: 2, crossCohort: true, view: 'provider', step: 'hornbook-task.implement',
+  projects: [{ project: '/p', coverage: {}, since: '2026-11-24T00:00:00.000Z', until: '2026-12-01T00:00:00.000Z', columns: [column(OPUS, 0.5), column(SONNET, 0.25)], excluded: { unknownRuns: 1, outsideRuns: 2, unknownTasks: 0, mixedTasks: 3 } }],
+});
+
+// The doctor report Setup reads: the active release, components with long states and one account at its limit.
+const doctor = async () => ({
+  project: '/x/shop', active: 'rel-1', previous: null, versions: { hb: '0.17.2' },
+  components: [
+    { id: 'archon', installed: true, authenticated: 'codex false, claude true (/home/a-person-with-a-long-name/.claude-work)', active: 'n/a' },
+    { id: 'rtk', installed: true, authenticated: 'n/a', active: 'claude: hook current 1.3.0, codex: hook installed, pi: hook installed' },
+  ],
+  quota: { rows: [{ account: 'claude', window: 'five_hour', reset: '2026-12-01T18:00:00.000Z', atLimit: true, usedPercent: null, remainingPercent: 0, observedAt: '2026-12-01T13:00:00.000Z' }] },
+  warnings: [],
+});
+
+// One browser and one page for the file. A missing browser skips the drawn cases with its reason; a HB_TEST_UI_BROWSER
+// that names no file fails them.
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+const skip = lookup.reason ?? false;
+let browser = null;
+let page = null;
+// Draws url at both widths in both schemes and returns each defect as `<view> <width> <scheme> <rule>: <selector> <detail>`.
+async function drawn(view, url) {
+  if (lookup.error) throw lookup.error;
+  const lines = [];
+  for (const width of WIDTHS) for (const scheme of SCHEMES) {
+    for (const d of await browser.measure(url, { width, scheme })) lines.push({ view, ...d, line: `${view} ${width} ${scheme} ${d.rule}: ${d.selector} ${d.detail}` });
+  }
+  return lines;
+}
+
+// The suite's own hooks end the page and the browser when its cases end, failed ones included, before the file's
+// leak check runs.
+describe('every view, drawn', { skip }, () => {
+  before(async () => {
+    if (!lookup.binary) return;
+    browser = await openBrowser(lookup.binary);
+    const out = output();
+    const signals = new EventEmitter();
+    const options = optionsFor(boxFor('drawn'), out, { signals, extra: { taskRead: manyRows, metrics, setup: { doctor, env: {} } } });
+    const done = openUi([install(fixture(), { name: 'shop' })], options);
+    done.catch(() => {});
+    page = { signals, done, url: await readyUrl(out) };
+  });
+  after(async () => {
+    if (page) { page.signals.emit('SIGTERM'); await page.done.catch(() => {}); }
+    await browser?.close();
+  });
+
+  for (const [view, address] of ROUTES) {
+    test(`${view} is drawn at 1440 and 390 px in light and dark without a sideways scroll, small text or a column off-screen`, async () => {
+      const found = await drawn(view, new URL(address, page.url).toString());
+      const open = found.filter((d) => !EXCEPTIONS.some((x) => x.view === view && x.rule === d.rule));
+      assert.deepEqual(open.map((d) => d.line), [], `${view} breaks the drawn-page rules`);
+    });
+  }
+
+  test('a planted page that breaks every rule is reported for each rule, naming its view, width, theme and element', async (t) => {
+    const planted = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">
+  <div id="wide-row" style="width:2000px;height:20px"></div><p id="small" style="font-size:10px">Ten pixel words</p>
+  <svg width="100" height="40" viewBox="0 0 400 160"><text id="tiny" x="0" y="100" font-size="12">Scaled to three pixels</text></svg>
+  <div id="column" style="position:absolute;top:200px;left:calc(100vw - 40px);width:200px">A column past the right edge</div>
+  <div style="overflow-x:auto;width:200px"><div id="scrolled" style="width:600px">A wide row in a box that scrolls sideways</div></div>
+  <details><summary>Folded</summary><p id="folded" style="font-size:8px">Closed text</p></details></body></html>`;
+    const server = http.createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(planted); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    const found = await drawn('planted', `http://127.0.0.1:${server.address().port}/`);
+    for (const width of WIDTHS) for (const scheme of SCHEMES) {
+      const at = (rule, element) => found.filter((d) => d.line.startsWith(`planted ${width} ${scheme} ${rule}: `) && d.selector.endsWith(element));
+      assert.equal(at('sideways-scroll', 'html').length, 1, `${width} ${scheme}: the 2000 px row scrolls the page sideways`);
+      assert.equal(at('small-text', 'p#small').length, 1, `${width} ${scheme}: the 10 px text`);
+      assert.equal(at('small-text', 'text#tiny').length, 1, `${width} ${scheme}: the SVG text scaled to 3 px`);
+      assert.equal(at('off-screen', 'div#column').length, 1, `${width} ${scheme}: the column past the right edge`);
+    }
+    assert.equal(found.length, 16, `only the planted defects are reported, not the row in its scroll box or the folded text:\n${found.map((d) => d.line).join('\n')}`);
+  });
+});
+
+test('a browser the helper started is ended by its own process id and its profile folder is removed', { skip }, async () => {
+  if (lookup.error) throw lookup.error;
+  const own = await openBrowser(lookup.binary);
+  assert.ok(fs.existsSync(own.profile), 'the profile is under the test temp folder while it runs');
+  await own.close();
+  assert.throws(() => process.kill(own.pid, 0), { code: 'ESRCH' }, 'the browser process is gone');
+  assert.equal(fs.existsSync(own.profile), false, 'the profile folder is removed');
+});
+
+test('the browser lookup finds none, with a reason, on a machine without one, and throws when HB_TEST_UI_BROWSER names a missing file', () => {
+  const empty = fs.mkdtempSync(path.join(TEST_TMP, 'ui-drawn-empty-'));
+  const none = findBrowser({ PATH: empty, HB_TEST_REAL_HOME: empty });
+  assert.equal(none.binary, null);
+  assert.match(none.reason, /^none found: .*HB_TEST_UI_BROWSER.*chromium_headless_shell-\*/);
+  const missing = path.join(empty, 'no-such-browser');
+  assert.throws(() => findBrowser({ PATH: empty, HB_TEST_REAL_HOME: empty, HB_TEST_UI_BROWSER: missing }), (e) => e.message.includes(missing));
+});

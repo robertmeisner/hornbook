@@ -10,7 +10,7 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { bar, dash, escapeHtml as esc, howLink, newTab, sign, signOf, stableLink, table } from './ui-components.mjs';
+import { bar, chip, dash, escapeHtml as esc, howLink, newTab, sign, signOf, stableLink, table } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
@@ -292,7 +292,8 @@ export function buildGraph({ definition, events, run, record, now }) {
     const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
     const kind = d.node?.kind ?? def.kind ?? (f.provider ? 'agent' : null);
-    const gate = gates.has(id) || def.kind === 'approval';
+    // DH-1839: the definition's `# hb:gate` makes a gate from the run's first second; the record's `gates` still count.
+    const gate = gates.has(id) || def.gate === true || def.kind === 'approval';
     const reason = state === 'failed' ? String(d.error ?? errors[id] ?? 'failed, with no error reported')
       : state === 'stopped' ? `the run ${run?.status}${cancel ? ` (${cancel})` : ''} while this step was running`
         : state === 'waiting' ? `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`
@@ -568,11 +569,14 @@ function pager(project, list, total) {
 const SOURCE = { shipped: 'Hornbook', project: 'This project' };
 const defHref = (project, name) => `/p/${encodeURIComponent(project.key)}/workflows/def/${encodeURIComponent(name)}`;
 // DH-1426: every installed workflow, Hornbook's and the project's own, with no task or run needed.
+// DH-1847: the list names only a project's own source and cuts a description to its first sentence; on a phone the
+// labelled cells read as a card.
+const firstSentence = (text) => /^[\s\S]*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text;
 function catalogue(project, defs, figures) {
-  const row = (d) => `<tr data-workflow="${esc(d.name)}"><td><a class="wf-link" href="${defHref(project, d.name)}">${esc(d.name)}</a></td>
-<td>${d.definition ? (d.definition.about ? esc(d.definition.about) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td><td>${SOURCE[d.source]}</td>
-<td class="num">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td>${esc(usualText(figures.get(d.name)))}</td></tr>`;
-  const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
+  const row = (d) => `<tr data-workflow="${esc(d.name)}"><td><a class="wf-link" href="${defHref(project, d.name)}">${esc(d.name)}</a>${d.source === 'project' ? ` ${chip(SOURCE.project, 'chip')}` : ''}</td>
+<td>${d.definition ? (d.definition.about ? esc(firstSentence(d.definition.about)) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td>
+<td class="num" data-label="Steps">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td data-label="Usual time and cost">${esc(usualText(figures.get(d.name)))}</td></tr>`;
+  const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
     : '<p class="empty">No workflows are installed in this project.</p>';
   return `<section class="catalogue"><h2>Available workflows</h2>${howLink(project.key, 'workflows', 'available-workflows')}${body}</section>`;
 }
@@ -671,8 +675,8 @@ function usualLine(spent, usualMs) {
 
 // DH-1739, DH-1838: the run page's one header card, under the title whose badge is the run's state: what the run was for,
 // when it started, how long it took and what it cost; a paused run since when and for what; a stopped run why it stopped
-// and what to do next, from its own records (runStop); then where the time went (`wallMs`), and for a run in progress Now
-// and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
+// and what to do next, from its own records (runStop); then for a settled run where the time went (`wallMs`; DH-1885: a run
+// in progress has only partial step times, so it leaves it out), and for a run in progress Now and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
 // and its time against the usual time (`usual`).
 function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state, summary, row, heading, usual, wallMs, now }) {
   const nodes = summary?.graph.nodes ?? [];
@@ -696,7 +700,7 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run">
 <p class="run-summary">${runSummary(project, { workflow: heading, task, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
 <p class="lead">${word(lead)}.</p>${live ? usualLine(ctx.now - start, usual?.durationMs) : ''}${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
-${renderTimeBlock(summary?.graph, { wallMs })}${now}</section>`;
+${going ? '' : renderTimeBlock(summary?.graph, { wallMs })}${now}</section>`;
 }
 
 // DH-1763: a `workflow get` answer's nodes as the run record's step states (`nodes`) and times (`nodeTimes`) buildGraph reads.
@@ -838,6 +842,7 @@ details.wf-fold{margin:0 0 4px;color:var(--muted);font-size:13px}details.wf-fold
 table.workflows td{overflow-wrap:normal}
 table.workflows td:first-child,table.workflows td.num{white-space:nowrap}
 table.workflows td:nth-child(2){min-width:260px}.wf-link{font-weight:600}
+@media (max-width:760px){table.workflows thead{display:none}table.workflows,table.workflows tbody{display:block}table.workflows tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:12px 14px;border-bottom:1px solid var(--glass-line)}table.workflows tbody tr:last-child{border-bottom:0}table.workflows td{padding:0;border-bottom:0;min-width:0}table.workflows td:is(:first-child,:nth-child(2)){grid-column:1/-1;white-space:normal}table.workflows td[data-label]{color:var(--muted);font-size:13px}table.workflows td[data-label]::before{content:attr(data-label) ": "}}
 .wf-about{margin:0 0 10px;font-size:15px}.wf-usual{color:var(--muted)}
 
 .run-outcome-box .time-block{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}

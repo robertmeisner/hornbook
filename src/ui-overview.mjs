@@ -235,13 +235,17 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
   const summary = `<section class="ov-panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')))}</section>`;
   const notes = [...runs.flatMap((r) => r.notes), ...lanes.flatMap((l) => (l.note ? [l.note] : []))];
+  // DH-1887: with nothing waiting and nothing running, one line in Needs you's place says both, holding both anchors.
+  const quiet = !needs.length && !rowsNow.length && !notes.length;
+  const needsHtml = quiet ? `<div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2>${how('needs-you')}</div>`
+    : needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.');
   // DH-1687: the whole Overview is its live part.
   return `<div data-live="overview"><h1>Overview</h1>${how('overview')}
 <p class="lead">Decisions, ${all ? 'a summary per project' : 'tasks per stage'}, active runs and work done in the last 24 hours.</p>
-${problems(unread)}<section class="ov-panel ov-needs" id="needs-you">${needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.')}</section>
+${problems(unread)}<section class="ov-panel ov-needs" id="needs-you">${needsHtml}</section>
 ${all ? summary : readable.map((p, i) => stageRow(p, lists[i]) + flowRow(flows[i])).join('')}
-<section class="ov-panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${rowsNow.length ? scroll(table('ov-table', RUNNING_COLUMNS, rowsNow.join(''))) : ''}`
-    : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>
+${quiet ? '' : `<section class="ov-panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${rowsNow.length ? scroll(table('ov-table', RUNNING_COLUMNS, rowsNow.join(''))) : ''}`
+    : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>`}
 <section class="ov-panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? fold(done, (html) => scroll(table('ov-table', COLUMNS, html))) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${fold(failed, (html) => scroll(table('ov-table ov-failed-table', FAILED_COLUMNS, html)))}` : ''}</section>
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div>`;
 }

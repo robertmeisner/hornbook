@@ -115,7 +115,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   assert.ok(!list.includes('Long-Question-End'), "the question's full text is absent from the list");
   assert.equal(byId['DH-2'].reason, 'claimed by codex:w2', 'a task with no Needs you item names its claimant');
   assert.equal(byId['DH-3'].reason, null, 'a READY task that waits for nobody shows no reason');
-  assert.equal(byId['DH-4'].reason, 'waits on human:robert for PO approval: Task 4');
+  assert.equal(byId['DH-4'].reason, 'waits on human:robert for PO approval', 'the reason leaves out the title (DH-1890)');
   // The default pane is the first task that needs a person, marked selected; a project with none shows a note.
   assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
   assert.match(paneOf(tasks), /<h2 class="pane-title" title="DH-1 Task 1">DH-1 Task 1<\/h2>/, 'its pane opens beside the list');
@@ -253,7 +253,7 @@ test('with only agent items the pane opens the first agent item’s task, and a 
   assert.equal(body.split('<h1>Tasks</h1>').length, 2, 'one Tasks heading');
   assert.ok(body.indexOf('<h1>Tasks</h1>') < body.indexOf('<nav class="task-list"'), 'before the task list');
   assert.deepEqual(groups(listOf(body)).map((g) => g.stage), ['with-agents', 'REFINING'], 'With agents leads; an empty Needs you shows no group');
-  assert.deepEqual(all.map((r) => r.reason), ['waits on claude:coord for PO approval: Task 1', 'waits on claude:coord for a decision: Which one?'], 'each row names the agent it waits on');
+  assert.deepEqual(all.map((r) => r.reason), ['waits on claude:coord for PO approval', 'waits on claude:coord for a decision: Which one?'], 'each row names the agent it waits on');
 });
 
 // DH-1750 criterion 5: the List leads with Needs you and With agents, a row per waiting item naming whom it waits on,
@@ -266,7 +266,7 @@ test('the List leads with a Needs you group and a With agents group, and a row t
   const all = groups(list);
   assert.deepEqual(all.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 1], ['with-agents', 'With agents', 1], ['IDEA', 'IDEA', 1], ['REFINING', 'REFINING', 1], ['VERIFY', 'VERIFY', 1]], 'the waiting groups come first');
   assert.deepEqual(rows(all[0].rows).map((r) => [r.id, r.href, r.title, r.reason]), [['DH-2', '/p/shop/tasks?task=DH-2&amp;layout=list', 'Refine two', 'waits on human:robert for a decision: Pick one']], 'a Needs you row links its task and names whom it waits on');
-  assert.deepEqual(rows(all[1].rows).map((r) => [r.id, r.title, r.reason]), [['DH-3', 'Verify three', 'waits on claude:coord for PO approval: Verify three']], 'a With agents row too');
+  assert.deepEqual(rows(all[1].rows).map((r) => [r.id, r.title, r.reason]), [['DH-3', 'Verify three', 'waits on claude:coord for PO approval']], 'a With agents row too');
   assert.deepEqual(rows(list).filter((r) => r.selected).map((r) => r.id), ['DH-2'], 'the selected task is marked in its stage group only');
   const title = /(?:^|\n)\.row-title\{([^}]*)\}/.exec(TASKS_VIEW.style)?.[1] ?? '';
   assert.match(title, /-webkit-line-clamp:2;line-clamp:2;overflow:hidden/, 'a row title shows at most two lines');
@@ -276,17 +276,23 @@ test('the List leads with a Needs you group and a With agents group, and a row t
 // DH-1890: whether a compound selector such as `.a.b:not(.c)` matches an element with `classes`.
 const compoundMatches = (sel, classes) => [...sel.replace(/:not\([^)]*\)/g, '').matchAll(/\.([\w-]+)/g)].every((m) => classes.includes(m[1]))
   && ![...sel.matchAll(/:not\(\.([\w-]+)\)/g)].some((m) => classes.includes(m[1]));
-// Whether the served style's narrow-width rules move the tasks view's pane in `body` before the list: an `order:-1`
-// rule under `max-width:1100px` whose `view>pane` selector matches the view's and the pane's classes.
+// Whether the served style's narrow-width rules move the tasks view's pane in `body` before the list: the `order` of
+// the last rule under `max-width:1100px` whose `view>pane` selector matches the view's and the pane's classes is -1.
+// shortcut: last match wins, which holds while each later pane rule is also more specific.
 function paneFirst(body) {
   const narrow = /@media \(max-width:1100px\)\{(.*)\}$/m.exec(TASKS_VIEW.style)?.[1] ?? assert.fail('a narrow-width block');
   const view = part(body, /<div class="(tasks-view[^"]*)">/, 'a tasks view').split(' ');
   const pane = part(body, /<article class="(task-pane[^"]*)">/, 'a task pane').split(' ');
-  return [...narrow.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , decl]) => /(^|;)order:-1(;|$)/.test(decl))
-    .flatMap(([, sels]) => sels.split(',')).some((sel) => {
+  let order = 0;
+  for (const [, sels, decl] of narrow.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const value = /(?:^|;)order:(-?\d+)/.exec(decl)?.[1];
+    const hits = value !== undefined && sels.split(',').some((sel) => {
       const [parent, child] = sel.trim().split('>');
       return child !== undefined && compoundMatches(parent, view) && compoundMatches(child, pane);
     });
+    if (hits) order = Number(value);
+  }
+  return order === -1;
 }
 
 // DH-1890 criterion 1: on a narrow screen the pane the list opened by itself follows the list; a chosen task's comes first.

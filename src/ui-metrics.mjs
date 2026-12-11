@@ -595,8 +595,8 @@ function lineChart(p, key, how = '') {
   const yLabels = [0, max / 2, max].map((v) => `<span class="axis y" style="right:${pct(W - L + 6, W)};top:${pct(y(v), H)}">${esc(duration(v))}</span>`).join('');
   const grid = [0, max / 2, max].map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`).join('');
   // DH-1939: releases of the current window, grouped by drawn day: one marker line per release day, its title naming the
-  // releases, its count an HTML label over the line (hidden on every second day on a narrow screen past 8 days), and the
-  // names by day in one closed fold under the chart (in-chart names collide).
+  // releases, its count an HTML label over the line where it fits (see `fit`), and the names by day in one closed fold
+  // under the chart (in-chart names collide).
   const [since, until] = [Date.parse(p.current.since), Date.parse(p.current.until)];
   const releases = (p.releases ?? []).filter((r) => Date.parse(r.at) >= since && Date.parse(r.at) < until);
   const first = days.length ? Date.parse(`${days[0].day}T00:00:00Z`) : since;
@@ -608,7 +608,20 @@ function lineChart(p, key, how = '') {
   const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
   const groups = [...byDay].sort((a, b) => a[0] - b[0]).map(([i, names]) => ({ i, names, day: dayLabel(utcDate(first + i * DAY_MS)) }));
   const marks = groups.map(({ i, names, day }) => `<line class="release" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"><title>${esc(`${day} · ${plural(names.length, 'release')}: ${names.join(', ')}`)}</title></line>`).join('');
-  const counts = groups.map(({ i, names }) => `<span class="axis count${days.length > 8 && i % 2 ? ' alt' : ''}" style="left:${pct(x(i), W)};top:${pct(T, H)}">${esc(names.length)}</span>`).join('');
+  // From the left, a count is shown only when it clears the top axis label and the last count shown, at 9 px a digit and
+  // 4 px apart, on a chart `px` wide; the first day's count starts at its line, so it never reaches the axis label.
+  // shortcut: fixed widths for 12 px type, on a chart of 400 px (`wide`: hidden below that) and of 250 px (a 360 px phone).
+  const fit = (list, px) => {
+    let edge = ((L - 6) * px) / W + 2;
+    return list.filter(({ i, names }) => {
+      const w = 9 * String(names.length).length, left = (x(i) * px) / W - (i ? w / 2 : 0);
+      if (left < edge) return false;
+      edge = left + w + 4;
+      return true;
+    });
+  };
+  const wide = fit(groups, 400), narrow = new Set(fit(wide, 250));
+  const counts = wide.map((g) => `<span class="axis count${g.i ? '' : ' start'}${narrow.has(g) ? '' : ' wide'}" style="left:${pct(x(g.i), W)};top:${pct(T, H)}">${esc(g.names.length)}</span>`).join('');
   const list = groups.length ? details(`${plural(releases.length, 'release')} on ${plural(groups.length, 'day')}`, `<ul class="release-days">${groups.map(({ names, day }) => `<li>${esc(`${day} · ${names.join(', ')}`)}</li>`).join('')}</ul>`) : '';
   const svg = `<div class="line-plot"><svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${grid}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg><div class="axes" aria-hidden="true">${yLabels}${xLabels}${counts}</div></div>`;
   return panel('Median build time per day', `${how}${legend}${svg}${list}`, 'line');
@@ -817,7 +830,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .dash-how .how-link{margin-left:4px}.dash-how .sep{margin:0 6px}
 .dash-how .how-pair{display:inline-flex;align-items:center;white-space:nowrap}
 .panel:is(.line,.bars,.cohorts,.compare) svg{width:100%;height:auto}
-.line-plot{position:relative;margin:0 0 14px 1.5em}
+.line-plot{position:relative;margin:0 0 14px 1.5em;container-type:inline-size}
 .line-plot svg{display:block}
 .line-plot .axis{position:absolute;font-size:var(--text-xs);line-height:1.2;white-space:nowrap;color:var(--muted)}
 .line-plot .axis.x{margin-top:8px;transform:translateX(-50%)}
@@ -843,6 +856,8 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .line-chart .grid{stroke:var(--glass-line)}
 .line-chart .release{stroke:var(--warn)}
 .line-plot .axis.count{transform:translate(-50%,-100%);font-weight:600;color:var(--warn);font-variant-numeric:tabular-nums}
+.line-plot .axis.count.start{transform:translateY(-100%)}
+@container (max-width:399px){.line-plot .axis.count.wide{display:none}}
 .release-days{display:flex;flex-direction:column;gap:4px;margin:6px 0 0;padding:0;list-style:none;font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
 .all-measures{margin:28px 0 12px;font-size:var(--text-lg)}
 .measures-fold>.stable{margin:0 0 14px;padding:12px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius)}

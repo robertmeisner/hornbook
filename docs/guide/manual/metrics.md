@@ -50,11 +50,11 @@ Look for a change in the line right after a release tick: it points at the relea
 
 ### What it shows
 
-Median build time per day: the shown cohort's median [build](glossary.md#build) time for each day of the period as a solid line with a dot per day, and the previous period as a dashed line with rings. A dashed marker stands on every day of the period that had a release, with the number of releases that day above it; hovering the marker names the day and its releases, and the fold `N releases on M days` under the chart lists every release by day. Beside it, Median wall time per workflow step draws the longest build steps, with the longest named above them.
+Median build time per day: the shown cohort's median [build](glossary.md#build) time for each day of the period as a solid line with a dot per day, and the previous period as a dashed line with rings. A dashed marker stands on every day of the period that had a release, with the number of releases that day above it where there is room; hovering the marker names the day and its releases, and the fold `N releases on M days` under the chart lists every release by day. Beside it, Median wall time per workflow step draws the longest build steps, with the longest named above them.
 
 ### The rule
 
-The days are UTC days: the chart draws every UTC day the period touches, so a seven-day period that starts mid-day draws eight, and the day count, the legend's dates and the axis all use the drawn days. A day with no build of this cohort has no point, and the legend says on how many days the cohort built. When the previous period had no builds of the cohort, it has no line and its legend says so. Every release day of the current period is marked, however many there are; releases of the previous period are not marked. On a narrow screen, over more than 8 days, every second count is hidden so the counts never overlap; its marker stays.
+The days are UTC days: the chart draws every UTC day the period touches, so a seven-day period that starts mid-day draws eight, and the day count, the legend's dates and the axis all use the drawn days. A day with no build of this cohort has no point, and the legend says on how many days the cohort built. When the previous period had no builds of the cohort, it has no line and its legend says so. Every release day of the current period is marked, however many there are; releases of the previous period are not marked. A count is shown only where it has room: it never covers the top axis label or another count, so over 14 or 30 days, and more so on a phone, some days show their marker without a count. Every marker stays, and its hover text and the fold below give every day's count.
 
 ### How to use it
 

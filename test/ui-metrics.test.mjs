@@ -1113,8 +1113,8 @@ test('dashboard charts: with 99 releases in the period every day is marked with 
 });
 
 // DH-1939: the coordinator's 30-day look at 1440 px (chart 477 px wide) and 390 px (chart 283 px) found counts that ran
-// together and one that covered the top axis label. Each shown count, as wide as 8 px a digit of 12 px type, keeps clear
-// of the others and of the top axis label, on every chart width the Metrics page is looked at, with one release day a day.
+// together and one that covered the top axis label. Each shown count, 9 px a digit of 12 px type (two bold digits measure
+// 16.7 px), keeps clear of the others and of the top axis label at both widths, with one release day a day.
 test('dashboard charts: over 7, 14 and 29 days the shown counts overlap neither each other nor the top axis label at 477 and 283 px', async (t) => {
   for (const n of [7, 14, 29]) {
     const first = Date.parse('2026-11-02T00:00:00.000Z');
@@ -1136,7 +1136,7 @@ test('dashboard charts: over 7, 14 and 29 days the shown counts overlap neither 
       for (const [px, least] of [[477, Math.min(n, 10)], [283, Math.min(n, 5)]]) {
         // Below 400 px of chart a `wide` count is hidden, as the style's container rule says.
         const shown = counts.filter((c) => px >= 400 || !c.cls.includes('wide')).map((c) => {
-          const w = 8 * c.text.length, at = (c.left * px) / 100;
+          const w = 9 * c.text.length, at = (c.left * px) / 100;
           return c.cls.includes('start') ? [at, at + w] : [at - w / 2, at + w / 2];
         });
         assert.ok(shown.length >= least, `${n} days at ${px} px: ${shown.length} counts shown, at least ${least}`);

@@ -11,12 +11,18 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import nodeTest from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, quickFiles, ranWholeSuite, resultsReporters } from './run-suite.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+
+// This file tests Node's own test runner (node --test), whose output Bun's test runner does not give: under Bun the file
+// is one skipped case naming that reason, and its cases do not register (DH-1910).
+const UNDER_BUN = process.versions.bun ? "under Bun: this file tests Node's test runner (node --test), which Bun's runner does not replace" : '';
+if (UNDER_BUN) nodeTest(UNDER_BUN, { skip: UNDER_BUN }, () => {});
+const test = UNDER_BUN ? () => {} : nodeTest;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.dirname(here);

@@ -56,14 +56,23 @@ function fixture({ shell }) {
 }
 
 // The CLI serializes the real upgrade result. Replace only the same live validator injected in direct upgrade calls.
+// Under Bun the child is Bun, which mocks a module through bun:test in a preload file (DH-1910).
 function stageThroughCli(project) {
   const validateUrl = pathToFileURL(path.join(root, 'src/validate.mjs')).href;
-  const preload = 'data:text/javascript,' + encodeURIComponent(
-    `import { mock } from 'node:test';
-     mock.module(${JSON.stringify(validateUrl)}, { namedExports: { validateRelease: () => ({ ok: true, results: [] }) } });`,
-  );
+  let mocks;
+  if (process.versions.bun) {
+    const preload = path.join(TEST_TMP, 'mock-validate.mjs');
+    fs.writeFileSync(preload, `import { mock } from 'bun:test';
+     mock.module(${JSON.stringify(validateUrl)}, () => ({ validateRelease: () => ({ ok: true, results: [] }) }));`);
+    mocks = ['--preload', preload];
+  } else {
+    mocks = ['--experimental-test-module-mocks', '--import', 'data:text/javascript,' + encodeURIComponent(
+      `import { mock } from 'node:test';
+       mock.module(${JSON.stringify(validateUrl)}, { namedExports: { validateRelease: () => ({ ok: true, results: [] }) } });`,
+    )];
+  }
   const child = spawnSync(process.execPath, [
-    '--experimental-test-module-mocks', '--import', preload, cli, 'upgrade', '--no-activate', '--json', '--no-probe', '--project', project,
+    ...mocks, cli, 'upgrade', '--no-activate', '--json', '--no-probe', '--project', project,
   ], { cwd: project, encoding: 'utf8', windowsHide: true });
   assert.equal(child.status, 0, child.stderr || child.error?.message);
   return JSON.parse(child.stdout);

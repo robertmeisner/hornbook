@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { clone, git, ledgerTip, makeProject, makeReady, refine, run, task, writeJsonFile } from './backlog-helpers.mjs';
 import { clearRefs, fetchLedger, git as ledgerGit, refs, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
@@ -493,7 +492,12 @@ test('refresh rechecks the merge worktree and review selects the private task he
   git(project, 'push', '-q', REMOTE, `HEAD:refs/heads/${INTEGRATION}`);
   writeJsonFile(path.dirname(ledger), 'active.json', { release: 'new' });
 
-  t.mock.method(os, 'tmpdir', () => TEST_TMP);
+  // The merge worktree goes under TEST_TMP: os.tmpdir() follows these variables under Node and Bun, whose os.tmpdir cannot be mocked.
+  for (const key of ['TMPDIR', 'TMP', 'TEMP']) {
+    const saved = process.env[key];
+    process.env[key] = TEST_TMP;
+    t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
+  }
   git(project, 'config', 'extensions.worktreeConfig', 'true');
   let mergeTree;
   const evidence = trace(root, 'refresh-refused.trace');

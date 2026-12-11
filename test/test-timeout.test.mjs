@@ -3,11 +3,17 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import test from 'node:test';
+import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gone } from '../src/archon.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { suiteArgs } from './run-suite.mjs';
+
+// This file tests Node's own test runner (node --test), whose output Bun's test runner does not give: under Bun the file
+// is one skipped case naming that reason, and its cases do not register (DH-1910).
+const UNDER_BUN = process.versions.bun ? "under Bun: this file tests Node's test runner (node --test), which Bun's runner does not replace" : '';
+if (UNDER_BUN) nodeTest(UNDER_BUN, { skip: UNDER_BUN }, () => {});
+const test = UNDER_BUN ? () => {} : nodeTest;
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const LIMIT = '--test-timeout=1800000';

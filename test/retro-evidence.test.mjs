@@ -151,7 +151,7 @@ test('a self-test run blocked as designed is a probe block, not a failed run; an
   assert.ok(runs.byWorkflow.filter((w) => w.workflow !== 'hornbook-selftest').every((w) => !('probeBlocks' in w)), 'other workflows are unchanged');
   assert.deepEqual([evidence.previous.runs.probeBlocks, evidence.previous.runs.failed], [0, 1]);
   assert.match(evidence.definitions.failed, /probe block/);
-  assert.match(evidence.definitions.probeBlocks, /\S.*\./);
+  assert.match(evidence.definitions.probeBlocks, /blocked as designed.*hb runs report/, 'says what a probe block is and where the count comes from');
 });
 
 test('the metrics arguments gather passes are ones hb metrics accepts', () => {

@@ -72,6 +72,7 @@ const THEMES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['green'
 const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="false">${label}</button>`).join('')}</div>`;
 
 // The page style: the base rules, then each view's own `style`.
+// DH-1936: every box gets a thin scroll bar whose thumb mixes its own --muted, so the Green sidebar band's bar follows it.
 const BASE_STYLE = `
 :root{color-scheme:light dark;${COMMON};${LIGHT}}
 :root[data-theme=light]{color-scheme:light;${LIGHT}}
@@ -79,7 +80,7 @@ const BASE_STYLE = `
 @media (prefers-color-scheme: dark){:root:not([data-theme]){${DARK}}}
 :root[data-theme=green]{${GREEN}}
 @media (prefers-color-scheme: dark){:root[data-theme=green]{${GREEN_DARK}}}
-*{box-sizing:border-box}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:var(--text-md)/1.5 var(--font-text);-webkit-font-smoothing:antialiased}
 h1,h2{font-family:var(--font-title)}

@@ -172,6 +172,16 @@ function engineBinFor(project, version) {
   return installedEngineBin(version);
 }
 
+// DH-1934: the engine home whose workspaces folder holds a folder, with its version and installed binary (null when
+// none is installed here), or null when no known home holds it. Archon makes a run's worktree inside its own home.
+export function engineOf(project, dir) {
+  const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const holds = (ws) => [path.resolve(ws), real(ws)].some((w) => fold(path.resolve(dir)).startsWith(fold(w + path.sep)));
+  const found = engineHomes().find((h) => holds(path.join(h.home, 'workspaces')));
+  return found ? { ...found, bin: engineBinFor(project, found.version) } : null;
+}
+
 // The home and binary that own a run, or null when neither known home has it. A run found in two homes is refused as
 // ambiguous before any evidence is recorded. A bound route answers immediately, so nested reads never re-discover.
 export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {

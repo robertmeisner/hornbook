@@ -136,3 +136,12 @@ test('the six-week line fills its width with round points, its release ticks are
     assert.ok(Number(y1) > lowest && Number(y2) === height, `the tick runs from ${y1} to the foot ${y2}, below the lowest point at ${lowest}`);
   }
 });
+
+test('a figure keeps each number on the line of its unit: no ordinary space follows a number in the tile value', async () => {
+  const tiles = tilesOf(await render(readerOf(reportOf({ ...NOW_FIGURES, lead: (11 * 60 + 14) * 60000, suite: (30 * 60 + 29) * 1000 }, BEFORE))));
+  for (const [label, figure] of [['Median lead time', '11 h 14 min'], ['Suite time', '30 min 29 s']]) {
+    const value = tiles[label].html.match(/<span class="tile-value">([^<]*)<\/span>/)?.[1];
+    assert.equal(value, figure, `${label}: each number joined to its unit by a no-break space, the parts by an ordinary one`);
+    assert.doesNotMatch(value, /\d [^\d\s]/, `${label}: no ordinary space between a number and its unit`);
+  }
+});

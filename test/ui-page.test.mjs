@@ -402,10 +402,11 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const body = await readAt(new URL('/p/shop/tasks', url).toString());
   // DH-1440: the board's Needs you column holds one card per item: the task's id link and one sentence.
   const needs = column(body, 'needs-you');
-  const said = Object.fromEntries([...needs.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>[\s\S]*?<span class="card-title">([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]));
+  // DH-1840: a card leads with its title, then whom it waits on on a line that does not repeat the title.
+  const said = Object.fromEntries([...needs.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>[\s\S]*?<span class="card-title">([^<]*)<\/span><span class="card-wait">([^<]*)<\/span>/g)].map((m) => [m[1], m[3]]));
   // DH-1318: each item names whom it waits on.
-  assert.equal(said['DH-2'], 'waits on human:robert for acceptance: Task 2', 'the ACCEPTANCE task waits for acceptance');
-  assert.equal(said['DH-3'], 'waits on human:robert for PO approval: Task 3', 'the refined task waits for PO approval');
+  assert.equal(said['DH-2'], 'waits on human:robert for acceptance', 'the ACCEPTANCE task waits for acceptance');
+  assert.equal(said['DH-3'], 'waits on human:robert for PO approval', 'the refined task waits for PO approval');
   // DH-1320: a decision item is one sentence naming the task, the question and who answers it.
   assert.equal(said['DH-4'], 'waits on human:robert for a decision: Material-Question-Marker', 'the decision card is one plain sentence');
   assert.match(body, /<p class="lead">[^<]*decisions happen in chat/, 'the page says decisions happen in chat');
@@ -462,11 +463,11 @@ test('Needs you and the counter hold only what waits on a person; With agents li
   // The page opens on the Overview (DH-1284), so Tasks is read at its own address.
   const body = await readAt(new URL('/p/shop/tasks', await readyUrl(out)).toString());
   const items = (html) => [...html.matchAll(/<li class="stage-card"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<span class="age">[^<]*<\/span>/, '').replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ').trim());
-  assert.deepEqual(items(column(body, 'needs-you')), ['DH-1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 waits on human:robert for PO approval: Task 4'], 'Needs you lists the person items, each naming who it waits on');
+  assert.deepEqual(items(column(body, 'needs-you')), ['DH-1 Task 1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 Task 4 waits on human:robert for PO approval'], 'Needs you lists the person items, each its title, then who it waits on (DH-1840)');
   const agents = column(body, 'with-agents');
   assert.match(body, /<section class="stage-col" data-stage="with-agents" id="stage-with-agents"[^>]*><h2>With agents <span class="badge">2<\/span>/, 'the With agents column counts the agent items');
   assert.match(agents, /DH-2<\/a><span class="age">2d<\/span>/, 'with the age of the oldest wait');
-  assert.deepEqual(items(agents), ['DH-2 waits on claude:coord for a decision: Agent-Question-Marker', 'DH-3 waits on claude:coord for PO approval: Task 3']);
+  assert.deepEqual(items(agents), ['DH-2 Task 2 waits on claude:coord for a decision: Agent-Question-Marker', 'DH-3 Task 3 waits on claude:coord for PO approval']);
   assert.ok(body.includes('<span class="counter amber">2 need you</span>'), 'the sidebar counter counts person items');
   signals.emit('SIGINT');
   assert.equal(await run, 0);

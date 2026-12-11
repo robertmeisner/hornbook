@@ -354,7 +354,7 @@ test('the Find form keeps layout, links and done, and words list the first 20 ma
   const body = await route(tasks, ['tasks'], 'layout=list&done=all&links=on&find=TASK');
   const hidden = [...findOf(body).matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(([, n, v]) => [n, v]);
   assert.deepEqual(hidden, [['layout', 'list'], ['links', 'on'], ['done', 'all']], 'the form keeps the layout, Links and Done choices');
-  assert.match(body, /<\/form><\/div>\n<section class="find-results" aria-label="Find results"><p class="find-count">The first 20 of 25 tasks that match “TASK”<\/p>[\s\S]*?<\/section>\n<div class="tasks-view">/, 'the results sit above the view with their count');
+  assert.match(body, /<\/form><\/div>\n<section class="find-results" aria-label="Find results"><p class="find-count">The first 20 of 25 tasks that match “TASK”<\/p>[\s\S]*?<\/section>\n<h1>Tasks<\/h1>\n<div class="tasks-view">/, 'the results sit above the view with their count');
   const idea = tasks.filter((t) => t.stage === 'IDEA').map((t) => t.id), ready = tasks.filter((t) => t.stage === 'READY').map((t) => t.id);
   assert.deepEqual(findLinks(body).map(([id]) => id), [...idea, ...ready].slice(0, 20), 'IDEA before READY, as the board orders them');
   assert.equal(findLinks(body)[0][1], '/p/shop/tasks?task=DH-2&layout=list&links=on&done=all', 'a result keeps the choices too');

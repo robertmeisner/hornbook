@@ -1,7 +1,7 @@
 // DH-1262: the read-only Tasks view of hb ui. It opens as the stage board (src/ui-board.mjs, DH-1440), with a selected
 // task's detail pane beside it on a wide window and above it at 1100 px and below (DH-1441, DH-1497); `?layout=list` shows the
 // tasks as a compact list grouped by stage, each row with its id link, title, condition chip and why it waits, beside one
-// task's detail pane: the selected task, else the first task that needs a person. A task is selected by its stable
+// task's detail pane: the selected task, else the first waiting item's task (defaultTask, DH-1840). A task is selected by its stable
 // address `/p/<project>/task/<id>` or by `?task=<id>`; every link on the page goes to `/p/<project>/tasks` and keeps the
 // chosen task, the layout and the Done choice. The list is one `list` read; the pane reads the task with `show`, its code-subject findings and its history of receipts,
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
@@ -336,8 +336,12 @@ ${linksDiagram(project, { tasks: read(allArgs(project)).tasks ?? [], runs, allDo
 ${ledgerToggle(project)}</div>`;
 }
 
+// DH-1840: the list's task when none is chosen: the first Needs you item's task, else the first With agents item's; none
+// while the page's start report runs (DH-1578), as nothing is known to wait yet. The page handler and tasksView share it.
+export const defaultTask = (project, loading) => (loading ? null : project.needsYou?.[0]?.id ?? project.agentQueue?.[0]?.id ?? null);
+
 // project: { key, name, ledger, needsYou, agentQueue }; read: the list and pane reads, from memory; selected: a task id or
-// null (the first task that needs a person, never an agent's); ctx: the page context the workflow-runs card reads;
+// null (defaultTask); ctx: the page context the workflow-runs card reads;
 // allDone: every finished row (`?done=all`); href: the page's address with some values replaced (tasksHref);
 // newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail;
 // loading: the page's start report still runs, so no task is selected by default (DH-1578).
@@ -345,7 +349,7 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
   const needs = project.needsYou ?? [];
   const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(listArgs(project)).tasks ?? [];
-  const id = selected ?? (loading ? null : needs[0]?.id ?? null);
+  const id = selected ?? defaultTask(project, loading);
   const groups = byStage(tasks);
   const row = (t) => {
     const on = t.id === id;
@@ -371,9 +375,11 @@ export function tasksView(project, { read, selected, ctx, allDone = false, href 
     return `<details class="stage-group" data-stage="${esc(stage)}" data-key="${esc(`group:${stage}`)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
   const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href, { live })
-    : loading ? `<h1>Tasks</h1><p class="empty">${LOADING_WAITING}</p>`
-      : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
-  return `<div class="tasks-view">
+    : loading ? `<p class="empty">${LOADING_WAITING}</p>`
+      : '<p class="empty">Nothing waits on anyone. Choose a task in the list to see its detail.</p>';
+  // DH-1840: the page title sits before the list, where the board has it, with or without a chosen task.
+  return `<h1>Tasks</h1>
+<div class="tasks-view">
 <nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || '<p class="empty">No tasks on the ledger.</p>'}</div></nav>
 <article class="task-pane">${pane}</article>
 </div>`;
@@ -501,10 +507,10 @@ export const TASKS_VIEW = {
     // The path wins over `?find=` and `?task=`; a query value that is not a plain id selects nothing.
     const asked = query?.get('task');
     const id = path ?? exact ?? (asked && PLAIN_ID.test(asked) ? asked : null);
-    // The list with no id selects the first task that needs a person; the board selects nothing. DH-1578: while the
-    // page's start report runs, nothing is known to need a person, and the page reloads itself.
+    // The list with no id opens defaultTask; the board selects nothing. DH-1578: while the page's start report runs,
+    // nothing is known to wait, and the page reloads itself.
     const loading = Boolean(ctx?.loading);
-    const shown = list && !loading ? id ?? project.needsYou?.[0]?.id ?? null : id;
+    const shown = list ? id ?? defaultTask(project, loading) : id;
     // DH-1567: the pane needs its `show` read; its code findings and history are waited for at most paneWaitMs.
     const [show, ...optional] = shown ? paneArgs(project, shown) : [];
     const reads = [links ? allArgs(project) : listArgs(project), ...(show ? [show] : [])];

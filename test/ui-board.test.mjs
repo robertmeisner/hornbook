@@ -245,7 +245,7 @@ test('with a pane open the stage row sits in one scroll box carrying the hint, a
   assert.equal(body.split('class="stage-scroll"').length, 2, 'one scroll box');
   const box = /<div class="stage-scroll"[^>]*>([\s\S]*)<\/div>\n<article class="task-pane">/.exec(body)?.[1] ?? '';
   assert.ok(box.includes('Scroll sideways for more stages'), 'the box carries the hint');
-  assert.match(box, /<div class="stage-board[^"]*">(?:<section class="stage-col[^"]*" data-stage="[^"]+"[^>]*>[\s\S]*?<\/section>){10}<\/div><\/div><\/div>$/, 'and holds the whole stage row');
+  assert.match(box, /<div class="stage-board[^"]*">(?:<section class="stage-col[^"]*" data-stage="[^"]+"[^>]*>[\s\S]*?<\/section>){9}<\/div><\/div><\/div>$/, 'and holds the whole stage row, an empty Needs you drawing no column (DH-1840)');
   assert.match(TASKS_VIEW.style, /\.stage-scroll\{[^}]*min-width:0;[^}]*overflow-x:auto/, 'the page style lets the box shrink and scroll sideways');
 });
 

@@ -224,7 +224,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       tell(`launching:${id}`, `${id} is being launched (an hb launch of it has no run yet, or began less than ${LAUNCH_HOLD_MS / 60000} minutes ago); this pump starts no ${kind} of it now`);
       return true;
     }
-    if (kind === 'build') return false;
+    // A build, a code recheck or a conflict repair names its task, so only a launch of that task holds it (DH-1893).
+    if (kind !== 'groom' && kind !== 'adjudication') return false;
     const announced = (memo.unnamed ??= new Set());
     for (const name of announced) {
       if (unnamed.some((l) => l.name === name)) continue;
@@ -456,7 +457,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   const claimRepairs = (memo.claimRepairs ??= new Map());
   const handSteps = (task) => `hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run hornbook-task --task ${task} --as ${actor}`;
   const startRepair = async (task, entry) => {
-    if (heldRoutes(CONFLICT_RUN).length) return;
+    if (held(task, 'conflict repair') || heldRoutes(CONFLICT_RUN).length) return;
     const result = await started('conflict repair', CONFLICT_RUN, task, undefined, undefined, true);
     if (result === true) entry.run = runs[runs.length - 1].id;
     // A deferred, paced, held or placeless start is tried again in a later cycle.
@@ -999,7 +1000,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         }
         continue;
       }
-      if (busy(task) || memo.tried.has(key) || !mine(task, 'its conflict repair') || waitsForRelease(task)) continue;
+      if (busy(task) || memo.tried.has(key) || !mine(task, 'its conflict repair') || waitsForRelease(task) || held(task, 'conflict repair')) continue;
       once(key);
       const result = await started('conflict repair', CONFLICT_RUN, task);
       if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
@@ -1126,7 +1127,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   async function recheckRepaired(task, r) {
     const rc = last('hornbook-recheck', task), key = `repair-recheck:${r.id}`;
     if (!rc || rc.started < r.ended) {
-      if (busy(task) || !mine(task, 'its recheck') || !once(key)) return;
+      if (busy(task) || !mine(task, 'its recheck') || held(task, 'code recheck') || !once(key)) return;
       const result = await started('code recheck', 'hornbook-recheck', task);
       if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
       return;

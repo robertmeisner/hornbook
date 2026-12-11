@@ -195,7 +195,8 @@ test('glance: no "not recorded" or "Archon: <status>" is shown, empty values are
   assert.ok(f.detail.includes(`<code>${ID(1)}</code>`), 'the full run id is shown inside a toggle');
   assert.ok(!/<p class="lead">Run /.test(f.detail), 'the lead no longer opens with the run id');
   const lead = f.detail.slice(f.detail.indexOf('<p class="lead">')).split('</p>')[0];
-  assert.match(lead, /Verdict Passed/, 'the verdict is a plain word');
+  assert.ok(!/Verdict|Passed/.test(lead), "the state is the title's badge, not the lead's (DH-1838)");
+  assert.match(f.detail, /<h1>hornbook-task <span class="sign sign-done"><span class="sign-icon" aria-hidden="true">✓<\/span>Passed<\/span><\/h1>/, 'the title badge is the one state sign');
 });
 
 // DH-1739: a run's page leads with its outcome. `outcome` is the outcome block; `fact` one of its labelled facts as text.
@@ -208,7 +209,8 @@ test('outcome: a failed run leads with its failing test and the command to run n
   const box = outcome(body);
   assert.ok(box, 'the page has an outcome block');
   assert.match(box, /class="run-outcome-box stopped"/, 'a stopped run is marked as one');
-  assert.match(box, /Verdict Blocked, started <time datetime="2026-12-01T10:00:00.000Z"[^>]*>2026-12-01 10:00 UTC<\/time>, took 5 min 00 s/, 'the state, start date and time taken');
+  assert.match(box, /<p class="lead">Started <time datetime="2026-12-01T10:00:00.000Z"[^>]*>2026-12-01 10:00 UTC<\/time>, took 5 min 00 s/, 'the start date and time taken');
+  assert.ok(body.includes('Blocked</span></h1>') && !/Blocked/.test(box), "the state is the title's badge (DH-1838)");
   const why = fact(body, 'Why it stopped');
   assert.match(why, /Check test \(npm run test:quick\) failed: 1 failing test/, 'the failed check');
   assert.match(why, /test\/fetch-window\.test\.mjs:31 reads inside the window/, 'the one failing test, its file and line');
@@ -223,18 +225,19 @@ test('outcome: a cancelled run gives its stop reason, and its steps that never r
   const why = fact(body, 'Why it stopped');
   assert.match(why, /stopped at implement: the run cancelled while this step was running/, 'the step it stopped at');
   assert.match(why, /Cancel-Reason-Marker: the operator cancelled the run in the console/, 'the recorded reason');
-  const panel = body.slice(body.indexOf('<aside class="run-panel"'), body.indexOf('</aside>', body.indexOf('<aside class="run-panel"')));
-  assert.equal([...panel.matchAll(/<details class="t-unreached">/g)].length, 1, 'one "not reached" line');
-  assert.match(panel, /<details class="t-unreached"><summary>3 not reached<\/summary><ul><li>checks<\/li><li>review<\/li><li>finish<\/li><\/ul><\/details>/);
-  for (const step of ['checks', 'review', 'finish']) assert.ok(!panel.includes(`<li data-step="${step}">`), `${step} has no empty timing row`);
-  for (const step of ['prepare', 'implement']) assert.ok(panel.includes(`<li data-step="${step}">`), `${step} keeps its timing row`);
+  // DH-1838: a run's page has no run panel; its step graph shows the steps that never ran as not yet.
+  assert.ok(!body.includes('<aside class="run-panel"'), 'no run panel');
+  const state = (step) => body.match(new RegExp(`class="flow-bar [^"]*" data-node="${step}"[^>]*data-state="(\\w+)"`))?.[1];
+  for (const step of ['checks', 'review', 'finish']) assert.equal(state(step), 'pending', `${step} was not reached`);
+  assert.equal(state('prepare'), 'completed');
+  assert.equal(state('implement'), 'stopped');
 });
 
 test('outcome: a paused run gives its start, since when it is paused and what it waits for', async () => {
   const body = await runPage(8);
   const box = outcome(body);
   assert.match(box, /class="run-outcome-box"/, 'a paused run is not marked as stopped');
-  assert.match(box, /started <time datetime="2026-12-01T10:00:00.000Z"/, 'its start');
+  assert.match(box, /Started <time datetime="2026-12-01T10:00:00.000Z"/, 'its start');
   assert.ok(!/took /.test(box), 'a paused run has not finished, so it took no time yet');
   assert.match(box, /<p class="outcome-paused">Paused since <time datetime="2026-12-01T10:03:20.000Z"[^>]*>2026-12-01 10:03 UTC<\/time>, waiting for a decision on coordinator: Decision-Item-Marker<\/p>/);
   assert.ok(!box.includes('Why it stopped'), 'a paused run has not stopped');
@@ -247,7 +250,7 @@ test('first screen: the outcome block follows the heading, the description is fo
   const h1 = main.indexOf('<h1>');
   const between = main.slice(main.indexOf('</h1>', h1) + 5, main.indexOf('<section class="run-outcome-box'));
   assert.match(between, /^<a class="how-link"[^>]*>How this works<\/a>\n$/, 'only the help link stands between the heading and the outcome');
-  for (const later of ['<details class="wf-fold">', '<details class="run-id">', '<aside class="run-panel"', 'id="steps"', 'id="log"']) {
+  for (const later of ['<details class="wf-fold">', '<details class="run-id">', '<section class="graph-section">', 'id="steps"', 'id="log"']) {
     assert.ok(main.indexOf(later) > main.indexOf('</section>', h1), `${later} comes after the outcome block`);
   }
   assert.ok(main.includes('<details class="wf-fold"><summary>About this workflow</summary><p class="wf-about">'), 'the description is a closed fold');
@@ -364,6 +367,6 @@ test('live run: a bar of 5 of 28 steps done, the running step pulses, the clock 
   assert.ok(top.includes(`running for <time class="ticking" datetime="${iso(30 * MIN)}">1 h 30 min</time>`), 'a clock counting from the run\'s start');
   assert.ok(top.includes('<p class="run-usual over">') && top.includes('usual 30 min 00 s · <span class="run-over">over usual by 1 h 00 min</span>'), 'past the usual time it turns amber and says by how much');
   const still = outcome(settled);
-  assert.ok(still.includes('Verdict Passed'), 'the passed run\'s page has its outcome block');
+  assert.ok(still.includes('<p class="run-summary">'), 'the passed run\'s page has its header card');
   assert.ok(!/sign-running|ticking|run-steps|run-usual/.test(still), 'a finished run\'s page stays still');
 });

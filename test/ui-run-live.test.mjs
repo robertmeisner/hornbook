@@ -53,19 +53,18 @@ const answer = (status) => ({
     { nodeId: 'implement', state: 'running', startedAt: iso(8 * MIN), durationMs: null }],
 });
 
-const summaryOf = (body) => body.match(/<p class="run-summary">([^<]*)<\/p>/)?.[1] ?? '';
-const panelOf = (body) => body.slice(body.indexOf('<aside class="run-panel"')).split('</aside>')[0];
+const summaryOf = (body) => (body.match(/<p class="run-summary">([\s\S]*?)<\/p>/)?.[1] ?? '').replace(/<[^>]+>/g, '');
+// DH-1838: the run's header card, Now and next its lower part.
+const cardOf = (body) => body.slice(body.indexOf('id="outcome"'), body.indexOf('<details class="wf-fold">'));
 const states = (body) => [...body.matchAll(/class="flow-bar [^"]*" data-node="([^"]+)"[^>]*data-state="(\w+)"/g)].map((m) => [m[1], m[2]]);
 
 test('live states without the console', async (t) => {
   const reads = [];
   const s = await start(t, { runRead: async (dir, runId) => { reads.push(runId); return answer('running'); } });
   const body = await page(s.url, `/p/shop/workflows/run/${ID}`);
-  assert.match(summaryOf(body), / · 5 of 8 steps done · running implement$/, 'the summary counts the steps Archon has done and names the running one');
+  assert.match(summaryOf(body), / · 5 of 8 steps done$/, 'the summary counts the steps Archon has done; Now and next names the running one');
   assert.deepEqual(reads, [ID], 'the page reads the run once from Archon');
-  const panel = panelOf(body);
-  assert.ok(panel.includes('<dt>Current step</dt><dd>implement</dd>'), 'the panel names the running step');
-  assert.match(panel, /<li data-step="implement">[\s\S]*?<span class="t-time">4 min 00 s<\/span><\/li>/, 'the running step has run 4 minutes');
+  assert.ok(cardOf(body).includes('<code class="now-step">implement</code> · 4 min 00 s'), 'Now and next names the running step, which has run 4 minutes');
   assert.ok(!body.includes('No console is running'), 'no console note');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
@@ -86,8 +85,10 @@ test('paused step waits', async (t) => {
   const idle = await start(t, { status: 'paused', runRead: async () => answer('paused') });
   for (const [s, how] of [[live, 'with the console'], [idle, 'without the console']]) {
     const body = await page(s.url, `/p/shop/workflows/run/${ID}`);
-    assert.match(summaryOf(body), /waiting for an answer at implement$/, `the summary names the step as waiting (${how})`);
-    assert.ok(panelOf(body).includes('<dt>Current step</dt><dd>implement (waiting)</dd>'), `the panel's current step waits (${how})`);
+    const card = cardOf(body);
+    assert.ok(!summaryOf(body).includes('implement'), `the summary leaves the step to the card's paused line and Now and next (${how})`);
+    assert.match(card, /<p class="outcome-paused">Paused since [\s\S]*?, waiting for an answer at implement<\/p>/, `the card names the step as waiting (${how})`);
+    assert.ok(card.includes('<code class="now-step">implement</code>') && card.includes('<span class="now-health h-warn">paused</span>'), `Now and next's step is paused (${how})`);
     assert.ok(!/running implement/.test(body), `the page never says it runs (${how})`);
   }
 });

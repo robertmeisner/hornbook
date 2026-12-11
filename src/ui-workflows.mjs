@@ -627,7 +627,7 @@ export const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'horn
 // for a run in progress its steps done, and the step that failed. The state is the title's badge, the running or waiting
 // step Now and next's, and the failed step's reason the card's `Why it stopped` (DH-1739).
 function runSummary(project, { workflow, task, id, going, summary }) {
-  const head = `${esc(NOUN[workflow] ?? workflow)} of ${task ? taskLink(project, task) : `run ${esc(id.slice(0, 8))}`}`;
+  const head = `${esc(NOUN[workflow] ?? workflow)} of ${task ? taskLink(project, task) : esc(id.slice(0, 8))}`;
   const nodes = summary && !summary.unread ? summary.graph.nodes : [];
   if (!nodes.length) return head;
   const round = Math.max(0, ...nodes.filter((n) => n.round !== null && !['skipped', 'pending'].includes(n.state)).map((n) => n.round));

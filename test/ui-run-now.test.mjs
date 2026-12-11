@@ -33,7 +33,7 @@ const passed = (b) => [1, 2, 3].map((n) => ({
 }));
 
 // One run in progress: `runs` maps its id to { status, workflow, step (the running step), startMin (minutes before the
-// page clock), done ([step, start minutes before, duration minutes]), wait (metadata.wait) }.
+// page clock; none: no step runs), done ([step, start minutes before, duration minutes]), wait (metadata.wait) }.
 async function start(t, runs) {
   const b = box('now');
   const dir = install(shop());
@@ -49,7 +49,7 @@ async function start(t, runs) {
   const runRead = async (d, id) => {
     const r = runs[id];
     const done = (r.done ?? []).map(([nodeId, ago, ms]) => ({ nodeId, state: 'completed', startedAt: iso(60 * MIN - ago * MIN), durationMs: ms * MIN }));
-    return { ...objectOf(id, r), nodes: [...done, { nodeId: r.step, state: 'running', startedAt: iso(60 * MIN - r.startMin * MIN), durationMs: null }] };
+    return { ...objectOf(id, r), nodes: [...done, ...(r.step ? [{ nodeId: r.step, state: 'running', startedAt: iso(60 * MIN - r.startMin * MIN), durationMs: null }] : [])] };
   };
   const out = output();
   const signals = new EventEmitter();
@@ -67,7 +67,8 @@ test('now and next', async (t) => {
   const body = await page(url, `/p/shop/workflows/run/${ID(1)}`);
   const block = blockOf(body);
   assert.ok(block, 'the running run has a Now and next block');
-  assert.ok(body.indexOf('<section class="run-now"') < body.indexOf('<aside class="run-panel"'), 'the block sits above the run panel');
+  const card = body.slice(body.indexOf('id="outcome"'), body.indexOf('<details class="wf-fold">'));
+  assert.ok(card.includes('<section class="run-now"'), 'the block is the lower part of the header card (DH-1838)');
   assert.ok(block.includes('<code class="now-step">review-r2</code>'), 'it names the current step');
   assert.ok(block.includes('6 min 00 s of usual 10 min 00 s'), 'the step has run 6 minutes against its usual 10, a median over each recorded round');
   assert.ok(block.includes('round 2 of 3'), 'the round out of the definition\'s highest round');
@@ -112,4 +113,12 @@ test('commands', async (t) => {
   assert.ok(!groom.includes('--answer'), 'a paused hornbook-groom run has no answer command');
   assert.equal(settled, '', 'a passed run has no Now and next block');
   for (const body of pages) assert.ok(!/<form[^>]*method="post"/i.test(body), 'no page holds a post form');
+});
+
+// DH-1838: with no step running, Step says whether none has started or the run is between steps.
+test('step words', async (t) => {
+  const url = await start(t, { [ID(1)]: { status: 'running', done: before }, [ID(2)]: { status: 'running' } });
+  const step = async (id) => blockOf(await page(url, `/p/shop/workflows/run/${id}`)).match(/<dt>Step<\/dt><dd>([^<]*)<\/dd>/)?.[1];
+  assert.equal(await step(ID(1)), 'between steps', 'steps done and steps still to run, none running');
+  assert.equal(await step(ID(2)), 'no step has started yet', 'no step has started');
 });

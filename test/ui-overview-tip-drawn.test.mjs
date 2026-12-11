@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import test, { after, before } from 'node:test';
+import test, { after, before, describe } from 'node:test';
 import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { MIN, T0, runObject } from './ui-workflow-helpers.mjs';
@@ -61,20 +61,24 @@ function lastBubble(theme) {
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 let browser = null;
-before(async () => { if (lookup.binary) browser = await openBrowser(lookup.binary); });
-after(async () => { await browser?.close(); });
 
-test('an open bubble below the Running now panel is drawn over the panels after it in Light, Dark and Green', { skip: lookup.reason ?? false }, async () => {
-  if (lookup.error) throw lookup.error;
-  const url = await overviewFile();
-  const failures = [];
-  for (const width of [1440, 390]) for (const theme of ['light', 'dark', 'green']) {
-    const seen = await inPage(browser, url, { width, scheme: theme === 'light' ? 'light' : 'dark', motion: 'no-preference' }, lastBubble, theme);
-    assert.equal(seen.steps, STEPS.length, `${width} ${theme}: the track shows every step`);
-    assert.ok(seen.open, `${width} ${theme}: the bubble opened`);
-    assert.ok(seen.below > 0, `${width} ${theme}: the bubble reaches ${seen.below} px below its panel, so a later panel could cover it`);
-    assert.ok(seen.barOnTop, `${width} ${theme}: the top bar stays over the panel scrolled under it`);
-    if (seen.covered.length) failures.push(`${width} ${theme}: ${seen.covered.length} points covered, first ${seen.covered[0]}`);
-  }
-  assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
+// The suite's own hooks end the browser before the file's leak check runs, which a top-level after hook would follow.
+describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
+  before(async () => { if (lookup.binary) browser = await openBrowser(lookup.binary); });
+  after(async () => { await browser?.close(); });
+
+  test('an open bubble below the Running now panel is drawn over the panels after it in Light, Dark and Green', async () => {
+    if (lookup.error) throw lookup.error;
+    const url = await overviewFile();
+    const failures = [];
+    for (const width of [1440, 390]) for (const theme of ['light', 'dark', 'green']) {
+      const seen = await inPage(browser, url, { width, scheme: theme === 'light' ? 'light' : 'dark', motion: 'no-preference' }, lastBubble, theme);
+      assert.equal(seen.steps, STEPS.length, `${width} ${theme}: the track shows every step`);
+      assert.ok(seen.open, `${width} ${theme}: the bubble opened`);
+      assert.ok(seen.below > 0, `${width} ${theme}: the bubble reaches ${seen.below} px below its panel, so a later panel could cover it`);
+      assert.ok(seen.barOnTop, `${width} ${theme}: the top bar stays over the panel scrolled under it`);
+      if (seen.covered.length) failures.push(`${width} ${theme}: ${seen.covered.length} points covered, first ${seen.covered[0]}`);
+    }
+    assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
+  });
 });

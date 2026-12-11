@@ -86,7 +86,7 @@ test('stage chips: one per column, in order, at every width; a narrow window sho
   const controls = [...tabs[1].matchAll(/<a href="#stage-([^"]+)" data-stage="\1"( aria-current="true")?>/g)];
   assert.deepEqual(controls.map((m) => m[1]), cols, 'one chip per column, in the same order, linking its column');
   assert.deepEqual(controls.map((m) => Boolean(m[2])), cols.map((c) => c === 'IDEA'), 'with nothing waiting and no VERIFY task, the first stage holding a task is marked first (DH-1480)');
-  assert.equal(cols[0], 'needs-you');
+  assert.equal(cols[0], 'with-agents', 'nothing needs you, so With agents comes first (DH-1840)');
   const small = narrow(BOARD_STYLE);
   assert.match(small, /(?:^|[}\n])\.stage-col\{display:none[;}]/, 'a narrow window hides the columns');
   assert.match(small, /(?:^|[}\n])\.stage-col\.shown\{display:block[;}]/, 'and shows the selected one');

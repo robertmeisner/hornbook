@@ -64,7 +64,8 @@ function harness() {
 // --- model access ---
 
 const ownHash = () => (call.scriptHash ??= scriptHash());
-const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key));
+// HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file.
+const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read' }));
 const routeRef = (branch) => call.route.ref(branch);
 const routeName = () => call.route.alias;
 const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -4762,7 +4763,7 @@ function prepare(args, sync) {
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
   const config = workflowConfig(call.project, git);
   call.manifestError = config.manifestError;
-  // Clean reads a pinned origin snapshot with GIT_DIR from the installed script directory to avoid disk cache writes.
+  // A pinned origin snapshot may be read with GIT_DIR from a folder without .git, as hb clean did before DH-1906.
   const pinnedSnapshot = config.alias === 'origin' && cmd === 'list' && opts.ref && !commonDir(call.project);
   if (!pinnedSnapshot) guardWorkflowGitContext(call.env);
   if (config.alias !== 'origin') {

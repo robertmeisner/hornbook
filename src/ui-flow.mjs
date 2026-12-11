@@ -5,17 +5,10 @@
 // definition page) is one column of step cards instead (renderPlan). It reads the step model buildGraph returns
 // (src/ui-workflows.mjs) and imports nothing from that file, which imports its helpers from here.
 import { bar as fillBar, escapeHtml as esc, newTab, sign, signIcon, signOf } from './ui-components.mjs';
+import { duration, money, percent, tokens as tokenCount } from './ui-numbers.mjs';
 
-// DH-1766: one duration form on every page: '45 s', '9 min 35 s', '1 h 05 min'. The page's counting clock (src/ui-shell.mjs)
-// runs this function's own source, so it stays self-contained.
-export function duration(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
-}
-export const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
+// DH-1836: the shared number forms (src/ui-numbers.mjs), re-exported so this file's importers keep their imports.
+export { duration, money };
 
 export const SCRIPT = new Set(['exec', 'script', 'bash']);
 export const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
@@ -355,7 +348,6 @@ export function renderPlan(graph) {
   return `<div class="plan">${seq(block(list, frames))}</div>`;
 }
 
-const count = (x) => Number(x).toLocaleString('en-US');
 const total = (values) => values.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
 const isAi = (n) => !SCRIPT.has(n.kind) && (n.kind === 'agent' || Boolean(n.model));
 const facts = (rows, cls) => `<dl class="${cls}">${rows.filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
@@ -364,7 +356,7 @@ const unknown = (why = 'not recorded') => `<span class="dash" title="${esc(why)}
 
 // DH-1425: a step's card: what it is, who ran it, when and for how long, its cost and tokens, the steps it waited for,
 // ran beside (its Flow level) and led to, and its transcript and run-detail links. DH-1794: it is `card-<id>`, the link
-// target of its bar, with a close link; `open` shows it while no card is targeted (an old `?step=` address).
+// target of its bar, with a close link; `open` shows it while no element on the page is targeted (an old `?step=` address).
 export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null, open = false } = {}) {
   const all = graph?.nodes ?? [];
   const n = all.find((x) => x.id === id);
@@ -376,13 +368,13 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
   const runner = SCRIPT.has(n.kind) ? 'script' : n.model ? `${n.model}${n.effort ? `, effort ${n.effort}` : ''}` : KIND(n);
   const start = Number.isFinite(n.startedAt) ? new Date(n.startedAt).toISOString() : null;
   const t = n.tokens;
-  const tokens = t ? `${count((t.input ?? 0) + (t.output ?? 0))} (${count(t.input ?? 0)} in, ${count(t.output ?? 0)} out)` : null;
+  const tokens = t ? `${tokenCount((t.input ?? 0) + (t.output ?? 0))} (${tokenCount(t.input ?? 0)} in, ${tokenCount(t.output ?? 0)} out)` : null;
   const transcript = transcriptOf(consoleUrl, runId, id);
   return `<aside class="step-card" data-card="${esc(id)}" id="card-${esc(id)}"${open ? ' data-open' : ''}><a class="card-close" href="#close">Close</a><h3>${stateIcon(n.state)}<span class="name">${esc(id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</h3>
 <p class="card-about">${n.about ? esc(n.about) : `${esc(id)}: <span class="muted">no description</span>`}</p>${facts([
     ['State', `${esc(stateWord(n.state))}${n.reason ? `: ${esc(n.reason)}` : ''}`], ['Runner', runner ? esc(runner) : unknown()],
     ['Start', start ? `<time datetime="${start}">${start.slice(0, 19).replace('T', ' ')} UTC</time>` : unknown()],
-    ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ? esc(tokens) : unknown()],
+    ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ?? unknown()],
     ['Waited for', list('waited', n.deps)], ['Ran beside', list('beside', pool.filter((x) => x.id !== id && level.get(x.id) === level.get(id)).map((x) => x.id))],
     ['Led to', list('led', all.filter((x) => x.deps.includes(id)).map((x) => x.id))],
   ], 'card-facts')}
@@ -392,7 +384,7 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
 // DH-1794: every step's card on a run's page, hidden until its bar's `#card-<id>` link targets it, then pinned to the
 // window (CSS :target), so a click neither loads nor scrolls the page. The close link targets `close`, an element with no
 // box, which clears the open card and scrolls nothing (an empty `#` scrolls to the top). One rule per step outlines its
-// bar and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no card is targeted.
+// bar and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no element on the page is targeted.
 const cssId = (s) => String(s).replace(/[^\w-]/g, (c) => `\\${c.codePointAt(0).toString(16)} `);
 export function renderStepPanel(graph, { current = null, ...links } = {}) {
   const all = graph?.nodes ?? [];
@@ -402,39 +394,23 @@ export function renderStepPanel(graph, { current = null, ...links } = {}) {
 <style>${rules}{outline:2px solid var(--accent);outline-offset:1px}</style></div><!--step-panel-->`;
 }
 
-// DH-1425: how the run ended, first, then its wall time (`wallMs`, the run's recorded elapsed time, else the chart's),
-// the time its AI steps took, its cost and the time its parallel steps saved. A run that took time but whose steps hold no
-// state is not called not started (DH-1739).
-export function renderRunHeader(graph, { wallMs = null } = {}) {
+// DH-1425: the time per lane (its steps' durations added up) and the lane with the largest share of all step time; DH-1838:
+// only lanes whose steps ran more than 0 s, then the time its AI steps took and the time its parallel steps saved against
+// the run's wall time (`wallMs`, its recorded elapsed time, else the chart's).
+export function renderTimeBlock(graph, { wallMs = null } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  const { rounds, nodes } = drawnOf(all);
-  const stop = all.find((n) => n.state === 'failed') ?? all.find((n) => n.state === 'stopped');
-  const running = all.filter((n) => n.state === 'running').map((n) => n.id);
-  const waiting = all.find((n) => n.state === 'waiting');
-  const round = rounds.filter((r) => r.ran).at(-1)?.round;
-  const outcome = stop ? `${stop.state} at ${stop.id}${stop.reason ? `: ${stop.reason}` : ''}` : running.length ? `running ${running.join(', ')}`
-    : waiting ? `waiting for an answer at ${waiting.id}` : all.every((n) => n.state === 'pending') ? (wallMs > 0 ? 'no step recorded its state' : 'not started') : round ? `settled in round ${round}` : 'settled';
-  const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
-  const saved = total(all.map((n) => n.durationMs)) - wall;
-  const cost = all.some((n) => typeof n.cost === 'number') ? money(total(all.map((n) => n.cost))) : null;
-  return `<div class="run-header"><p class="run-outcome${stop ? ' bad' : ''}">${esc(outcome)}</p>${facts([
-    ['Wall time', esc(duration(wall))], ['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))], ['Cost', cost ? esc(cost) : unknown()],
-    saved > 0 && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(saved))}</span>`],
-  ], 'run-figures')}</div>`;
-}
-
-// DH-1425: the time per lane (its steps' durations added up) and the lane with the largest share of all step time.
-export function renderTimeBlock(graph) {
-  const all = graph?.nodes ?? [];
-  if (!all.length) return '';
-  const lanes = [...new Set(all.map(laneOf))].map((name) => ({ name, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) }));
+  const lanes = [...new Set(all.map(laneOf))].map((name) => ({ name, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) })).filter((l) => l.ms > 0);
   const sum = total(lanes.map((l) => l.ms));
   const head = '<div class="time-block"><h3>Where the time went</h3>';
   if (!sum) return `${head}<p class="muted">No step reported a duration.</p></div>`;
-  const share = (ms) => `${Math.round((100 * ms) / sum)}%`;
+  const { nodes } = drawnOf(all);
+  const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
+  const share = (ms) => percent((100 * ms) / sum);
   const top = lanes.reduce((a, b) => (b.ms > a.ms ? b : a));
-  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p><ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
+  const figures = facts([['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))],
+    sum > wall && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(sum - wall))}</span>`]], 'run-figures');
+  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p>${figures}<ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
 }
 
 // Theme tokens only (`var(--...)`), so the light, dark, system and green themes all apply. DH-1857: Chromatic Motion.
@@ -517,8 +493,7 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .pf-frame{padding:10px 12px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-lg);background:var(--chroma-soft)}.pf-frame .pf-frame{border-style:dashed;background:none}
 .pf-label{margin:0 0 12px;font-size:13px;font-weight:650;color:var(--muted)}
 @media (max-width:760px){.pf-frame{padding:8px 8px 10px}}
-.run-header{margin:0 0 16px}.run-outcome{margin:0 0 8px;font-size:16px;font-weight:650}.run-outcome.bad{color:var(--bad)}
-.run-figures{display:flex;flex-wrap:wrap;gap:8px;margin:0;font-size:14px}.run-figures div{display:flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}.run-figures dt{color:var(--muted);font-size:13px}.run-figures dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
+.run-figures{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;font-size:14px}.run-figures div{display:flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}.run-figures dt{color:var(--muted);font-size:13px}.run-figures dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 .time-block{margin:0 0 16px}.time-block h3{margin:0 0 6px;font-size:15px}.time-lead{margin:0 0 8px;font-size:14px}
 .lane-times{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px}
 .lane-times li{--lane:var(--chroma-1);display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:10px;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}
@@ -531,7 +506,7 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .card-links{display:flex;flex-wrap:wrap;gap:12px;margin:0;font-size:13px;font-weight:600}
 .card-close{float:right;margin:0 0 4px 12px;font-size:13px;font-weight:600}
 .step-panel>.step-card{display:none;position:fixed;z-index:30;top:72px;right:16px;width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 88px);overflow:auto;box-sizing:border-box;box-shadow:var(--elev-3),var(--glow)}
-.step-panel>.step-card:target,.step-panel:not(:has(:target))>.step-card[data-open]{display:block}
+.step-panel>.step-card:target,body:not(:has(:target)) .step-panel>.step-card[data-open]{display:block}
 @media (max-width:760px){.step-panel>.step-card{top:auto;left:0;right:0;bottom:0;width:auto;max-height:60vh;border-radius:var(--radius-lg) var(--radius-lg) 0 0}}
 @keyframes hb-wf-streak{0%{transform:translate3d(-100%,0,0)}60%,100%{transform:translate3d(100%,0,0)}}
 @keyframes hb-wf-grow{from{transform:scaleX(0)}}

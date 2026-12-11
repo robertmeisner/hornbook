@@ -82,12 +82,12 @@ const BEFORE = { usd: 8, pass: 0.5, rounds: 2, lead: 2 * HOUR, cost: 6, suite: 4
 test('a tile shows only its label, its figure, the change line on the four comparing tiles, and its line', async () => {
   const tiles = tilesOf(await render(readerOf(reportOf(NOW_FIGURES, BEFORE))));
   assert.deepEqual(Object.fromEntries(Object.entries(tiles).map(([label, t]) => [label, t.visible])), {
-    'Median lead time': 'Median lead time 2.0 h was 2.0 h · same',
-    'First-pass build rate': 'First-pass build rate 80 % was 50 % · better',
+    'Median lead time': 'Median lead time 2 h 00 min was 2 h 00 min · same',
+    'First-pass build rate': 'First-pass build rate 80% was 50% · better',
     'Median review rounds': 'Median review rounds 1.5',
     'Cost per task': 'Cost per task $9.00 was $6.00 · worse',
     Spend: 'Spend $12.50 was $8.00 · worse',
-    'Suite time': 'Suite time 7.5 min',
+    'Suite time': 'Suite time 7 min 30 s',
   });
   for (const [label, t] of Object.entries(tiles)) {
     assert.match(t.html, /<svg class="trend-line"/, `${label} has its six-week line`);
@@ -98,7 +98,7 @@ test('a tile shows only its label, its figure, the change line on the four compa
 
 test('the change line: no previous figure reads no earlier data, muted; a missing current figure reads was and no word', async () => {
   const tiles = tilesOf(await render(readerOf(reportOf({ ...NOW_FIGURES, cost: undefined }, { ...BEFORE, pass: undefined }))));
-  assert.equal(tiles['First-pass build rate'].visible, 'First-pass build rate 80 % no earlier data');
+  assert.equal(tiles['First-pass build rate'].visible, 'First-pass build rate 80% no earlier data');
   assert.match(tiles['First-pass build rate'].html, /<span class="meta">no earlier data<\/span>/, 'muted');
   assert.equal(tiles['Cost per task'].visible, 'Cost per task missing was $6.00');
   assert.match(tiles['Cost per task'].html, /<span class="gap">missing<\/span>/, 'the figure reads missing as before');
@@ -107,7 +107,7 @@ test('the change line: no previous figure reads no earlier data, muted; a missin
 test('the hover title holds the question, sample, finding and six-week caption as plain text; the non-comparing tiles have no finding', async () => {
   const tiles = tilesOf(await render(readerOf(reportOf(NOW_FIGURES, BEFORE))));
   const rate = tiles['First-pass build rate'].title;
-  for (const part of ['Do more pass first time?', 'sample 4', '80 % now, 50 % before · higher, better', 'Six weeks: higher']) {
+  for (const part of ['Do more pass first time?', 'sample 4', '80% now, 50% before · higher, better', 'Six weeks: higher']) {
     assert.ok(rate.includes(part), `the First-pass build rate title holds "${part}": ${rate}`);
   }
   const rounds = tiles['Median review rounds'].title;

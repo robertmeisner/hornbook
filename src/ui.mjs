@@ -179,18 +179,25 @@ async function idle(state) {
 // The paths Tasks owns, which answer while the project's start report still runs (DH-1578).
 const TASK_PATHS = new Set(['tasks', 'task']);
 
-// The start reads a path waits for: none for Tasks, else its project's (every project's, for the Overview of All projects).
+// The projects whose start reads a path waits for: none for Tasks, else its project (every project, for the Overview of
+// All projects), while their start report runs.
 const startsFor = (state, project, parts) => (TASK_PATHS.has(parts[2]) ? [] : parts[0] === 'overview' ? state.projects : [project])
-  .map((p) => state.starting.get(p)).filter(Boolean);
+  .filter((p) => state.starting.has(p));
 
 // DH-1578: every request but Tasks waits for its start reports (startsFor); it is not in flight meanwhile, so the report's
 // move to a newer revision, which waits for no request in flight, does not wait for it. The warm reads do not wait.
+// DH-1641: with `state.startWaitMs` set it waits at most that long; returns the projects still being read.
 async function started(state, project, parts) {
   const pending = startsFor(state, project, parts);
-  if (!pending.length) return;
+  if (!pending.length) return [];
   state.requests -= 1;
   if (!state.requests) for (const resolve of state.idlers.splice(0)) resolve();
-  try { await Promise.all(pending); } finally { state.requests += 1; }
+  let timer;
+  try {
+    const reads = Promise.all(pending.map((p) => state.starting.get(p)));
+    await (state.startWaitMs === undefined ? reads : Promise.race([reads, new Promise((resolve) => { timer = setTimeout(resolve, state.startWaitMs); })]));
+  } finally { clearTimeout(timer); state.requests += 1; }
+  return pending.filter((p) => state.starting.has(p));
 }
 
 // The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
@@ -286,7 +293,14 @@ function handler(state) {
         const keep = ['links=1', q.get('show') === 'all' && 'done=all', q.get('focus') && `task=${encodeURIComponent(q.get('focus'))}`].filter(Boolean);
         return redirect(`/p/${encodeURIComponent(project.key)}/tasks?${keep.join('&')}`);
       }
-      await started(state, project, parts);
+      const loading = await started(state, project, parts);
+      // DH-1641: a page whose projects are still being read answers at once with a page naming them that reloads itself.
+      if (loading.length) {
+        const names = loading.map((p) => escapeHtml(p.name)).join(', ');
+        const body = `<meta http-equiv="refresh" content="5"><h1>Reading your projects</h1><p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and shows the page once they are read.</p>`;
+        const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
+        return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], body, frameOf(state, running, all)), method);
+      }
       // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console;
       // it counts the page's project, or every named one on All projects (DH-1604).
       const running = runningCount(all ? state.projects : [project], state.ownRuns);
@@ -324,7 +338,7 @@ export async function openUi(named = [], options = {}) {
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, runList, runRead,
-    restart = null, updateCheck = {}, updateMs = 60000,
+    restart = null, updateCheck = {}, updateMs = 60000, startWaitMs,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -363,7 +377,7 @@ export async function openUi(named = [], options = {}) {
   const release = { at: now().getTime(), id: startRelease };
   // DH-1600: the Updates on GitHub check, started only by its own timer below, with its own run-list reader bounded at 30 s.
   const updates = updateChecker({ runs: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: LIST_MS }), now: () => now().getTime(), signal: reads.signal, ...updateCheck });
-  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), runState: runStateReader({ read: runRead, now: () => now().getTime() }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf };
+  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), runState: runStateReader({ read: runRead, now: () => now().getTime() }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   const started = [];
   // A console the page started is kept apart from the boards: a restart leaves it running (DH-1599).
   const consoles = [];

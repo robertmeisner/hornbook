@@ -17,6 +17,23 @@ const KINDS = [['parent', 'Parent and child'], ['dependency', 'Depends on / bloc
 const END = (i) => 22 + (i % 6) * 13;
 
 const cut = (text, max = LINE) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+// DH-1842: up to two lines of at most LINE characters broken at a word; a word longer than a line is cut there, and
+// text left after the second line ends it with "…".
+function wrap(text) {
+  const lines = [];
+  let rest = text.trim().replace(/\s+/g, ' ');
+  while (rest && lines.length < 2) {
+    const at = rest.length <= LINE ? rest.length : rest.lastIndexOf(' ', LINE);
+    const end = at > 0 ? at : LINE;
+    lines.push(rest.slice(0, end));
+    rest = rest.slice(end).trimStart();
+  }
+  if (rest) {
+    const last = lines[1], space = last.lastIndexOf(' ', LINE - 1);
+    lines[1] = `${last.length < LINE ? last : last.slice(0, space > 0 ? space : LINE - 1)}…`;
+  }
+  return lines;
+}
 
 // The nodes and edges `show` and `focus` keep, with the link targets that are not on the ledger named. `tasks` are list
 // rows; an edge runs from the task that records the link: child to parent, dependent to dependency, referrer to target.
@@ -65,17 +82,18 @@ export function connections(tasks, { show = null, focus = null, finished = false
   };
 }
 
-// One node: an anchor to the task's stable address whose accessible name is the id and full title.
+// One node: an anchor to the task's stable address whose accessible name is the id and full title. DH-1842: its column
+// names its stage, so the card does not; the run state sits at the right end of the id line.
 function node(link, t, run, x, y) {
   const name = `${t.id}: ${t.title ?? ''}`;
   const condition = [t.condition ? String(t.condition).toLowerCase() : '', t.claimant ? `claimed by ${t.claimant}` : ''].filter(Boolean).join(' · ');
   const runText = run === null ? 'run state unavailable' : RUN[run.get(t.id)] ?? '';
   return `<a class="node" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-stage="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
     + `<rect class="node-box" width="${W}" height="${H}" rx="10"/><rect class="node-mark" width="4" height="${H}" rx="2"/>`
-    + `<text class="node-id" x="14" y="21">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="21" text-anchor="end">${esc(t.stage)}</text>`
-    + `<text class="node-title" x="14" y="43">${esc(cut(t.title ?? ''))}</text>`
-    + (condition ? `<text class="node-condition" x="14" y="64">${esc(cut(condition))}</text>` : '')
-    + (runText ? `<text class="node-run" x="14" y="84">${esc(runText)}</text>` : '')
+    + `<text class="node-id" x="14" y="21">${esc(t.id)}</text>`
+    + (runText ? `<text class="node-run" x="${W - 12}" y="21" text-anchor="end">${esc(runText)}</text>` : '')
+    + wrap(t.title ?? '').map((line, i) => `<text class="node-title" x="14" y="${43 + i * 16}">${esc(line)}</text>`).join('')
+    + (condition ? `<text class="node-condition" x="14" y="80">${esc(cut(condition))}</text>` : '')
     + '</a>';
 }
 
@@ -395,10 +413,10 @@ export const LINKS_STYLE = `
 .conn-graph text{fill:var(--text);font-size:12px}
 .conn-graph .column-head{fill:var(--muted);font-size:12px;font-weight:650;letter-spacing:.06em}
 .node-box{fill:var(--panel);stroke:var(--line)}
-.node-mark,.node-stage{fill:var(--dot)}
+.node-mark{fill:var(--dot)}
 .conn-graph .node-id{font-weight:700}
 .conn-graph .node-stage{font-size:12px;font-weight:650;letter-spacing:.04em}
-.conn-graph .node-condition{fill:var(--warn)}
+.conn-graph .node-condition{fill:var(--muted)}
 .conn-graph .node-run{fill:var(--accent);font-weight:600}
 .node:hover .node-box,.node:focus-visible .node-box{stroke:var(--accent);stroke-width:2}
 .conn-graph .node,.conn-graph .edge{transition:opacity .15s}
@@ -422,9 +440,9 @@ export const LINKS_STYLE = `
 .conn-open{font-weight:600;color:var(--accent)}
 .edge path,.conn-legend line{fill:none;stroke-width:1.6}
 .edge-parent path,line.edge-parent{stroke:var(--muted)}
-.edge-dependency path,line.edge-dependency{stroke:var(--warn);stroke-dasharray:7 4}
+.edge-dependency path,line.edge-dependency{stroke:var(--text);stroke-dasharray:7 4}
 .edge-related path,line.edge-related{stroke:var(--accent);stroke-dasharray:2 4}
-.arrow-parent{fill:var(--muted)}.arrow-dependency{fill:var(--warn)}.arrow-related{fill:var(--accent)}
-.conn-graph .edge-end{fill:var(--warn);font-size:12px;display:none}
+.arrow-parent{fill:var(--muted)}.arrow-dependency{fill:var(--text)}.arrow-related{fill:var(--accent)}
+.conn-graph .edge-end{fill:var(--text);font-size:12px;paint-order:stroke;stroke:var(--panel);stroke-width:4;stroke-linejoin:round;display:none}
 .conn-graph.has-selection .edge:not(.faded) .edge-end{display:inline}
 `;

@@ -33,7 +33,11 @@ describe('fetch window', () => {
     const lastFetch = path.join(commonDir(project), 'hb/last-fetch');
     // setup's last write fetched a moment ago.
     assert.ok(Date.now() - Number(fs.readFileSync(lastFetch, 'utf8')) < 30000);
+    // A fresh fetch time before each read that should skip the fetch, so a slow setup on a busy machine cannot outlast the window.
+    const fetchedNow = () => fs.writeFileSync(lastFetch, `${Date.now()}\n`);
+    fetchedNow();
     assert.equal(fetches(project, ['list', '--json'], '30'), 0);
+    fetchedNow();
     assert.equal(fetches(project, ['status', 'DH-1', '--json'], ''), 0);
     assert.equal(fetches(project, ['list', '--json'], '0'), 1);
     assert.equal(fetches(project, ['list', '--json', '--no-fetch'], '0'), 0);

@@ -57,7 +57,7 @@ test('1: an entry last measured on its full 28-day windows is not measured again
 test('2: comparisons settle as works, fails or unclear', () => {
   const fp = (b, a, o) => row('quality.first_pass_builds', b, a, o);
   const ct = (b, a, o) => row('flow.cycle_time', b * HOUR, a * HOUR, o);
-  assert.equal(settle([ct(100, 90), fp(0.5, 0.5)], '2026-11-15', 7).status, 'works');
+  assert.equal(settle([ct(100, 90), fp(0.5, 0.5)], '2026-11-15', 7).status, 'unclear');
   assert.equal(settle([fp(0.5, 0.45)], '2026-11-15', 7).status, 'fails');
   const two = settle([fp(0.5, 0.6, { cohort: 'hornbook-task.implement=claude/opus high' }), fp(0.5, 0.4, { cohort: 'hornbook-task.implement=codex/gpt high' })], '2026-11-15', 7);
   assert.equal(two.status, 'unclear');
@@ -66,6 +66,19 @@ test('2: comparisons settle as works, fails or unclear', () => {
   assert.deepEqual([few.status, few.line], ['unclear', 'review 2026-11-15: first-pass rate n/a; cycle time n/a (7 days each side)']);
   // A rate's sample is the builds it stands on (eligibleCount), not its passes.
   assert.equal(settle([fp(0.2, 0.1, { n: 1, eligible: 10 })], '2026-11-15', 7).status, 'fails');
+});
+
+test('cycle time alone settles nothing', () => {
+  // DH-1874: cycle time moves with how much work is in flight, so a slower period must not fail an option.
+  const r = settle([row('flow.cycle_time', 10 * HOUR, 15 * HOUR)], '2026-12-11', 14);
+  assert.equal(r.status, 'unclear');
+  assert.equal(r.line, 'review 2026-12-11: first-pass rate n/a; cycle time 10.0h -> 15.0h (14 days each side)');
+});
+
+test('first-pass rate settles beside cycle time', () => {
+  const ct = (b, a) => row('flow.cycle_time', b * HOUR, a * HOUR);
+  assert.equal(settle([row('quality.first_pass_builds', 0.5, 0.4), ct(10, 7)], '2026-12-11', 14).status, 'fails');
+  assert.equal(settle([row('quality.first_pass_builds', 0.5, 0.6), ct(10, 13)], '2026-12-11', 14).status, 'works');
 });
 
 test('3: a new drop files one improvement, and a later drop of the same entry files nothing more', () => {
@@ -86,7 +99,7 @@ test('3: a new drop files one improvement, and a later drop of the same entry fi
 
 test('4: a new drop naming a hornbook workflow writes one public draft outside hb; in hb it files an improvement', () => {
   const option = 'Send docs tasks through hornbook-fast instead';
-  const worse = report(row('flow.cycle_time', 20 * HOUR, 40 * HOUR));
+  const worse = report(row('quality.first_pass_builds', 0.8, 0.4), row('flow.cycle_time', 20 * HOUR, 40 * HOUR));
   const p = fresh();
   add(p, option, ['--date', '2026-11-01']);
   // As an installed project has it: the state folder's .gitignore ignores upstream/, where drafts go.
@@ -97,7 +110,7 @@ test('4: a new drop naming a hornbook workflow writes one public draft outside h
   const draft = statePath(p.project, 'upstream', 'optimisation-O1.md');
   const text = fs.readFileSync(draft, 'utf8');
   assert.match(text, /^# hornbook-fast: an experiment with it made delivery worse$/m);
-  assert.match(text, /^first-pass rate not measured; cycle time 20\.0h -> 40\.0h \(14 days each side\)$/m);
+  assert.match(text, /^first-pass rate 0\.80 -> 0\.40; cycle time 20\.0h -> 40\.0h \(14 days each side\)$/m);
   assert.equal(checkPublic({ change: text }).public, true);
   assert.deepEqual([r.counts.draftsWritten, r.counts.improvementsFiled], [1, 0]);
   assert.equal(r.needsCoordinator.length, 1);
@@ -110,6 +123,17 @@ test('4: a new drop naming a hornbook workflow writes one public draft outside h
   assert.equal(gitStatus(own.project), ownClean);
   assert.deepEqual([mine.counts.draftsWritten, mine.counts.improvementsFiled, mine.needsCoordinator.length], [0, 1, 0]);
   assert.equal(fs.existsSync(statePath(own.project, 'upstream', 'optimisation-O1.md')), false);
+});
+
+test('the records are read once per review', (t) => {
+  // DH-1878: the default comparison measured every due entry on its own read of the project's records (358 s each here).
+  const p = fresh();
+  for (const option of ['Batch the builds', 'Cut suite time', 'Run fewer reviews']) add(p, option, ['--date', '2026-11-01']);
+  const journal = statePath(p.project, 'runs.jsonl');
+  const read = t.mock.method(fs, 'readFileSync');
+  const r = review(p, { now: at('2026-11-15T12:00:00Z') });
+  assert.deepEqual(r.entries.map((e) => [e.id, e.status]), [['O1', 'unclear'], ['O2', 'unclear'], ['O3', 'unclear']]);
+  assert.equal(read.mock.calls.filter((c) => c.arguments[0] === journal).length, 1);
 });
 
 test('hb help optimise names the review command', () => {

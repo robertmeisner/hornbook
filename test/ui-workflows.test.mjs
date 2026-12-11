@@ -140,7 +140,7 @@ test('runs table: one row per active run and journal row, with the mockup column
   assert.ok(row(ID(51)).includes(RUNNING));
   assert.ok(row(ID(52)).includes(SIGN('paused', 'Paused')));
   assert.ok(row(ID(53)).includes(SIGN('failed', 'Blocked')));
-  assert.deepEqual(cells(ID(53)).slice(6), ['1,500', '$0.5000'], 'a record\'s input plus output and its cost');
+  assert.deepEqual(cells(ID(53)).slice(6), ['<span title="1,500 tokens">1.5k</span>', '$0.50'], 'a record\'s input plus output and its cost');
   assert.deepEqual(cells(ID(54)).slice(6), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
   assert.ok(!/Settled<|Hornbook verdict<|Reported USD|Archon status</.test(head), 'the old columns are gone');
 });
@@ -159,7 +159,8 @@ test('live signs: a running run shows a pulsing dot beside Running and a countin
   assert.ok(!row(ID(54)).includes('sign-running') && !row(ID(54)).includes('ticking'), 'a passed run has no pulsing sign and no counting clock');
 });
 
-test('run page: no list of other runs, a panel with its facts and proportional step timing bars', async (t) => {
+// DH-1838: the run panel stands beside the Workflows list only; a run's page opens with its header card.
+test('run page: no list of other runs and no run panel; the list panel has its facts and proportional step timing bars', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(60), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
   s.add(run, eventsFor({
@@ -173,7 +174,9 @@ test('run page: no list of other runs, a panel with its facts and proportional s
   // DH-1473: the run page holds no runs table and no Runs section; the breadcrumb leads back to the list.
   assert.ok(!body.includes('<tr data-run=') && !body.includes('class="runs-section"'), 'no list of the 26 other runs');
   assert.ok(body.includes('<p class="crumb"><a href="/p/shop/workflows">Workflows</a>'), 'the breadcrumb link to Workflows stays');
-  const panel = body.slice(body.indexOf('<aside class="run-panel"')).split('</aside>')[0];
+  assert.ok(!body.includes('<aside class="run-panel"'), 'no run panel on the run page');
+  const list = await page(s.url, '/p/shop/workflows');
+  const panel = list.slice(list.indexOf(`<aside class="run-panel" data-panel="${ID(60)}"`)).split('</aside>')[0];
   for (const [k, v] of [['Workflow', 'hornbook-task'], ['Current step', 'review-r2'], ['Elapsed', `<time class="ticking" datetime="${iso(0)}">12 min 00 s</time>`], ['Verdict', RUNNING]]) {
     assert.ok(panel.includes(`<dt>${k}</dt><dd>${v}</dd>`), `the panel names ${k}`);
   }
@@ -184,7 +187,7 @@ test('run page: no list of other runs, a panel with its facts and proportional s
   assert.equal(width('provenance'), 0.4);
   const old = await page(s.url, `/p/shop/workflows/run/${ID(95)}`);
   assert.ok(!old.includes('<tr data-run=') && !old.includes('class="runs-section"'), 'a run outside the newest 25 has no runs table either');
-  assert.ok(old.includes(`<dt>Verdict</dt><dd>${SIGN('done', 'Passed')}</dd>`), 'its panel still names its verdict');
+  assert.ok(old.includes(`<h1>hornbook-task ${SIGN('done', 'Passed')}</h1>`), 'its title still names its verdict');
   assert.equal((await get(`${s.url}p/shop/workflows/run/${ID(99)}`)).status, 404, 'an unknown run still answers 404');
 });
 
@@ -196,8 +199,8 @@ test('step timings: a 28-step run with 17 skipped steps lists 11 timings and one
   s.add(runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: ids }),
     eventsFor(Object.fromEntries(ids.map((id, i) => [id, i < 11 ? { state: 'completed', ms: MIN, ...claude } : { state: 'skipped' }]))), def);
   writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }]);
-  const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}`);
-  const panel = body.slice(body.indexOf('<aside class="run-panel"')).split('</aside>')[0];
+  const body = await page(s.url, '/p/shop/workflows');
+  const panel = body.slice(body.indexOf(`<aside class="run-panel" data-panel="${ID(61)}"`)).split('</aside>')[0];
   assert.deepEqual([...panel.matchAll(/<li data-step="([^"]+)"/g)].map((m) => m[1]), ids.slice(0, 11), 'one timing per step that ran');
   const fold = panel.match(/<details class="t-skipped"><summary>17 skipped<\/summary>([\s\S]*?)<\/details>/g) ?? [];
   assert.equal(fold.length, 1, 'one closed skipped fold');
@@ -275,7 +278,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w kind-ai sign-failed hot"/, 'the failing step is highlighted');
   assert.match(hover(barOf(chart, 'synthesis-r3')), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
   const grill = barOf(chart, 'grill-structure-r2');
-  assert.equal(hover(grill), 'duration 1 min 00 s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
+  assert.equal(hover(grill), 'duration 1 min 00 s · cost $0.12 · AI step, gpt-6.2-sol-resolved');
   assert.match(grill, /<span class="dur">1 min 00 s<\/span>/, 'the bar shows its duration');
   // DH-1425: on the run page a bar opens the step's card, and the card links its transcript in Archon, in a new tab.
   // DH-1794: the card is on the page, so the link names it and loads nothing.
@@ -314,7 +317,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   assert.match(chart, /<p class="muted round-skip" data-round="3">Round 3 skipped, not needed \(2 steps not drawn\)<\/p>/, 'round 3, all skipped, is one line with no band');
   assert.match(chart, /<div class="cycle pos w" data-cycle="rounds"[^>]*>rounds · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
   assert.match(barOf(chart, 'verify'), /class="shield"/, 'a gate has the shield icon');
-  assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.4321 · AI step, sonnet-resolved');
+  assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.43 · AI step, sonnet-resolved');
   assert.equal(hover(barOf(chart, 'fix-r2')), 'duration 0 s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(barOf(chart, 'fix-r2')).includes('output =='), 'the raw skip condition is not in the bar');
   assert.ok(markIds(chart).some(([id]) => id === 'provenance'), 'a completed script step that is no gate is a mark in the chart (DH-1793)');
@@ -331,21 +334,22 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   }
 });
 
-// DH-1316: one plain line under the heading says what the run is for and where it stands.
+// DH-1316: one plain line under the heading says what the run is for; DH-1838: the title's badge says where it stands.
 const whyStopped = (body) => (body.match(/<section class="run-outcome-box[^"]*"[\s\S]*?<dt>Why it stopped<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '').replace(/<[^>]+>/g, '');
 const summaryLine = (body) => {
-  const all = [...body.matchAll(/<p class="run-summary">([^<]*)<\/p>/g)];
+  const all = [...body.matchAll(/<p class="run-summary">([\s\S]*?)<\/p>/g)];
   assert.equal(all.length, 1, 'the page holds one summary line');
-  return { text: all[0][1], at: all[0].index };
+  return { text: all[0][1].replace(/<[^>]+>/g, ''), at: all[0].index };
 };
 
-test('run summary: a build run opens with its noun, task, verdict, round and steps done; its step bars say what kind of step they are', async (t) => {
+test('run summary: a settled build run opens with its noun, task and round, its verdict in the title; its step bars say what kind of step they are', async (t) => {
   const s = await start(t);
   s.add(runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS }), buildEvents(), buildDef);
   writeJournal(s.dir, s.b, [buildRow({ task: 'DH-1308' })]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
   const line = summaryLine(body);
-  assert.equal(line.text, 'Build of DH-1308: passed · round 2 · 7 of 10 steps done');
+  assert.equal(line.text, 'Build of DH-1308 · round 2', 'a settled run drops its steps done and its verdict (DH-1838)');
+  assert.ok(body.includes(`<h1>hornbook-task ${SIGN('done', 'Passed')}</h1>`), 'the verdict is the title badge');
   assert.ok(line.at < body.indexOf('<section class="graph-section">'), 'the summary line comes before the step graph');
   // DH-1424: a bar's title holds the kind sentence the step card's details held, after its duration and cost.
   const about = (node) => hover(barOf(body, node))?.split(' · ').slice(2).join(' · ') ?? null;
@@ -374,9 +378,12 @@ test('run summary: a failed, a waiting, an unknown workflow and a journal-only r
   // DH-1739: the summary names the failed step; its reason moved to the outcome block's "Why it stopped".
   assert.ok((await text(ID(5))).endsWith('failed at synthesis-r3'), 'a failed run names its failed step');
   assert.match(whyStopped(await page(s.url, `/p/shop/workflows/run/${ID(5)}`)), /failed at synthesis-r3: GATE FAILED: the proposal named no acceptance criteria/, 'the outcome block gives the reason');
-  assert.ok((await text(ID(6))).includes('waiting for an answer at synthesis-r3'), 'a waiting run names the step that waits');
+  // DH-1838: the step that waits is named on the card's paused line, not in the summary.
+  const waiting = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
+  assert.ok(!summaryLine(waiting).text.includes('synthesis-r3'), 'the summary does not name the waiting step');
+  assert.match(waiting, /<p class="outcome-paused">[^]*?waiting for an answer at synthesis-r3<\/p>/, 'the paused line names the step that waits');
   assert.ok((await text(ID(8))).startsWith(`fixture-flow of ${ID(8).slice(0, 8)}`), 'an unknown workflow keeps its name, a run with no task its short id');
-  assert.equal(await text(ID(9)), 'Build of DH-1: passed', 'a run Archon does not list shows its noun, task and verdict only');
+  assert.equal(await text(ID(9)), 'Build of DH-1', 'a run Archon does not list shows its noun and task only (its verdict is the title badge)');
 });
 
 test('bookkeeping: completed and skipped script steps that are no gate are marks in the chart; a gate, an agent and a failed script step are bars', async (t) => {
@@ -415,17 +422,21 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   assert.ok(!graph.includes('Show all steps'));
 });
 
-// DH-1425: the run header leads the graph section, a bar opens its step's card, and the selected bar is marked.
+// DH-1838: the header card leads the page with the run's time and where it went, before the step graph (it replaced
+// DH-1425's run header in the graph section); a bar opens its step's card, and the selected bar is marked.
 test('run page cards', async (t) => {
   const s = await start(t);
   s.add(runObject({ id: ID(7), status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 20 * MIN, nodeIds: NODE_IDS }), buildEvents(), buildDef);
   writeJournal(s.dir, s.b, [buildRow()]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(7)}`);
-  const [section, header, chart] = ['<section class="graph-section">', '<div class="run-header">', '<div class="flow">'].map((m) => body.indexOf(m));
-  assert.ok(section >= 0 && section < header && header < chart, 'the header sits in the graph section, before the chart');
-  assert.ok(visible(body.slice(header)).trim().startsWith('settled in round 2'), 'it leads with the outcome');
-  assert.match(visible(body.slice(header, chart)).replace(/\s+/g, ' '), /Wall time 20 min 00 s/, 'with the recorded wall time');
-  assert.ok(body.slice(section, chart).includes('Where the time went'), 'the time block is in the graph section');
+  const [header, section, chart] = ['id="outcome"', '<section class="graph-section">', '<div class="flow">'].map((m) => body.indexOf(m));
+  assert.ok(header >= 0 && header < section && section < chart, 'the header card comes before the graph section and its chart');
+  assert.ok(!body.includes('<div class="run-header">'), 'no run header in the graph section');
+  const top = body.slice(header, section);
+  assert.match(visible(top).replace(/\s+/g, ' '), /round 2/, 'it names the round');
+  assert.match(visible(top).replace(/\s+/g, ' '), /took 20 min 00 s/, 'with the recorded time taken');
+  assert.ok(top.includes('Where the time went'), 'the time block is in the header card');
+  assert.ok(!body.slice(section, chart).includes('Where the time went'), 'and not in the graph section');
   const href = `/p/shop/workflows/run/${ID(7)}?step=review-r1`;
   // DH-1794: a bar links its card on the page; an old ?step= address still opens that card and marks its bar.
   assert.ok(barOf(body, 'review-r1').includes('href="#card-review-r1"'), 'a step bar links its card');
@@ -438,15 +449,16 @@ test('run page cards', async (t) => {
   assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
-test('run page order: the run panel leads, the chart follows at full width, the step cards sit in the pinned panel and no runs table follows (DH-1473, DH-1584, DH-1794); the list page keeps the table first', async (t) => {
+test('run page order: the header card leads, the chart follows at full width, the step cards sit in the pinned panel and no runs table follows (DH-1473, DH-1584, DH-1794, DH-1838); the list page keeps the table first', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
   s.add(run, eventsFor({ provenance: { state: 'completed', ms: 1000 }, implement: { state: 'running', ms: 0, ...claude } }), buildDef);
   writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }, ...[62, 63, 64].map((n, i) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }))]);
   const where = (body, ...marks) => marks.map((m) => { const at = body.indexOf(m); assert.ok(at >= 0, `the page has ${m}`); return at; });
   const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}?step=implement`);
-  const [panel, chart, cards] = where(body, '<aside class="run-panel"', '<div class="flow"', '<div class="step-panel">');
-  assert.ok(panel < chart, 'the run panel comes before the chart');
+  const [header, chart, cards] = where(body, 'id="outcome"', '<div class="flow"', '<div class="step-panel">');
+  assert.ok(header < chart, 'the header card comes before the chart');
+  assert.ok(!body.includes('<aside class="run-panel"'), 'the run page has no run panel');
   assert.ok(chart < cards && !body.slice(0, cards).includes('<aside class="step-card"'), 'the step cards follow it, in the pinned panel, not above the chart');
   assert.ok(!body.includes('<table class="runs run-list"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
   const list = await page(s.url, '/p/shop/workflows');
@@ -603,7 +615,7 @@ test('no console running: no console line, the recorded history stays, no warnin
   assert.ok(body.includes(`data-run="${ID(1)}"`), 'the journal run row is listed');
   assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
-  assert.match(run, /Verdict Passed/, 'the recorded verdict stays');
+  assert.ok(run.includes(`${SIGN('done', 'Passed')}</h1>`), 'the recorded verdict stays, as the title badge (DH-1838)');
   const graph = /<section class="graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
   assert.match(graph, /<h2>Step graph<\/h2>/, 'the step graph section is drawn');
   assert.ok(!run.includes('no step graph is drawn') && !run.includes('class="muted idle"'), 'no console line in place of the graph');
@@ -785,14 +797,16 @@ test('recorded build, no console', async (t) => {
       assert.match(bar, new RegExp(`data-state="${x.state}"`), `${n} has its recorded status`);
       if (x.ms) assert.equal(fact(bar, 'duration'), duration(x.ms), `${n} has its recorded duration`);
       if (!x.model) continue;
-      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(4)}`, `${n} has its cost`);
+      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(2)}`, `${n} has its cost`);
       if (n !== 'implement') assert.ok(hover(bar).includes(`AI step, claude-${x.model}-5-5`), `${n} names its model`);
     }
     assert.match(barOf(body, 'verify'), /class="shield"/, 'a recorded gate has its shield');
     assert.match(hover(barOf(body, 'fix-r2')), /AI step · skipped$/, 'a skipped recorded step says so on hover');
     assert.ok(!body.includes('no step graph is drawn') && !body.includes('No step timings'), 'no missing-graph line');
     assert.ok(!body.includes('step graph is unavailable'));
-    assert.match(body, /<li data-step="implement">/, 'the panel has a timing bar per step');
+    // DH-1838: the run page has no run panel; its header card says where the time went, the bars each step's time.
+    assert.ok(!body.includes('<aside class="run-panel"'), 'no run panel on the run page');
+    assert.ok(body.slice(body.indexOf('id="outcome"'), body.indexOf('<section class="graph-section">')).includes('Where the time went'), 'the header card has the time block');
     if (!consoleUp) assert.equal(s.stub.requests.length, 0, 'no console is read');
   }
 });

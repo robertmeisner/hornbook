@@ -19,7 +19,8 @@ import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
-import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderRunHeader, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
+import { percent, tokens as tokenCount } from './ui-numbers.mjs';
+import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100, measured: 9 };
@@ -403,10 +404,11 @@ const settledRows = (rows, liveById) => rows.map((r) => settledRow(r, liveById.g
 // Tokens and Cost.
 function runsTable(project, rows, selected, now) {
   if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
-  const cell = (v, r, why, show) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : esc(show(v)));
+  // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
+  const cell = (v, r, why, html) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : html(v));
   const headers = [...RUN_HEADERS, 'Tokens', 'Cost'];
   const tr = (r) => `<tr data-run="${esc(r.run)}" data-key="run:${esc(r.run)}"${r.run === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
-<td class="num">${cell(r.tokens, r, 'no token count was recorded', number)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', money)}</td></tr>`;
+<td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td></tr>`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
   return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.findIndex((r) => r.run === selected) >= FOLD_AT });
 }
@@ -479,18 +481,16 @@ function liveNote(ctx, live, own) {
 function split(table, panel, graph) {
   return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
 }
-// A run page: its panel (and the line naming a `?step=` the run does not hold) in one wrapping row, then the step graph at
-// full width; no list of other runs (DH-1473, DH-1584). The step cards sit in the graph's pinned panel (DH-1794).
-const runTop = (panel, card, graph) => `<div class="run-top">${panel}${card}</div>${graph}`;
 // The run's step graph as the lane chart (DH-1424), its bookkeeping steps small marks in place (DH-1793). On a run
-// page (`page`, DH-1425) the run header and time block lead it and a bar opens its step's card in the pinned panel on the
-// same page (DH-1794).
+// page (`page`) a bar opens its step's card in the pinned panel on the same page (DH-1794); its run facts are the header
+// card's (DH-1838), so the Archon lifecycle line is drawn here on the list page only.
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
-  return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${page ? `${renderRunHeader(summary.graph, { wallMs: page.wallMs })}${renderTimeBlock(summary.graph)}` : ''}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
+  return `<section class="graph-section"><h2>Step graph</h2>${howLink(project.key, 'workflows', 'the-step-graph')}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
 ${page ? renderStepPanel(summary.graph, { ...links, current: page.step }) : ''}
-${drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : ''}</section>`;
+${!page ? lifecycle(drawn) : ''}</section>`;
 }
+const lifecycle = (drawn) => (drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : '');
 
 // DH-1400: the list page pages and filters the journal's verdict rows by the journal's own fields (its launch row's task,
 // its workflow, its verdict), so only the shown page's run records are read. An invalid value is ignored.
@@ -547,7 +547,7 @@ function todayStrip(journal, readRecord, ctx) {
   const runs = (n) => `${number(n)} run${n === 1 ? '' : 's'}`;
   const figure = ({ value, count }, show, label, why) => `<li><b>${value === null ? dash(why) : esc(show(value))}</b> ${label}${count ? ` <span class="muted">· ${runs(count)}</span>` : ''}</li>`;
   const passed = today.filter((v) => v.verdict === 'passed').length;
-  return `<ul class="today" aria-label="Today"><li><b>${runs(today.length)}</b> today</li><li><b>${Math.round((100 * passed) / today.length)}%</b> passed</li>
+  return `<ul class="today" aria-label="Today"><li><b>${runs(today.length)}</b> today</li><li><b>${percent((100 * passed) / today.length)}</b> passed</li>
 ${figure(middle(read.map((r) => r.durationMs)), duration, 'median time', 'no run settled today recorded its start and end time')}${figure(middle(read.map((r) => r.usd)), money, 'median cost', 'no run settled today recorded a cost')}</ul>`;
 }
 // The range line with Previous and Next links that keep the filters, or, past the last page, an empty line with page 1.
@@ -626,20 +626,29 @@ const roundChips = (project, row, summary) => (row?.artifacts && summary
 // The shipped workflows as a person names them; any other workflow keeps its own name.
 export const NOUN = { 'hornbook-task': 'Build', 'hornbook-groom': 'Groom', 'hornbook-recheck': 'Recheck', 'hornbook-adjudicate': 'Adjudication', 'hornbook-integrate': 'Landing', 'hornbook-selftest': 'Self-test' };
 
-// One line on what the run is for and where it stands (DH-1316): the verdict, then from a read step graph its round, the
-// steps done and the step that failed, waits or runs. With no graph read, the noun, task and verdict alone. The failed
-// step's reason is the outcome block's `Why it stopped` (DH-1739).
-function runSummary({ workflow, task, verdict, summary }) {
-  const head = `${NOUN[workflow] ?? workflow} of ${task}: ${verdict ?? 'no verdict recorded'}`;
+// One line on what the run is for (DH-1316, DH-1838): its noun and task as a link, then from a read step graph its round,
+// for a run in progress its steps done, and the step that failed. The state is the title's badge, the running or waiting
+// step Now and next's, and the failed step's reason the card's `Why it stopped` (DH-1739).
+function runSummary(project, { workflow, task, id, going, summary }) {
+  const head = `${esc(NOUN[workflow] ?? workflow)} of ${task ? taskLink(project, task) : esc(id.slice(0, 8))}`;
   const nodes = summary && !summary.unread ? summary.graph.nodes : [];
   if (!nodes.length) return head;
   const round = Math.max(0, ...nodes.filter((n) => n.round !== null && !['skipped', 'pending'].includes(n.state)).map((n) => n.round));
   const failed = nodes.find((n) => n.state === 'failed');
-  const waiting = nodes.find((n) => n.state === 'waiting');
-  const running = nodes.filter((n) => n.state === 'running').map((n) => n.id);
-  const where = failed ? ` · failed at ${failed.id}` : waiting ? ` · waiting for an answer at ${waiting.id}` : running.length ? ` · running ${running.join(', ')}` : '';
-  return `${head}${round ? ` · round ${round}` : ''} · ${nodes.filter((n) => n.state === 'completed').length} of ${nodes.length} steps done${where}`;
+  return `${head}${round ? ` · round ${round}` : ''}${going ? ` · ${nodes.filter((n) => n.state === 'completed').length} of ${nodes.length} steps done` : ''}${failed ? ` · failed at ${esc(failed.id)}` : ''}`;
 }
+
+// DH-1838: a run's one state word, for its title badge, header card and Now and next: the recorded verdict; else
+// `finishing` once Archon lists it as running, pending, queued or completed and every step read has ended; else Archon's
+// status. A graph that was not read (`nodes` empty) keeps Archon's status.
+const ENDING = new Set(['running', 'pending', 'queued', 'completed']);
+function runStateWord(verdict, status, nodes) {
+  if (verdict) return verdict;
+  if (ENDING.has(status) && nodes.length && nodes.every((n) => !['running', 'waiting', 'pending'].includes(n.state))) return 'finishing';
+  return status ?? null;
+}
+// A finishing run is in progress: it keeps Now and next and is never drawn as stopped.
+const inProgressState = (state) => ACTIVE.has(state) || state === 'finishing';
 
 // DH-1739: a time as its UTC date and minute, the full time on hover.
 const at = (ms) => (ms === null ? dash('no start time recorded') : `<time datetime="${new Date(ms).toISOString()}" title="${new Date(ms).toISOString()}">${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC</time>`);
@@ -661,19 +670,23 @@ function usualLine(spent, usualMs) {
   return `<p class="run-usual${over ? ' over' : ''}"><span class="run-bar" aria-hidden="true"><span style="width:${Math.min(100, (100 * spent) / usualMs).toFixed(1)}%"></span></span>usual ${esc(duration(usualMs))}${over ? ` · <span class="run-over">over usual by ${esc(duration(over))}</span>` : ''}</p>`;
 }
 
-// DH-1739: the run page opens with its outcome: where it stands, when it started and how long it took; a paused run since
-// when and for what; a stopped run why it stopped and what to do next, from its own records (runStop). DH-1684: a run in
-// progress that is not paused shows its steps done, a counting clock and its time against the usual time (`usual`).
-function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, status, summary, row, heading, usual }) {
+// DH-1739, DH-1838: the run page's one header card, under the title whose badge is the run's state: what the run was for,
+// when it started, how long it took and what it cost; a paused run since when and for what; a stopped run why it stopped
+// and what to do next, from its own records (runStop); then where the time went (`wallMs`), and for a run in progress Now
+// and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
+// and its time against the usual time (`usual`).
+function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state, summary, row, heading, usual, wallMs, now }) {
   const nodes = summary?.graph.nodes ?? [];
   const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at);
-  const paused = status === 'paused';
-  const stopped = Boolean(status) && !SETTLED_OK.has(status) && !ACTIVE.has(status);
-  const live = !first && !paused && ACTIVE.has(status) && start !== null;
-  const lead = [first ? `Verdict ${esc(word(first.verdict))}` : status ? esc(word(status)) : 'Hornbook has recorded no verdict for this run', `started ${at(start)}`,
+  const paused = state === 'paused';
+  const going = inProgressState(state);
+  const stopped = Boolean(state) && !SETTLED_OK.has(state) && !going;
+  const live = !first && !paused && going && start !== null;
+  const lead = [state ? null : 'Hornbook has recorded no verdict for this run', `started ${at(start)}`,
     paused ? null : first ? `took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}`
       : start !== null ? `running for ${live ? ticking(start, duration(ctx.now - start)) : esc(duration(ctx.now - start))}` : null,
     first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
+  const task = row?.task ?? first?.task ?? null;
   const waiting = nodes.find((n) => n.state === 'waiting');
   const items = Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
   const what = items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
@@ -681,9 +694,10 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
   const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
   const stop = stopped || paused ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
   const facts = [stopped && ['Why it stopped', stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
-  return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Outcome">
-<p class="run-summary">${esc(runSummary({ workflow: heading, task: row?.task ?? id.slice(0, 8), verdict: status, summary }))}</p>${live ? stepsBar(summary) : ''}
-<p class="lead">${lead}.${first ? ` Task ${taskLink(project, first.task)}.` : ''}</p>${live ? usualLine(ctx.now - start, usual?.durationMs) : ''}${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}</section>`;
+  return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run">
+<p class="run-summary">${runSummary(project, { workflow: heading, task, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
+<p class="lead">${word(lead)}.</p>${live ? usualLine(ctx.now - start, usual?.durationMs) : ''}${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
+${renderTimeBlock(summary?.graph, { wallMs })}${now}</section>`;
 }
 
 // DH-1763: a `workflow get` answer's nodes as the run record's step states (`nodes`) and times (`nodeTimes`) buildGraph reads.
@@ -728,15 +742,17 @@ async function runView(project, ctx, id, q, query) {
   const card = page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
-  const status = first?.verdict ?? found?.status ?? inProgress?.status;
+  const runState = runStateWord(first?.verdict, found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
+  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, journal, readRecord, ctx }) : '';
+  // A finishing run is still in motion, so its badge takes the running sign.
+  const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
-<h1>${esc(heading)}${status ? ` ${sign(status)}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
-${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, status, summary, row, heading, usual })}
-${ACTIVE.has(status) ? nowNext({ id, status, workflow, drawn, summary, journal, readRecord, ctx }) : ''}
+<h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
+${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now })}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
-<details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
-${notes(live)}${runTop(runPanel(project, { title, row: row ?? { run: id, workflow: workflow, verdict: status }, summary }), card, graph)}
+<details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
+${notes(live)}${card}${graph}
 ${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now })}`;
 }
 
@@ -761,7 +777,6 @@ const WORKFLOW_STYLE = `
 .muted{color:var(--muted);font-size:13px;font-weight:500}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
 .runs-main{flex:3 1 560px;min-width:0}
-.run-top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 :is(table.runs,table.workflows){width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
 :is(table.runs,table.workflows) :is(th,td){padding:10px 14px;text-align:left;border-bottom:1px solid var(--glass-line);vertical-align:top}
@@ -825,9 +840,8 @@ table.workflows td{overflow-wrap:normal}
 table.workflows td:first-child,table.workflows td.num{white-space:nowrap}
 table.workflows td:nth-child(2){min-width:260px}.wf-link{font-weight:600}
 .wf-about{margin:0 0 10px;font-size:15px}.wf-usual{color:var(--muted)}
-.run-top>.run-panel{flex-basis:100%;max-width:none}
-.run-top .panel-facts{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:10px 20px}.run-top .panel-facts div{grid-template-columns:minmax(0,1fr);align-content:start;gap:2px}.run-top .panel-facts dt{font-size:13px}
-.run-top .timings{display:block;columns:15rem;column-gap:32px}.run-top .timings li{break-inside:avoid;margin:0 0 8px}
+
+.run-outcome-box .time-block{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}
 @media (prefers-reduced-motion: no-preference){
 table.runs tbody tr:has(.sign-running)::after,.bar .fill.sign-running::after,.run-steps>span::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s var(--ease) infinite}
 :is(.timings,.lane-times) .fill{transform-origin:0 50%;animation:hb-wf-grow 1s var(--ease) both}

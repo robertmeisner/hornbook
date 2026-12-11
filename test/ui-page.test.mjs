@@ -294,7 +294,7 @@ test('the shell carries its Light, Dark and Green palettes, visible focus and si
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--bg:#07060e[^}]*--text:#f4f1ff/, 'with no choice a dark system gets the same Chromatic dark tokens');
   assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#3a1670[;}]/, 'the light brand colour is plum');
   assert.match(css, /:root\[data-theme=dark\]\{[^}]*--brand:#ffc2e6[;}]/, 'Dark takes rose');
-  assert.match(css, /:root\[data-theme=green\]\{[^}]*--bg:#ffffff;[^}]*--accent:#00463c;[^}]*--brand:#e6f5c8;--band:#00463c;/, 'Green on a light system is the deep green with its band');
+  assert.match(css, /:root\[data-theme=green\]\{[^}]*--bg:#f3f6f5;[^}]*--accent:#00463c;[^}]*--brand:#e6f5c8;--band:#00463c;/, 'Green on a light system is the deep green with its band, on an off-white ground (DH-1845)');
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\[data-theme=green\]\{[^}]*--bg:#0b1714;[^}]*--accent:#2bb39a;[^}]*--brand:#c9ec9a;/, 'Green on a dark system is the bright green on green-black');
   assert.match(css, /:root\[data-theme=green\] \.sidebar\{background:var\(--band\)/, 'only Green paints the sidebar band');
   assert.match(body, /<div class="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="auto" aria-pressed="false">Auto<\/button><button type="button" data-theme-choice="light" aria-pressed="false">Light<\/button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark<\/button><button type="button" data-theme-choice="green" aria-pressed="false">Green<\/button><\/div>/, 'the served page offers exactly Auto, Light, Dark and Green');

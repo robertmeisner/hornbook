@@ -65,7 +65,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-row+.task-row::before{content:"";position:absolute;top:0;left:10px;right:10px;border-top:1px solid var(--glass-line)}
 .task-row:hover{background:var(--glass-2)}
 .task-row.selected{background:var(--chroma-soft);box-shadow:inset 3px 0 0 var(--accent)}
-.task-row .task-link{font-weight:650;text-decoration:none}
+.task-row .task-link{font-weight:650}
 .task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:10px}
 .row-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .row-reason{grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}

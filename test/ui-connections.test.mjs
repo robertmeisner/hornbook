@@ -257,7 +257,7 @@ test('every node links its task on the Links layout, the detail links the diagra
   assert.equal((all.match(/the run source is unavailable/g) ?? []).length, 1);
   assert.ok(nodes(all).every((n) => n.run === 'run state unavailable'));
   const css = all.slice(all.indexOf('<style>'), all.indexOf('</style>'));
-  for (const stage of [...STAGES, 'CLOSED']) assert.match(css, new RegExp(`\\[data-stage=${stage}\\]\\{--dot:#[0-9a-f]{6}\\}`), `the shell carries a colour for ${stage}`);
+  for (const stage of [...STAGES, 'CLOSED']) assert.match(css, new RegExp(`\\[data-stage=${stage}\\]\\{--dot:var\\(--stage-${stage.toLowerCase()}\\)\\}`), `the shell carries a colour for ${stage}, from its stage token (DH-1845)`);
   const detail = await at('/p/shop/task/DH-2');
   const back = /<a class="connections-link" href="([^"]+)">/.exec(detail);
   assert.ok(back, 'the task detail links the diagram');

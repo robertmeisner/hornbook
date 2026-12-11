@@ -34,4 +34,10 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 ## Green
 
-Green keeps its flat look: opaque panels, and no backdrop, photos or scroll motion.
+Green keeps its flat look: opaque panels, and no backdrop, photos or scroll motion. Its white panels sit on an off-white page, so the panels stand out from it.
+
+## Readable colours in every theme
+
+- **Stage colours**: each stage (Idea, Refining, Ready, Implementing, Review, Verify, Acceptance, Done, Closed) has its own colour in every theme, dark enough or bright enough to read as small text on the page and on panels.
+- **Links**: task ids in the Tasks list and the Overview table are underlined in every theme, as are other text links in the page content. Nav items, tabs, chips, whole rows and the task id heading a card are not underlined: their shape marks them.
+- **Count badges**: the small number bubbles next to a heading have a fill that shows on the page and on panels.

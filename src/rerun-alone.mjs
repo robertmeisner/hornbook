@@ -30,8 +30,9 @@ export function soloRun(project, run, id, { results, singleTest, cwd, execution,
   let res;
   try { res = runTimed(argv[0], argv.slice(1), { cwd, env: { ...env, HB_TEST_RESULTS: own }, timeout: ms, maxBuffer: 1 << 28 }); } catch (e) { res = { status: null, stdout: '', stderr: String(e.message) }; }
   const durationMs = Math.round(performance.now() - t), bytes = Buffer.from(`${res.stdout}${res.stderr}`), { output } = keepOutput(project, run, bytes);
-  const passed = res.status === 0 && resultsList(own)?.find((x) => x.id === id)?.status === 'passed';
-  return { passed, timedOut: res.status === null, durationMs, output, outputSha256: sha256(bytes) };
+  // listed: the file's own entry in its results list, 'passed' or 'failed', or null when it has none.
+  const listed = resultsList(own)?.find((x) => x.id === id)?.status ?? null, passed = res.status === 0 && listed === 'passed';
+  return { passed, listed, exitCode: res.status, timedOut: res.status === null, durationMs, output, outputSha256: sha256(bytes) };
 }
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's

@@ -11,8 +11,9 @@ const BOTH = PARAGRAPH.replace('one long line', 'one very long line').replace('n
 
 // DH-1 and DH-2 at VERIFY for main. Each adds a file of its own; with `file`, each instead changes other words of the
 // one long line of that file. `third` adds DH-3; `third: 'edits'` has it change other words of that line too. `mark` has
-// DH-2's change bring a conflict marker into the line.
-function build({ file = null, second = COORD, third = false, mark = false } = {}) {
+// DH-2's change bring a conflict marker into the line. `adds` maps a task to files ({ path: text }) its branch adds
+// in place of its src/dh-N/DH-N.txt, so the fixture check passes there only with FAKE_CHECK_PASS.
+function build({ file = null, second = COORD, third = false, mark = false, adds = {} } = {}) {
   const p = setup(third ? 3 : 2);
   const { project } = p;
   if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
@@ -52,6 +53,17 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
       git(project, 'checkout', '-q', '-B', `work-${id}`, `origin/hb/task/${id}`);
       fs.writeFileSync(path.join(project, file), `# Guide\n\n${PARAGRAPH.replace(...edits[id])}\n`);
       git(project, 'commit', '-qam', `${id} changes ${file}`);
+      git(project, 'push', '-q', 'origin', `HEAD:refs/heads/hb/task/${id}`);
+    }
+    if (adds[id]) {
+      git(project, 'fetch', '-q', 'origin');
+      git(project, 'checkout', '-q', '-B', `work-${id}`, `origin/hb/task/${id}`);
+      for (const [f, text] of Object.entries(adds[id])) {
+        fs.mkdirSync(path.dirname(path.join(project, f)), { recursive: true });
+        fs.writeFileSync(path.join(project, f), text);
+      }
+      git(project, 'add', ...Object.keys(adds[id]));
+      git(project, 'commit', '-qm', `${id} adds ${Object.keys(adds[id]).join(' ')}`);
       git(project, 'push', '-q', 'origin', `HEAD:refs/heads/hb/task/${id}`);
     }
     advance(project, id, 'VERIFY');

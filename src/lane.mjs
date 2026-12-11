@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -19,7 +19,7 @@ import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
-import { loadSensitiveLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
+import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
@@ -415,6 +415,19 @@ function tierOf(project, release, tier) {
   } catch { return []; }
 }
 
+// A test file by its base name: x.test.<ext>, x.spec.<ext>, test_x.<ext> or x_test.<ext>, with one extension (DH-1895).
+export const testFileName = (file) => /^(?:.+\.(?:test|spec)|.+_test|test_[^.]+)\.[^.]+$/.test(path.posix.basename(file));
+// The test files each step's own merged patch added or changed that exist in `wt`, in lane order, each once with its task.
+function ownTestFiles(project, steps, wt) {
+  const seen = new Map();
+  for (const s of steps) {
+    for (const f of out(project, 'diff', '--name-only', '--no-renames', '--diff-filter=AM', s.base, s.merge).split('\n')) {
+      if (f && !seen.has(f) && testFileName(f) && fs.existsSync(path.join(wt, f))) seen.set(f, s.task);
+    }
+  }
+  return [...seen].map(([file, task]) => ({ file, task }));
+}
+
 // A lane check's line. It shows the suite's exit, so a check a rerun alone recovered still reads as failed, and a failed
 // one ends with the one-minute load it ran under (DH-1452).
 export const checkLine = (name, r, tier) => {
@@ -425,7 +438,8 @@ export const checkLine = (name, r, tier) => {
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
 // integration run does. A failed check that listed
-// failed test files reruns each alone before the lane fails (DH-1000). The release's quick commands run first (DH-1819),
+// failed test files reruns each alone before the lane fails (DH-1000). The test files the lane's tasks added or changed run
+// alone first (DH-1895), then the release's quick commands (DH-1819),
 // then its afterFix commands (the tests of the changed files, from the lane's first merge base); when one still fails,
 // the later tiers do not run and its record is the lane result (DH-1357).
 export function laneCheck(project) {
@@ -466,7 +480,7 @@ export function laneCheck(project) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false;
+      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false, ownFailed = null;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -535,6 +549,28 @@ export function laneCheck(project) {
         const changed = [];
         // One slot from the first check command through the last (DH-1797); none is taken when the setup failed.
         if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env });
+        // DH-1895: each test file a lane task's own merged patch added or changed runs once alone, under the held slot. A
+        // file its own results list marks failed ends the check; a pass or an unknown verdict is printed only.
+        const own = failure === null && singleTest ? ownTestFiles(project, steps, wt) : [];
+        if (own.length > MAX_ALONE) lines.push(`own test files: ${own.length}, more than ${MAX_ALONE}; none runs alone first`);
+        else if (own.length) {
+          fs.mkdirSync(hostFolder, { recursive: true });
+          const admitted = admittedEnv(slot);
+          for (const { file, task } of own) {
+            const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'own.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
+            const verdict = r.timedOut ? 'unknown' : r.listed ?? 'unknown';
+            lines.push(`own test file ${file} (${task}): ${verdict}, exit ${r.exitCode ?? 'none'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`);
+            if (verdict !== 'failed') continue;
+            records.push(hostCheckRecord({
+              name: 'own tests', command: singleTest.map((x) => (x === '{test}' ? file : x)), candidate, execution, exitCode: r.exitCode || 1, durationMs: r.durationMs,
+              loadAverage: null, outputSha256: r.outputSha256, output: r.output, setup, timing: { id: randomBytes(16).toString('hex'), at: now(), source: 'lane', release, tier: 'own' },
+            }));
+            failure = fs.readFileSync(path.join(project, r.output), 'utf8');
+            ownFailed = file;
+            if (!k && steps.length > 1) bisectOf(file, admitted);
+            break;
+          }
+        }
         // DH-1819: a quick command is printed only when it passes; one equal to its full command is that check, not run twice.
         for (const [name, command] of failure === null ? tierOf(project, release, 'quick').filter(([n, c]) => c !== checks[n]) : []) {
           const r = check(name, command, 'quick');
@@ -571,6 +607,7 @@ export function laneCheck(project) {
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
+      if (ownFailed) lines.push(`the own test file ${ownFailed} failed, so the quick tier, the changed tier and the whole suite did not run`);
       if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
       if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
       // The suspects: the first merge that fails the file run alone (none when it fails at the base), else the tasks whose

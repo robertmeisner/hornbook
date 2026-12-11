@@ -45,9 +45,10 @@ for (const name of ['claude', 'codex']) {
 }
 const started = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8') : '');
 
-// The environment of every hb call: an isolated home, and no Claude config variable unless the case sets one.
+// The environment of every hb call: an isolated home, and no Claude config variable unless the case sets one. Under Bun its
+// transpiler cache is off, since Bun itself would write it under HOME/.bun, which these cases check hb leaves alone.
 const env = (extra = {}) => {
-  const out = { ...process.env, HOME, USERPROFILE: HOME, HB_HOME, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, HB_JEV_LAUNCHER: '' };
+  const out = { ...process.env, HOME, USERPROFILE: HOME, HB_HOME, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, HB_JEV_LAUNCHER: '', BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' };
   for (const key of [HB, 'CLAUDE_CONFIG_DIR', 'HB_ACTOR']) delete out[key];
   return { ...out, ...extra };
 };

@@ -14,7 +14,10 @@ const out = (o) => fs.writeSync(1, JSON.stringify(o));
 const env = { ...process.env };
 delete env.NODE_OPTIONS;
 const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', env, windowsHide: true });
-const node = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', env, windowsHide: true });
+// Archon runs the gate with a Node runtime; under Bun (DH-1911) that is the `node` on PATH, whose version hb under Bun
+// records with its own checks (DH-1119), so a reused gate pass matches the host's contract as it does under Node.
+const NODE = process.versions?.bun ? 'node' : process.execPath;
+const node = (cwd, ...a) => spawnSync(NODE, [GATE, ...a], { cwd, encoding: 'utf8', env, windowsHide: true });
 
 const args = process.argv.slice(2);
 fs.appendFileSync(at('argv.jsonl'), `${JSON.stringify(args)}\n`);

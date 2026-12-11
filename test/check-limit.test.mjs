@@ -844,6 +844,9 @@ async function cleanupCustody(fixture) {
 }
 
 const linuxCustody = { skip: process.platform !== 'linux' && 'Linux custody' };
+// DH-1911: under Bun these cases skip with their cause; they use no stand-in Archon.
+const PRELOAD_UNDER_BUN = process.versions.bun && 'under Bun: the case drives its child through a NODE_OPTIONS preload, which Bun does not read (DH-1912)';
+const preloadCustody = { skip: linuxCustody.skip || PRELOAD_UNDER_BUN };
 
 // The contender reclaims once the leaf is gone. A scan that loses the leaf's exit mid-scan is unverifiable, and the
 // contender then runs without a slot as documented; the slot is then reclaimed by the next check.
@@ -1105,7 +1108,7 @@ test('a scan that loses a listed process cannot establish settled custody', linu
   }
 });
 
-test('a failed supervisor registration bypasses custody without marking the supervisor or check', linuxCustody, async () => {
+test('a failed supervisor registration bypasses custody without marking the supervisor or check', preloadCustody, async () => {
   const { runHostCheck } = await import('../src/integrate.mjs');
   for (const kind of ['gate', 'host', 'gate-unremovable', 'host-unremovable']) {
     const home = heavyHome(`custody-write-${kind}`);
@@ -1275,7 +1278,7 @@ test('a release repeats a scan that lost a process, so churn does not use up its
   } finally { fs.readFileSync = read; }
 });
 
-test('host registration excludes reclaim until its slot update completes', linuxCustody, async () => {
+test('host registration excludes reclaim until its slot update completes', preloadCustody, async () => {
   const home = heavyHome('custody-registration-race');
   const proc = path.join(home, 'proc');
   fs.mkdirSync(proc);
@@ -1372,7 +1375,7 @@ fs.writeFileSync(${JSON.stringify(result)}, JSON.stringify(acquired));`);
   }
 });
 
-test('a version-1 host releases its slot after transient registration and unlink failures', linuxCustody, async () => {
+test('a version-1 host releases its slot after transient registration and unlink failures', preloadCustody, async () => {
   const { runHostCheck } = await import('../src/integrate.mjs');
   const home = heavyHome('host-v1-transient');
   const p = gateProject('host-v1-transient');
@@ -1426,7 +1429,7 @@ function holdSlot(home) {
 }
 const cleanEnv = (env) => Object.fromEntries(Object.entries(env).filter(([k, v]) => v !== undefined && k !== ADMITTED && k !== CUSTODY && k !== WORKERS));
 
-test('the runner takes a slot unless it is named admitted, names its test process admitted, and keeps an outer custody token', async () => {
+test('the runner takes a slot unless it is named admitted, names its test process admitted, and keeps an outer custody token', { skip: process.versions.bun && "under Bun: the case runs the suite runner, which starts Node's test runner (node --test) that Bun's runner does not replace" }, async () => {
   const home = heavyHome('runner');
   const holder = holdSlot(home);
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-runner-'));

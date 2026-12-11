@@ -17,7 +17,7 @@ const freshProject = () => (warmUsed ? deliverProject() : ((warmUsed = true), wa
 
 // DH-1238: deliverProject() throws when the snapshot copy already holds the stand-in, and links it afterwards, so a
 // delivered copy's Archon is the Node executable's own inode wherever the filesystem links (stats only, no 126 MB read).
-test('the stand-in Archon in a delivered copy is the Node executable itself where the filesystem links', () => {
+test('the stand-in Archon in a delivered copy is the Node executable itself where the filesystem links', { skip: process.versions.bun && 'under Bun the stand-in is a launcher file of its own, not a link to the runtime (DH-1911)' }, () => {
   const placed = fs.statSync(path.join(warm.home, '.dev-harness/tools/archon/test', path.basename(process.execPath)));
   const node = fs.statSync(process.execPath);
   if (placed.dev !== node.dev) return; // another filesystem: placeStandIn copied, and its own test covers that fallback

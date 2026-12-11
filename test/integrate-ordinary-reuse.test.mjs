@@ -6,10 +6,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { checksKey } from '../src/archon.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
-import { journal } from './integrate-helpers.mjs';
+import { GATE_NODE, journal } from './integrate-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';
 
-const EXECUTION = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+const EXECUTION = { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
 
 // The integration reused: every journal record names the source run and the host wrote no check log.
 function reused(ctx) {

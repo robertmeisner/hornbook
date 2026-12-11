@@ -202,7 +202,7 @@ test('gate save-review numbers the file by its round and refuses repeats, gaps a
   assert.ok(!fs.existsSync(path.join(fresh.art, 'reviews/02.json')));
 });
 
-test('the gate tests pass inside a node that already has caller variables set', { skip: process.env.HB_NESTED === '1' }, () => {
+test('the gate tests pass inside a node that already has caller variables set', { skip: process.env.HB_NESTED === '1' || (process.versions.bun && "under Bun: the case starts Node's test runner (node --test), which Bun's runner does not replace") }, () => {
   const env = { ...process.env, HB_NESTED: '1', WORKFLOW_ID: 'x', ARCHON_NODE_EXECUTION: '{"runId":"x","path":"verify"}' };
   const res = spawnSync(process.execPath, ['--test', path.join(import.meta.dirname, 'groom-rounds.test.mjs')], { cwd: repoRoot, env, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stdout.slice(-3000));

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, refine, task } from './backlog-helpers.mjs';
 import { useArchon } from './integrate-helpers.mjs';
+import { standInBytes } from './stand-in-binary.mjs';
 import { gateWorkflow, legacyWorkflow, PLATFORM } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -29,9 +30,9 @@ const probe = () => ({
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
-// The stand-in Archon is this node binary; its digest is the same for every case, and hashing the 126 MB file once per
+// The stand-in Archon is this node binary (a launcher under Bun, DH-1911); its digest is the same for every case, and hashing the 126 MB file once per
 // file instead of once per manifest costs less without changing what the lock records.
-const NODE_SHA = sha256(fs.readFileSync(process.execPath));
+const NODE_SHA = sha256(standInBytes());
 // This case checks the private route and the refs each command leaves, not check admission or the stop path, so the
 // checks its delivery runs take the documented test settings: no heavy-check slot and no post-check grace. The
 // product's limits and defaults stay as they are (docs/testing.md, "Time limits on a busy machine").
@@ -227,7 +228,7 @@ test('documented private setup, delivery, activation and landing keep every Horn
   const runs = archon.argv().filter((a) => a[0] === 'run').map((a) => a[1]);
   assert.deepEqual(runs, ['hornbook-task', 'hornbook-integrate']);
   const artifacts = path.join(archon.state, 'arch/artifacts/runs');
-  const provenance = fs.readdirSync(artifacts).map((id) => JSON.parse(fs.readFileSync(path.join(artifacts, id, 'provenance.json'), 'utf8')));
+  const provenance = fs.readdirSync(artifacts).sort().map((id) => JSON.parse(fs.readFileSync(path.join(artifacts, id, 'provenance.json'), 'utf8')));
   assert.deepEqual(provenance.map((p) => [p.workflow, p.release]), [['hornbook-task', release], ['hornbook-integrate', release]]);
   assert.equal(git(s.privateRepo, 'show', 'main:docs/change.md'), 'small change');
   task(s.project, ['accept', ID, '--channel', 'chat: "accepted"'], { as: 'human:robert' });

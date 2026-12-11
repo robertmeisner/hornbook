@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { checksKey } from '../src/archon.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
-import { journal, verifies } from './integrate-helpers.mjs';
+import { GATE_NODE, journal, verifies } from './integrate-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';
 
 const SETUP = [process.execPath, '-e', 'require("fs").appendFileSync(process.env.FAKE_CHECK_COUNTER+".setup","s")'];
@@ -34,7 +34,7 @@ test('missing, changed or failed setup proof is not reused', () => {
   const checks = { test: 'node test', lint: 'node lint' }, tiers = { quick: checks, full: checks, singleTest: ['node', '{test}'] };
   const tree = 'a'.repeat(40), head = 'b'.repeat(40), release = 'r1', setupArgv = ['node', 'setup.js'];
   const key = checksKey(tree, { tier: 'full', contract: tiers }, release);
-  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+  const execution = { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
   const proof = { command: setupArgv, exitCode: 0, timedOut: false, log: '/run/check-setup.log', outputSha256: 'f'.repeat(64) };
   const entry = (name, setup = proof) => ({ name, command: checks[name], exitCode: 0, reused: false, step: 'final-gate', head, tree, key, execution, log: 'readable', ...(setup && { setup }) });
   const record = (setup = proof, other = setup) => ({ run: 'src', verdict: 'passed', provenance: { release }, nodes: { 'final-gate': 'completed' }, outputs: { 'final-gate': `checks key ${key}` }, checks: [entry('test', setup), entry('lint', other)] });

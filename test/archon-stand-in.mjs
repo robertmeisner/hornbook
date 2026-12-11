@@ -2,12 +2,20 @@
 // choose its behaviour (see the comments in each test file). Hangs ignore SIGTERM on purpose. Each started process writes
 // its own pid and start time (DH-174), in the file it writes or the peer message it sends, so a test cleanup can end it
 // by a time the process wrote about itself; hb's supervisor, which loads this shim through NODE_OPTIONS, records itself.
+// Under Bun the stand-in is a launcher (stand-in-binary.mjs) and the supervisor loads it through BUN_OPTIONS (DH-1911).
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // The helper the generated shim imports by default: this folder's own copy, so a caller that names no helper still gets
 // a working import in the --supervise and run branches (A1).
 const HELPER_URL = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+
+// Under Bun, which reads no NODE_OPTIONS, every Bun process this test starts preloads stand-in-supervise.cjs, so hb's run
+// supervisor still loads the shim below and records itself (DH-1911).
+if (process.versions.bun) {
+  const preload = `--preload=${path.join(import.meta.dirname, 'stand-in-supervise.cjs')}`;
+  if (!(process.env.BUN_OPTIONS ?? '').includes(preload)) process.env.BUN_OPTIONS = `${process.env.BUN_OPTIONS ?? ''} ${preload}`.trim();
+}
 
 // The new run id the stand-in gives an adopted run: the fixture run id with its last digit changed, so a test knows it.
 export const standInAdoptedId = (UUID) => `${UUID.slice(0, -1)}${UUID.endsWith('9') ? '8' : '9'}`;

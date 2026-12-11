@@ -6,7 +6,7 @@ import { git, task } from './backlog-helpers.mjs';
 import { checksKey } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
-import { CHECK_LIMIT_SECONDS, COORD, fixture, hb, journal, ROOT, useArchon } from './integrate-helpers.mjs';
+import { CHECK_LIMIT_SECONDS, COORD, fixture, GATE_NODE, hb, journal, ROOT, useArchon } from './integrate-helpers.mjs';
 
 
 export function tierReuse(tier) {
@@ -29,7 +29,7 @@ const tree = git(p.project, 'rev-parse', `${review.head}^{tree}`);
 const key = checksKey(tree, { tier, contract: tiers }, 'test');
 const log = path.join(art, 'check-test.log');
 fs.writeFileSync(log, 'pass');
-fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify([{ name: 'test', command: tiers.full.test, exitCode: 0, reused: true, head: review.head, tree, key, log, execution: { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS } }]));
+fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify([{ name: 'test', command: tiers.full.test, exitCode: 0, reused: true, head: review.head, tree, key, log, execution: { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS } }]));
 const dbFile = path.join(archon.state, 'db.json');
 const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
 db.details[review.run].nodes.find((n) => n.nodeId === 'final-gate').outputPreview = `checks key ${key} reused from verify`;
@@ -65,7 +65,7 @@ const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.sha
 const tiers = JSON.parse(fs.readFileSync(path.join(shared, 'check-tiers.json'), 'utf8'));
 const tree = git(p.project, 'rev-parse', `${review.head}^{tree}`);
 const key = checksKey(tree, { tier: 'full', contract: tiers }, 'test');
-const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS };
+const execution = { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS };
 const log = path.join(art, 'check-test.log');
 fs.writeFileSync(log, 'pass');
 const setupLog = path.join(art, 'check-setup.log');

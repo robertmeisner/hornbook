@@ -11,7 +11,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { commitOnTaskBranch, fixtures, gate, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { placeStandIn } from './stand-in-binary.mjs';
+import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
@@ -182,7 +182,7 @@ describe('hornbook-adjudicate proposal gate', () => {
 
 // The stand-in binary's lock asset, read and hashed once per test file.
 let standin;
-const standinAsset = () => (standin ??= { name: path.basename(process.execPath), sha256: sha(fs.readFileSync(process.execPath)) });
+const standinAsset = () => (standin ??= { name: path.basename(process.execPath), sha256: sha(standInBytes()) });
 
 // A linked node binary stands in for Archon: it prints the run detail and logs its arguments.
 function fakeArchon(p, root, run, prop, subject) {

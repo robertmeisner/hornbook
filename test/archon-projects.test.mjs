@@ -179,7 +179,7 @@ test('a valid run passes and a gate that did not complete still blocks it', () =
   assert.deepEqual(blocked.problems, ['gate done is failed']);
 });
 
-test('temp-root sends ARCHON_HOME into this test folder, also over a value set before, and children inherit it', () => {
+test('temp-root sends ARCHON_HOME into this test folder, also over a value set before, and children inherit it', { skip: process.versions.bun && "under Bun: this case starts Node's test runner (node --test), which Bun's runner does not replace" }, () => {
   const home = path.join(TEST_TMP, 'archon-home');
   assert.equal(process.env.ARCHON_HOME, home);
   const inherited = spawnSync(process.execPath, ['-e', 'process.stdout.write(process.env.ARCHON_HOME)'], { encoding: 'utf8', windowsHide: true });

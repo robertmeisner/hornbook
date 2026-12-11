@@ -10,12 +10,14 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
+import runtimeFakes from './runtime-fakes.cjs';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const CLI = path.join(ROOT, 'bin/hb.mjs');
 export const TMP = fs.mkdtempSync(path.join(TEST_TMP, 'bench-'));
 const DELIM = path.delimiter;
-const NODE_DIR = path.dirname(process.execPath);
+// The fixture tools start with `#!/usr/bin/env node`; under Bun process.execPath is Bun, whose folder holds no node.
+const NODE_DIR = path.dirname(runtimeFakes.nodeProgram());
 // The smallest PATH bench's pre-model checks need: a node for the fixtures and which itself, and nothing that could
 // supply a real claude, python3 or docker first.
 const BASE_PATH = process.platform === 'win32' ? `${NODE_DIR}${DELIM}${process.env.SystemRoot}\\System32` : `${NODE_DIR}${DELIM}/usr/bin${DELIM}/bin`;

@@ -530,6 +530,22 @@ async function assertOverrun(name) {
 
 test('a probe subprocess that overruns is ended and recorded as failed with the limit named, so the probe run returns', () => assertOverrun('overrun'));
 
+test('a probe workflow Archon cannot load is an error naming Archon\'s reason, not a changed finding', async () => {
+  const dir = project('load-failure');
+  const stub = path.join(dir, 'unloadable-archon.mjs');
+  // Archon 0.18.0's answer when the probe workflow names a provider the probe home has not installed.
+  const error = "Workflow 'probe-ignored-keys' failed to load: Provider 'claude' is not installed. Add it with: archon provider add claude\n\nFix the YAML file and try again.";
+  fs.writeFileSync(stub, `if (process.argv.includes('--version')) { console.log('archon 0.18.0'); process.exit(0); }\nconsole.log(${JSON.stringify(JSON.stringify({ ok: false, error }, null, 2))});\nprocess.exit(1);\n`);
+  const ctx = createContext(dir, {
+    env: { ...process.env, HB_TEST_ARCHON: stub, HB_PROBE_ROOT: path.join(TEST_TMP, 'probe-load-failure-root') },
+    now: fixedNow, print: () => {},
+  });
+  const result = await runProbe(probeOf('archon-ignored-keys'), ctx);
+  assert.equal(result.record.result, 'error', JSON.stringify(result.record));
+  assert.match(result.record.detail, /failed to load: Provider 'claude' is not installed/);
+  assert.equal(probeExit([result]), 1);
+});
+
 test('a fixture git slower than the shortened probe limit does not end the probe before its own overrun', { skip: process.platform === 'win32' && 'the git wrapper is a POSIX shell script' }, async () => {
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
   assert.ok(realGit, 'git is on PATH');

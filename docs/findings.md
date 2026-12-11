@@ -12,7 +12,8 @@ finding's id, service, version, evidence, probe ids or expected observation, in 
 has no probe. A probe result
 that differs from its expected observation is reported as **finding changed**: it exits 0, writes no backlog, and
 names the command that files it (`hb task new`, tracked by DH-32). A probe that cannot answer is an error or a
-refusal and exits 1.
+refusal and exits 1. A probe whose own workflow Archon cannot load is such an error, not a changed finding: the
+record names Archon's `failed to load` reason, because the probe never reached the behaviour it checks.
 
 Every attempt appends one JSON line to `.hornbook/probe-history.jsonl` in the project. The file is local and
 gitignored (`HARNESS_GITIGNORE` in `src/util.mjs`); `hb doctor` shows the last attempt per service and, when no
@@ -68,7 +69,9 @@ difference, and report the cost finding unchanged only when the run record's `co
 
 The four free probes copy `test/fixtures/probe/archon/` into an isolated project, start the installed Archon with
 `ARCHON_HOME`, `HOME` and `USERPROFILE` in a fresh folder under `<store>/probe/<time>/`, with no model key, and
-run no model call. The offline tests start `test/fixtures/probe/archon/stub.mjs` instead, named by `HB_TEST_ARCHON`.
+run no model call. The fixture workflows name no provider: their steps are bash only, and Archon 0.18.0 refuses to
+load a workflow that names a provider the probe's empty home has not installed. The offline tests start
+`test/fixtures/probe/archon/stub.mjs` instead, named by `HB_TEST_ARCHON`; it refuses such a workflow the same way.
 
 ## Running them
 

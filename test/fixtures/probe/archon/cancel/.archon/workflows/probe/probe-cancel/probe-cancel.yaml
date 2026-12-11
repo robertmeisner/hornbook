@@ -1,6 +1,5 @@
 name: probe-cancel
 description: A foreground bash step sleeps so a second process can try to cancel the run.
-provider: claude
 nodes:
   - id: wait
     bash: |

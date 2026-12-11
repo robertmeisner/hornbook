@@ -163,7 +163,7 @@ export function runObject({ id, workflow = 'hornbook-task', status = 'completed'
 // Writes runs.jsonl rows (launch rows and verdict rows) under the project's state folder, and a run record per verdict.
 // `tokens` ({ input, output, cacheRead }) is the record's `tokens.run`; `rowTokens` is the journal row's `tokens` number.
 // `files` maps a path inside the run's artifacts folder to JSON (an object), raw text (a string) or `{ link: target }` (a
-// symlink); `artifacts: false` leaves the folder off the verdict row.
+// symlink); `artifacts: false` leaves the folder off the verdict row; `rowExtra` adds fields to the verdict row.
 export function writeJournal(dir, b, rows) {
   const lines = [];
   for (const r of rows) {
@@ -178,7 +178,7 @@ export function writeJournal(dir, b, rows) {
       else fs.writeFileSync(file, JSON.stringify(body));
     }
     if (r.record !== false) writeJson(path.join(artifacts, 'run-record.json'), { run: r.run, workflow: r.workflow ?? 'hornbook-task', verdict: r.verdict, startedAt: r.startedAt, completedAt: r.completedAt, costUsd: r.cost, gates: r.gates ?? {}, ...(r.tokens ? { tokens: { run: r.tokens } } : {}), ...(r.recordExtra ?? {}) });
-    lines.push({ run: r.run, workflow: r.workflow ?? 'hornbook-task', verdict: r.verdict, release: 'rel-1', ...(r.artifacts === false ? {} : { artifacts }), at: r.at, usd: r.usd ?? 0, tokens: r.rowTokens ?? 0, stopped: null, ...(r.attempt ? { attempt: r.attempt } : {}) });
+    lines.push({ run: r.run, workflow: r.workflow ?? 'hornbook-task', verdict: r.verdict, release: 'rel-1', ...(r.artifacts === false ? {} : { artifacts }), at: r.at, usd: r.usd ?? 0, tokens: r.rowTokens ?? 0, stopped: null, ...(r.attempt ? { attempt: r.attempt } : {}), ...(r.rowExtra ?? {}) });
   }
   fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
   fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);

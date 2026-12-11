@@ -121,7 +121,8 @@ test('AC #4 a read stopped by an error keeps the answers it saved every saveEver
   // The first gate process is the one-process question rev-list --count <base>..<head>.
   assert.deepEqual(first.slice(0, 2), ['rev-list', '--count']);
   const [a, b] = first[2].split('..');
-  assert.deepEqual(heldAtStop, { format: 2, answers: { [`c:${a}:${b}`]: 1 } }, 'saved before the read stopped');
+  // The replay first learns that both commits are present (DH-1923 keeps those answers too).
+  assert.deepEqual(heldAtStop, { format: 2, answers: { [`e:${a}:${a}`]: true, [`e:${b}:${b}`]: true, [`c:${a}:${b}`]: 1 } }, 'saved before the read stopped');
   assert.equal(readAnswers(f).answers[`c:${a}:${b}`], 1);
 });
 

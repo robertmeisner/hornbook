@@ -67,6 +67,7 @@ const section = (body, cls) => { const m = new RegExp(`<section class="panel ${c
 const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card attention"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
 const rows = (html) => [...html.matchAll(/<tr(?: data-key="[^"]*")?>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
 const text = (html) => html.replace(/<[^>]+>/g, '');
+const unescape = (html) => html.replace(/&(lt|gt|quot|#39|amp);/g, (_, e) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&' })[e]);
 const head = (html) => [...html.matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
 const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
 // DH-1766: Running now draws the shared run row (src/ui-run-row.mjs), the task's title beside Task.
@@ -358,7 +359,7 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
   assert.equal(failed.length, 4, 'every failed row carries the ov-failed class; the passed run and the run older than 24 hours are left out');
   assert.deepEqual(head(landed.slice(at)), ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason']);
   const [blocked, groom, stopped, bare] = failed;
-  assert.deepEqual([blocked[0], blocked[1], blocked[3], blocked[5]].map(text), ['DH-1', 'Title DH-1', 'verdict-gate', 'gate verdict-gate is failed'], 'a blocked build: task, title, the step where it stopped and its first problem');
+  assert.deepEqual([blocked[0], blocked[1], blocked[3], blocked[5]].map(text), ['DH-1', 'Title DH-1', 'verdict-gate', 'checks failed'], 'a blocked build: task, title, the step where it stopped and its first problem that is not a gate summary (DH-1935)');
   assert.ok(blocked[2].includes(`href="/p/shop/workflows/run/${runId(1)}"`) && blocked[2].includes('<span class="sign sign-failed"><span class="sign-icon" aria-hidden="true">✕</span>Blocked</span>'), 'the workflow links the run and names how it ended');
   assert.equal(timeOf(blocked[4]).datetime, iso(-70 * MIN), 'Started is the run start');
   assert.equal(text(groom[2]).startsWith('groom'), true, 'the workflow reads without hornbook- (DH-1837)');
@@ -370,6 +371,43 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
   assert.equal(text(stopped[3]), '—', 'a record with no failed step shows a dash');
   assert.equal(text(bare[5]), 'no reason recorded');
   assert.match(OVERVIEW_VIEW.style, /tr\.ov-failed>td:first-child\{[^}]*var\(--trouble\)/, 'a failed row is marked in the trouble colour of the light and dark palettes');
+});
+
+// DH-1935: the reason is the cause the run recorded, not the final gate's summary: the failed step's error, the failed
+// check or the outside stop, and a cancelled run says so.
+test('a failed attempt names the failed step, the failed check or the outside stop, and a cancelled run says so', async () => {
+  const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const dir = box('reasons').root;
+  const run = (n, task, verdict, extra = {}) => ({ run: runId(n), task, verdict, startedAt: iso(-n * MIN - 10 * MIN), completedAt: iso(-n * MIN), at: iso(-n * MIN), ...extra });
+  const REVIEW = 'review 1: changes, 1 finding(s) GATE FAILED: fast lane stopped by review, check failure or changed revision; use hb task fast-lane DH-1853 --full --as <coordinator-or-po>';
+  const gone = 'worktree /tmp/wt is gone; surfaces not verified';
+  writeJournal(dir, box('reasons-journal'), [
+    // Copies of groom run 9ceeca8a and build run f52d10ef: cancelled, led by the final gate's summary, the step's error in nodeErrors.
+    run(1, 'DH-1864', 'blocked', { workflow: 'hornbook-groom', recordExtra: { status: 'cancelled', stopped: null, failedChecks: [],
+      problems: ['gate final-gate is failed', gone, 'limit outcome: the run is cancelled, not failed'],
+      nodes: { 'refine-cycle-check-r3': 'completed', 'refine-cycle': 'failed', integrity: 'completed', 'final-gate': 'failed' },
+      nodeErrors: { 'refine-cycle': "Bash node 'refine-cycle' failed [exit 1]: refine-cycle reached its limit of 3 rounds without settling", 'final-gate': "Bash node 'final-gate' failed [exit 1]: no diagnostic output" } } }),
+    run(2, 'DH-1853', 'blocked', { recordExtra: { status: 'cancelled', stopped: null, failedChecks: [], problems: ['gate final-gate is failed', gone],
+      nodes: { 'review-r1': 'completed', 'save-review-r1': 'failed', 'review-cycle': 'failed', 'final-gate': 'failed' },
+      nodeErrors: { 'save-review-r1': `Bash node 'save-review-r1' failed [exit 1]: ${REVIEW}`, 'review-cycle': "Bash node 'review-cycle' failed [exit 1]: [stderr] other text", 'final-gate': "Bash node 'final-gate' failed [exit 1]: [stderr] other text" } } }),
+    run(3, 'DH-3', 'blocked', { recordExtra: { problems: ['gate verify is failed', 'checks failed'], nodes: { implement: 'completed', verify: 'failed' },
+      nodeErrors: { verify: "Bash node 'verify' failed [exit 1]: verify stopped" }, failedChecks: ['check test failed (log: test.log): failing test: x'] } }),
+    run(4, 'DH-4', 'interrupted', { recordExtra: { cause: 'archon process exited', signal: 'SIGTERM' }, rowExtra: { by: 'claude:dh-coordinator' } }),
+  ]);
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+  const read = async () => ({ tasks: [] });
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
+  const failed = [...section(body, 'ov-done').matchAll(/<tr class="ov-failed"[^>]*>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
+  assert.equal(failed.length, 4);
+  const [groom, build, checked, stopped] = failed;
+  assert.equal(text(groom[3]), 'refine-cycle', 'the Step column is unchanged');
+  assert.equal(text(groom[5]), 'refine-cycle reached its limit of 3 rounds without settling (run cancelled)', 'the failed step\'s error, without Archon\'s prefix');
+  assert.equal(text(build[3]), 'save-review-r1');
+  const fold = /<div class="ov-reason-full">([\s\S]*)<\/div>/.exec(build[5]);
+  assert.ok(fold, 'the long review error folds');
+  assert.equal(unescape(fold[1]), `${REVIEW} (run cancelled)`, 'the failed step\'s error, then the cancelled note');
+  assert.equal(text(checked[5]), 'check test failed (log: test.log): failing test: x', 'the failed check comes before the step error');
+  assert.equal(text(stopped[5]), 'stopped from outside (SIGTERM): archon process exited, recorded by claude:dh-coordinator');
 });
 
 // ---- DH-1438: the trend, in the Quality and cost section opened by ?quality=1 (DH-1603), from an injected metrics reader---------------------------------------------------

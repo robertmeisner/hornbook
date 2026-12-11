@@ -364,7 +364,7 @@ const unknown = (why = 'not recorded') => `<span class="dash" title="${esc(why)}
 
 // DH-1425: a step's card: what it is, who ran it, when and for how long, its cost and tokens, the steps it waited for,
 // ran beside (its Flow level) and led to, and its transcript and run-detail links. DH-1794: it is `card-<id>`, the link
-// target of its bar, with a close link; `open` shows it while no card is targeted (an old `?step=` address).
+// target of its bar, with a close link; `open` shows it while no element on the page is targeted (an old `?step=` address).
 export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null, open = false } = {}) {
   const all = graph?.nodes ?? [];
   const n = all.find((x) => x.id === id);
@@ -392,7 +392,7 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
 // DH-1794: every step's card on a run's page, hidden until its bar's `#card-<id>` link targets it, then pinned to the
 // window (CSS :target), so a click neither loads nor scrolls the page. The close link targets `close`, an element with no
 // box, which clears the open card and scrolls nothing (an empty `#` scrolls to the top). One rule per step outlines its
-// bar and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no card is targeted.
+// bar and phone item (a drawn step's) while its card is open; `current` (`?step=`) opens its card while no element on the page is targeted.
 const cssId = (s) => String(s).replace(/[^\w-]/g, (c) => `\\${c.codePointAt(0).toString(16)} `);
 export function renderStepPanel(graph, { current = null, ...links } = {}) {
   const all = graph?.nodes ?? [];
@@ -514,7 +514,7 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .card-links{display:flex;flex-wrap:wrap;gap:12px;margin:0;font-size:13px;font-weight:600}
 .card-close{float:right;margin:0 0 4px 12px;font-size:13px;font-weight:600}
 .step-panel>.step-card{display:none;position:fixed;z-index:30;top:72px;right:16px;width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 88px);overflow:auto;box-sizing:border-box;box-shadow:var(--elev-3),var(--glow)}
-.step-panel>.step-card:target,.step-panel:not(:has(:target))>.step-card[data-open]{display:block}
+.step-panel>.step-card:target,body:not(:has(:target)) .step-panel>.step-card[data-open]{display:block}
 @media (max-width:760px){.step-panel>.step-card{top:auto;left:0;right:0;bottom:0;width:auto;max-height:60vh;border-radius:var(--radius-lg) var(--radius-lg) 0 0}}
 @keyframes hb-wf-streak{0%{transform:translate3d(-100%,0,0)}60%,100%{transform:translate3d(100%,0,0)}}
 @keyframes hb-wf-grow{from{transform:scaleX(0)}}

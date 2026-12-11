@@ -77,7 +77,8 @@ export const taskRunsTable = (project, rows, now) => (rows.length
 
 // DH-1837: the one style of every run list, in the page style once (WORKFLOWS_VIEW). At 760 px or less a row is two lines:
 // its lead cells, then the other cells muted and joined by " · ", a cell holding only a dash left out; no header and no
-// sideways scroll. Wider, every cell but Title and Reason stays on one line.
+// sideways scroll; line two breaks only between facts, never inside a time or a duration (DH-1899). Wider, every cell but
+// Title and Reason stays on one line.
 export const RUN_LIST_STYLE = `
 .run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}
 details.run-more>summary{margin:8px 0 0}
@@ -93,7 +94,8 @@ table.run-list td.run-lead+td.run-lead{margin-left:.5em}
 table.run-list td.run-lead:not(:has(+td.run-lead))::after{content:"\\A";white-space:pre}
 table.run-list td:not(.run-lead){font-size:var(--text-sm);color:var(--muted)}
 table.run-list td:not(.run-lead):has(>.dash:only-child){display:none}
-table.run-list td:not(.run-lead):not(:has(>.dash:only-child))~td:not(.run-lead):not(:has(>.dash:only-child))::before{content:" · "}
+table.run-list time,table.run-list td.run-elapsed,table.run-list td.ov-nowrap{white-space:nowrap}
+table.run-list td:not(.run-lead):not(:has(>.dash:only-child))~td:not(.run-lead):not(:has(>.dash:only-child))::before{content:" · ";white-space:normal}
 table.run-list .ov-usual{display:inline-flex;margin:0 0 0 6px;vertical-align:middle}
 }
 `;

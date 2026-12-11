@@ -97,7 +97,7 @@ test('every run list is a run-list table whose Task and Title cells lead, and on
   assert.match(declarations(phone, 'table.run-list td'), /display:inline/, 'cells flow as lines');
   assert.match(declarations(phone, 'table.run-list td.run-lead:not(:has(+td.run-lead))::after'), /content:"\\A";white-space:pre/, 'the lead cells end line one');
   assert.match(declarations(phone, 'table.run-list td:not(.run-lead)'), /color:var\(--muted\)/, 'line two is muted');
-  assert.match(phone, /td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)~td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)::before\{content:" · "\}/, 'line two is joined by " · "');
+  assert.match(phone, /td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)~td:not\(\.run-lead\):not\(:has\(>\.dash:only-child\)\)::before\{content:" · "[;}]/, 'line two is joined by " · "');
   assert.match(declarations(phone, 'table.run-list td:not(.run-lead):has(>.dash:only-child)'), /display:none/, 'a dash-only cell is left out');
 });
 

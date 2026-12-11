@@ -244,8 +244,8 @@ test('Green keeps its earlier shape, buttons, stage dots, titles and focus ring,
   for (const [selector, prop, value] of [
     ['button.control', 'background', 'var(--accent)'], ['button.control', 'color', 'var(--panel)'], ['button.control', 'box-shadow', 'none'],
     ['button.control:hover', 'filter', 'none'],
-    ['[data-stage=IMPLEMENTING]', '--dot', '#2563eb'], ['[data-stage=ACCEPTANCE]', '--dot', '#c2410c'], ['[data-stage=IDEA]', '--dot', '#64748b'],
-    ['[data-stage=READY]', '--dot', '#0d9488'], ['[data-stage=DONE]', '--dot', '#16a34a'],
+    // DH-1845: the stage dots come from the palette's stage tokens.
+    ['[data-stage=IMPLEMENTING]', '--dot', 'var(--stage-implementing)'], ['[data-stage=DONE]', '--dot', 'var(--stage-done)'],
     ['h1', 'font-size', '22px'], ['h1', 'font-weight', '650'], ['h1', 'text-shadow', 'none'],
     ['.section-link.on', 'box-shadow', 'none'], ['.section-link.on', 'color', 'var(--accent)'],
     ['.needs-list li', 'border-left', '4px solid var(--warn)'], ['.needs-you', 'border-radius', 'var(--radius)'],

@@ -2,14 +2,14 @@
 
 This is the one design system for the `hb ui` page. It names the colours, type, spacing, icons, states and chart rules
 every view follows, so the page looks like one product. There are three themes: Chromatic Motion's Light and Dark (a lilac dawn and an ink night
-under drifting colour, DH-1859) and Green (a white ground, ink text and one deep green as the working colour). The tokens live in
+under drifting colour, DH-1859) and Green (white panels on an off-white ground, ink text and one deep green as the working colour). The tokens live in
 the base style of `src/ui-shell.mjs`, so every view inherits them; `test/ui-design-tokens.test.mjs` checks that the
 token table below and the shell agree, and that the colour pairs reach WCAG AA in every palette (in Light and Dark also
 on the glass composited over every colour the backdrop shows).
 
 A view's own style uses these tokens (`var(--accent)`, `var(--space-4)`) and never a raw colour, size or shadow. A view
-rebuilt by a later task replaces its hard-coded colours with tokens as it goes; the stage dots keep their own colours
-until a view task recolours them. The page fetches nothing from outside (DH-1017): no web font, and the frame's only images are the embedded logo and
+rebuilt by a later task replaces its hard-coded colours with tokens as it goes; the stage dots take their colours from
+the palette's stage tokens (DH-1845). The page fetches nothing from outside (DH-1017): no web font, and the frame's only images are the embedded logo and
 hb ui's own bundled photos, served from `src/ui-assets/` (DH-1858); a project's own document pictures still come from the
 project. Faces are font stacks
 that use Inter Tight or Inter only where the computer already has them, and every glyph is inline SVG.
@@ -22,8 +22,9 @@ Each palette has one working colour, and a status colour marks only its status.
   behind the Menu button on a narrow window (DH-1471). The choice is kept in this browser under `hb-theme` and applied
   before the page first draws. With no choice (nothing stored, the old System value, an unknown value or blocked
   storage) Auto is marked and the page takes Light or Dark by the computer's light or dark setting; a click on Auto
-  removes the stored choice, so exactly one choice is always marked. In Green, links in the page content are underlined,
-  as the green links differ little from the ink text. Light uses the `:root` and
+  removes the stored choice, so exactly one choice is always marked. Text links in the page content keep their underline
+  in every theme, task ids in lists and tables included, as link colours differ little from the ink text; nav items,
+  tabs, chips, whole rows and the task id heading a card drop it, as their shape marks them (DH-1845). Light uses the `:root` and
   `:root[data-theme=light]` tokens; Dark uses `:root[data-theme=dark]`, and with no choice a dark computer gets the same
   values from the `prefers-color-scheme: dark` block. Green uses `:root[data-theme=green]`, and its dark variant on a
   dark computer.
@@ -66,7 +67,7 @@ Each palette has one working colour, and a status colour marks only its status.
   backdrop, photos, scroll motion and focus halo are off, and a block at the end of the base style gives every shared
   rule the Chromatic look restyled its earlier Green values back (`:where()` keeps their specificity). Deep green (`--accent`, `#00463c`) is the one working colour: the sidebar band
   (`--band`), links, focus rings, primary actions, the selected item and the first chart series. Ink (`#0d1f1b`) is the
-  text on a white ground, with a soft green-grey second panel and hairlines (`#dfe6e3`). Done and running use
+  text on white panels over an off-white ground (`#f3f6f5`, DH-1845), with a soft green-grey second panel and hairlines (`#dfe6e3`). Done and running use
   lime-white `#e6f5c8` behind `#2f5d12`. Trouble uses coral: `--trouble` (`#d9452f`) is the mark colour for dots, bars
   and borders; it reaches about 4.3:1 on white, enough for a mark (3:1) but not for text, so trouble text takes the
   darker coral `--trouble-text` on `--trouble-bg`. Waiting uses amber `#8a5a00` on `#fff3d6`.
@@ -77,18 +78,23 @@ Each palette has one working colour, and a status colour marks only its status.
 - **Green dark** keeps the same roles on a deep green-black ground (`#0b1714`) with light text (`#e9f1ee`), a bright
   green (`#2bb39a`), lime `#c9ec9a` on `#1e3a2c` for done, coral `#ff8a76` for trouble and amber `#f0c36a` for waiting;
   the band is a deeper green.
+- **Stage colours** (DH-1845): each palette sets one `--stage-…` token per stage (IDEA, REFINING, READY, IMPLEMENTING,
+  REVIEW, VERIFY, ACCEPTANCE, DONE, CLOSED), and the shell's `[data-stage=…]` rules point `--dot` at them. The task
+  history writes stage names in these colours as 12px text, so each reaches 4.5:1 on its palette's ground and panels.
+- **Count badges** (DH-1845) fill with `--badge-bg`, which shows against the ground and the panels (at least 1.2:1) and
+  carries the `--accent` number at 4.5:1 or more.
 
 Shades were moved only as far as AA needs: Green's trouble text took a darker coral. Light and Dark were chosen for AA
 with room to spare on glass. Each pair the test checks, with its contrast ratio (a dash: the palette has no such pair):
 
 | Pair | Light | Dark | Green | Green dark |
 | --- | --- | --- | --- | --- |
-| text on bg / panel / panel-2 | 16.02 / 17.70 / 15.29 | 18.12 / 16.74 / 15.33 | 17.09 / 17.09 / 15.68 | 15.94 / 14.52 / 12.97 |
-| muted on bg / panel / panel-2 | 6.19 / 6.83 / 5.90 | 9.10 / 8.41 / 7.70 | 6.27 / 6.27 / 5.76 | 8.31 / 7.57 / 6.76 |
-| accent on bg / panel / panel-2 | 6.40 / 7.06 / 6.10 | 10.17 / 9.40 / 8.61 | 10.82 / 10.82 / 9.92 | 6.99 / 6.37 / 5.69 |
-| warn on bg / panel / panel-2 | 5.53 / 6.11 / 5.28 | 12.75 / 11.78 / 10.79 | 5.93 / 5.93 / 5.44 | 11.09 / 10.10 / 9.02 |
-| done on bg / panel / panel-2 | 5.55 / 6.13 / 5.29 | 14.52 / 13.41 / 12.28 | 7.79 / 7.79 / 7.15 | 13.91 / 12.67 / 11.31 |
-| trouble-text on bg / panel / panel-2 | 6.24 / 6.90 / 5.96 | 10.31 / 9.53 / 8.73 | 5.42 / 5.42 / 4.97 | 7.98 / 7.27 / 6.49 |
+| text on bg / panel / panel-2 | 16.02 / 17.70 / 15.29 | 18.12 / 16.74 / 15.33 | 15.71 / 17.09 / 15.68 | 15.94 / 14.52 / 12.97 |
+| muted on bg / panel / panel-2 | 6.19 / 6.83 / 5.90 | 9.10 / 8.41 / 7.70 | 5.77 / 6.27 / 5.76 | 8.31 / 7.57 / 6.76 |
+| accent on bg / panel / panel-2 | 6.40 / 7.06 / 6.10 | 10.17 / 9.40 / 8.61 | 9.95 / 10.82 / 9.92 | 6.99 / 6.37 / 5.69 |
+| warn on bg / panel / panel-2 | 5.53 / 6.11 / 5.28 | 12.75 / 11.78 / 10.79 | 5.45 / 5.93 / 5.44 | 11.09 / 10.10 / 9.02 |
+| done on bg / panel / panel-2 | 5.55 / 6.13 / 5.29 | 14.52 / 13.41 / 12.28 | 7.16 / 7.79 / 7.15 | 13.91 / 12.67 / 11.31 |
+| trouble-text on bg / panel / panel-2 | 6.24 / 6.90 / 5.96 | 10.31 / 9.53 / 8.73 | 4.99 / 5.42 / 4.97 | 7.98 / 7.27 / 6.49 |
 | accent on accent-soft | 5.83 | 7.59 | 9.18 | 5.09 |
 | warn on warn-bg | 5.45 | 9.58 | 5.37 | 8.85 |
 | done on done-bg | 5.29 | 11.01 | 6.77 | 9.40 |
@@ -99,7 +105,11 @@ with room to spare on glass. Each pair the test checks, with its contrast ratio 
 | band-muted on band | — | — | 6.75 | 7.25 |
 | band-text on band-soft | — | — | 7.89 | 9.52 |
 | band-muted on band-soft | — | — | 4.93 | 5.57 |
-| trouble (mark, 3:1) on bg | 5.32 | 9.38 | 4.34 | 7.98 |
+| trouble (mark, 3:1) on bg | 5.32 | 9.38 | 3.99 | 7.98 |
+| lowest stage colour on bg / panel | 4.63 / 5.11 | 4.99 / 4.61 | 4.61 / 5.01 | 5.06 / 4.61 |
+| accent on badge-bg | 5.07 | 7.59 | 7.89 | 5.09 |
+| badge-bg on bg / panel (1.2:1) | 1.26 / 1.39 | 1.34 / 1.24 | 1.26 / 1.37 | 1.37 / 1.25 |
+| bg on panel (1.05:1) | 1.11 | 1.08 | 1.09 | 1.10 |
 
 A new colour token that carries text joins these pairs in the test.
 
@@ -200,7 +210,7 @@ styles that use it follow the palette without edits.
 | `--bad-bg` | `var(--trouble-bg)` | `var(--trouble-bg)` | `var(--trouble-bg)` | `var(--trouble-bg)` | older name of trouble background |
 | `--state-ok` | `var(--done)` | `var(--done)` | `var(--done)` | `var(--done)` | older name of done text |
 | `--state-ok-bg` | `var(--done-bg)` | `var(--done-bg)` | `var(--done-bg)` | `var(--done-bg)` | older name of done background |
-| `--bg` | `#f6f2fb` | `#07060e` | `#ffffff` | `#0b1714` | page ground |
+| `--bg` | `#f6f2fb` | `#07060e` | `#f3f6f5` | `#0b1714` | page ground |
 | `--panel` | `#ffffff` | `#13111f` | `#ffffff` | `#11211d` | panels and cards |
 | `--panel-2` | `#f2ecf9` | `#1c1930` | `#f2f6f4` | `#172b26` | soft panel, rows, hover |
 | `--line` | `#e4daf1` | `#2c2846` | `#dfe6e3` | `#24403a` | hairlines and borders |
@@ -208,6 +218,7 @@ styles that use it follow the palette without edits.
 | `--muted` | `#5e5677` | `#b1aacb` | `#52645f` | `#9fb3ad` | secondary text |
 | `--accent` | `#6b2bd9` | `#c6aaff` | `#00463c` | `#2bb39a` | the working colour: links, focus, primary actions, bars |
 | `--accent-soft` | `#efe5ff` | `#2a1d52` | `#e3efeb` | `#12352e` | selected background |
+| `--badge-bg` | `#e4d3ff` | `#2a1d52` | `#cbe1da` | `#12352e` | count badge fill |
 | `--brand` | `#3a1670` | `#ffc2e6` | `#e6f5c8` | `#c9ec9a` | the brand word |
 | `--done` | `#09704a` | `#7cf0c4` | `#2f5d12` | `#c9ec9a` | done and running text |
 | `--done-bg` | `#d8f5e8` | `#0e2a22` | `#e6f5c8` | `#1e3a2c` | done and running background |
@@ -220,6 +231,15 @@ styles that use it follow the palette without edits.
 | `--elev-2` | `0 8px 24px rgba(66,32,140,.1)` | `0 10px 28px rgba(0,0,0,.5)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover, raised menu |
 | `--elev-3` | `0 20px 48px rgba(66,32,140,.16)` | `0 22px 52px rgba(0,0,0,.6)` | `0 12px 32px rgba(13,31,27,.16)` | `0 16px 40px rgba(0,0,0,.55)` | overlay |
 | `--dot` | `#6d6488` | `#9a92b8` | `#5f716c` | `#8fa39d` | default stage dot |
+| `--stage-idea` | `#716893` | `#8b84a8` | `#617087` | `#79899f` | IDEA stage colour |
+| `--stage-refining` | `#996206` | `#f59e0b` | `#a75c05` | `#d97706` | REFINING stage colour |
+| `--stage-ready` | `#0d7a6e` | `#14b8a6` | `#0b7d72` | `#0d998c` | READY stage colour |
+| `--stage-implementing` | `#5558f0` | `#6c6ff2` | `#2563eb` | `#5183ef` | IMPLEMENTING stage colour |
+| `--stage-review` | `#9733f5` | `#a855f7` | `#7c3aed` | `#9d6bf1` | REVIEW stage colour |
+| `--stage-verify` | `#04788c` | `#06b6d4` | `#077995` | `#0893b4` | VERIFY stage colour |
+| `--stage-acceptance` | `#d21673` | `#ec4899` | `#c2410c` | `#f0500f` | ACCEPTANCE stage colour |
+| `--stage-done` | `#0b7c56` | `#10b981` | `#117f3a` | `#16a34a` | DONE stage colour |
+| `--stage-closed` | `#656e7d` | `#9ca3af` | `#666f7f` | `#9ca3af` | CLOSED stage colour |
 | `--ok-step` | `#eefaf4` | `#0f2620` | `#f3faea` | `#14271f` | passed step background |
 | `--ok-step-line` | `#b7ebd3` | `#1f5a45` | `#cfe8ad` | `#2c5a3a` | passed step border |
 | `--bad-step` | `#fff0f5` | `#2b1220` | `#fdf1ee` | `#2a1512` | failed step background |
@@ -247,7 +267,7 @@ styles that use it follow the palette without edits.
 | `--glow` | `0 8px 28px rgba(124,58,237,.18)` | `0 10px 34px rgba(124,92,255,.28)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover and active glow |
 | `--ca-1` | `rgba(255,46,136,.28)` | `rgba(255,46,136,.45)` | `transparent` | `transparent` | the title's magenta fringe |
 | `--ca-2` | `rgba(34,170,238,.28)` | `rgba(34,211,238,.45)` | `transparent` | `transparent` | the title's cyan fringe |
-| `--ground` | `linear-gradient(160deg,#fcf8ff,#f6f0fb 45%,#eef4fd)` | `linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12)` | `#ffffff` | `#0b1714` | the backdrop's ground |
+| `--ground` | `linear-gradient(160deg,#fcf8ff,#f6f0fb 45%,#eef4fd)` | `linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12)` | `#f3f6f5` | `#0b1714` | the backdrop's ground |
 | `--aura-opacity` | `.55` | `.4` | `0` | `0` | strength of the drifting colour fields |
 | `--streak-opacity` | `.5` | `.55` | `0` | `0` | strength of the light streaks |
 | `--grain-opacity` | `.05` | `.09` | `0` | `0` | strength of the film grain |

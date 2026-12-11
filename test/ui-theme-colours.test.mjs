@@ -44,7 +44,9 @@ test('every stage rule takes its dot colour from its stage token', () => {
   for (const [selectors, body] of set) {
     const value = /(?:^|;)--dot:([^;]*)/.exec(body)[1].trim();
     for (const s of selectors) {
-      const stage = /\[data-stage=([A-Z]+)\]/.exec(s)?.[1];
+      const stage = /\[data-stage=([\w-]+)\]/.exec(s)?.[1];
+      // A view's own groups (needs-you, with-agents) are not backlog stages; they too take a token.
+      if (!STAGE_KEYS.includes(stage)) { assert.match(value, /^var\(--[\w-]+\)$/, `${s} sets --dot from a token, not ${value}`); continue; }
       assert.equal(value, `var(${token(stage)})`, `${s} sets --dot from ${token(stage)}, not ${value}`);
       covered.add(stage);
     }

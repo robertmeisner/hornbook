@@ -14,7 +14,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   if (!Number.isFinite(+firstDate)) throw new Error(`invalid days: ${days}`);
   const first = firstDate.toISOString().slice(0, 10);
   let notReported = 0;
-  const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map(), byProfile = new Map();
+  const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map(), byProfile = new Map(), conflicts = new Map();
   const launched = launchProfiles(content);
   for (const entry of latest.values()) {
     const record = records.get(entry.run);
@@ -28,8 +28,10 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     const rows = groups.get(key) ?? []; rows.push({ record, verdict: entry.verdict }); groups.set(key, rows);
     const profileKey = JSON.stringify([day, workflow, profileOf(entry.run, record, launched)]);
     const profileRows = byProfile.get(profileKey) ?? []; profileRows.push({ record, verdict: entry.verdict }); byProfile.set(profileKey, profileRows);
+    const release = [entry.release, record.provenance?.release].find((r) => typeof r === 'string' && r) ?? UNRECORDED;
+    // DH-1921: conflict repairs per release they started on, JSON only, so the retrospective can set them beside activations.
+    if (workflow === 'hornbook-conflict') conflicts.set(release, (conflicts.get(release) ?? 0) + 1);
     if (workflow === 'hornbook-task' || workflow === 'hornbook-selftest') {
-      const release = [entry.release, record.provenance?.release].find((r) => typeof r === 'string' && r) ?? UNRECORDED;
       const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
       byRelease.set(release, row);
       if (workflow === 'hornbook-selftest') row.selftest[selftestKind(record, entry.verdict)]++;
@@ -108,8 +110,10 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   const steps = [...bindings].map(([k, runs]) => { const [day, workflow, step, provider, model, effort] = JSON.parse(k); return { day, workflow, step, provider, model, effort, runs }; }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   const caching = [...cache.values()].map(({ toolCalls, ...c }) => ({ ...c, share: c.input ? Number((c.cacheRead / c.input).toFixed(4)) : null, toolCalls: metric(toolCalls, true) }))
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || (b.step === ALL_STEPS) - (a.step === ALL_STEPS) || a.step.localeCompare(b.step, 'en', { numeric: true }));
-  const releases = [...byRelease.values()].sort((a, b) => (a.release === UNRECORDED) - (b.release === UNRECORDED) || a.release.localeCompare(b.release, 'en', { numeric: true }));
-  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases, profiles };
+  const byName = (a, b) => (a.release === UNRECORDED) - (b.release === UNRECORDED) || a.release.localeCompare(b.release, 'en', { numeric: true });
+  const releases = [...byRelease.values()].sort(byName);
+  const conflictsByRelease = [...conflicts].map(([release, runs]) => ({ release, runs })).sort(byName);
+  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases, conflictsByRelease, profiles };
 }
 
 const ALL_STEPS = '(all steps)';

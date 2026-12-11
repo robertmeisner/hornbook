@@ -186,6 +186,23 @@ test('selftest runs are counted apart as passed, probe blocks or other and never
   assert.equal(releases[0].builds, 0); assert.equal(releases[0].blocked, 0);
 });
 
+// DH-1921: conflict repairs per release, JSON only, by the release rule of builds.
+test('conflictsByRelease counts hornbook-conflict runs per release in the order of the release rows, (unrecorded) last', async () => {
+  const { formatReport } = await import('../src/runs.mjs');
+  const j = journal();
+  j.add('c1', 'hornbook-conflict', 'passed', {}, { release: 'hornbook-0.12.10' });
+  j.add('c2', 'hornbook-conflict', 'blocked', {}, { release: 'hornbook-0.12.10' });
+  j.add('c3', 'hornbook-conflict', 'passed', { provenance: { release: 'hornbook-0.12.9' } }, {});
+  j.add('c4', 'hornbook-conflict', 'interrupted', {}, {});
+  j.add('c5', 'hornbook-conflict', 'passed', {}, { release: 'hornbook-0.12.9' }, '2026-11-01');
+  j.add('t1', 'hornbook-task', 'passed', FIRST, { release: 'hornbook-0.12.11' });
+  const data = await j.report();
+  assert.deepEqual(data.conflictsByRelease, [{ release: 'hornbook-0.12.9', runs: 1 }, { release: 'hornbook-0.12.10', runs: 2 }, { release: '(unrecorded)', runs: 1 }]);
+  assert.deepEqual(data.releases.map(r => r.release), ['hornbook-0.12.11'], 'conflict runs add no release row');
+  assert.doesNotMatch(formatReport(data), /conflictsByRelease|hornbook-0\.12\.10/, 'JSON only');
+  assert.deepEqual((await journal().report()).conflictsByRelease, []);
+});
+
 // DH-1916: a day row shows its planned selftest stops in their own column.
 test('a day row counts its selftest probe blocks apart, and the day table prints them after Passed first time', async () => {
   const { formatReport } = await import('../src/runs.mjs');

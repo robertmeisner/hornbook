@@ -215,8 +215,9 @@ function normalizePath(p) {
   try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
 }
 
-// Locate and validate a run's Archon workspace log inside `<workspace>/logs/<runId>.jsonl` before opening.
-export function readArchonLog(artifactsDir, runId, workflow, workingPath) {
+// Locate and validate a run's Archon workspace log inside `<workspace>/logs/<runId>.jsonl` before opening; `onPath` is told
+// that path before it is looked at.
+export function readArchonLog(artifactsDir, runId, workflow, workingPath, onPath) {
   if (typeof artifactsDir !== 'string' || !artifactsDir.trim()) return { status: 'missing', rows: [], skipped: 0 };
   if (!bareFileName(runId) || runId.includes('\0')) return { status: 'mismatched', rows: [], skipped: 0 };
   const absArtifacts = path.resolve(artifactsDir);
@@ -226,10 +227,11 @@ export function readArchonLog(artifactsDir, runId, workflow, workingPath) {
     return { status: 'missing', rows: [], skipped: 0 };
   }
   const logsRoot = path.join(path.dirname(path.dirname(path.dirname(absArtifacts))), 'logs');
+  const candidate = path.join(logsRoot, `${runId}.jsonl`);
+  onPath?.(candidate);
   let realLogsRoot;
   try { realLogsRoot = fs.realpathSync.native(logsRoot); }
   catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable', rows: [], skipped: 0 }; }
-  const candidate = path.join(logsRoot, `${runId}.jsonl`);
   try { fs.lstatSync(candidate); }
   catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable', rows: [], skipped: 0 }; }
   let realCandidate;
@@ -626,7 +628,7 @@ export function claudeSources(record, claudeConfig, home = os.homedir()) {
 }
 
 // One Claude step's own transcript rows, read only from the sessions its run record names (readStepTranscripts).
-export function readClaudeStep(stepId, record, { folder, crossSources }) {
+export function readClaudeStep(stepId, record, { folder, crossSources }, onPath) {
   const stepsObj = object(record?.steps) ? record.steps : {};
   const bindingsObj = object(record?.bindings) ? record.bindings : {};
   const rawStep = object(stepsObj[stepId]) ? stepsObj[stepId] : null;
@@ -640,10 +642,11 @@ export function readClaudeStep(stepId, record, { folder, crossSources }) {
       resumeFrom: null,
     },
   };
-  return readStepTranscripts(stepId, stepsForRead, folder, crossSources, { validateSession: true });
+  return readStepTranscripts(stepId, stepsForRead, folder, crossSources, { validateSession: true, onPath });
 }
 
-export function collectRunToolEvidence({ run, workflow, task, artifacts, record, claudeConfig, home = os.homedir() }) {
+// `onPath` is told every transcript and log path the call looks at, before it does (DH-1924).
+export function collectRunToolEvidence({ run, workflow, task, artifacts, record, claudeConfig, home = os.homedir(), onPath }) {
   const stepsObj = object(record?.steps) ? record.steps : {};
   const bindingsObj = object(record?.bindings) ? record.bindings : {};
   const stepNames = new Set([...Object.keys(stepsObj), ...Object.keys(bindingsObj)]);
@@ -654,7 +657,7 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
     const b = resolveStepBinding(name, record);
     if (b.provider && b.provider !== 'claude') needArchon = true;
   }
-  const archonLog = needArchon ? readArchonLog(artifacts, run, workflow, record?.workingPath ?? null) : null;
+  const archonLog = needArchon ? readArchonLog(artifacts, run, workflow, record?.workingPath ?? null, onPath) : null;
   const archonEvents = archonLog && (archonLog.status === 'complete' || archonLog.status === 'partial')
     ? parseArchonEvents(archonLog.rows, record)
     : new Map();
@@ -707,7 +710,7 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
     }
 
     if (binding.provider === 'claude') {
-      const read = readClaudeStep(stepId, record, claude);
+      const read = readClaudeStep(stepId, record, claude, onPath);
       if (read.status === 'not-run') continue;
       if (read.status === 'complete') sourceStats.claudeSessions.complete++;
       else if (read.status === 'partial') sourceStats.claudeSessions.partial++;

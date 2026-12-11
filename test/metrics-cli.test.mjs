@@ -209,8 +209,10 @@ test('read-boundary fixture works offline and checks each checkout without writi
   const env = { HB_HOME: user, HB_PROC_ROOT: proc, HB_PROC_START: '3456', PATH: binaries,
     NODE_OPTIONS: `--require ${JSON.stringify(offline)}`, GIT_ALLOW_PROTOCOL: '', GIT_TRACE: path.join(f.state, 'git-trace'),
     GIT_TRACE2_EVENT: path.join(user, 'git-trace-events'), HB_PASS_OLD_RELEASE: undefined };
+  // DH-1924: the one write allowed is the kept metrics reads of the run files, under <git common dir>/hb/cache/.
+  const kept = path.join('.git', 'hb', 'cache', 'metrics-runs-1.json');
   const snapshot = () => [f.project, gated.project, user].map(dir =>
-    fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map(e => {
+    fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => !(kept + path.sep).startsWith(path.relative(dir, path.join(e.parentPath, e.name)) + path.sep)).map(e => {
       const file = path.join(e.parentPath, e.name);
       return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
     }).sort());
@@ -227,6 +229,7 @@ test('read-boundary fixture works offline and checks each checkout without writi
   assert.equal(override.stdout, '');
   assert.match(override.stderr, /HB_PASS_OLD_RELEASE.*cannot be used/);
   assert.deepEqual(snapshot(), before);
+  assert.ok(fs.existsSync(path.join(f.project, kept)), 'the metrics read kept its run reads');
 });
 
 test('sources retain launch, status and activation times without filling missing timestamps', async () => {

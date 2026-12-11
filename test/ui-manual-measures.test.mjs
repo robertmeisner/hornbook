@@ -72,7 +72,7 @@ test('Workflows, a run, Metrics, Improvements, the Links layout and Setup link t
     [`/p/shop/workflows/run/${ID(1)}`, '<h1>hornbook-task <span class="sign sign-done"><span class="sign-icon" aria-hidden="true">✓</span>Passed</span></h1>', 'workflows#a-runs-page',
       [['<h2>Step graph</h2>', 'workflows#the-step-graph'], ['<h2>Steps</h2>', 'workflows#a-runs-steps']], []],
     ['/p/shop/metrics', '<h1>Metrics</h1>', 'metrics#metrics',
-      [['<span class="picker-name">Cohort</span>', 'metrics#the-model-cohort'], ['<h3>Median build time per day</h3>', 'metrics#the-build-time-chart'], ['<h2 class="all-measures">Measures</h2>', 'metrics#the-measure-tables']],
+      [['<span class="label">Cohort</span>', 'metrics#the-model-cohort'], ['<h2>Median build time per day</h2>', 'metrics#the-build-time-chart'], ['<h2 class="all-measures">Measures</h2>', 'metrics#the-measure-tables']],
       ['metrics#the-headline-tiles', 'metrics#the-six-week-trend-and-release-ticks']],
     ['/p/shop/improvements', '<h1>Improvements</h1>', 'improvements#improvements',
       [['<h2>Optimisation log</h2>', 'improvements#the-optimisation-log'], ['<h2>Suggestions from runs</h2>', 'improvements#suggestions-from-runs'], ['<h2>Lessons on tasks</h2>', 'improvements#lessons-on-tasks']], []],

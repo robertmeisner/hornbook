@@ -139,7 +139,7 @@ style may place a part, never resize or reweight it.
 
 | Part | Helper | Class | Use it for |
 | --- | --- | --- | --- |
-| Panel with its heading | `panel(title, html)` | `.panel`, its `h2` | a block of a page under a heading, on the glass |
+| Panel with its heading | `panel(title, html, cls)` | `.panel`, its `h2` | a block of a page under a heading, on the glass; `cls` adds a view's own hook class for its layout |
 | Label | `label(text)` | `.label` | a short uppercase eyebrow over a figure or a group |
 | Fold | `details(summary, html)`, `fold(items, render, limit)` | `details.more`, `.fold` | text or items kept closed until asked for |
 | Tab row | `tabs(name, items, current)` | `.tabs`, `.tab` | sibling pages of one view; the current tab carries `aria-current="page"` |

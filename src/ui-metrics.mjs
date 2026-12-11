@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
-import { chip, details, escapeHtml as esc, howLink, problems, table } from './ui-components.mjs';
+import { chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
 import { duration, money, percent, tokenText, tokens as tokenCount } from './ui-numbers.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
@@ -151,11 +151,11 @@ const addr = (key, tail, params) => {
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
 
-const period = (label, w) => `<div class="period"><span class="period-name">${label}</span><span class="period-range">${esc(w?.since)} to ${esc(w?.until)}</span><span class="period-note">UTC, from the start up to the end</span></div>`;
+const period = (name, w) => `<div class="period">${label(name)}<span class="period-range">${esc(w?.since)} to ${esc(w?.until)}</span><span class="period-note">UTC, from the start up to the end</span></div>`;
 
-function tabs(key, params, current) {
+function metricTabs(key, params, current) {
   const links = [['', 'By model cohort'], ...Object.entries(VIEWS).map(([id, v]) => [`/${id}`, v.label])];
-  return `<nav class="metric-tabs" aria-label="Metrics views">${links.map(([tail, label]) => `<a href="${esc(addr(key, tail, params))}"${tail === current ? ' class="on" aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>`;
+  return tabs('Metrics views', links.map(([tail, text]) => [addr(key, tail, params), text]), addr(key, current, params));
 }
 
 // The measures the page shows, in the order a person reads them; tool-call and component measures stay in `hb metrics`.
@@ -310,7 +310,7 @@ function choices(p) {
 const most = (items, runs) => items.reduce((best, x) => (runs(x) > runs(best) ? x : best), items[0]);
 // The ladder's period as the UTC days it covers, its last day the one before the end; the exact bounds in the title.
 const utcDay = (ms) => (Number.isFinite(ms) ? dayLabel(utcDate(ms)) : 'unknown');
-const ladderPeriod = (p) => `<div class="period" title="${esc(p.since)} to ${esc(p.until)}"><span class="period-name">Period</span><span class="period-range">${esc(utcDay(Date.parse(p.since)))} to ${esc(utcDay(Date.parse(p.until) - 1))}</span><span class="period-note">UTC days, from the start up to the end</span></div>`;
+const ladderPeriod = (p) => `<div class="period" title="${esc(p.since)} to ${esc(p.until)}">${label('Period')}<span class="period-range">${esc(utcDay(Date.parse(p.since)))} to ${esc(utcDay(Date.parse(p.until) - 1))}</span><span class="period-note">UTC days, from the start up to the end</span></div>`;
 const counted = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // DH-1808: a known value in the dashboard's form (FORMATS), with the unit word only where the form does not carry it.
@@ -339,7 +339,7 @@ ${sourcesLine(p.coverage)}`;
 function ladderView(project, id, query, read, signal, now) {
   const view = VIEWS[id];
   const when = periodOf(query, now);
-  const head = (body, pending = false) => live(`<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${part('metrics-report', pending, body)}`);
+  const head = (body, pending = false) => live(`<h1>Metrics: ${esc(view.label)}</h1>${metricTabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${part('metrics-report', pending, body)}`);
   if (when.problems.length) return head(problems(when.problems));
   const first = cached(project, read, when.args, signal, now);
   if (!first.done) return head(computing('report', first, now, project), true);
@@ -353,7 +353,7 @@ function ladderView(project, id, query, read, signal, now) {
   const here = options.get(sel.step);
   if (view.needs === 'model') sel.model = MODEL.test(query.get('model') ?? '') ? query.get('model') : most([...(here?.models ?? [])].sort(), (m) => here.modelRuns.get(m) ?? 0);
   if (view.needs === 'class') sel.class = MODEL_CLASSES.includes(query.get('class')) ? query.get('class') : most(MODEL_CLASSES.filter((c) => here?.classes.has(c)), (c) => here.classRuns.get(c) ?? 0);
-  const pick = (name, items, current) => `<div class="picker"><span class="picker-name">${name}</span>${items.map(([value, extra]) => `<a href="${esc(addr(project.key, `/${id}`, [...when.params, ...extra]))}"${value === current ? ' class="on"' : ''}>${esc(value)}</a>`).join('')}</div>`;
+  const pick = (name, items, current) => `<div class="picker">${label(name)}${items.map(([value, extra]) => `<a href="${esc(addr(project.key, `/${id}`, [...when.params, ...extra]))}"${value === current ? ' class="on"' : ''}>${esc(value)}</a>`).join('')}</div>`;
   // Each link carries the choice it names. Choosing another step drops the model or class, so it starts on its own default.
   // DH-1786: the pickers sit in one closed fold at every width, its summary naming the choice, so the comparison leads.
   const chosen = [sel.step, sel.model ?? sel.class].filter(Boolean).join(' · ');
@@ -390,7 +390,6 @@ const shown = (v, format) => (known(v) ? html(v, format) : '<span class="gap">mi
 const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === undefined;
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 // `how` is the panel's "How this works" link, right after its heading (DH-1464).
-const panel = (cls, title, body, how = '') => `<section class="dash-panel ${cls}"><h3>${esc(title)}</h3>${how}${body}</section>`;
 
 // The real cohorts (those the report lists) that ran in the current window, most runs first, ties by key order, each with its whole-cohort
 // `runs.count` value (null when the report gives none). A cohort ran when the window holds a row for it and its
@@ -453,7 +452,7 @@ function tiles(p, key, trend, how) {
     const compared = t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : null;
     // DH-1852: the question, finding, sample and six-week caption are the tile's hover text, one per line.
     const title = [t.question && esc(t.question), compared?.detail, esc(note), trend.read && plain(trendFinding(trendValues(t, trend, key), t.better))].filter(Boolean).join('\n');
-    return `<div class="tile" title="${title}"><span class="tile-label">${esc(t.label)}</span><span class="tile-value">${shown(stat?.value, t.format)}</span>${compared?.line ?? ''}${trend.read ? trendLine(t, trend, key, false) : ''}</div>`;
+    return `<div class="tile" title="${title}">${label(t.label)}<span class="tile-value">${shown(stat?.value, t.format)}</span>${compared?.line ?? ''}${trend.read ? trendLine(t, trend, key, false) : ''}</div>`;
   }).join('')}</div>${trend.note}`);
 }
 
@@ -578,7 +577,7 @@ function lineChart(p, key, how = '') {
   const built = days.filter((d) => known(d.value)).length;
   const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days${esc(dates(days, p.current))}</span><span class="dashed">Previous ${esc(drawnBefore.length || n)} days${esc(dates(drawnBefore, p.previous))}${hadBuilds ? '' : ': no builds of this cohort'}</span></p><p class="meta">Builds on ${esc(built)} of ${esc(n)} days</p>`;
   const values = [...days, ...before.slice(0, days.length)].map((d) => d.value).filter(known);
-  if (!values.length) return panel('line', 'Median build time per day', `<p class="empty">No build in this period</p>`, how);
+  if (!values.length) return panel('Median build time per day', `${how}<p class="empty">No build in this period</p>`, 'line');
   const [W, H, L, R, T, B] = [560, 230, 64, 28, 14, 28];
   const max = Math.max(...values);
   const x = (i) => L + (days.length > 1 ? (i * (W - L - R)) / (days.length - 1) : (W - L - R) / 2);
@@ -604,7 +603,7 @@ function lineChart(p, key, how = '') {
   const list = newest.length ? `<ul class="release-list">${newest.map((r) => `<li>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(new Date(r.at).toISOString().slice(0, 10)))}</li>`).join('')}</ul>` : '';
   const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} more in this period</p>` : '';
   const svg = `<div class="line-plot"><svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${grid}${marks}${hadBuilds ? `<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/>` : ''}<path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous', 4)}${dots(days, 'current', 2.5)}</svg><div class="axes" aria-hidden="true">${yLabels}${xLabels}</div></div>`;
-  return panel('line', 'Median build time per day', `${legend}${svg}${list}${earlier}`, how);
+  return panel('Median build time per day', `${how}${legend}${svg}${list}${earlier}`, 'line');
 }
 
 // DH-1483: a bar is HTML whose width is its share of the row less the value's room, so its text keeps its CSS size.
@@ -614,12 +613,12 @@ function barChart(p, key, how = '') {
   const rows = (p.current?.rows ?? []).filter((r) => r.measureId === 'timing.step.ms' && r.cohort === key && known(r.value) && r.dimensions?.workflow === 'hornbook-task'
     && Object.keys(r.dimensions).length === 2 && Object.hasOwn(r.dimensions, 'node')).sort((a, b) => b.value - a.value).slice(0, 6);
   const question = '<p class="question">Where does the time go?</p>';
-  if (!rows.length) return panel('bars', 'Median wall time per workflow step', `${question}<p class="empty">No step time reported</p>`, how);
+  if (!rows.length) return panel('Median wall time per workflow step', `${how}${question}<p class="empty">No step time reported</p>`, 'bars');
   // Each step name on its own line above its bar, so a long name is never cut by a fixed label column.
   const max = rows[0].value || 1;
   const bars = rows.map((r) => `<li><span class="axis">${esc(r.dimensions.node)}</span>${barRow('bar', r.value / max, esc(duration(r.value)))}</li>`).join('');
   const longest = `<p class="finding">Longest step: ${esc(rows[0].dimensions.node)}, ${esc(duration(rows[0].value))}.</p>`;
-  return panel('bars', 'Median wall time per workflow step', `${question}${longest}<ol class="bar-chart" aria-label="Median wall time per workflow step">${bars}</ol>`, how);
+  return panel('Median wall time per workflow step', `${how}${question}${longest}<ol class="bar-chart" aria-label="Median wall time per workflow step">${bars}</ol>`, 'bars');
 }
 
 const BARS = 8;
@@ -638,8 +637,8 @@ function cohortChart(p, how = '') {
   }).join('');
   const top = ran[0];
   const line = known(top?.runs) ? `<p class="finding">Most runs: ${name(top.key)} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
-  const fold = rest.length ? `<details class="cohort-fold"><summary>${rest.length} more cohorts</summary><ul class="cohort-rest">${rest.map((c) => `<li>${name(c.key)} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul></details>` : '';
-  return panel('cohorts', 'Which cohort did the work?', `${line}<ol class="cohort-chart" aria-label="Runs per cohort">${bars}</ol>${fold}`, how);
+  const fold = rest.length ? details(`${rest.length} more cohorts`, `<ul class="cohort-rest">${rest.map((c) => `<li>${name(c.key)} <span class="meta">${esc(runsText(c.runs))}</span></li>`).join('')}</ul>`) : '';
+  return panel('Which cohort did the work?', `${how}${line}<ol class="cohort-chart" aria-label="Runs per cohort">${bars}</ol>${fold}`, 'cohorts');
 }
 
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
@@ -665,7 +664,7 @@ old[i].replaceWith(document.importNode(n,true))}},function(){}).then(function(){
 if(pending().length)setTimeout(look,5000);})();`;
 const live = (page) => (page.includes(' data-pending>') ? `${page}<script id="metrics-live">${LIVE}</script>` : page);
 function comparison(project, entry, now) {
-  const block = (body, pending = false) => part('metrics-compare', pending, `<section class="dash-panel compare"><h3>Model comparison</h3>${body}</section>`);
+  const block = (body, pending = false) => part('metrics-compare', pending, panel('Model comparison', body, 'compare'));
   if (!entry.done) return block(computing('comparison', entry, now, project), true);
   const got = outcome(entry);
   const columns = got.value?.projects?.[0]?.columns;
@@ -684,7 +683,7 @@ function comparison(project, entry, now) {
 
 function periodPicker(key, when) {
   const links = PERIODS.map((d) => `<a href="${esc(addr(key, '', [['days', d]]))}"${when.days === d ? ' class="on" aria-current="true"' : ''}>Last ${d} days</a>`).join('');
-  return `<div class="picker"><span class="picker-name">Period</span>${links}${when.days === 'custom' ? '<span class="on custom">Custom</span>' : ''}<span class="meta">vs the previous period</span></div>`;
+  return `<div class="picker">${label('Period')}${links}${when.days === 'custom' ? '<span class="on custom">Custom</span>' : ''}<span class="meta">vs the previous period</span></div>`;
 }
 
 // DH-1747: `picker` is the Period picker, drawn after the tiles so they lead the first screen at every width.
@@ -696,10 +695,10 @@ function dashboard(project, p, when, asked, compare, trend, picker) {
   const others = ranCohorts(p).filter((c) => c.key !== key).map((c) => p.cohorts?.find((e) => e.key === c.key) ?? { key: c.key });
   const keyLine = `<p class="cohort-key"><code>${esc(key)}</code></p>`;
   const more = others.length
-    ? `<details class="cohort-more"><summary>Other cohorts (${others.length})</summary><div class="cohort-links">${others.map(link).join('')}</div>${keyLine}</details>`
-    : `<details class="cohort-more"><summary>Cohort key</summary>${keyLine}</details>`;
+    ? details(`Other cohorts (${others.length})`, `<div class="cohort-links">${others.map(link).join('')}</div>${keyLine}`)
+    : details('Cohort key', keyLine);
   const how = (anchor) => howLink(project.key, 'metrics', anchor);
-  return `${tiles(p, key, trend, how)}${picker}<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div><div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
+  return `${tiles(p, key, trend, how)}${picker}<div class="picker dash-cohort">${label('Cohort')}${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div><div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
 }
 
 async function metricsPage(project, query, read, signal, now) {
@@ -710,7 +709,7 @@ async function metricsPage(project, query, read, signal, now) {
 <p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period and over six weeks.</p>
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it, one report at a time, and kept; a request that finds a kept report ${esc(STALE_MS / 60000)} minutes old or more gets it at once and has it read again.</p>`)}
-${tabs(project.key, when.params, '')}${problems(when.notes)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
+${metricTabs(project.key, when.params, '')}${problems(when.notes)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
   // DH-1571: the request demands its reads, the report first, then the comparison and the trend; each is kept.
@@ -734,42 +733,37 @@ ${tabs(project.key, when.params, '')}${problems(when.notes)}${part('metrics-repo
 // and periods below the first screen come into focus as they enter, done 200 px in or once fully in, whichever comes
 // first, so a block at the page's end finishes too. Both stop under reduced motion.
 const STYLE = `
-.metric-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 20px}
-.metric-tabs a,.picker a{padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);text-decoration:none;font-weight:550;font-size:14px;transition:background .25s var(--ease),color .25s,box-shadow .25s var(--ease)}
-.metric-tabs a:hover,.picker a:hover{background:var(--glass-2);color:var(--text);box-shadow:var(--glow)}
-.metric-tabs a.on,.picker a.on{background:var(--chroma-soft),var(--glass);color:var(--text);border-color:color-mix(in srgb,var(--chroma-2) 50%,transparent);font-weight:650}
-.metric-tabs a.on{background:var(--chroma) 50% 100%/58% 2px no-repeat,var(--chroma-soft),var(--glass)}
+.picker a{padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);text-decoration:none;font-weight:600;font-size:var(--text-md);transition:background .25s var(--ease),color .25s,box-shadow .25s var(--ease)}
+.picker a:hover{background:var(--glass-2);color:var(--text);box-shadow:var(--glow)}
+.picker a.on{background:var(--chroma-soft),var(--glass);color:var(--text);border-color:color-mix(in srgb,var(--chroma-2) 50%,transparent);font-weight:600}
 .picker{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
-.picker-name{min-width:56px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-.cohort-more summary{cursor:pointer;font-size:13px;color:var(--muted)}
-.cohort-more summary:hover{color:var(--text)}
+.picker>.label{min-width:56px;margin:0}
 .ladder-choices{margin:0 0 14px;padding:10px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi)}
 .ladder-choices>summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 .ladder-choices[open]>summary{margin:0 0 10px}
 .ladder-choices .picker:last-child{margin-bottom:2px}
-.cohort-more[open]{flex-basis:100%}
+.dash-cohort>details.more{margin:0}.dash-cohort>details.more[open]{flex-basis:100%}
 .cohort-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .periods{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:0 0 14px}
 .period{position:relative;display:flex;flex-direction:column;gap:2px;padding:14px 18px 14px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
-.period::before{content:"";position:absolute;left:-1px;top:14px;bottom:14px;width:3px;border-radius:0 3px 3px 0;background:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3))}
+.period::before{content:"";position:absolute;left:-1px;top:14px;bottom:14px;width:3px;border-radius:0 var(--radius-sm) var(--radius-sm) 0;background:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3))}
 .period+.period::before{width:0;border-left:2px dashed var(--muted);background:none}
-.period-name{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-.period-range{font:650 17px/1.35 var(--font-title);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
-.period-note{font-size:12px;color:var(--muted)}
+.period>.label{margin:0}
+.period-range{font:600 var(--text-lg)/1.35 var(--font-title);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.period-note{font-size:var(--text-xs);color:var(--muted)}
 .cohort{margin:0 0 28px;padding:20px 22px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.cohort h2{margin:0 0 8px;font-size:20px;overflow-wrap:anywhere}
-.cohort h3{margin:20px 0 8px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-.cohort-steps{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
-.cohort-note{margin:0 0 6px;color:var(--muted);font-size:14px}
+.cohort h2{margin:0 0 8px;font-size:var(--text-xl);overflow-wrap:anywhere}
+.cohort h3{margin:20px 0 8px;font-size:var(--text-xs);font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.cohort-steps{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:var(--text-md)}
+.cohort-note{margin:0 0 6px;color:var(--muted);font-size:var(--text-md)}
 .table-wrap{overflow-x:auto;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass)}
-table.metrics{width:100%;min-width:760px;table-layout:fixed;border-collapse:collapse;font-size:14px}
+table.metrics{width:100%;min-width:760px;table-layout:fixed;border-collapse:collapse;font-size:var(--text-md)}
 table.metrics.ladder{table-layout:auto;min-width:1500px}
-.cohort-key{margin:0 0 8px;font-size:12px;color:var(--muted)}
+.cohort-key{margin:0 0 8px;font-size:var(--text-xs);color:var(--muted)}
 .cohort-key code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .cohort-key code,#metrics-report .chat-note code,#metrics-report .empty code{padding:1px 6px;border:1px solid var(--glass-line);border-radius:var(--radius-sm);background:var(--glass-2)}
-.main:has(>.metric-tabs)>details.more[open]{padding:10px 16px 12px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi)}
 table.metrics th,table.metrics td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--glass-line)}
-table.metrics thead th{font-size:12px;font-weight:600;color:var(--muted);vertical-align:bottom}
+table.metrics thead th{font-size:var(--text-xs);font-weight:600;color:var(--muted);vertical-align:bottom}
 table.metrics.ladder thead tr:first-child th:nth-child(2){border-bottom:2px solid var(--chroma-1)}
 table.metrics.ladder thead tr:first-child th:nth-child(3){border-bottom:2px solid var(--chroma-2)}
 table.metrics.ladder thead tr:first-child th:nth-child(4){border-bottom:2px solid var(--chroma-3)}
@@ -778,61 +772,59 @@ table.metrics tbody tr:hover{background:var(--glass-2)}
 table.metrics tbody tr:last-child>*{border-bottom:0}
 table.metrics tbody th{font-weight:600}
 table.metrics strong{font-variant-numeric:tabular-nums}
-table.metrics code{font-size:12px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-table.metrics .source{color:var(--muted);font-size:12px}
-.metrics .meta{display:block;font-size:12px;color:var(--muted)}
-.metrics .unit{color:var(--muted);font-size:12px}
+table.metrics code{font-size:var(--text-xs);color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+table.metrics .source{color:var(--muted);font-size:var(--text-xs)}
+.metrics .meta{display:block;font-size:var(--text-xs);color:var(--muted)}
+.metrics .unit{color:var(--muted);font-size:var(--text-xs)}
 .metrics .tok{display:block;white-space:nowrap}
 .metrics .tok .meta{display:inline;margin-left:6px}
-.gap{display:inline-block;white-space:nowrap;padding:0 8px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-size:12px;font-weight:650}
-.more{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.gap{display:inline-block;white-space:nowrap;padding:0 8px;border-radius:var(--radius-pill);background:var(--warn-bg);color:var(--warn);font-size:var(--text-xs);font-weight:600}
+p.more{margin:6px 0 0;font-size:var(--text-sm);color:var(--muted)}
 .cross-banner{margin:0 0 14px;padding:12px 16px;background:var(--chroma-soft),var(--glass);color:var(--text);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi)}
-p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
-.picker .custom{padding:6px 14px;border:1px solid color-mix(in srgb,var(--chroma-2) 50%,transparent);border-radius:var(--radius-pill);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:650;font-size:14px}
-.picker .meta{margin-left:6px;font-size:13px;color:var(--muted)}
+p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
+.picker .custom{padding:6px 14px;border:1px solid color-mix(in srgb,var(--chroma-2) 50%,transparent);border-radius:var(--radius-pill);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600;font-size:var(--text-md)}
+.picker .meta{margin-left:6px;font-size:var(--text-sm);color:var(--muted)}
 .dash-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 14px;margin:0}
-.tile,.dash-panel{--ink:var(--chroma-2);--ink-line:color-mix(in srgb,var(--ink) 76%,var(--text));position:relative;display:flex;flex-direction:column;gap:4px;padding:14px 18px;background:linear-gradient(180deg,color-mix(in srgb,var(--ink) 9%,transparent),transparent 96px),var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi);min-width:0}
-.tile::before,.dash-panel::before{content:"";position:absolute;top:-1px;left:18px;right:18px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--ink) 24%,var(--ink) 76%,transparent);pointer-events:none}
+.tile,.panel{--ink:var(--chroma-2);--ink-line:color-mix(in srgb,var(--ink) 76%,var(--text));display:flex;flex-direction:column;gap:4px;min-width:0}
+.tile{position:relative;padding:14px 18px;background:linear-gradient(180deg,color-mix(in srgb,var(--ink) 9%,transparent),transparent 96px),var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
+.tile::before{content:"";position:absolute;top:-1px;left:18px;right:18px;height:2px;border-radius:var(--radius-sm);background:linear-gradient(90deg,transparent,var(--ink) 24%,var(--ink) 76%,transparent);pointer-events:none}
 .tile:nth-child(6n+1){--ink:var(--chroma-1)}
 .tile:nth-child(6n+2){--ink:color-mix(in srgb,var(--chroma-1) 60%,var(--chroma-2))}
 .tile:nth-child(6n+3){--ink:color-mix(in srgb,var(--chroma-1) 20%,var(--chroma-2))}
 .tile:nth-child(6n+4){--ink:color-mix(in srgb,var(--chroma-2) 80%,var(--chroma-3))}
 .tile:nth-child(6n+5){--ink:color-mix(in srgb,var(--chroma-2) 40%,var(--chroma-3))}
 .tile:nth-child(6n){--ink:var(--chroma-3)}
-.tile-label{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-.tile-value{font:700 clamp(26px,.8vw + 19px,32px)/1.15 var(--font-title);letter-spacing:-.02em;font-variant-numeric:tabular-nums;text-shadow:-.6px 0 var(--ca-1),.6px 0 var(--ca-2)}
+.tile-value{font:700 var(--text-xl)/1.15 var(--font-title);letter-spacing:-.02em;font-variant-numeric:tabular-nums;text-shadow:-.6px 0 var(--ca-1),.6px 0 var(--ca-2)}
 .tile{display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:4px;align-content:start;margin:0 0 14px;padding:16px 18px 14px;cursor:default;transition:box-shadow .3s var(--ease),border-color .3s,transform .3s var(--ease)}
 .tile:hover{box-shadow:var(--lift),var(--glow);border-color:color-mix(in srgb,var(--ink) 50%,transparent);transform:translateY(-1px)}
-.tile-label{grid-row:1}.tile-value{grid-row:2}.tile-change{grid-row:3;font-size:13px;color:var(--muted)}.tile .trend{grid-row:4}
-.tile-change .better,.tile-change .worse{display:inline-block;padding:0 8px;border-radius:var(--radius-pill);font-size:12px;line-height:1.6}
+.tile>.label{grid-row:1;margin:0}.tile-value{grid-row:2}.tile-change{grid-row:3;font-size:var(--text-sm);color:var(--muted)}.tile .trend{grid-row:4}
+.tile-change .better,.tile-change .worse{display:inline-block;padding:0 8px;border-radius:var(--radius-pill);font-size:var(--text-xs);line-height:1.6}
 .tile-change .better{background:var(--done-bg)}
 .tile-change .worse{background:var(--trouble-bg)}
-.tile .meta,.dash-panel .meta{font-size:12px;color:var(--muted)}
+.tile .meta,.panel .meta{font-size:var(--text-xs);color:var(--muted)}
 .dash-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:14px;margin:0 0 14px}
-.dash-panel{margin:0 0 14px;padding:18px 20px;border-radius:var(--radius-lg)}
-.dash-panel.line{--ink:var(--chroma-1)}.dash-panel.bars{--ink:var(--chroma-2)}.dash-panel.cohorts{--ink:var(--chroma-3)}.dash-panel.compare{--ink:var(--chroma-4)}
-.dash-charts .dash-panel{margin:0}
-.dash-panel h3{margin:0 0 4px;font-size:16px;letter-spacing:-.01em;font-family:var(--font-title)}
-.dash-panel>.how-link{margin:0 0 6px;align-self:flex-start}
-.picker a.how-link,.picker a.how-link:hover{margin:0 4px 0 0;padding:0;border:0;background:none;box-shadow:none;color:var(--accent);font-size:12px;font-weight:500}
-.dash-how{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px;font-size:13px;color:var(--muted)}
+.panel.line{--ink:var(--chroma-1)}.panel.bars{--ink:var(--chroma-2)}.panel.cohorts{--ink:var(--chroma-3)}.panel.compare{--ink:var(--chroma-4)}
+.dash-charts .panel{margin:0}
+.panel>.how-link{margin:0 0 6px;align-self:flex-start}
+.picker a.how-link,.picker a.how-link:hover{margin:0 4px 0 0;padding:0;border:0;background:none;box-shadow:none;color:var(--accent);font-size:var(--text-xs);font-weight:400}
+.dash-how{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px;font-size:var(--text-sm);color:var(--muted)}
 .dash-how .how-link{margin-left:4px}.dash-how .sep{margin:0 6px}
-.dash-panel svg{width:100%;height:auto}
+.panel svg{width:100%;height:auto}
 .line-plot{position:relative;margin:0 0 14px 1.5em}
 .line-plot svg{display:block}
-.line-plot .axis{position:absolute;font-size:12px;line-height:1.2;white-space:nowrap;color:var(--muted)}
+.line-plot .axis{position:absolute;font-size:var(--text-xs);line-height:1.2;white-space:nowrap;color:var(--muted)}
 .line-plot .axis.x{margin-top:8px;transform:translateX(-50%)}
 .line-plot .axis.y{transform:translateY(-50%)}
 @media (max-width:600px){.line-plot .axis.alt{display:none}}
 .bar-chart,.cohort-chart{display:flex;flex-direction:column;gap:10px;margin:8px 0 0;padding:0;list-style:none}
 .bar-chart li,.cohort-chart li{display:flex;flex-direction:column;gap:3px;min-width:0}
-.bar-chart .axis{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.bar-chart .axis{font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
 .bar-row{display:flex;align-items:center;gap:8px}
 .bar-chart .bar,.cohort-chart .cohort-bar{flex:none;align-self:auto;overflow:visible;width:calc((100% - 6em) * var(--w));min-width:1px;height:12px;border-radius:var(--radius-pill);background:linear-gradient(90deg,var(--chroma-1),var(--chroma-2) 55%,var(--chroma-3));box-shadow:0 0 14px -4px var(--ca-1)}
 .cohort-chart .cohort-bar{background:linear-gradient(90deg,var(--chroma-2),var(--chroma-3));box-shadow:0 0 14px -4px var(--ca-2)}
-.bar-row .value{font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;font-variant-numeric:tabular-nums}
-.dash-panel .subtitle{margin:4px 0 8px;font-size:13px;color:var(--muted)}
-.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;font-size:12px;color:var(--muted)}
+.bar-row .value{font-size:var(--text-xs);font-weight:600;color:var(--text);white-space:nowrap;font-variant-numeric:tabular-nums}
+.panel .subtitle{margin:4px 0 8px;font-size:var(--text-sm);color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;font-size:var(--text-xs);color:var(--muted)}
 .legend span::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px solid var(--ink-line,var(--accent))}
 .legend .dashed::before{border-top-style:dashed;border-color:var(--muted)}
 .line-chart .series{fill:none;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
@@ -843,24 +835,22 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .line-chart path.series.previous{fill:none}
 .line-chart .grid{stroke:var(--glass-line)}
 .line-chart .release{stroke:var(--warn)}
-.release-list{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0;padding:0;list-style:none;font-size:12px;color:var(--muted)}
+.release-list{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0;padding:0;list-style:none;font-size:var(--text-xs);color:var(--muted)}
 .release-list li::before{content:"";display:inline-block;width:12px;margin-right:6px;vertical-align:middle;border-top:2px dashed var(--warn)}
-.all-measures{margin:28px 0 12px;font-size:18px}
+.all-measures{margin:28px 0 12px;font-size:var(--text-lg)}
 .measures-fold>.stable{margin:0 0 14px;padding:12px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius)}
 .measures-fold>summary{cursor:pointer;margin:0 0 12px;padding:10px 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi);font-weight:600;transition:box-shadow .25s var(--ease)}
 .measures-fold>summary:hover{box-shadow:var(--glow)}
-.dash-panel .question{margin:0;font-size:14px;font-weight:650}
-.finding{margin:0;font-size:13px;color:var(--muted)}
-.dash-panel .finding{margin:6px 0 2px;border-left:2px solid var(--ink);border-radius:0 10px 10px 0}
-.finding .better,.tile-change .better,.trend-finding .better{color:var(--ok);font-weight:650}
-.finding .worse,.tile-change .worse,.trend-finding .worse{color:var(--bad);font-weight:650}
-.cohort-chart .cohort-model{font-size:14px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
-.cohort-fold summary{cursor:pointer;font-size:13px;color:var(--muted)}
-.cohort-fold summary:hover{color:var(--text)}
-.cohort-rest{margin:6px 0 0;padding:0 0 0 18px;font-size:13px}
+.panel .question{margin:0;font-size:var(--text-md);font-weight:600}
+.finding{margin:0;font-size:var(--text-sm);color:var(--muted)}
+.panel .finding{margin:6px 0 2px;border-left:2px solid var(--ink);border-radius:0 var(--radius) var(--radius) 0}
+.finding .better,.tile-change .better,.trend-finding .better{color:var(--ok);font-weight:600}
+.finding .worse,.tile-change .worse,.trend-finding .worse{color:var(--bad);font-weight:600}
+.cohort-chart .cohort-model{font-size:var(--text-md);font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.cohort-rest{margin:6px 0 0;padding:0 0 0 18px;font-size:var(--text-sm)}
 table.metrics.compare{min-width:0;table-layout:auto}
 table.metrics.compare td{white-space:nowrap;font-variant-numeric:tabular-nums}
-.dash-panel .table-wrap{background:var(--glass-2)}
+.panel .table-wrap{background:var(--glass-2)}
 .tile .trend{margin:4px 0 0}
 .trend-line{display:block;width:100%;height:auto}
 .trend-series{fill:none;stroke:var(--accent);stroke-width:2}
@@ -868,8 +858,8 @@ table.metrics.compare td{white-space:nowrap;font-variant-numeric:tabular-nums}
 .tile .trend-series{stroke:var(--ink-line);stroke-linecap:round;stroke-linejoin:round}
 .tile .trend-point{fill:var(--ink-line)}
 .trend-release{stroke:var(--warn);stroke-width:2}
-.trend-finding{font-size:12px;color:var(--muted)}
-.trend-note{margin:0 0 14px;font-size:13px;color:var(--muted)}
+.trend-finding{font-size:var(--text-xs);color:var(--muted)}
+.trend-note{margin:0 0 14px;font-size:var(--text-sm);color:var(--muted)}
 @keyframes cm-bar{from{transform:scaleX(0)}}
 @keyframes cm-split{from{opacity:0;transform:translate3d(0,12px,0);filter:blur(4px);text-shadow:-6px 0 var(--ca-1),6px 0 var(--ca-2)}}
 @media (prefers-reduced-motion: no-preference){
@@ -880,8 +870,8 @@ table.metrics.compare td{white-space:nowrap;font-variant-numeric:tabular-nums}
 .bar-chart li:nth-child(5) .bar,.cohort-chart li:nth-child(5) .cohort-bar{animation-delay:.28s}
 .bar-chart li:nth-child(n+6) .bar,.cohort-chart li:nth-child(n+6) .cohort-bar{animation-delay:.35s}
 @supports (animation-timeline: scroll()){
-.dash-panel.cohorts,.periods .period{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
-.dash-panel.compare{animation:cm-split linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
+.panel.cohorts,.periods .period{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
+.panel.compare{animation:cm-split linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
 }}
 @media (prefers-reduced-motion: reduce){.tile{transition:none}.tile:hover{transform:none}}
 `;

@@ -106,7 +106,7 @@ test('#5 the choices sit in a closed fold naming the choice, and the comparison 
   for (const columns of [[column], []]) {
     const html = await render(readerOf(defaultReport(), columns).read, 'effort-ladder');
     const fold = html.match(/<details class="ladder-choices"[^>]*>[\s\S]*?<\/details>/)?.[0] ?? '';
-    assert.ok(fold.includes('<span class="picker-name">Step</span>') && fold.includes('<span class="picker-name">Model</span>'), `the Step and Model links sit in the fold: ${html.slice(0, 600)}`);
+    assert.ok(fold.includes('<span class="label">Step</span>') && fold.includes('<span class="label">Model</span>'), `the Step and Model links sit in the fold: ${html.slice(0, 600)}`);
     assert.doesNotMatch(fold.match(/<details[^>]*>/)[0], /\bopen\b/, 'the fold is closed');
     const summary = fold.match(/<summary>([\s\S]*?)<\/summary>/)?.[1] ?? '';
     assert.ok(summary.includes('hornbook-task.implement') && summary.includes('claude/claude-sonnet-5-5'), `the summary names the choice: ${summary}`);

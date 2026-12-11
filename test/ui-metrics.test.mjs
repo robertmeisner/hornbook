@@ -252,7 +252,7 @@ test('the Metrics address renders for the selected project, escapes the report, 
     const first = await ready(at('/p/shop/metrics'));
     assert.equal(first.status, 200);
     assert.match(first.body, /<strong>Not shown:<\/strong> hb metrics could not be read: hb metrics exploded/);
-    assert.match(first.body, /href="\/p\/shop\/metrics" class="on"/, 'the shell navigation marks Metrics');
+    assert.match(first.body, /<a class="tab" href="\/p\/shop\/metrics" aria-current="page">/, 'the tab row marks the cohort view');
     const retry = await fetchPage(at('/p/shop/metrics'));
     assert.ok(retry.body.includes(NOTICE) && !retry.body.includes('could not be read'), 'a failure is named once; the next request reads again');
     const second = await ready(at('/p/shop/metrics'));
@@ -443,7 +443,7 @@ const dashReader = (compare = providerReport) => fakeReader((args) => (args.incl
 const dash = (body) => body.slice(0, body.indexOf('<h2 class="all-measures">'));
 // DH-1852: a tile from its opening tag, so its hover `title` is part of it.
 const tile = (body, label) => {
-  const at = body.indexOf(`<span class="tile-label">${label}</span>`);
+  const at = body.indexOf(`<span class="label">${label}</span>`);
   assert.ok(at >= 0, `the dashboard has the ${label} tile`);
   return body.slice(body.lastIndexOf('<div class="tile"', at), body.indexOf('</div>', at));
 };
@@ -464,8 +464,8 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
   await withPage(t, dashReader(), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     const top = dash(body);
-    assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort">How this works<\/a><a [^>]*class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/, 'the cohort with the most runs is named');
-    const labels = [...top.matchAll(/<span class="tile-label">([^<]+)<\/span>/g)].map((m) => m[1]);
+    assert.match(top, /<div class="picker dash-cohort"><span class="label">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort">How this works<\/a><a [^>]*class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/, 'the cohort with the most runs is named');
+    const labels = [...top.matchAll(/<div class="tile"[^>]*><span class="label">([^<]+)<\/span>/g)].map((m) => m[1]);
     // DH-1747: the Spend tile joins the five, before Suite time.
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
     const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span>(?:<span class="tile-change">|<figure|$)/)[1];
@@ -547,7 +547,7 @@ test('dashboard charts: two releases on one day draw one marker line at that day
 
 // DH-1401: every day with a value is a dot, the previous period stays visible or says it has no builds, and the chart
 // says on how many days the shown cohort built.
-const lineOf = (body) => body.slice(body.indexOf('<section class="dash-panel line">'), body.indexOf('</section>', body.indexOf('<section class="dash-panel line">')));
+const lineOf = (body) => body.slice(body.indexOf('<section class="panel line">'), body.indexOf('</section>', body.indexOf('<section class="panel line">')));
 
 test('dashboard charts: one dot per day with a value, previous dots large enough to see alone, and the days with builds counted', async (t) => {
   await withPage(t, dashReader(), async ({ at }) => {
@@ -610,8 +610,8 @@ test('dashboard charts: a long step name is drawn whole, on its own line above i
 test('dashboard comparison: the provider view by effort, a pending read leaves the rest rendered, a failed one reads missing', async (t) => {
   await withPage(t, dashReader(), async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
-    const block = top.slice(top.indexOf('<section class="dash-panel compare">'));
-    assert.match(block, /<h3>Model comparison<\/h3><p class="subtitle">Frontier class · High effort<\/p>/);
+    const block = top.slice(top.indexOf('<section class="panel compare">'));
+    assert.match(block, /<h2>Model comparison<\/h2><p class="subtitle">Frontier class · High effort<\/p>/);
     assert.match(block, /<th>Model<\/th><th>Pass rate<\/th><th>Review rounds<\/th><th>Time<\/th><th>Tokens<\/th>/);
     assert.match(block, /<th scope="row">claude\/claude-opus-5-5<\/th><td>64%<\/td><td>2<\/td><td>2 min 00 s<\/td><td><span title="1,860,000 tokens">1\.9M<\/span><\/td>/);
     assert.match(block, /claude\/claude-opus-4-9<\/th><td>50%<\/td>/);
@@ -621,7 +621,7 @@ test('dashboard comparison: the provider view by effort, a pending read leaves t
   await withPage(t, dashReader(() => gate.then(providerReport)), async ({ at }) => {
     const { body } = await ready(at('/p/shop/metrics'));
     // DH-1748: the pending comparison is a marked part with no reload tag; the finished report gives it a usual time.
-    assert.match(body, /<div id="metrics-compare" data-pending><section class="dash-panel compare"><h3>Model comparison<\/h3><div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="empty">The comparison is being computed \(usually about \d+ min\): <time class="ticking" [^>]*>[^<]*<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5 s<\/time>/);
+    assert.match(body, /<div id="metrics-compare" data-pending><section class="panel compare"><h2>Model comparison<\/h2><div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="empty">The comparison is being computed \(usually about \d+ min\): <time class="ticking" [^>]*>[^<]*<\/time> so far; this page looks again in <time class="countdown" datetime="PT5S">5 s<\/time>/);
     assert.match(tile(body, 'Cost per task'), /\$7\.10/, 'the tiles render while the comparison is pending');
     assert.match(body, /class="line-chart"/);
     assert.match(body, /class="bar-chart"/);
@@ -629,7 +629,7 @@ test('dashboard comparison: the provider view by effort, a pending read leaves t
   });
   await withPage(t, dashReader(() => { throw new Error('hb metrics: provider view refused'); }), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
-    assert.match(body, /Model comparison<\/h3><p class="empty"><span class="gap">missing<\/span> hb metrics could not be read: hb metrics: provider view refused/);
+    assert.match(body, /Model comparison<\/h2><p class="empty"><span class="gap">missing<\/span> hb metrics could not be read: hb metrics: provider view refused/);
     assert.match(tile(body, 'Median lead time'), /2 h 30 min/, 'the rest of the dashboard stays');
   });
 });
@@ -640,7 +640,7 @@ test('period selector: 14 and 30 days read from the UTC date that many days befo
     const { body } = await settled(at('/p/shop/metrics?days=14'));
     const period = ['--since', '2026-11-18', '--until', '2026-12-02'];
     assert.deepEqual(reader.calls, [period, [...COMPARE, ...period], ...TREND], 'the report and comparison reads of 14 days both get the period, and the trend is read once');
-    assert.match(body, /<span class="picker-name">Period<\/span><a href="\/p\/shop\/metrics\?days=7">Last 7 days<\/a><a href="\/p\/shop\/metrics\?days=14" class="on"/);
+    assert.match(body, /<span class="label">Period<\/span><a href="\/p\/shop\/metrics\?days=7">Last 7 days<\/a><a href="\/p\/shop\/metrics\?days=14" class="on"/);
     assert.match(body, /href="\/p\/shop\/metrics\/provider\?days=14"/, 'the tabs keep the period');
     await settled(at('/p/shop/metrics?days=14'));
     await settled(at('/p/shop/metrics?days=7'));
@@ -676,7 +676,8 @@ const withCohorts = (keys) => () => {
   return report;
 };
 // The cohort toggles only: the page's About this page toggle (DH-1319) is not the picker's.
-const toggles = (html) => [...html.matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)].filter(([, attrs]) => attrs.includes('cohort-more')).map(([, attrs, inner]) => ({ attrs, inner }));
+const cohortPicker = (html) => html.slice(html.indexOf('<div class="picker dash-cohort">'), html.indexOf('<div class="dash-charts">'));
+const toggles = (html) => [...cohortPicker(html).matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)].filter(([, attrs]) => attrs.includes('class="more"')).map(([, attrs, inner]) => ({ attrs, inner }));
 const picked = (key) => `${new URLSearchParams([['cohort', key]])}"`;
 
 test('cohort picker: the shown cohort is named, the two other real cohorts and the key sit in one closed Other cohorts (2) toggle', async (t) => {
@@ -797,15 +798,32 @@ test('dashboard questions: the cohort panel bars each cohort by its own runs and
   await withPage(t, dashReader(), async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
     const panel = panelOf(top, 'cohort-chart');
-    assert.match(panel, /<h3>Which cohort did the work\?<\/h3>/);
+    assert.match(panel, /<h2>Which cohort did the work\?<\/h2>/);
     assert.ok(top.indexOf('class="cohort-chart"') > top.indexOf('class="bar-chart"'), 'the panel follows the charts');
     assert.equal(panel.match(/<span class="cohort-bar" /g)?.length, 2, 'one bar per cohort that ran');
     assert.deepEqual([...panel.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['5', '3']);
     assert.match(panel, /class="finding">[^<]*most runs[^<]*<span [^>]*>Builds · claude-opus-5-5 high<\/span>/i);
     assert.ok(!/\b8\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
     const steps = panelOf(top, 'bar-chart');
-    assert.match(steps, /<h3>Median wall time per workflow step<\/h3><a class="how-link" href="\/p\/shop\/manual\/metrics#the-build-time-chart">How this works<\/a><p class="question">Where does the time go\?<\/p>/);
+    assert.match(steps, /<h2>Median wall time per workflow step<\/h2><a class="how-link" href="\/p\/shop\/manual\/metrics#the-build-time-chart">How this works<\/a><p class="question">Where does the time go\?<\/p>/);
     assert.match(steps, /class="finding">[^<]*implement[^<]*10 min/);
+  });
+});
+
+// DH-1883: the dashboard's panels and the tab row are the shared parts, and the current tab is marked for screen readers.
+test('shared parts: every dashboard panel is a shared panel and the tab row the shared tabs with its current tab marked', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    const top = dash(body);
+    const panels = [...top.matchAll(/<section class="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(panels.length >= 4, `the dashboard draws its panels: ${panels}`);
+    for (const cls of panels) assert.match(cls, /^panel\b/, `each dashboard panel is a shared panel: ${cls}`);
+    assert.ok(!body.includes('dash-panel') && !body.includes('metric-tabs'), 'no view-own panel or tab row is left');
+    const row = body.match(/<nav class="tabs" aria-label="Metrics views">([\s\S]*?)<\/nav>/)?.[1];
+    assert.ok(row, 'the tab row is the shared tabs');
+    assert.deepEqual([...row.matchAll(/<a class="tab" [^>]*aria-current="page"[^>]*>([^<]+)<\/a>/g)].map((m) => m[1]), ['By model cohort'], 'only the current tab is marked');
+    const provider = (await ready(at('/p/shop/metrics/provider'))).body;
+    assert.match(provider, /<nav class="tabs" aria-label="Metrics views">[\s\S]*?<a class="tab" href="\/p\/shop\/metrics\/provider" aria-current="page">Provider within a class<\/a>/);
   });
 });
 
@@ -1007,7 +1025,7 @@ test('kept reads: the first request reads the default report, the comparison and
     assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the first request makes the five reads');
     const { body } = await trended(at('/p/shop/metrics'));
     assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'a later request to /p/shop/metrics adds no call');
-    assert.match(body, /<h3>Model comparison<\/h3><p class="subtitle">/, 'the comparison is drawn');
+    assert.match(body, /<h2>Model comparison<\/h2><p class="subtitle">/, 'the comparison is drawn');
     assert.match(body, /<svg class="trend-line"/, 'the trend is drawn');
   }, FIXED);
 });

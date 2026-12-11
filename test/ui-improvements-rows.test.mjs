@@ -79,7 +79,7 @@ test('a date shows once: a leading day equal to the line\'s day is left out of t
   const rows = logRows();
   for (const id of ['O1', 'O2']) {
     assert.equal(count(rows[id].summary, DAY), 1, `${id}: the day once in its row`);
-    const line = rows[id].card.match(/<details class="opt-evidence">[\s\S]*?<li>([\s\S]*?)<\/li>/)[1];
+    const line = rows[id].card.match(/<details class="more">[\s\S]*?<li>([\s\S]*?)<\/li>/)[1];
     assert.equal(count(line, DAY), 1, `${id}: the day once in its Evidence line`);
   }
   assert.ok(rows.O1.card.includes('lane 12 took 40 min.') && rows.O2.card.includes('held on the next batch.'), 'the rest of each line stays');

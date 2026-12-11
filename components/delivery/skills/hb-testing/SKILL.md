@@ -9,6 +9,7 @@ These rules apply to code and tests; text or data work gives an observable resul
 
 - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
 - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+- Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
 - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
 - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
 - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.

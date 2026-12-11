@@ -32,6 +32,7 @@ import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneCo
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
+import { flowLines, flowPart } from './flow-pace.mjs';
 import { optimiseReview } from './optimise-review.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
@@ -41,6 +42,9 @@ const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-conflict', RETRO];
 // The delivery retrospective's cadence is read at most this often: its ledger read takes seconds, and its thresholds are hours.
 const RETRO_LOOK_MS = 15 * 60000;
+// DH-1758: the landing-bottleneck warning is said at most once a day, and its flow facts are read at most once an hour.
+const FLOW_WARN_MS = 24 * 3600000;
+const FLOW_LOOK_MS = 3600000;
 // shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
 // not record its whole history; make it an option when a project needs another window.
 const RECENT_MS = 24 * 60 * 60 * 1000;
@@ -55,7 +59,7 @@ const REGRILL_WAIT_MS = 10 * 60 * 1000;
 const LAUNCH_HOLD_MS = 5 * 60000;
 // Under pump.release a landed lane's conflict repairs wait at most this long for the release after the landing (DH-1856).
 const RELEASE_WAIT_MS = 20 * 60000;
-const GROOMS = 2;
+export const GROOMS = 2;
 // A lane under --land takes at most this many tasks unless --lane or the project's pump.lane names another size from 1
 // to LANE_MAX (DH-1725).
 const LANE = 5;
@@ -920,6 +924,22 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
   }
 
+  // (h) DH-1758: when DH-1757's flow facts name landing as the bottleneck, one NEEDS COORDINATOR line at most once per 24
+  // hours. Advice only: it stops nothing. The last warning's time comes from io.flowWarnedAt (the status file, so a
+  // restarted pump keeps it) or this pump's memo, and is handed to io.flowWarned.
+  const warnedAt = memo.flowWarnedAt ?? Date.parse(io.flowWarnedAt?.() ?? '');
+  if (io.flow && !(now - warnedAt < FLOW_WARN_MS) && !(now - (memo.flowLooked ?? -Infinity) < FLOW_LOOK_MS)) {
+    memo.flowLooked = now;
+    const at = new Date(now).toISOString();
+    const f = io.flow(at);
+    if (f.unavailable) tell(`flow:${f.unavailable}`, `the flow facts could not be read (${f.unavailable}); the landing-bottleneck warning waits until they can`);
+    else if (f.bottleneck) {
+      say(`NEEDS COORDINATOR: landing is the bottleneck: ${flowLines(f).find((l) => l.startsWith('bottleneck: ')).replace(/^bottleneck: landing /, '')}`);
+      memo.flowWarnedAt = now;
+      io.flowWarned?.(at);
+    }
+  }
+
   // (e) Every cycle, with or without --land, starts the conflict repairs the lanes call for (DH-1849). Under --land, one
   // lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started here and not
   // awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second lane until it
@@ -1454,6 +1474,8 @@ export function projectIo(project, actor) {
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
+    // DH-1757's flow facts at the given time, or { unavailable }.
+    flow: (now) => flowPart((args) => taskScript(project, args), now),
     adjudicated: (id, run) => adjudicationReceipt(project, id, run, { fetch: false }),
     // One task's current stage and condition, from the same local ledger the list read.
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
@@ -1523,7 +1545,7 @@ export async function reexecPump(project, { actor, builds, grooms, total, profil
 export async function pump(project, actor, {
   builds, grooms = GROOMS, total, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  drift = () => hbState(project), reexec = (args) => reexecPump(project, args),
+  drift = () => hbState(project), reexec = (args) => reexecPump(project, args), now = Date.now,
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
   if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
@@ -1558,7 +1580,7 @@ export async function pump(project, actor, {
         await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }) });
         return;
       }
-      try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);
     }
     await memo.landing;

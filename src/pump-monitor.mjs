@@ -402,7 +402,9 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const read = io.readInFlight(project);
   const pump = classifyPump(status, holder, 'runs' in read.unavailable ? null : { runs: read.runs }, limits, now);
   const known = status && !(status instanceof Error) ? status : null;
-  return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null };
+  // DH-1758: how the pump was started, for the brief's pump line; null without a status file that records it.
+  const settings = known && 'builds' in known ? { builds: known.builds, grooms: known.grooms, land: known.land === true } : null;
+  return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null, settings };
 }
 
 export function monitorStatusText(r) {

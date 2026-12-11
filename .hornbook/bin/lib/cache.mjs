@@ -118,6 +118,36 @@ export function historyAnswers(common, saveEvery = 2000) {
   };
 }
 
+// The metrics read of each finished run's transcripts and Archon log (DH-1924), in <git common dir>/hb/cache/metrics-runs-<format>.json:
+// by run id, the key of the inputs it was read with, the size and modification time of every file it looked at (null for
+// one that was missing) and its value. get returns the value only while the key and every file are unchanged. track(paths)
+// is the callback that stats each path into the map before the caller reads it, so a file that changes during the read is
+// read again next time. save writes the runs in `keep`, only after a put or when it drops a run. An unreadable or
+// other-format file is an empty one.
+const RUN_READS_FORMAT = 1;
+const fileStat = (file) => attempt(() => { const s = fs.statSync(file); return [s.size, s.mtimeMs]; });
+const sameStat = (a, b) => (a === null ? b === null : Array.isArray(a) && b !== null && a[0] === b[0] && a[1] === b[1]);
+export function runReads(common) {
+  const file = common && path.join(common, `hb/cache/metrics-runs-${RUN_READS_FORMAT}.json`);
+  const d = file && readJson(file);
+  const stored = d?.format === RUN_READS_FORMAT && d.runs && typeof d.runs === 'object' && !Array.isArray(d.runs) ? d.runs : {};
+  const fresh = {};
+  return {
+    get(run, key) {
+      const e = stored[run];
+      return e?.key === key && e.value && typeof e.value === 'object' && Array.isArray(e.files) && e.files.every((f) => Array.isArray(f) && typeof f[0] === 'string' && sameStat(f[1], fileStat(f[0])))
+        ? e.value : undefined;
+    },
+    track: (paths) => (p) => { if (!paths.has(p)) paths.set(p, fileStat(p)); },
+    put(run, key, paths, value) { fresh[run] = { key, files: [...paths], value }; },
+    save(keep) {
+      const runs = Object.fromEntries(Object.entries({ ...stored, ...fresh }).filter(([run]) => keep.has(run)));
+      if (!file || (!Object.keys(fresh).length && Object.keys(runs).length === Object.keys(stored).length)) return;
+      writeFile(file, JSON.stringify({ format: RUN_READS_FORMAT, runs }));
+    },
+  };
+}
+
 // The parsed store (DH-1513): what buildModel computed for each task file and receipt, by blob id, in `file` (or in memory
 // only when null). The file is read once, on the first get; an unreadable file or an entry `check` refuses is a miss.
 // save(blobs) writes, only after a put, the entries of the given snapshot blobs that this store got or put; a readOnly store never writes.

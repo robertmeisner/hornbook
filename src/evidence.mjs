@@ -17,14 +17,15 @@ export const isInsideDir = (target, root) => {
 export const transcriptFolder = (workingPath, claudeDir = path.join(os.homedir(), '.claude')) => path.join(claudeDir, 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
 
 // Rows of one session's transcript. Enforces bare session IDs and resolved containment inside `folder` before opening.
-// A line that does not parse is skipped and counted, never echoed.
-export function readTranscript(folder, sessionId, { validateSession = false } = {}) {
+// A line that does not parse is skipped and counted, never echoed. `onPath` is told the transcript's path before it is looked at.
+export function readTranscript(folder, sessionId, { validateSession = false, onPath } = {}) {
   if (!folder) return { rows: [], problem: 'missing', skipped: 0 };
   if (!bareFileName(sessionId) || sessionId.includes('\0')) return { rows: [], problem: 'mismatched', skipped: 0 };
+  const file = path.join(folder, `${sessionId}.jsonl`);
+  onPath?.(file);
   let realFolder;
   try { realFolder = fs.realpathSync.native(folder); }
   catch (e) { return { rows: [], problem: e.code === 'ENOENT' ? 'missing' : 'unreadable', skipped: 0 }; }
-  const file = path.join(folder, `${sessionId}.jsonl`);
   try { fs.lstatSync(file); }
   catch (e) { return { rows: [], problem: e.code === 'ENOENT' ? 'missing' : 'unreadable', skipped: 0 }; }
   let realFile;
@@ -225,7 +226,7 @@ export function stepRead(nodeId, steps, folder, sources = {}) {
 
 // Metrics reader for one Claude step: preserves a partial subtotal when own sessions are partially readable, while
 // keeping a resumed step unavailable if any source session is missing, unreadable, mismatched or has skipped lines.
-export function readStepTranscripts(nodeId, steps, folder, sources = {}, { validateSession = true } = {}) {
+export function readStepTranscripts(nodeId, steps, folder, sources = {}, { validateSession = true, onPath } = {}) {
   const step = steps[nodeId];
   const empty = (status, coverage = 'unavailable', extra = {}) => ({
     node: nodeId, status, coverage, rows: [], skippedLines: 0, missingSessions: 0, ...extra,
@@ -240,7 +241,7 @@ export function readStepTranscripts(nodeId, steps, folder, sources = {}, { valid
     if (!ids.length || !srcFolder) return { ok: false, status: 'incomplete-resume-source' };
     let rows = [];
     for (const id of ids) {
-      const t = readTranscript(srcFolder, id, { validateSession });
+      const t = readTranscript(srcFolder, id, { validateSession, onPath });
       if (t.problem === 'mismatched') return { ok: false, status: 'mismatched' };
       if (t.problem || t.skipped > 0) return { ok: false, status: 'incomplete-resume-source' };
       rows = rows.concat(t.rows);
@@ -269,7 +270,7 @@ export function readStepTranscripts(nodeId, steps, folder, sources = {}, { valid
   let missingSessions = 0;
   let unreadableSessions = 0;
   for (const id of sessionIds) {
-    const t = readTranscript(folder, id, { validateSession });
+    const t = readTranscript(folder, id, { validateSession, onPath });
     if (t.problem === 'mismatched') return empty('mismatched', 'unavailable');
     if (t.problem === 'missing') { missingSessions++; continue; }
     if (t.problem === 'unreadable') { unreadableSessions++; continue; }

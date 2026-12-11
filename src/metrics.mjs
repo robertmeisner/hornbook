@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, summarizeProjectEvidence } from './metrics-tools.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
+import { commonDir, runReads } from '../components/backlog/lib/cache.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
 import { computeTiming, formatTiming, readBuildTiming, readHostTiming, readStepTiming, timingCatalogue, timingRows } from './metrics-timing.mjs';
@@ -87,6 +90,19 @@ const ownRow = (row) => object(row) && (row.run === undefined
   ? object(row.admission) || (label(row.workflow) && label(row.task) && label(row.deferred))
   : label(row.run) && row.verdict === 'interrupted');
 
+// The code that turns a run's transcripts and log into tool evidence; a kept read made by other code is not reused, and
+// nothing is kept when that code cannot be read (DH-1924).
+let evidenceCode;
+const evidenceCodeHash = () => {
+  if (evidenceCode === undefined) {
+    try {
+      evidenceCode = createHash('sha256').update(['./metrics-tools.mjs', './evidence.mjs', './names.mjs', './util.mjs']
+        .map(f => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\0')).digest('hex');
+    } catch { evidenceCode = null; }
+  }
+  return evidenceCode;
+};
+
 // `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task.
 // `progress(read, total)` is called once before the first run is read and after each one.
 export function readMetricSources(project, activation = readMetricActivations(project), { home, since, progress } = {}) {
@@ -157,6 +173,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       legacyBindings.set(record, (legacyBindings.get(record) ?? 0) + 1);
     }
   }
+  const kept = runReads(commonDir(project));
   let read = 0;
   for (const { entry, status, record } of candidates) {
     progress?.(read++, candidates.length);
@@ -195,11 +212,19 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
     const task = extractRunTask(workflow, record, launchTasksByRun.get(entry.run) ?? []);
     const artifactsDir = label(entry.artifacts) ? path.resolve(project, label(entry.artifacts)) : null;
-    const toolEvidence = collectRunToolEvidence({
-      run: entry.run, workflow, task, artifacts: artifactsDir, record,
-      claudeConfig: claudeConfigByRun.get(entry.run) ?? (object(entry.claudeConfig) ? entry.claudeConfig : null),
-      ...(home !== undefined && { home }),
-    });
+    const claudeConfig = claudeConfigByRun.get(entry.run) ?? (object(entry.claudeConfig) ? entry.claudeConfig : null);
+    let recordStat = null;
+    try { const s = fs.statSync(path.join(artifactsDir, 'run-record.json')); recordStat = [s.size, s.mtimeMs]; } catch { /* not kept */ }
+    const key = recordStat && evidenceCodeHash() && JSON.stringify([evidenceCodeHash(), entry.attempt ?? null, recordStat, claudeConfig?.dir ?? null, home ?? os.homedir(), workflow, task, artifactsDir]);
+    let toolEvidence = key ? kept.get(entry.run, key) : undefined;
+    if (!Array.isArray(toolEvidence?.steps) || !object(toolEvidence.sourceStats)) {
+      const paths = new Map();
+      toolEvidence = collectRunToolEvidence({
+        run: entry.run, workflow, task, artifacts: artifactsDir, record, claudeConfig,
+        ...(home !== undefined && { home }), onPath: kept.track(paths),
+      });
+      if (key) kept.put(entry.run, key, paths, toolEvidence);
+    }
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     const wallMs = completedAt !== null && completedAt > startedAt ? activeWallMs(record) : null;
@@ -209,6 +234,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
   }
   progress?.(read, candidates.length);
+  kept.save(new Set(latest.keys()));
   const evidence = summarizeProjectEvidence(runs);
   const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });

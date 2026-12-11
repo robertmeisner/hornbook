@@ -1,6 +1,6 @@
 // DH-1564: this repository's own hornbook.json names its provider profiles (the owner's own Claude subscription, the
-// default since DH-1772, Claude work subscription, Claude API key, Pi on the Anthropic API). The policy is read and compiled as shipped; the run checks use a fixture project whose
-// roster is compiled from that policy, with the committed login folder swapped for a disposable one and only synthetic
+// default since DH-1772, Claude work subscription, Claude API key, Pi on the Anthropic API, and Codex since DH-1926). The policy is read and compiled as shipped; the run checks use a fixture project whose
+// roster is compiled from that policy, with the committed login folders swapped for a disposable one and only synthetic
 // credentials, so no real account, key or network is touched.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 const REPO = path.resolve(import.meta.dirname, '..');
 const KEY = 'CORI_CLAUDE_API_KEY';
 const SENTINEL = 'sentinel-dh1564-not-a-real-key';
-const IDS = ['claude-personal', 'claude-subscription', 'claude-api', 'pi'];
+const IDS = ['claude-personal', 'claude-subscription', 'claude-api', 'pi', 'codex'];
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 
@@ -42,12 +42,12 @@ function withEnv(values) {
 }
 afterEach(() => { while (setters.length) setters.pop()(); });
 
-test('shipped profiles: hornbook.json allows claude-personal, claude-subscription, claude-api and pi in that order, without failover', () => {
+test('shipped profiles: hornbook.json allows claude-personal, claude-subscription, claude-api, pi and codex in that order, without failover', () => {
   const policy = shipped.providerProfiles;
   assert.ok(policy, 'hornbook.json carries a providerProfiles policy');
   assert.deepEqual(policy.allowed, IDS);
   assert.equal(policy.failover, false);
-  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the four named');
+  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the five named');
   // The committed login folders are this machine's; only their shape is checked here.
   for (const id of ['claude-personal', 'claude-subscription']) {
     assert.equal(policy.profiles[id].modelSet, 'claude-only', id);
@@ -57,6 +57,18 @@ test('shipped profiles: hornbook.json allows claude-personal, claude-subscriptio
   assert.notEqual(policy.profiles['claude-personal'].accounts.claude.claudeConfigDir, policy.profiles['claude-subscription'].accounts.claude.claudeConfigDir, 'the two subscriptions use different login folders');
   assert.equal(shipped.providers.pi.keys.anthropic, 'ANTHROPIC_API_KEY');
   assert.equal(shipped.modelSet, 'codex-sol', 'the conventional model set is unchanged');
+});
+
+test('shipped profiles: codex runs the codex-sol set on the Codex login folder', () => {
+  const profile = shipped.providerProfiles.profiles.codex;
+  assert.equal(profile.modelSet, 'codex-sol');
+  assert.equal(profile.modelClass, 'frontier');
+  assert.deepEqual(profile.accounts, { codex: { codexHome: '/home/user/.codex' } });
+  const codex = compiled().profiles.find((p) => p.id === 'codex');
+  assert.deepEqual(codex.accounts, { codex: { codexHome: '/home/user/.codex' } });
+  const codexPicks = picks(codex);
+  assert.ok(codexPicks.length > 0);
+  for (const pick of codexPicks) assert.equal(`${pick.provider}/${pick.model}`, 'codex/gpt-6.2-sol');
 });
 
 test('shipped profiles: each compiles with the repository workflows on its own route', () => {
@@ -103,11 +115,14 @@ function project() {
   const p = path.join(root, 'p');
   const rel = path.join(p, '.harness/releases/test');
   const subFolder = path.join(root, 'claude-sub');
+  const codexHome = path.join(root, 'codex-home');
+  writeFile(path.join(codexHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'synthetic-token-2', account_id: 'acct-codex' } }));
   writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic-token-1' } }));
   writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 1, oauthAccount: { accountUuid: 'uuid-sub-account' } }));
   const profiles = compiled().profiles.map((c) => {
     const model = c.models['hornbook-task'].review;
-    const accounts = c.accounts.claude?.claudeConfigDir ? { ...c.accounts, claude: { claudeConfigDir: subFolder } } : c.accounts;
+    const accounts = c.accounts.claude?.claudeConfigDir ? { ...c.accounts, claude: { claudeConfigDir: subFolder } }
+      : c.accounts.codex ? { ...c.accounts, codex: { codexHome } } : c.accounts;
     const def = {
       id: c.id, modelClass: c.modelClass, accounts, providers: c.providers, efforts: { demo: { plan: model.effort } },
       models: { demo: { plan: model } }, gates: { demo: ['final-gate'] }, sessions: { demo: {} }, stepCaps: {},
@@ -140,7 +155,7 @@ function standIn(root) {
   return { tool, calls };
 }
 
-const auth = () => ({ claude: true });
+const auth = () => ({ claude: true, codex: true });
 const unmet = (report) => report.lines.filter((l) => l.startsWith('unmet:')).join('\n');
 
 test('shipped profiles: an unset key refuses claude-api and pi before Archon, and the two subscriptions, claude-personal the default, still resolve', () => {
@@ -170,7 +185,7 @@ test('shipped profiles: an unset key refuses claude-api and pi before Archon, an
   }
 });
 
-test('shipped profiles: with the key set all four resolve, and its value reaches no bundle, output or receipt', () => {
+test('shipped profiles: with the key set all five resolve, and its value reaches no bundle, output or receipt', () => {
   const { p, root } = project();
   const stand = standIn(root);
   withEnv({ [KEY]: SENTINEL });
@@ -188,7 +203,7 @@ test('shipped profiles: with the key set all four resolve, and its value reaches
     if (id === 'pi') withEnv({ ANTHROPIC_API_KEY: 'launcher-wide-synthetic' });
     const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: requested });
     assert.equal(prep.profile.id, id);
-    if (!['claude-personal', 'claude-subscription'].includes(id)) assert.equal(prep.env.ANTHROPIC_API_KEY, SENTINEL, `${id} authenticates with the selected key`);
+    if (['claude-api', 'pi'].includes(id)) assert.equal(prep.env.ANTHROPIC_API_KEY, SENTINEL, `${id} authenticates with the selected key`);
     outputs.push(JSON.stringify(prep.profile), ...prep.warnings);
     scratch.push(prep.where[prep.where.indexOf('--workflow-source') + 1]);
   }

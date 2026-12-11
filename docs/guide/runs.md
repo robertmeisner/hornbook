@@ -328,7 +328,7 @@ Only counts, tool and component names, provider/model bindings and reason catego
 
 ### Profiling a task
 
-`hb profile <task>` shows where one task's time went, from the ledger history and the retained run records (DH-1279). It reads only: it needs no claim and no `--as`, writes only the ledger replay's git answers file (`<git common dir>/hb/cache/history-answers-2.json`) and asks no provider. `--json` gives the same rows as JSON.
+`hb profile <task>` shows where one task's time went, from the ledger history and the retained run records (DH-1279). It reads only: it needs no claim and no `--as`, writes only the ledger replay's git answers file (`<git common dir>/hb/cache/history-answers-2.json`) and, beside it, the kept metrics reads of finished runs' transcripts and Archon logs (`metrics-runs-1.json`, read again for a run once one of its files changes), and asks no provider. The `<git common dir>/hb/cache/` folder may be deleted at any time; the next read is then only slower. `--json` gives the same rows as JSON.
 
 - **Stages** lists each stay in a ledger stage, with its start and end (`open` while the task is still there). `working ms` is the time a run of the task was in progress during the stay, `waiting ms` the rest, and `person wait ms` the part of the wait spent on a person's decision (a READY approval or an acceptance).
 - **Runs** lists each run of the task with its workflow, verdict, start, end, wall time, tokens and USD. Start and end are the recorded times; wall time leaves out a recorded usage-limit wait, as in `hb runs report`.

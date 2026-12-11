@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { closedLaneConflicts } from '../src/lane.mjs';
+import { closedLaneConflicts, laneCheck, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
+import { COORD, fixture } from './lane-fixture.mjs';
 import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -39,4 +40,56 @@ test('closed lanes: a project with no lane folder has no conflicts', () => {
   const project = path.join(TEST_TMP, 'empty');
   fs.mkdirSync(path.join(project, '.hornbook'), { recursive: true });
   assert.deepEqual(closedLaneConflicts(project, { now: NOW }), []);
+});
+
+// DH-1891: hb lane split carries the conflicts of tasks the first prep left out into the rebuilt lane, so the pump repairs
+// them once it lands. A real lane: DH-1 and DH-2 change the same line of app.mjs, DH-3 adds a file of its own.
+process.env.HB_HEAVY_CHECKS = '0';
+const lanes = (p) => statePath(p.project, 'integration/lane');
+const closedAt = (p, id) => JSON.parse(fs.readFileSync(path.join(lanes(p), id, 'lane.json'), 'utf8')).closed;
+const land = (p) => {
+  process.env.FAKE_CHECK_PASS = '1';
+  try { assert.equal(laneCheck(p.project).ok, true); } finally { delete process.env.FAKE_CHECK_PASS; }
+  return laneLand(p.project, { actor: COORD });
+};
+const splitOff = (p) => {
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);
+  assert.deepEqual([prep.steps.map((s) => s.task), prep.conflicts.map((c) => c.task)], [['DH-1', 'DH-3'], ['DH-2']]);
+  return prep;
+};
+
+test('split: a task the first prep left out on a conflict is returned once the rebuilt lane lands, with its own time', () => {
+  const p = fixture({ file: 'app.mjs', third: true });
+  const prep = splitOff(p);
+  const split = laneSplit(p.project, ['DH-3']);
+  assert.deepEqual(split.steps.map((s) => s.task), ['DH-1']);
+  const carried = laneStatus(p.project).conflicts;
+  assert.deepEqual(land(p).tasks, ['DH-1']);
+  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: prep.conflicts[0].at, landed: closedAt(p, split.lane) }]);
+  // The rebuilt lane holds the conflict as the first prep recorded it: files, hand-off, time and withIntegration alike.
+  assert.deepEqual(carried, prep.conflicts);
+});
+
+test('split: a conflict of the task the split names is not carried', () => {
+  const p = fixture({ file: 'app.mjs', third: true });
+  const prep = splitOff(p);
+  const state = path.join(lanes(p), 'current.json');
+  const lane = JSON.parse(fs.readFileSync(state, 'utf8'));
+  lane.conflicts.push({ ...prep.conflicts[0], task: 'DH-3' });
+  fs.writeFileSync(state, JSON.stringify(lane));
+  const split = laneSplit(p.project, ['DH-3']);
+  land(p);
+  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: prep.conflicts[0].at, landed: closedAt(p, split.lane) }]);
+});
+
+test('split: a task the rebuilt lane\'s prep records again appears once, with the newer time', () => {
+  const p = fixture({ file: 'app.mjs', third: true });
+  const first = splitOff(p).conflicts[0];
+  const split = laneSplit(p.project, ['DH-3']);
+  const again = lanePrep(p.project, ['DH-2']).conflicts;
+  assert.deepEqual(again.map((c) => c.task), ['DH-2']);
+  assert.ok(Date.parse(again[0].at) >= Date.parse(first.at));
+  assert.deepEqual(laneStatus(p.project).conflicts, again);
+  land(p);
+  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: again[0].at, landed: closedAt(p, split.lane) }]);
 });

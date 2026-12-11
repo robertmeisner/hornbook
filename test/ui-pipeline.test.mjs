@@ -125,7 +125,7 @@ test('empty', async () => {
   const body = await render(fixture(), [task('DH-1', 'READY')]);
   for (const title of ['Open lane', 'Waiting at VERIFY']) {
     const html = panel(body, title);
-    assert.match(html, /^<section class="panel pl-panel"><div class="pl-line"><h2>[^<]+<\/h2><a class="how-link"[^>]*>How this works<\/a><span class="pl-none">[^<]+<\/span><\/div><\/section>$/, `${title} is its title and one line: ${html}`);
+    assert.match(html, /^<section class="panel pl-panel"><div class="pl-line"><h2>[^<]+<\/h2><a class="how-link"[^>]*>\?<\/a><span class="pl-none">[^<]+<\/span><\/div><\/section>$/, `${title} is its title and one line: ${html}`);
   }
 });
 
@@ -162,9 +162,10 @@ test('help', async () => {
   assert.ok(help.includes(PIPELINE_VIEW.help), 'Help lists the Pipeline view\'s sentence');
   assert.ok(help.includes('href="/p/shop/pipeline"'), 'and links the view');
   const body = await render(fixture(), []);
-  const lead = text(/<p class="lead">([\s\S]*?)<\/p>/.exec(body)?.[1] ?? '');
-  assert.ok(lead.length > 0 && lead.length <= 120, `the lead is at most 120 characters: ${lead}`);
-  assert.match(lead, /^[^.!?]+[.!?]$/, 'the lead is one sentence');
+  // DH-1846: the page opens with its content; its one-sentence purpose is in the manual's Pipeline page.
+  assert.ok(!body.includes('<p class="lead">'), 'the page has no lead');
+  const manual = fs.readFileSync(new URL('../docs/guide/manual/pipeline.md', import.meta.url), 'utf8');
+  assert.ok(manual.includes('See where the tasks stand, what the open lane holds and which reviewed tasks wait to land.'), 'the manual states the purpose');
 });
 
 // DH-1775 rejection: the view read at 390 and 1440 px. The style is read as served; each rule is `selectors{declarations}`.

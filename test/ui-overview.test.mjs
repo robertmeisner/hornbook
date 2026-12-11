@@ -156,8 +156,8 @@ test('Running now lists the active runs of this checkout with task, title, workf
   const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
   assert.ok(quiet.includes('<span class="counter running">0 running</span>'), 'an empty run list counts 0');
-  assert.equal(section(quiet, 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now">How this works</a><span class="ov-none">Nothing running.</span></div>');
-  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now">How this works</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
+  assert.equal(section(quiet, 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>');
+  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
   assert.ok(!quiet.includes('No console is running'), 'no console notice');
   assert.equal(cards(quiet).length, 3, 'Needs you still serves');
   section(quiet, 'ov-done');
@@ -557,8 +557,9 @@ test('with nothing waiting and nothing running, one line says so as the first pa
   const shop = inProcess('shop');
   for (const all of [false, true]) {
     const body = await settleView(() => shop.render(all), () => true);
-    const first = /<p class="lead">[^<]*<\/p>\s*(<section[^>]*>[\s\S]*?<\/section>)/.exec(body)?.[1];
-    assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you">How this works</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the lead`);
+    // DH-1846: no lead, so the first section follows the title and its "?".
+    const first = /<h1>Overview<\/h1><a class="how-link"[^>]*>\?<\/a>\s*(<section[^>]*>[\s\S]*?<\/section>)/.exec(body)?.[1];
+    assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you" aria-label="How this works" title="How this works">?</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the title`);
     assert.ok(!body.includes('ov-running') && body.split('id="running-now"').length === 2, 'no Running now panel, one running-now anchor');
   }
   assert.match(OVERVIEW_VIEW.style, /^\.ov-line\{(?:[^}]*;)?display:flex[;}]/m, 'the heading and its link sit side by side');
@@ -568,7 +569,7 @@ test('with a run listed and nothing waiting, Needs you is its own one line and R
   const run = { ...runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'implement' };
   const body = await settleView(() => inProcess('shop', { runs: [run] }).render(), () => true);
   const needs = section(body, 'ov-needs');
-  assert.match(needs, /^<div class="ov-line"><h2>Needs you<\/h2><a class="how-link" [^>]*>How this works<\/a><span class="ov-none">Nothing needs you\.<\/span><\/div>$/, 'Needs you: one line');
+  assert.match(needs, /^<div class="ov-line"><h2>Needs you<\/h2><a class="how-link" [^>]*>\?<\/a><span class="ov-none">Nothing needs you\.<\/span><\/div>$/, 'Needs you: one line');
   const running = section(body, 'ov-running');
   assert.match(running, /^<h2>Running now<\/h2>/, 'Running now keeps its panel');
   assert.deepEqual(head(running), RUNNING, 'with its table');

@@ -249,7 +249,7 @@ test('first screen: the outcome block follows the heading, the description is fo
   const main = body.slice(body.indexOf('<main'));
   const h1 = main.indexOf('<h1>');
   const between = main.slice(main.indexOf('</h1>', h1) + 5, main.indexOf('<section class="run-outcome-box'));
-  assert.match(between, /^<a class="how-link"[^>]*>How this works<\/a>\n$/, 'only the help link stands between the heading and the outcome');
+  assert.match(between, /^<a class="how-link"[^>]*>\?<\/a>\n$/, 'only the help link stands between the heading and the outcome');
   for (const later of ['<details class="wf-fold">', '<details class="run-id">', '<section class="panel graph-section">', 'id="steps"', 'id="log"']) {
     assert.ok(main.indexOf(later) > main.indexOf('</section>', h1), `${later} comes after the outcome block`);
   }

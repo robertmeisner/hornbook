@@ -265,14 +265,15 @@ test('the Metrics address renders for the selected project, escapes the report, 
   }, FIXED);
 });
 
-// DH-1319: the Metrics lead is a one-line purpose; the stable link and the notes on the period sit in a details toggle.
-test('the Metrics lead keeps the stable link and the period notes inside a details toggle', async (t) => {
+// DH-1319: the stable link and the notes on the period sit in a details toggle. DH-1846: the one-line purpose moved into
+// the manual, so the title has no lead.
+test('the Metrics title has no lead and keeps the stable link and the period notes inside a details toggle', async (t) => {
   const reader = fakeReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
   await withPage(t, reader, async ({ at }) => {
     const main = (await ready(at('/p/shop/metrics'))).body.match(/<main class="main">([\s\S]*)<\/main>/)[1];
     const shown = main.replace(/<details[\s\S]*?<\/details>/g, '');
-    assert.ok(!shown.includes('Stable link:') && !shown.includes('read when this page started'), `the lead shows neither: ${shown.slice(0, 600)}`);
-    assert.match(shown, /<p class="lead">[^<]*<\/p>/, 'a one-line purpose leads');
+    assert.ok(!shown.includes('Stable link:') && !shown.includes('read when this page started'), `the page shows neither: ${shown.slice(0, 600)}`);
+    assert.ok(!shown.includes('<p class="lead">'), 'no lead; the manual states the purpose');
     const toggle = main.match(/<details[\s\S]*?<\/details>/)?.[0] ?? '';
     assert.ok(toggle.includes('Stable link: <a class="stable-link" href="/p/shop/metrics">'), `the stable link is in the toggle: ${toggle}`);
     assert.ok(toggle.includes('?since='), 'the period notes are in the toggle');
@@ -464,7 +465,7 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
   await withPage(t, dashReader(), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     const top = dash(body);
-    assert.match(top, /<div class="picker dash-cohort"><span class="label">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort">How this works<\/a><a [^>]*class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/, 'the cohort with the most runs is named');
+    assert.match(top, /<div class="picker dash-cohort"><span class="label">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort" aria-label="How this works" title="How this works">\?<\/a><a [^>]*class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/, 'the cohort with the most runs is named');
     const labels = [...top.matchAll(/<div class="tile"[^>]*><span class="label">([^<]+)<\/span>/g)].map((m) => m[1]);
     // DH-1747: the Spend tile joins the five, before Suite time.
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
@@ -727,7 +728,7 @@ const threeCohorts = () => {
 const threeReader = () => fakeReader((args) => (args.includes('--view') ? providerReport() : threeCohorts()));
 // The closed fold right under the Measures heading.
 const measuresFold = (body) => {
-  const got = body.slice(body.indexOf('<h2 class="all-measures">')).match(/^<h2 class="all-measures">Measures<\/h2><a class="how-link" href="\/p\/shop\/manual\/metrics#the-measure-tables">How this works<\/a>\s*<details([^>]*)>([\s\S]*?)<\/details>/);
+  const got = body.slice(body.indexOf('<h2 class="all-measures">')).match(/^<h2 class="all-measures">Measures<\/h2><a class="how-link" href="\/p\/shop\/manual\/metrics#the-measure-tables" aria-label="How this works" title="How this works">\?<\/a>\s*<details([^>]*)>([\s\S]*?)<\/details>/);
   assert.ok(got, 'a fold follows the Measures heading');
   return { attrs: got[1], inner: got[2] };
 };
@@ -805,7 +806,7 @@ test('dashboard questions: the cohort panel bars each cohort by its own runs and
     assert.match(panel, /class="finding">[^<]*most runs[^<]*<span [^>]*>Builds · claude-opus-5-5 high<\/span>/i);
     assert.ok(!/\b8\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
     const steps = panelOf(top, 'bar-chart');
-    assert.match(steps, /<h2>Median wall time per workflow step<\/h2><a class="how-link" href="\/p\/shop\/manual\/metrics#the-build-time-chart">How this works<\/a><p class="question">Where does the time go\?<\/p>/);
+    assert.match(steps, /<h2>Median wall time per workflow step<\/h2><a class="how-link" href="\/p\/shop\/manual\/metrics#the-build-time-chart" aria-label="How this works" title="How this works">\?<\/a><p class="question">Where does the time go\?<\/p>/);
     assert.match(steps, /class="finding">[^<]*implement[^<]*10 min/);
   });
 });

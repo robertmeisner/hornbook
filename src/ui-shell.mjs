@@ -217,7 +217,7 @@ h3{font-size:var(--text-md)}
 /* DH-1463, DH-1846: a section's manual link (howLink) is one quiet round "?" that follows its heading as a sibling, so the
    heading shrinks to its text and the mark sits beside it; the task pane's title keeps its line clamp and the mark takes
    the next row of its header. */
-.how-link{display:inline-flex;flex:none;align-items:center;justify-content:center;width:1.6em;height:1.6em;margin-left:var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius-pill);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1;letter-spacing:0;text-decoration:none;vertical-align:middle}
+.how-link{display:inline-flex;flex:none;align-items:center;justify-content:center;width:1.6em;height:1.6em;margin-left:var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius-pill);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1;letter-spacing:0;white-space:nowrap;text-decoration:none;vertical-align:middle}
 .how-link:hover{border-color:var(--accent);color:var(--accent)}
 :is(h1,h2,h3):not(.pane-title):has(+.how-link){display:inline-block}
 .pane-head>.how-link{margin-left:0;align-self:flex-start}

@@ -109,8 +109,8 @@ test('log: one card per active entry with the option as its title, the id in sma
     assert.equal(fact(o2, 'Decision'), '<span class="opt-status works">keep</span>');
     assert.equal(fact(o3, 'Decision'), '<span class="opt-status fails">drop</span>');
     assert.equal(fact(o1, 'Decision'), '<span class="opt-status unclear">still measuring</span>');
-    // DH-1738: no legend paragraph between the page lead and the log; Help explains the decision words instead.
-    assert.match(body, /<p class="lead">[^<]*<\/p>\s*<p class="stable">/, 'the stable link follows the page lead, no legend between');
+    // DH-1738: no legend paragraph between the title and the log; Help explains the decision words instead. DH-1846: no lead.
+    assert.match(body, /<h1>Improvements<\/h1><a class="how-link"[^>]*>\?<\/a>\s*<p class="stable">/, 'the stable link follows the title, no lead or legend between');
     assert.ok(!body.includes('imp-legend'), 'the page holds no legend');
   });
 });
@@ -147,7 +147,7 @@ test('help: every card\'s More is a list of points of at most 400 characters, en
       const points = [...fold.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => plain(m[1]));
       assert.ok(points.length > 2, `${id}: More has several points`);
       for (const point of points) assert.ok(point.length <= 400, `${id}: a point of ${point.length} characters: ${point.slice(0, 60)}`);
-      assert.match(fold, /<li><a class="how-link" href="\/p\/shop\/manual\/[\w-]+#[\w-]+">More in the manual<\/a><\/li><\/ul>$/, `${id}: the last point links its manual page`);
+      assert.match(fold, /<li><a href="\/p\/shop\/manual\/[\w-]+#[\w-]+">More in the manual<\/a><\/li><\/ul>$/, `${id}: the last point links its manual page`);
     }
     for (const id of ['tasks', 'improvements']) assert.ok(cards[id].includes('<details class="more">'), `the ${id} card folds its long help`);
     assert.ok(folds >= 2, 'the long help texts fold');

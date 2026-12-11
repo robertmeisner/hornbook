@@ -114,7 +114,7 @@ test('flow and time', () => {
   assert.ok(varOf(timeBarOf(time, 'note'), 'tw') >= (pxOf(timeBarOf(time, 'note'), 'min') * 100) / trackOf(html, 'time'), 'and is as wide as its name needs');
   assert.equal(varOf(timeBarOf(time, 'note'), 'tx'), varOf(build, 'tx'), 'at its start, the end of its dependency');
   assert.ok(!timeBarOf(time, 'finish').includes('data-compressed'), 'other steps are not compressed');
-  assert.match(html, /wall time 10 min 00 s/, 'the wall time is the latest end in the schedule');
+  assert.match(html, /wall time 10 min 00 s/i, 'the wall time is the latest end in the schedule');
   const even = renderFlow({ nodes: [step('a'), step('b', ['a'])] }, 'run');
   assert.ok(!even.includes('data-compressed') && !even.includes('axis-break'), 'no step over half the wall time, no break');
 });

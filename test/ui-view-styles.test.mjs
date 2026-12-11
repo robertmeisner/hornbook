@@ -115,9 +115,8 @@ const KNOWN = {
   docs: ['.doc', '.doc::before', '.doc>:first-child', '.doc h1', '.doc h2', '.doc h3', '.doc h4', '.doc h5', '.doc h6', '.doc h2::after',
     '.doc p', '.doc ul', '.doc ol', '.doc blockquote', '.doc pre', '.doc code', '.doc pre code', '.doc table', '.doc th', '.doc td',
     '.doc hr', '.doc-unlinked'],
-  metrics: ['p.more', '.panel', '.panel>.how-link', '.panel .question', '.finding', '.panel .finding', '.trend-line', '.trend-series',
+  metrics: ['p.more', '.panel', '.panel .question', '.finding', '.panel .finding', '.trend-line', '.trend-series',
     '.trend-point', '.trend-release', '.trend-finding', '.trend-note'],
-  manual: ['.how-link', ':is(h1,h2,h3):not(.pane-title):has(+.how-link)', '.pane-head>.how-link'],
   help: ['.help-inner>h2::after'],
 };
 

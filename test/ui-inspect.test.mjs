@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -61,12 +60,14 @@ before(async () => {
 });
 after(() => new Promise((resolve) => server.close(resolve)));
 
-// Runs `hb ui inspect` from a temp folder and returns { code, stdout, stderr, out }.
+// Runs `hb ui inspect` from a temp folder, which is also its system temp folder so its browser profile lands there and
+// not in the machine's shared one, and returns { code, stdout, stderr, out, cwd }.
 let runs = 0;
 async function inspect(address, { env = {}, args = [] } = {}) {
   const out = path.join(TEST_TMP, `inspect-${runs += 1}`);
   const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'cwd-'));
-  return { ...await run(process.execPath, [HB, 'ui', 'inspect', address, '--out', out, ...args], { cwd, env: { ...process.env, ...env }, timeout: 120000 }), out };
+  const tmp = { TMPDIR: cwd, TMP: cwd, TEMP: cwd };
+  return { ...await run(process.execPath, [HB, 'ui', 'inspect', address, '--out', out, ...args], { cwd, env: { ...process.env, ...tmp, ...env }, timeout: 120000 }), out, cwd };
 }
 const browserEnv = () => { if (lookup.error) throw lookup.error; return { HB_UI_BROWSER: lookup.binary }; };
 const json = (r) => { try { return JSON.parse(r.stdout); } catch { assert.fail(`no JSON from hb ui inspect (exit ${r.code}):\n${r.stdout}\n${r.stderr}`); } };
@@ -86,7 +87,7 @@ test('six shots: one run saves six screenshots, each in the theme it names', { s
     assert.equal(s.dataTheme, s.theme, `${s.shot}: the page read back its stored theme`);
     assert.equal(typeof s.animations, 'number');
   }
-  const profiles = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('hb-ui-inspect-profile-'));
+  const profiles = fs.readdirSync(r.cwd).filter((name) => name.startsWith('hb-ui-inspect-profile-'));
   assert.deepEqual(profiles, [], 'the command ended its browser and removed its profile folder');
 });
 

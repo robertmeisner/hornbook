@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { evidence as buildEvidence, periods } from '../components/workflows/.shared/retro-evidence.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(root, 'components/workflows/.shared/retro-evidence.mjs');
@@ -207,13 +208,12 @@ test('each period lists its release activations with the conflict repairs starte
   assert.match(evidence.definitions.conflictRepairsOnOtherReleases, /not activated in the period/);
 });
 
-test('an unread hb metrics leaves the activations unknown, and an unread runs report the conflict counts (DH-1921)', async () => {
+test('an unread hb metrics leaves the activations unknown, and an unread runs report the conflict counts (DH-1921)', () => {
   const noMetrics = gather({ ...ledger, metrics: null }, [], CONFLICTS).evidence;
   assert.equal(noMetrics.sources.metrics.read, false);
   for (const p of [noMetrics.current, noMetrics.previous]) assert.deepEqual([p.releases, p.conflictRepairsOnOtherReleases], [null, null]);
 
-  const { evidence, periods } = await import(SCRIPT);
-  const out = evidence(periods('2026-11-14', 7), { metrics: ledger.metrics, reports: { current: null, previous: null }, tasks: ledger.tasks, history: ledger.history }, {});
+  const out = buildEvidence(periods('2026-11-14', 7), { metrics: ledger.metrics, reports: { current: null, previous: null }, tasks: ledger.tasks, history: ledger.history }, {});
   assert.deepEqual(out.current.releases.map((x) => [x.release, x.conflictRepairs]), [['rel-3', null], ['rel-4', null], ['rel-3', null]]);
   assert.deepEqual(out.previous.releases, [{ release: 'rel-2', at: '2026-11-03T12:00:00.000Z', conflictRepairs: null }]);
   assert.deepEqual([out.current.conflictRepairsOnOtherReleases, out.previous.conflictRepairsOnOtherReleases, out.current.conflictRepairs], [null, null, null]);

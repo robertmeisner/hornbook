@@ -122,7 +122,7 @@ test('the footer Turn off button: a cancelled confirm sends nothing; a confirmed
   const page = await start(t, dir);
   const body = (await request(page.url, { path: '/p/shop/overview' })).body;
   const footer = footerOf(body);
-  assert.match(footer, /<button type="button" class="control stop-button" id="stop-button" data-stop-token="[^"]+">Turn off<\/button>/, footer);
+  assert.match(footer, /<button type="button" class="stop-button" id="stop-button" data-stop-token="[^"]+">Turn off<\/button>/, footer);
   const token = tokenOf(body);
   const source = /<script id="stop-page">([\s\S]*?)<\/script>/.exec(footer)?.[1];
   assert.ok(source, 'the footer carries the button script');

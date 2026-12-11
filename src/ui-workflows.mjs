@@ -19,6 +19,7 @@ import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
 import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
+import { percent, tokens as tokenCount } from './ui-numbers.mjs';
 import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
 
 
@@ -403,10 +404,11 @@ const FOLD = 8;
 // line per run. DH-1766: the shared run row's six cells, then Tokens and Cost.
 function runsTable(project, rows, selected, now) {
   if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
-  const cell = (v, r, why, show) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : esc(show(v)));
+  // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
+  const cell = (v, r, why, html) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : html(v));
   const headers = [...RUN_HEADERS, 'Tokens', 'Cost'];
   const tr = (r) => `<tr data-run="${esc(r.run)}" data-key="run:${esc(r.run)}"${r.run === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
-<td class="num">${cell(r.tokens, r, 'no token count was recorded', number)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', money)}</td></tr>`;
+<td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td></tr>`;
   const rest = rows.slice(FOLD);
   // DH-1372: each table scrolls sideways in its own box, so a narrow screen never scrolls the page.
   const box = (part) => `<div class="runs-scroll">${table('runs', headers, part.map(tr).join(''))}</div>`;
@@ -548,7 +550,7 @@ function todayStrip(journal, readRecord, ctx) {
   const runs = (n) => `${number(n)} run${n === 1 ? '' : 's'}`;
   const figure = ({ value, count }, show, label, why) => `<li><b>${value === null ? dash(why) : esc(show(value))}</b> ${label}${count ? ` <span class="muted">· ${runs(count)}</span>` : ''}</li>`;
   const passed = today.filter((v) => v.verdict === 'passed').length;
-  return `<ul class="today" aria-label="Today"><li><b>${runs(today.length)}</b> today</li><li><b>${Math.round((100 * passed) / today.length)}%</b> passed</li>
+  return `<ul class="today" aria-label="Today"><li><b>${runs(today.length)}</b> today</li><li><b>${percent((100 * passed) / today.length)}</b> passed</li>
 ${figure(middle(read.map((r) => r.durationMs)), duration, 'median time', 'no run settled today recorded its start and end time')}${figure(middle(read.map((r) => r.usd)), money, 'median cost', 'no run settled today recorded a cost')}</ul>`;
 }
 // The range line with Previous and Next links that keep the filters, or, past the last page, an empty line with page 1.

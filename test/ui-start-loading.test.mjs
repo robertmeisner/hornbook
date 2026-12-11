@@ -1,0 +1,81 @@
+// DH-1641: with `startWaitMs` set, a view that waits for its projects' start reports answers at once with a loading page
+// in the page frame naming the projects still being read, and the real view once they are read. The test holds each
+// start report in an injected `reportRead` and sets `startWaitMs: 0`, so it checks order and content, never a time.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+import { setup, snapshot } from './backlog-helpers.mjs';
+import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi, until } from './ui-page-helpers.mjs';
+import { spawnScript } from '../src/ui-reads.mjs';
+
+const fixture = () => snapshot('ui-start-loading', () => setup(1));
+const START_READS = /^hb: ui start reads done/;
+const lines = (body) => [...body.matchAll(/<p class="muted start-loading">([^<]*)<\/p>/g)].map((m) => m[1]);
+const framed = (body) => body.includes('<main class="main">') && body.includes('class="counters"');
+const REFRESH = '<meta http-equiv="refresh" content="5">';
+
+// A page on fresh fixture copies named `names`; the start report of each project named in `hold` waits for release().
+async function page(t, label, names, hold) {
+  const dirs = names.map((name) => install(fixture(), { name }));
+  const held = [];
+  const reportRead = (project, args, opts) => {
+    if (!hold.includes(project.name)) return spawnScript(project, args, opts);
+    return new Promise((resolve, reject) => { held.push(() => spawnScript(project, args, opts).then(resolve, reject)); });
+  };
+  const release = () => { hold = []; return Promise.allSettled(held.splice(0).map((go) => go())); };
+  t.after(release);
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, dirs, optionsFor(boxFor(label), out, { signals, extra: { reportRead, startWaitMs: 0 } }));
+  const url = await pageUrl(out);
+  return {
+    out, held, release,
+    get: (address) => readAt(new URL(address, url).toString()),
+    started: () => until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 60000),
+    stop: async () => { await release(); signals.emit('SIGINT'); assert.equal(await run, 0); },
+  };
+}
+
+test('a project still being read answers its Overview at once with a loading page', async (t) => {
+  const p = await page(t, 'held-one', ['shop'], ['shop']);
+  await until(() => p.held.length === 1, 'the held start report');
+  const body = await p.get('/p/shop/overview');
+  assert.equal(p.held.length, 1, 'the Overview answered while the start report was held');
+  assert.ok(framed(body), 'the loading page is inside the page frame');
+  const [line, ...more] = lines(body);
+  assert.deepEqual(more, [], 'one loading line');
+  assert.match(line, /\bshop\b/, 'the line names the project still being read');
+  assert.ok(body.includes(REFRESH), 'the page reloads itself every 5 seconds');
+  await p.stop();
+});
+
+test('All projects names only the projects still loading', async (t) => {
+  const p = await page(t, 'held-two', ['shop', 'cafe'], ['cafe']);
+  await until(() => p.held.length === 1, 'the held start report');
+  // shop's report answers on its own; the Overview of shop is then the real view.
+  let tries = 0;
+  while (lines(await p.get('/p/shop/overview')).length) {
+    assert.ok((tries += 1) < 3000, "shop's start report answers");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const body = await p.get('/overview');
+  assert.ok(framed(body), 'the loading page is inside the page frame');
+  const found = lines(body);
+  assert.equal(found.length, 1, 'one loading line');
+  assert.match(found[0], /\bcafe\b/, 'the held project is named');
+  assert.doesNotMatch(found[0], /\bshop\b/, 'the read project is not named');
+  await p.stop();
+});
+
+test('the Overview is the real view once the start report answers', async (t) => {
+  const p = await page(t, 'held-after', ['shop'], ['shop']);
+  await until(() => p.held.length === 1, 'the held start report');
+  assert.equal(lines(await p.get('/p/shop/overview')).length, 1, 'the loading page first');
+  await p.release();
+  await p.started();
+  const body = await p.get('/p/shop/overview');
+  assert.ok(framed(body), 'the Overview answers in the page frame');
+  assert.deepEqual(lines(body), [], 'no loading line');
+  assert.doesNotMatch(body, /class="[^"]*\bstart-loading\b/, 'no start-loading class');
+  await p.stop();
+});

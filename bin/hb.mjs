@@ -1874,7 +1874,7 @@ const commands = {
   async ui() {
     // DH-1599: the restart facts let the page's Restart dashboard button replace this process with the same hb program.
     const restart = { execve: process.execve, execPath: process.execPath, execArgv: process.execArgv, entry: process.argv[1] };
-    process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart });
+    process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart, startWaitMs: 1000 });
   },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {

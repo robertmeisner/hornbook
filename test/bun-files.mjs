@@ -66,7 +66,7 @@ async function runFile({ bun, file, root, baseEnv, timeoutMs, capMs }) {
   const started = performance.now();
   try {
     const env = { ...isolatedEnv(baseEnv, dir), ...admittedEnv };
-    const child = spawn(bun, ['test', '--timeout', String(timeoutMs), `./${path.relative(process.cwd(), path.resolve(file))}`], { detached: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bun, ['test', '--timeout', String(timeoutMs), `./${path.relative(process.cwd(), path.resolve(file))}`], { detached: true, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     running.add(child.pid);
     let output = '';
     child.stdout.on('data', (d) => { output += d; });

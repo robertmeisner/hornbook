@@ -28,7 +28,7 @@ test('a failing file makes the runner exit non-zero and name it; a passing file 
   const { dir, bun } = project({
     'pass.test.mjs': `import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
 fs.writeFileSync('leftover.pid', String(child.pid));
 child.unref();
 `,

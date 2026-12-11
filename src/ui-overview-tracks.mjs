@@ -3,11 +3,12 @@
 // from the workflow's installed definition with only the step Archon's run list names given a state. A run with no task
 // is titled by the first sentence of its workflow's about, and the open lane gets its own row from laneState.
 import { SIGNS, chip, dash, escapeHtml as esc, signOf, taskLink } from './ui-components.mjs';
-import { duration } from './ui-flow.mjs';
+import { duration, stateWord } from './ui-flow.mjs';
 import { laneState } from './lane.mjs';
 import { readDefinition } from './workflow-definitions.mjs';
 
-export const UNREAD = "state not read: the console reads each step's state";
+// DH-1937: an unread step's state in plain words, on its hover and in its bubble.
+export const UNREAD = "state not shown here; the run's page shows it";
 
 // One project's installed definitions, each read once per page.
 export function definitionsOf(dir) {
@@ -18,20 +19,48 @@ export function definitionsOf(dir) {
 // The first sentence of a workflow's about, or '' without one.
 export const aboutSentence = (definition) => definition?.about?.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? definition?.about ?? '';
 
-// A run's steps as [{ id, state }] (state null where it was not read), or null when neither source can say.
+// A run's steps as [{ id, state, about }] (state null where it was not read; about the drawn node's, else the
+// definition's, else null), or null when neither source can say.
 function stepsOf(run, drawn, definition) {
-  if (drawn && !drawn.summary.unread && drawn.summary.graph.nodes.length) return drawn.summary.graph.nodes.map((n) => ({ id: n.id, state: n.state }));
+  const about = new Map((definition?.nodes ?? []).map((n) => [n.id, n.about ?? null]));
+  if (drawn && !drawn.summary.unread && drawn.summary.graph.nodes.length) return drawn.summary.graph.nodes.map((n) => ({ id: n.id, state: n.state, about: n.about ?? about.get(n.id) ?? null }));
   if (!definition?.nodes?.length) return null;
   const named = typeof run.current_step_name === 'string' ? run.current_step_name : null;
-  return definition.nodes.map((n) => ({ id: n.id, state: n.id === named ? (run.status === 'paused' ? 'waiting' : 'running') : null }));
+  return definition.nodes.map((n) => ({ id: n.id, state: n.id === named ? (run.status === 'paused' ? 'waiting' : 'running') : null, about: n.about ?? null }));
 }
 
 // One step: the shared sign icon, the step id its hover and accessible name; the step on the move names itself.
-function step({ id, state }) {
+// DH-1937: the sign is the summary of a details element whose bubble gives the id, what the step does and its state.
+function step({ id, state, about }) {
   const sign = signOf(state ?? 'pending'), now = state === 'running' || state === 'waiting';
   const cls = ['ov-step', state === null ? 'ov-unread' : '', now ? 'ov-now' : '', state === 'running' ? 'ov-flowing' : ''].filter(Boolean).join(' ');
-  return `<li class="${cls}"><span class="sign-icon sign-${sign}" role="img" aria-label="${esc(id)}" title="${esc(state === null ? `${id}: ${UNREAD}` : id)}">${SIGNS[sign]}</span>${now ? `<span class="ov-step-id">${esc(id)}</span>` : ''}</li>`;
+  const said = state === null ? `${UNREAD[0].toUpperCase()}${UNREAD.slice(1)}` : `State: ${stateWord(state)}`;
+  const box = `<div class="ov-tip-box"><strong>${esc(id)}</strong><span>${about ? esc(about) : '<span class="muted">no description</span>'}</span><span class="ov-tip-state">${esc(said)}</span></div>`;
+  return `<li class="${cls}"><details class="ov-tip"><summary><span class="sign-icon sign-${sign}" role="img" aria-label="${esc(id)}" title="${esc(state === null ? `${id}: ${UNREAD}` : id)}">${SIGNS[sign]}</span></summary>${box}</details>${now ? `<span class="ov-step-id">${esc(id)}</span>` : ''}</li>`;
 }
+
+// DH-1937: the page script, outside the live part: Escape, a click outside and opening another bubble close an open one;
+// an opened bubble is moved back inside the window. Listeners sit on the document, so the live update keeps them.
+export const TRACK_SCRIPT = `(() => {
+  const tips = () => [...document.querySelectorAll('.ov-tip')].filter((d) => d.open);
+  const place = (d) => {
+    const b = d.querySelector('.ov-tip-box');
+    if (!b) return;
+    b.style.translate = '';
+    const r = b.getBoundingClientRect(), w = document.documentElement.clientWidth;
+    let dx = r.right > w - 8 ? w - 8 - r.right : 0;
+    if (r.left + dx < 8) dx = 8 - r.left;
+    if (dx) b.style.translate = Math.round(dx) + 'px 0';
+  };
+  document.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (!d || !d.matches || !d.matches('.ov-tip') || !d.open) return;
+    for (const o of tips()) if (o !== d) o.open = false;
+    place(d);
+  }, true);
+  document.addEventListener('click', (e) => { for (const d of tips()) if (!d.contains(e.target)) d.open = false; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const d of tips()) d.open = false; });
+})();`;
 
 // The track row under a run's row, spanning `columns`; '' when its steps cannot be read.
 export function trackRow(key, run, drawn, definition, columns) {
@@ -52,6 +81,8 @@ export function laneRow(p, columns, all, now) {
 }
 
 // The track hangs under its run row; the line into the running step flows, only when motion is welcome.
+// DH-1937: a step's bubble is absolute with no offsets: it opens right under its dot, out of the row's flow so no dot
+// moves, and its containing block lies outside the table's sideways scroll box, which therefore never clips it.
 export const TRACK_STYLE = `
 table.ov-table tr:has(+tr.ov-track)>td{border-bottom:0}
 table.ov-table tr.ov-track>td{padding-top:0}
@@ -60,6 +91,13 @@ table.ov-table tr.ov-track>td{padding-top:0}
 .ov-step+.ov-step::before{content:"";width:14px;height:2px;margin:0 4px;border-radius:var(--radius-sm);background:var(--glass-line)}
 .ov-step.ov-unread .sign-icon{opacity:.5}
 .ov-step-id{color:var(--text);font-weight:600;overflow-wrap:anywhere}
+.ov-tip{display:block}
+.ov-tip>summary{display:flex;list-style:none;cursor:pointer;border-radius:var(--radius-pill)}
+.ov-tip>summary::-webkit-details-marker{display:none}
+.ov-tip>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ov-tip-box{position:absolute;z-index:5;margin-top:var(--space-1);display:flex;flex-direction:column;gap:2px;width:max-content;max-width:min(22rem,calc(100vw - 16px));padding:var(--space-2) var(--space-3);background:var(--panel);color:var(--text);border:1px solid var(--glass-line);border-radius:var(--radius-sm);box-shadow:var(--lift);font-size:var(--text-sm);font-weight:var(--weight-text);line-height:1.4;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.ov-tip-box>strong{font-weight:var(--weight-strong)}
+.ov-tip-state{color:var(--muted);font-size:var(--text-xs)}
 .ov-step.ov-flowing::before{background:var(--chroma-2)}
 @keyframes ov-flow{from{background-position:100% 0}to{background-position:-100% 0}}
 @media (prefers-reduced-motion: no-preference){.ov-step.ov-flowing::before{background:linear-gradient(90deg,var(--glass-line),var(--chroma-2),var(--glass-line));background-size:200% 100%;animation:ov-flow 1.8s linear infinite}}

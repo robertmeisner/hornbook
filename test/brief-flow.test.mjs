@@ -5,31 +5,9 @@ import assert from 'node:assert/strict';
 import { flowFacts, flowLines, flowPart } from '../src/flow-pace.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { makeReady, setup, snapshot, task } from './backlog-helpers.mjs';
+import { NOW, OPEN, busy, even, rows } from './flow-fixtures.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
-
-const NOW = '2026-12-09T12:00:00.000Z';
-const HOUR = 3600 * 1000;
-const at = (hoursAgo) => new Date(Date.parse(NOW) - hoursAgo * HOUR).toISOString();
-
-// Per window (newest first), `started` first claims and `landed` first verify receipts, each of a task of its own.
-function rows(started, landed) {
-  const out = [];
-  let n = 0;
-  for (const [w, count] of started.entries()) for (let i = 0; i < count; i++) out.push({ task: `S-${n++}`, type: 'claim', at: at(w * 24 + 1) });
-  for (const [w, count] of landed.entries()) for (let i = 0; i < count; i++) out.push({ task: `L-${n++}`, type: 'verify', at: at(w * 24 + 2) });
-  return out;
-}
-const stages = (counts) => Object.entries(counts).flatMap(([stage, count]) => Array.from({ length: count }, (_, i) => ({ id: `${stage}-${i}`, stage })));
-const OPEN = stages({ READY: 10, IMPLEMENTING: 12, REVIEW: 8, VERIFY: 70, DONE: 40 });
-
-// 50 started and 20 landed in each window; one landed task gets a second verify receipt, an older one is outside the
-// windows, and a claim older than 3 days is left out.
-const busy = () => {
-  const r = rows([50, 50, 50], [20, 20, 20]);
-  const landed = r.find((x) => x.type === 'verify');
-  return [...r, { ...landed, at: at(0.5) }, { task: 'OLD', type: 'claim', at: at(80) }, { task: 'OLD', type: 'verify', at: at(73) }];
-};
 
 test('rates: first claims and first verify receipts per day over three days, a task counted once', () => {
   const facts = flowFacts(busy(), OPEN, NOW);
@@ -53,10 +31,10 @@ test('bottleneck: landing behind two days running with a big VERIFY, and neither
   assert.match(lines[1], /^bottleneck: landing \(fewer landed than started 2 days running, VERIFY 70\)/);
   assert.match(lines[1], /pump\.lane/);
   assert.match(lines[1], /hb pump --builds/);
-  const even = flowLines(flowFacts(rows([20, 50, 50], [20, 20, 20]), OPEN, NOW));
-  assert.equal(even.length, 1);
-  assert.doesNotMatch(even[0], /landing behind starts/);
-  assert.doesNotMatch(even.join('\n'), /bottleneck/);
+  const kept = flowLines(flowFacts(even(), OPEN, NOW));
+  assert.equal(kept.length, 1);
+  assert.doesNotMatch(kept[0], /landing behind starts/);
+  assert.doesNotMatch(kept.join('\n'), /bottleneck/);
 });
 
 test('wiring: hb brief reads the ledger and prints a flow section', () => {

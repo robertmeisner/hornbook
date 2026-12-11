@@ -34,8 +34,8 @@ The last retrospective is read from the run journal (`.hornbook/runs.jsonl`): th
 
 The `evidence` step runs four read-only commands on the project's main checkout, where the run journal (`.hornbook/runs.jsonl`) is kept, and writes what they say into `evidence.json`:
 
-- `hb runs report --days 7 --end <date> --json`, once for each period: runs, passes and cost per workflow and day.
-- `hb metrics --since <start> --until <end> --json`: the ledger and journal measures of the period and of the one before it.
+- `hb runs report --days 7 --end <date> --json`, once for each period: runs, passes and cost per workflow and day, and the conflict repairs started on each release (`conflictsByRelease`).
+- `hb metrics --since <start> --until <end> --json`: the ledger and journal measures of the period and of the one before it, and the release activations of both periods with their times (`releases`).
 - `hb task list --json`: the tasks paused or in progress today.
 - `hb task history --json`: the owner's rejections in both periods, and when and why each task paused today was paused.
 
@@ -55,6 +55,7 @@ A command that fails is named in the file's `sources` with its error, and the co
 | `needsCoordinator` | `decisionWaitMs`: time tasks waited on a decision while a person alone holds the role that makes it, so 0 where agents hold PO and owner, paused tasks included; `coordinatorStops`: runs the coordinator stopped | `flow.human_decision_wait`, `reliability.causes` |
 | `rechecks` | recheck receipts recorded | `quality.recheck_receipts` |
 | `conflictRepairs` | `hornbook-conflict` runs | `hb runs report` |
+| `releases`, `conflictRepairsOnOtherReleases` | `releases` lists each release activation in the period as `{ release, at, conflictRepairs }`, where `conflictRepairs` counts the period's `hornbook-conflict` runs that started on that release; a release activated again in the period counts them on its first entry only. `conflictRepairsOnOtherReleases` counts the period's conflict repairs on releases not activated in the period, `(unrecorded)` included, so the two add up to `conflictRepairs`. The report compares a change in conflict repairs with the activations before it names a cause. `releases` and `conflictRepairsOnOtherReleases` are `null` when `hb metrics` was not read, and the conflict counts are `null` when the runs report was not read | `hb metrics` `releases`; `hb runs report` `conflictsByRelease` |
 | `time.timeLostMs` | time lost to interruptions | `reliability.timeLost` |
 | `cost.usd` | the cost of the period's runs | `hb metrics` `task.usd` |
 | `coverage` | for each `hb metrics` count of the period, `complete`, `partial` or `unavailable` from its rows' `sourceCoverage`: `unavailable` when it has no row or no row holds a value, `complete` when every row is complete, and `partial` otherwise, so an empty cohort row beside rows that hold the value leaves the count partial; an `unavailable` count is unknown, not zero | `hb metrics` `sourceCoverage` |

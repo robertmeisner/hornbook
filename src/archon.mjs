@@ -5052,10 +5052,14 @@ export function reviewProblems(nodes, reviews, events, runId, contract = 'legacy
         const e = matches[0];
         const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
         const output = data.node_output;
-        const start = typeof starts[0]?.data === 'string' ? JSON.parse(starts[0].data) : starts[0]?.data;
+        const attemptOf = (ev) => (typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data)?.attempt?.id;
         const attempt = data.attempt?.id;
+        const named = (ev) => { const id = attemptOf(ev); return typeof id === 'string' && id.length > 0; };
+        // An earlier attempt that failed (a usage-limit wait before a resume) left no output; every start and failure must
+        // name its attempt, the completed attempt started once, and each failure names another attempt.
+        const tied = starts.every(named) && starts.filter((s) => attemptOf(s) === attempt).length === 1 && failures.every((f) => named(f) && attemptOf(f) !== attempt);
         // Archon 0.13.2 persists at most 32 KiB of node output.
-        if (matches.length === 1 && starts.length === 1 && typeof attempt === 'string' && attempt.length > 0 && start?.attempt?.id === attempt && node.execution?.attempt?.id === attempt && failures.length === 0 && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path) {
+        if (matches.length === 1 && typeof attempt === 'string' && attempt.length > 0 && tied && node.execution?.attempt?.id === attempt && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path) {
           const value = JSON.parse(output);
           const tokens = output.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:]/g) ?? [];
           let depth = 0, verdictKeys = 0;

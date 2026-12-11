@@ -2,9 +2,8 @@
 // test/readme-quickstart.test.mjs checks the committed files match byte for byte.
 import { writeFileSync } from 'node:fs';
 
-// The DH-117 brand palette (docs/assets/prompts.md): ink navy, ivory, antique brass and bronze. The opaque ivory
-// panel keeps every label and connector legible on light and dark pages alike.
-const NAVY = '#1b2a41', IVORY = '#f8f1e1', PAPER = '#efe3c6', BRASS = '#b08d57', BRONZE = '#7a4e22';
+// Chromatic Motion (docs/guide/ui-look.md). An opaque lilac ground keeps diagrams legible on light and dark pages.
+const INK = '#1a1430', GROUND = '#f6f2fb', GLASS = '#ffffff', LILAC = '#f2ecf9', EDGE = '#a78acb', ACCENT = '#6b2bd9';
 const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const text = (x, y, lines, attrs = '', lead = 15) => `<text x="${x}" y="${y}"${attrs}>${lines
   .map((line, i) => `<tspan x="${x}" dy="${i ? lead : 0}">${esc(line)}</tspan>`).join('')}</text>`;
@@ -21,20 +20,23 @@ function svg(name, height, title, body, style = '', W = 740) {
   writeFileSync(new URL(`../docs/assets/readme-${name}.svg`, import.meta.url), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${height}" width="${W}" height="${height}" role="img" aria-labelledby="title">
   <title id="title">${esc(title)}</title>
   <style>
-    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: ${NAVY} }
+    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: ${INK} }
     .heading { font-size: 17px; font-weight: 700 }
-    .stage, .node { fill: ${NAVY}; stroke: ${BRONZE}; stroke-width: 2 }
-    .stage-label, .node-label { fill: ${IVORY}; font-weight: 700; text-anchor: middle }
+    .stage, .node { fill: ${ACCENT}; stroke: ${ACCENT}; stroke-width: 2 }
+    .stage-label, .node-label { fill: ${GLASS}; font-weight: 700; text-anchor: middle }
     .stage-label { font-size: 13px; letter-spacing: 0.5px }
     .node-label { font-size: 15px }
-    .shared, .full { fill: ${PAPER}; stroke: ${BRASS}; stroke-width: 1.5 }
-    .fast { fill: ${IVORY}; stroke: ${BRONZE}; stroke-width: 1.5; stroke-dasharray: 5 3 }
-    .tag { font-weight: 700; fill: ${BRONZE} }
-    .gate { font-style: italic; fill: ${BRONZE}; font-weight: 600 }
-    .link { stroke: ${BRONZE}; stroke-width: 2; fill: none }${style}
+    .shared, .full { fill: ${LILAC}; stroke: ${EDGE}; stroke-width: 1.5 }
+    .fast { fill: ${GLASS}; stroke: ${ACCENT}; stroke-width: 1.5; stroke-dasharray: 5 3 }
+    .tag { font-weight: 700; fill: ${ACCENT} }
+    .gate { font-style: italic; fill: ${ACCENT}; font-weight: 600 }
+    .link { stroke: ${ACCENT}; stroke-width: 2; fill: none }${style}
   </style>
-  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${BRONZE}"/></marker></defs>
-  <rect x="1" y="1" width="${W - 2}" height="${height - 2}" rx="14" fill="${IVORY}" stroke="${BRASS}" stroke-width="2"/>
+  <defs>
+    <linearGradient id="chroma" x2="100%" y2="100%"><stop stop-color="#ff2e88"/><stop offset="48%" stop-color="#7c5cff"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${ACCENT}"/></marker>
+  </defs>
+  <rect x="1" y="1" width="${W - 2}" height="${height - 2}" rx="14" fill="${GROUND}" stroke="url(#chroma)" stroke-width="2"/>
   ${body.join('\n  ')}
 </svg>\n`);
 }
@@ -166,16 +168,16 @@ const compare = [
 // DH-1536: a drawn schematic of the hb ui Tasks view: its sidebar, its top bar and the first columns of the board, with
 // generic card shapes and no task data.
 const uiStyle = (label) => `
-    .frame { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1.5 }
-    .side { fill: ${NAVY} }
-    .side-on { fill: ${BRASS} }
-    .side-title, .side-label { fill: ${IVORY} }
+    .frame { fill: ${GLASS}; stroke: ${EDGE}; stroke-width: 1.5 }
+    .side { fill: ${INK} }
+    .side-on { fill: ${LILAC} }
+    .side-title, .side-label { fill: ${GLASS} }
     .side-title { font-size: 14px; font-weight: 700 }
-    .on { fill: ${NAVY}; font-weight: 700 }
-    .bar, .column { fill: ${PAPER} }
-    .col-label { font-size: ${label}px; font-weight: 700; fill: ${NAVY} }
-    .card { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1 }
-    .line { fill: ${PAPER} }`;
+    .on { fill: ${INK}; font-weight: 700 }
+    .bar, .column { fill: ${LILAC} }
+    .col-label { font-size: ${label}px; font-weight: 700; fill: ${INK} }
+    .card { fill: ${GLASS}; stroke: ${EDGE}; stroke-width: 1 }
+    .line { fill: ${LILAC} }`;
 const views = ['Overview', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'];
 const columns = [['Needs you', 2], ['With agents', 1], ['READY', 3], ['IMPLEMENTING', 2], ['REVIEW', 1]];
 {
@@ -284,7 +286,7 @@ const NW = 340, NX = 14, NBOX = NW - 2 * NX, LEAD = 21;
   body.push(`<rect class="frame" x="${NX}" y="${TOP}" width="${NBOX}" height="${frameH}" rx="8"/>`, ...inner);
   svg('hb-ui-narrow', TOP + frameH + 16, 'A drawn schematic of the hb ui Tasks view on a phone: a menu button that opens the sidebar of views, '
     + 'the Board, List and Links switch, a tab for each stage with Needs you selected, and the cards of that one stage.', body, `${uiStyle(12)}
-    .tab { fill: ${IVORY}; stroke: ${BRASS}; stroke-width: 1 }
-    .tab-on { fill: ${PAPER}; stroke: ${BRONZE} }
+    .tab { fill: ${GLASS}; stroke: ${EDGE}; stroke-width: 1 }
+    .tab-on { fill: ${LILAC}; stroke: ${ACCENT} }
     .tab-label { text-anchor: middle }`, NW);
 }

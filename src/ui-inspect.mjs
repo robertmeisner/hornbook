@@ -202,9 +202,22 @@ function rules() {
   const texts = [];
   for (const el of document.body.querySelectorAll('*')) {
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName)) continue;
-    const nodes = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
+    // A closed details element draws only its summary, not the text directly inside it.
+    const nodes = el.matches('details:not([open])') ? [] : [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
     if (!nodes.length || !visible(el)) continue;
-    const rects = nodes.flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; }).filter((r) => r.width > 0 && r.height > 0);
+    // The text as drawn: a box that does not show its overflow clips it (that box is judged on its own below), so the
+    // lines a line clamp or a short box hides are not drawn text.
+    const clip = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+    for (let e = el; e && e !== doc; e = e.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(e);
+      const box = e.getBoundingClientRect();
+      if (overflowX !== 'visible') { clip.left = Math.max(clip.left, box.left); clip.right = Math.min(clip.right, box.right); }
+      if (overflowY !== 'visible') { clip.top = Math.max(clip.top, box.top); clip.bottom = Math.min(clip.bottom, box.bottom); }
+    }
+    const rects = nodes.flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; })
+      .map((r) => ({ left: Math.max(r.left, clip.left), right: Math.min(r.right, clip.right), top: Math.max(r.top, clip.top), bottom: Math.min(r.bottom, clip.bottom) }))
+      .filter((r) => r.right > r.left && r.bottom > r.top);
+    if (!rects.length) continue;
     texts.push({ el, rects });
     const left = Math.min(...rects.map((r) => r.left));
     const right = Math.max(...rects.map((r) => r.right));

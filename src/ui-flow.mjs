@@ -5,17 +5,10 @@
 // definition page) is one column of step cards instead (renderPlan). It reads the step model buildGraph returns
 // (src/ui-workflows.mjs) and imports nothing from that file, which imports its helpers from here.
 import { bar as fillBar, escapeHtml as esc, newTab, sign, signIcon, signOf } from './ui-components.mjs';
+import { duration, money, percent, tokens as tokenCount } from './ui-numbers.mjs';
 
-// DH-1766: one duration form on every page: '45 s', '9 min 35 s', '1 h 05 min'. The page's counting clock (src/ui-shell.mjs)
-// runs this function's own source, so it stays self-contained.
-export function duration(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
-}
-export const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
+// DH-1836: the shared number forms (src/ui-numbers.mjs), re-exported so this file's importers keep their imports.
+export { duration, money };
 
 export const SCRIPT = new Set(['exec', 'script', 'bash']);
 export const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
@@ -355,7 +348,6 @@ export function renderPlan(graph) {
   return `<div class="plan">${seq(block(list, frames))}</div>`;
 }
 
-const count = (x) => Number(x).toLocaleString('en-US');
 const total = (values) => values.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
 const isAi = (n) => !SCRIPT.has(n.kind) && (n.kind === 'agent' || Boolean(n.model));
 const facts = (rows, cls) => `<dl class="${cls}">${rows.filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
@@ -376,13 +368,13 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
   const runner = SCRIPT.has(n.kind) ? 'script' : n.model ? `${n.model}${n.effort ? `, effort ${n.effort}` : ''}` : KIND(n);
   const start = Number.isFinite(n.startedAt) ? new Date(n.startedAt).toISOString() : null;
   const t = n.tokens;
-  const tokens = t ? `${count((t.input ?? 0) + (t.output ?? 0))} (${count(t.input ?? 0)} in, ${count(t.output ?? 0)} out)` : null;
+  const tokens = t ? `${tokenCount((t.input ?? 0) + (t.output ?? 0))} (${tokenCount(t.input ?? 0)} in, ${tokenCount(t.output ?? 0)} out)` : null;
   const transcript = transcriptOf(consoleUrl, runId, id);
   return `<aside class="step-card" data-card="${esc(id)}" id="card-${esc(id)}"${open ? ' data-open' : ''}><a class="card-close" href="#close">Close</a><h3>${stateIcon(n.state)}<span class="name">${esc(id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</h3>
 <p class="card-about">${n.about ? esc(n.about) : `${esc(id)}: <span class="muted">no description</span>`}</p>${facts([
     ['State', `${esc(stateWord(n.state))}${n.reason ? `: ${esc(n.reason)}` : ''}`], ['Runner', runner ? esc(runner) : unknown()],
     ['Start', start ? `<time datetime="${start}">${start.slice(0, 19).replace('T', ' ')} UTC</time>` : unknown()],
-    ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ? esc(tokens) : unknown()],
+    ['Duration', esc(duration(n.durationMs ?? NaN) ?? '') || unknown()], ['Cost', esc(money(n.cost) ?? '') || unknown()], ['Tokens', tokens ?? unknown()],
     ['Waited for', list('waited', n.deps)], ['Ran beside', list('beside', pool.filter((x) => x.id !== id && level.get(x.id) === level.get(id)).map((x) => x.id))],
     ['Led to', list('led', all.filter((x) => x.deps.includes(id)).map((x) => x.id))],
   ], 'card-facts')}
@@ -414,7 +406,7 @@ export function renderTimeBlock(graph, { wallMs = null } = {}) {
   if (!sum) return `${head}<p class="muted">No step reported a duration.</p></div>`;
   const { nodes } = drawnOf(all);
   const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
-  const share = (ms) => `${Math.round((100 * ms) / sum)}%`;
+  const share = (ms) => percent((100 * ms) / sum);
   const top = lanes.reduce((a, b) => (b.ms > a.ms ? b : a));
   const figures = facts([['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))],
     sum > wall && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(sum - wall))}</span>`]], 'run-figures');
@@ -483,10 +475,9 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .fl-step .st-word,.fl-step .dur{white-space:nowrap}
 .fl-step.fl-quiet{padding:1px 8px;font-size:12px;background:none;color:var(--muted)}.fl-quiet .name{font-weight:400}
 :is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-ai{border-left:4px solid var(--accent)}
-:is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-person{border-left:4px solid var(--ok)}
+:is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-person{border-left:4px solid var(--warn)}
 .kind-ai :is(.pf-who,.model){color:var(--accent)}
 @media (max-width:760px){.flow-scroll,.time-scroll,.fm-label,.flow-note{display:none}.fm-time:checked~.time-scroll{display:none}.flow-list{display:block}}
-.plan{max-width:860px}
 .pf-flow{display:grid;gap:26px;list-style:none;margin:0;padding:0}
 .pf-flow>li{position:relative;min-width:0}
 .pf-flow>li+li::before{content:"";position:absolute;top:-24px;left:50%;width:2px;height:17px;margin-left:-1px;border-radius:2px;background:linear-gradient(to bottom,transparent,var(--chroma-2) 55%,var(--chroma-3));box-shadow:0 0 8px var(--ca-2)}
@@ -496,7 +487,7 @@ body:has(.step-panel :target) :is(.flow-bar,.fl-step)[aria-current]{outline:none
 .pf-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:0 0 4px;font-size:13px}
 .pf-name{font-family:var(--font-mono);font-size:14px;font-weight:650}.pf-lane{font-weight:650}.pf-who{color:var(--muted)}
 .pf-head .gate{display:inline-flex;color:var(--muted)}
-.pf-if{padding:0 8px;border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:var(--radius-pill);color:var(--accent);font-weight:650;cursor:help}
+.pf-if{color:var(--muted);cursor:help}
 .pf-about{margin:0;font-size:14px}
 .pf-frame{padding:10px 12px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-lg);background:var(--chroma-soft)}.pf-frame .pf-frame{border-style:dashed;background:none}
 .pf-label{margin:0 0 12px;font-size:13px;font-weight:650;color:var(--muted)}

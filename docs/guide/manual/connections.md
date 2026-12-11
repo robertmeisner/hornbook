@@ -6,7 +6,7 @@ The Links layout of the Tasks view draws every task of the project and the links
 
 ### What it shows
 
-Each task is a card in a column for its [stage](glossary.md#stage), with its id, title, stage, condition and, when a run works on it, `run in progress` or `waits on a decision`. Lines join the cards: parent and child, depends on or blocks, and related, each drawn in its own style as the legend above the diagram shows. Finished tasks are hidden by default, with a line that counts them.
+Each task is a card in a column for its [stage](glossary.md#stage); the column names the stage, so the card does not. A card shows its id, with `run in progress` or `waits on a decision` beside it when a run works on the task, its title on up to two lines, and its condition in muted grey. Lines join the cards: parent and child (muted, solid), depends on or blocks (dashed, in the ink text colour, which stands for no state) and related (dotted, in the accent colour), as the legend above the diagram shows. The `depends on` and `blocks` labels sit on a halo of the card colour, so a line passing under one never crosses its letters. Finished tasks are hidden by default, with a line that counts them.
 
 ### The rule
 

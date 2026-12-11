@@ -18,9 +18,9 @@ that use Inter Tight or Inter only where the computer already has them, and ever
 
 Each palette has one working colour, and a status colour marks only its status.
 
-- **Three themes.** The theme switch (DH-1381, DH-1569, DH-1737) offers Auto, Light, Dark and Green; it sits in the sidebar footer,
-  behind the Menu button on a narrow window (DH-1471). The choice is kept in this browser under `hb-theme` and applied
-  before the page first draws. With no choice (nothing stored, the old System value, an unknown value or blocked
+- **Three themes.** The theme switch (DH-1381, DH-1569, DH-1737) offers Auto, Light, Dark and Green; it sits on its own
+  row of the sidebar footer, inside the sidebar's width, and in the menu on a narrow window (DH-1471, DH-1844). The
+  choice is kept in this browser under `hb-theme` and applied before the page first draws. With no choice (nothing stored, the old System value, an unknown value or blocked
   storage) Auto is marked and the page takes Light or Dark by the computer's light or dark setting; a click on Auto
   removes the stored choice, so exactly one choice is always marked. Text links in the page content keep their underline
   in every theme, task ids in lists and tables included, as link colours differ little from the ink text; nav items,

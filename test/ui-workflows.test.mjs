@@ -140,7 +140,7 @@ test('runs table: one row per active run and journal row, with the mockup column
   assert.ok(row(ID(51)).includes(RUNNING));
   assert.ok(row(ID(52)).includes(SIGN('paused', 'Paused')));
   assert.ok(row(ID(53)).includes(SIGN('failed', 'Blocked')));
-  assert.deepEqual(cells(ID(53)).slice(6), ['1,500', '$0.5000'], 'a record\'s input plus output and its cost');
+  assert.deepEqual(cells(ID(53)).slice(6), ['<span title="1,500 tokens">1.5k</span>', '$0.50'], 'a record\'s input plus output and its cost');
   assert.deepEqual(cells(ID(54)).slice(6), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
   assert.ok(!/Settled<|Hornbook verdict<|Reported USD|Archon status</.test(head), 'the old columns are gone');
 });
@@ -278,7 +278,7 @@ test('groom: the lane chart draws every step, bookkeeping as marks, grills side 
   assert.match(barOf(chart, 'synthesis-r3'), /^<(?:a|div) class="flow-bar pos w kind-ai sign-failed hot"/, 'the failing step is highlighted');
   assert.match(hover(barOf(chart, 'synthesis-r3')), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
   const grill = barOf(chart, 'grill-structure-r2');
-  assert.equal(hover(grill), 'duration 1 min 00 s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
+  assert.equal(hover(grill), 'duration 1 min 00 s · cost $0.12 · AI step, gpt-6.2-sol-resolved');
   assert.match(grill, /<span class="dur">1 min 00 s<\/span>/, 'the bar shows its duration');
   // DH-1425: on the run page a bar opens the step's card, and the card links its transcript in Archon, in a new tab.
   // DH-1794: the card is on the page, so the link names it and loads nothing.
@@ -317,7 +317,7 @@ test('build: the implement loop reads its pass count, review rounds are bands wi
   assert.match(chart, /<p class="muted round-skip" data-round="3">Round 3 skipped, not needed \(2 steps not drawn\)<\/p>/, 'round 3, all skipped, is one line with no band');
   assert.match(chart, /<div class="cycle pos w" data-cycle="rounds"[^>]*>rounds · limit 3 · settled in round 2<\/div>/, 'one bracket names the cycle, its limit and the round it settled in');
   assert.match(barOf(chart, 'verify'), /class="shield"/, 'a gate has the shield icon');
-  assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.4321 · AI step, sonnet-resolved');
+  assert.equal(hover(barOf(chart, 'review-r1')), 'duration 0 s · cost $0.43 · AI step, sonnet-resolved');
   assert.equal(hover(barOf(chart, 'fix-r2')), 'duration 0 s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(barOf(chart, 'fix-r2')).includes('output =='), 'the raw skip condition is not in the bar');
   assert.ok(markIds(chart).some(([id]) => id === 'provenance'), 'a completed script step that is no gate is a mark in the chart (DH-1793)');
@@ -797,7 +797,7 @@ test('recorded build, no console', async (t) => {
       assert.match(bar, new RegExp(`data-state="${x.state}"`), `${n} has its recorded status`);
       if (x.ms) assert.equal(fact(bar, 'duration'), duration(x.ms), `${n} has its recorded duration`);
       if (!x.model) continue;
-      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(4)}`, `${n} has its cost`);
+      assert.equal(fact(bar, 'cost'), `$${x.usd.toFixed(2)}`, `${n} has its cost`);
       if (n !== 'implement') assert.ok(hover(bar).includes(`AI step, claude-${x.model}-5-5`), `${n} names its model`);
     }
     assert.match(barOf(body, 'verify'), /class="shield"/, 'a recorded gate has its shield');
@@ -1227,9 +1227,11 @@ test('available workflows', async (t) => {
   const section = /<section class="catalogue">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
   assert.match(section, /<h2>Available workflows<\/h2>/);
   const head = section.slice(section.indexOf('<thead>')).split('</thead>')[0];
-  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Source', 'Steps', 'Usual time and cost']);
-  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, 'Hornbook', String(GROOM_IDS.length), 'not measured yet']);
-  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a>', '<span class="muted">no description</span>', 'This project', '1', 'not measured yet']);
+  // DH-1847: no Source column; a project's own workflow says so beside its name, a Hornbook one names no source.
+  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Workflow', 'Description', 'Steps', 'Usual time and cost']);
+  assert.deepEqual(catalogueRow(section, 'hornbook-groom'), ['<a class="wf-link" href="/p/shop/workflows/def/hornbook-groom">hornbook-groom</a>', GROOM_ABOUT, String(GROOM_IDS.length), 'not measured yet']);
+  assert.ok(!catalogueRow(section, 'hornbook-groom').join('').includes('Hornbook'), 'a Hornbook workflow names no source');
+  assert.deepEqual(catalogueRow(section, 'tidy'), ['<a class="wf-link" href="/p/shop/workflows/def/tidy">tidy</a> <span class="chip">This project</span>', '<span class="muted">no description</span>', '1', 'not measured yet']);
   assert.ok(body.indexOf('<table class="runs"') < 0 || body.indexOf('<table class="runs"') < body.indexOf('<section class="catalogue">'), 'the runs come first');
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
@@ -1244,6 +1246,21 @@ test('available workflows: a workflow with no # hb:about line shows its descript
   const body = await page(s.url, '/p/shop/workflows');
   assert.equal(catalogueRow(body, 'hornbook-old')[1], 'Builds the task.', 'the description: value, not no description');
   assert.equal(catalogueRow(body, 'hornbook-groom')[1], GROOM_ABOUT, 'the marker\'s text, not the description: value');
+});
+
+// DH-1847: the list shows a description up to the end of its first sentence; the workflow's own page keeps it whole.
+test('available workflows: one sentence on the list, the whole text on its own page', async (t) => {
+  const s = await start(t, { up: false });
+  catalogueProject(s.dir);
+  const about = 'Reads v1.2 notes and builds the task. Then it lands the branch.';
+  const file = path.join(s.dir, '.archon', 'workflows', 'mine', 'brief', 'brief.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `name: brief\n# hb:about ${about}\nnodes:\n  - id: sweep\n    bash: |\n      true\n`);
+  const list = await page(s.url, '/p/shop/workflows');
+  assert.equal(catalogueRow(list, 'brief')[1], 'Reads v1.2 notes and builds the task.', 'the first sentence; a dot inside a word ends none');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[1], GROOM_ABOUT, 'a one-sentence description stays whole');
+  const def = await page(s.url, '/p/shop/workflows/def/brief');
+  assert.match(aboutLine(def) ?? '', new RegExp(`^${about.replaceAll('.', '\\.')} · `), 'both sentences on its own page');
 });
 
 test('definition page', async (t) => {
@@ -1321,11 +1338,12 @@ test('project workflows', async (t) => {
   ownWorkflowsProject(s.dir);
   const list = await page(s.url, '/p/shop/workflows');
   const row = (name) => catalogueRow(list, name);
-  assert.deepEqual(row('diary-acceptance'), ['<a class="wf-link" href="/p/shop/workflows/def/diary-acceptance">diary-acceptance</a>', 'Independent assessment of one integrated Diary task.', 'This project', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
-  assert.equal(row('nightly')[2], 'This project', 'a workflow at the root');
-  assert.equal(row('tidy')[2], 'This project', 'a workflow in a pack of its own');
-  assert.equal(row('diary-review')[2], 'This project', 'a workflow from the project\'s own workflows component');
-  assert.equal(row('hornbook-groom')[2], 'Hornbook', 'a workflow Hornbook ships');
+  const own = (name) => `<a class="wf-link" href="/p/shop/workflows/def/${name}">${name}</a> <span class="chip">This project</span>`;
+  assert.deepEqual(row('diary-acceptance'), [own('diary-acceptance'), 'Independent assessment of one integrated Diary task.', '2', 'not measured yet'], 'a workflow in its own folder, with its description');
+  assert.equal(row('nightly')[0], own('nightly'), 'a workflow at the root');
+  assert.equal(row('tidy')[0], own('tidy'), 'a workflow in a pack of its own');
+  assert.equal(row('diary-review')[0], own('diary-review'), 'a workflow from the project\'s own workflows component');
+  assert.ok(!row('hornbook-groom').join('').includes('Hornbook') && !row('hornbook-groom').join('').includes('This project'), 'a workflow Hornbook ships names no source');
   const def = await page(s.url, '/p/shop/workflows/def/diary-acceptance');
   assert.match(def, /<h1>diary-acceptance<\/h1><p class="wf-source">Source: This project<\/p>/);
   assert.match(def, /Read from <code>\.archon\/workflows\/diary-acceptance\/diary-acceptance\.yaml<\/code>/);
@@ -1343,8 +1361,8 @@ test('measured', async (t) => {
     run(5, 'tidy', 1, 1), run(6, 'tidy', 3, 1),
   ]);
   const list = await page(s.url, '/p/shop/workflows');
-  assert.equal(catalogueRow(list, 'hornbook-groom')[4], 'usual time 4 min 00 s, cost $2.00', 'the medians of the three passed runs');
-  assert.equal(catalogueRow(list, 'tidy')[4], 'not measured yet', 'two runs are not enough');
+  assert.equal(catalogueRow(list, 'hornbook-groom')[3], 'usual time 4 min 00 s, cost $2.00', 'the medians of the three passed runs');
+  assert.equal(catalogueRow(list, 'tidy')[3], 'not measured yet', 'two runs are not enough');
   const def = await page(s.url, '/p/shop/workflows/def/hornbook-groom');
   assert.match(aboutLine(def), /<span class="wf-usual">usual time 4 min 00 s, cost \$2\.00<\/span>/);
   const tidy = await page(s.url, '/p/shop/workflows/def/tidy');

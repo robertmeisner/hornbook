@@ -1,7 +1,7 @@
 // DH-1261: the stage board of hb ui, which the Tasks view shows as its default layout (DH-1440). Every task of the
-// selected project is a compact card in a column for its stage, after a first "Needs you" column and a "With agents"
-// column (DH-1318), all in one row that scrolls sideways in its own bordered box (DH-1480; below 760 px one stage at a
-// time, DH-1371).
+// selected project is a compact card in a column for its stage, after a first "Needs you" column (one muted line when it
+// is empty, DH-1840) and a "With agents" column (DH-1318), all in one row that scrolls sideways in its own bordered box
+// (DH-1480; below 760 px one stage at a time, DH-1371).
 // It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
 // `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
 // without ages and names why.
@@ -24,7 +24,7 @@ export const BOARD_STYLE = `
 .stage-scroll{isolation:isolate;min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:0 10px 10px;background:color-mix(in srgb,var(--glass-2) 40%,transparent);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--glass-hi)}
 .stage-hint{position:sticky;left:0;margin:0;padding:8px 0;color:var(--muted);font-size:12px}
 .stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content}
-.stage-board::after{content:"";position:sticky;right:0;flex:0 0 32px;align-self:stretch;margin-left:-12px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--bg) 80%,transparent));pointer-events:none}
+.stage-calm{position:sticky;left:0;margin:0;padding:8px 0 0;font-size:13px}
 .stage-col[data-stage=needs-you],.stage-tabs [data-stage=needs-you]{--dot:var(--warn)}
 .stage-col[data-stage=with-agents],.stage-tabs [data-stage=with-agents]{--dot:var(--chroma-2)}
 .stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
@@ -40,6 +40,7 @@ export const BOARD_STYLE = `
 .stage-card-head .task-link{font-weight:650;text-decoration:none}
 .stage-card .age{margin-left:auto;color:var(--muted);font-size:12px}
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.stage-card .card-wait{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .stage-card.selected{border-color:var(--accent);background:var(--chroma-soft),var(--glass-2);box-shadow:inset 3px 0 0 var(--accent),var(--glow)}
 .stage-card .card-tag{align-self:flex-start;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--dot) 15%,transparent);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn);animation:hb-attention 1.2s ease-out 1}
@@ -54,7 +55,7 @@ export const BOARD_STYLE = `
 .stage-tabs a::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--dot);box-shadow:0 0 8px var(--dot)}
 .stage-tabs a:hover{color:var(--text);border-color:color-mix(in srgb,var(--dot) 50%,transparent);box-shadow:var(--glass-hi),var(--glow)}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.stage-hint::before,.stage-hint::after{content:"";position:absolute;left:0;right:0;bottom:2px;height:2px;border-radius:2px;background:var(--glass-line)}.stage-hint::after{background:var(--chroma);transform-origin:0 50%;transform:scaleX(0);animation:hb-grow linear both;animation-timeline:scroll(nearest inline)}}}
-@media (max-width:760px){.stage-tabs [aria-current=true]{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-col h2{position:relative}.stage-scroll{max-height:none;overflow:visible;padding:0;background:none;border:0;box-shadow:none}.stage-hint,.stage-board::after{display:none}.stage-board{width:auto}}
+@media (max-width:760px){.stage-tabs [aria-current=true]{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-col h2{position:relative}.stage-scroll{max-height:none;overflow:visible;padding:0;background:none;border:0;box-shadow:none}.stage-hint{display:none}.stage-board{width:auto}}
 `;
 
 // Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The
@@ -125,7 +126,8 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   try { created = dates(); } catch (e) { problem = String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable'; }
   const card = (t) => {
     const when = age(created.get(t.id), now);
-    const tag = t.claimant ? `claimed by ${t.claimant}` : t.condition;
+    // DH-1840: a claimant shows only when it is unusual: not the task's own coordinator, and not on a finished task.
+    const tag = t.claimant && t.claimant !== t.coordinator && t.stage !== 'DONE' ? `claimed by ${t.claimant}` : t.condition;
     const on = t.id === selected;
     return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
@@ -134,7 +136,7 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   const groups = byStage(tasks);
   const start = tasks.find((t) => t.id === selected)?.stage ?? (!loading && project.needsYou?.length ? 'needs-you'
     : !loading && project.agentQueue?.length ? 'with-agents' : groups.get('VERIFY')?.length ? 'VERIFY'
-      : [...groups].find(([, list]) => list.length)?.[0] ?? 'needs-you');
+      : [...groups].find(([, list]) => list.length)?.[0] ?? 'with-agents');
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
   const tabs = [];
@@ -146,12 +148,20 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}" data-key="${esc(`col:${stage}`)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
-  // DH-1687: a card's live key names its column, as a task can wait in both and sit in its stage.
+  // DH-1687: a card's live key names its column, as a task can wait in both and sit in its stage. DH-1840: it leads with
+  // the task's title (else the item's text), then whom it waits on on a muted line that leaves out a text equal to it.
+  const titles = new Map(tasks.map((t) => [t.id, t.title]));
   const waiting = (col) => (n) => {
     const when = age(n.since, now);
-    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.outcome ?? ''}`)}"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
+    const what = String(n.result ?? '').split(' — write the decision')[0];
+    const title = titles.get(n.id) ?? what;
+    const wait = what === title ? needsText({ ...n, result: '' }).replace(/: $/, '') : needsText(n);
+    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.outcome ?? ''}`)}"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(title ?? '')}</span><span class="card-wait">${esc(wait)}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
-  const columns = loading ? [] : [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting('needs-you'))), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting('with-agents')))];
+  // DH-1840: once the start report is read, an empty Needs you is one muted line in the live region, not a column.
+  const needs = project.needsYou ?? [];
+  const calm = !loading && !needs.length;
+  const columns = loading ? [] : [...(calm ? [] : [column('needs-you', 'Needs you', needs.map(waiting('needs-you')))]), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting('with-agents')))];
   for (const [stage, list] of groups) {
     if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
     const done = [...list].sort(byOrdinalDesc);
@@ -163,5 +173,5 @@ ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 ${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
 <nav class="stage-tabs" aria-label="Stages" onclick="${PICK}">${tabs.join('')}</nav>
-<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board"><p class="stage-hint">Scroll sideways for more stages</p><div class="stage-board picked">${columns.join('')}</div></div></div>`;
+<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board">${calm ? '<p class="muted stage-calm">Nothing needs you</p>' : ''}<p class="stage-hint">Scroll sideways for more stages</p><div class="stage-board picked">${columns.join('')}</div></div></div>`;
 }

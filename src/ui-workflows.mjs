@@ -674,8 +674,8 @@ function usualLine(spent, usualMs) {
 
 // DH-1739, DH-1838: the run page's one header card, under the title whose badge is the run's state: what the run was for,
 // when it started, how long it took and what it cost; a paused run since when and for what; a stopped run why it stopped
-// and what to do next, from its own records (runStop); then where the time went (`wallMs`), and for a run in progress Now
-// and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
+// and what to do next, from its own records (runStop); then for a settled run where the time went (`wallMs`; DH-1885: a run
+// in progress has only partial step times, so it leaves it out), and for a run in progress Now and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
 // and its time against the usual time (`usual`).
 function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state, summary, row, heading, usual, wallMs, now }) {
   const nodes = summary?.graph.nodes ?? [];
@@ -699,7 +699,7 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run">
 <p class="run-summary">${runSummary(project, { workflow: heading, task, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
 <p class="lead">${word(lead)}.</p>${live ? usualLine(ctx.now - start, usual?.durationMs) : ''}${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
-${renderTimeBlock(summary?.graph, { wallMs })}${now}</section>`;
+${going ? '' : renderTimeBlock(summary?.graph, { wallMs })}${now}</section>`;
 }
 
 // DH-1763: a `workflow get` answer's nodes as the run record's step states (`nodes`) and times (`nodeTimes`) buildGraph reads.

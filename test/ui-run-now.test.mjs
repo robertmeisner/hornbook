@@ -1,5 +1,6 @@
 // DH-1764: a run in progress opens its page with a Now and next block: its step against the step's usual time, its
-// round, its next two steps, its last activity, one health word and the commands to copy. Fixtures are real harness
+// round, its next two steps, when the last step ended (between steps), one health word and the commands to copy, in a
+// closed Commands fold (DH-1885). Fixtures are real harness
 // projects; each run in progress comes from Archon's run list and run state (stand-ins), with no console, no model call,
 // no real Archon and not the person's Archon home.
 import assert from 'node:assert/strict';
@@ -73,7 +74,8 @@ test('now and next', async (t) => {
   assert.ok(block.includes('6 min 00 s of usual 10 min 00 s'), 'the step has run 6 minutes against its usual 10, a median over each recorded round');
   assert.ok(block.includes('round 2 of 3'), 'the round out of the definition\'s highest round');
   assert.match(block, /<dt>Next<\/dt><dd>fix-r2, review-r3<\/dd>/, 'the next two pending steps by name, in the definition\'s order');
-  assert.match(block, /<dt>Last activity<\/dt><dd><time datetime="[^"]+" title="1 Dec 2026, 10:54 UTC">6 min ago<\/time><\/dd>/, 'the newest step start, as time ago');
+  assert.ok(!block.includes('Last activity'), 'no Last activity time that ticks up while a step is busy (DH-1885)');
+  assert.ok(!block.includes('Last step ended'), 'and no Last step ended row while a step runs');
   assert.ok(block.includes('on track'), 'it is on track');
 });
 
@@ -85,13 +87,14 @@ test('health words', async (t) => {
     [ID(4)]: { status: 'running', step: 'load', startMin: 3 },
   });
   const health = async (id) => blockOf(await page(url, `/p/shop/workflows/run/${id}`)).match(/<span class="now-health[^"]*">([^<]+)<\/span>/)?.[1] ?? null;
-  assert.equal(await health(ID(1)), 'quiet for 25 min', 'no activity for more than twice the usual time');
+  assert.equal(await health(ID(1)), 'slow', 'more than twice the usual time reads slow, never quiet (DH-1885)');
   assert.equal(await health(ID(2)), 'slow', 'past its usual time, with recent activity');
   assert.equal(await health(ID(3)), 'on track', 'within its usual time');
   const unmeasured = blockOf(await page(url, `/p/shop/workflows/run/${ID(4)}`));
   assert.ok(unmeasured.includes('usual time not measured yet'), 'a step no passed run recorded has no usual time');
   assert.ok(!unmeasured.includes('<span class="now-health'), 'and no health word');
   assert.ok(!/round \d+ of/.test(unmeasured), 'a step outside the rounds has no round text');
+  for (const id of [ID(1), ID(2), ID(3), ID(4)]) assert.ok(!(await page(url, `/p/shop/workflows/run/${id}`)).includes('quiet for'), `run ${id.slice(0, 8)} has no quiet word`);
 });
 
 test('commands', async (t) => {
@@ -102,8 +105,13 @@ test('commands', async (t) => {
   });
   const pages = await Promise.all([ID(1), ID(2), ID(3), ID(9)].map((id) => page(url, `/p/shop/workflows/run/${id}`)));
   const [running, decision, groom, settled] = pages.map(blockOf);
-  const command = (block, text) => block.includes(`<code class="now-cmd">${text}</code><button type="button" class="now-copy"`);
+  const command = (block, text) => block.includes(`<code class="now-cmd">${text}</code><button type="button" class="now-copy" aria-label="Copy the command">Copy</button>`);
   for (const [id, block] of [[ID(1), running], [ID(2), decision], [ID(3), groom]]) {
+    // DH-1885: the commands sit in a closed Commands fold.
+    const fold = block.match(/<details([^>]*)><summary>([^<]*)<\/summary>\s*<ul class="now-commands">/);
+    assert.ok(fold, `run ${id.slice(0, 8)} has its command list inside a fold`);
+    assert.equal(fold[1], ' class="more"', 'the shared fold, closed');
+    assert.equal(fold[2], 'Commands', 'with the summary Commands');
     assert.ok(command(block, `hb run --wait ${id} --as &lt;you&gt;`), `run ${id.slice(0, 8)} shows its wait command with a copy button`);
     assert.ok(command(block, `hb run --cancel ${id}`), `run ${id.slice(0, 8)} shows its cancel command with a copy button`);
   }
@@ -121,4 +129,20 @@ test('step words', async (t) => {
   const step = async (id) => blockOf(await page(url, `/p/shop/workflows/run/${id}`)).match(/<dt>Step<\/dt><dd>([^<]*)<\/dd>/)?.[1];
   assert.equal(await step(ID(1)), 'between steps', 'steps done and steps still to run, none running');
   assert.equal(await step(ID(2)), 'no step has started yet', 'no step has started');
+  // DH-1885: between steps, when the newest step ended (fix-r1, 10 minutes ago for 4 minutes); none before any has ended.
+  const between = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  assert.match(between, /<dt>Last step ended<\/dt><dd><time datetime="[^"]+" title="[^"]+">6 min ago<\/time><\/dd>/, 'the newest step end, as time ago');
+  assert.ok(!blockOf(await page(url, `/p/shop/workflows/run/${ID(2)}`)).includes('Last step ended'), 'no row before any step has ended');
+});
+
+// DH-1885: a run in progress's header card leaves out the partial Where the time went, so the step graph starts higher.
+test('short running card', async (t) => {
+  const url = await start(t, { [ID(1)]: { status: 'running', step: 'review-r2', startMin: 6, done: before } });
+  const body = await page(url, `/p/shop/workflows/run/${ID(1)}`);
+  const at = body.indexOf('id="outcome"');
+  assert.ok(at >= 0, 'the page has its header card');
+  const card = body.slice(at, body.indexOf('<details class="wf-fold">'));
+  assert.ok(card.includes('<section class="run-now"'), 'the card still holds Now and next');
+  assert.ok(!card.includes('Where the time went'), 'and no Where the time went while the run is in progress');
+  assert.ok(!card.includes('Model time'), 'so no Model time 0 s');
 });

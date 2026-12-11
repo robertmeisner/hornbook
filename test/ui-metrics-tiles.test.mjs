@@ -139,7 +139,7 @@ test('the six-week line fills its width with round points, its release ticks are
 
 test('a figure keeps each number on the line of its unit: no ordinary space follows a number in the tile value', async () => {
   const tiles = tilesOf(await render(readerOf(reportOf({ ...NOW_FIGURES, lead: (11 * 60 + 14) * 60000, suite: (30 * 60 + 29) * 1000 }, BEFORE))));
-  for (const [label, figure] of [['Median lead time', '11 h 14 min'], ['Suite time', '30 min 29 s']]) {
+  for (const [label, figure] of [['Median lead time', '11\u00a0h 14\u00a0min'], ['Suite time', '30\u00a0min 29\u00a0s']]) {
     const value = tiles[label].html.match(/<span class="tile-value">([^<]*)<\/span>/)?.[1];
     assert.equal(value, figure, `${label}: each number joined to its unit by a no-break space, the parts by an ordinary one`);
     assert.doesNotMatch(value, /\d [^\d\s]/, `${label}: no ordinary space between a number and its unit`);

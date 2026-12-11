@@ -100,13 +100,17 @@ export async function openBrowser(binary, { commandMs = 30000 } = {}) {
 
 // Draws url in a new tab at `width` (390 as a phone, else a desktop window) in the `scheme` colour scheme with reduced
 // motion, waits for its load and fonts, and returns the defects the three rules find in the drawn page.
-export async function measure({ send, on, commandMs }, url, { width, scheme }) {
+export const measure = (browser, url, { width, scheme }) => inPage(browser, url, { width, scheme }, defects);
+
+// Draws url as measure does, with `motion` the prefers-reduced-motion value, and returns what `fn(arg)` gives inside the
+// drawn page (its value must be JSON; a promise is awaited).
+export async function inPage({ send, on, commandMs }, url, { width, scheme, motion = 'reduce' }, fn, arg = null) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   try {
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const phone = width <= 480;
     await send('Emulation.setDeviceMetricsOverride', { width, height: phone ? 844 : 900, deviceScaleFactor: phone ? 3 : 1, mobile: phone }, sessionId);
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, sessionId);
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: motion }] }, sessionId);
     await send('Page.enable', {}, sessionId);
     let off, timer;
     const loaded = new Promise((resolve, reject) => {
@@ -119,7 +123,7 @@ export async function measure({ send, on, commandMs }, url, { width, scheme }) {
       if (errorText) throw new Error(`${url}: ${errorText}`);
       await loaded;
     } finally { off(); clearTimeout(timer); }
-    const expression = `document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => (${defects})())`;
+    const expression = `document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => (${fn})(${JSON.stringify(arg)}))`;
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
     if (exceptionDetails) throw new Error(`measuring ${url}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
     return result.value;

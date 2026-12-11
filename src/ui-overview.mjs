@@ -45,8 +45,9 @@ async function running(p, ctx) {
   return { listed, active, drawnById, journal, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
 }
 
-// DH-1679: Done, last 24 hours lists its tasks in these columns; a title wraps in its cell (OVERVIEW_STYLE). DH-1766:
-// Running now draws the shared run row (src/ui-run-row.mjs) with the task's title beside Task.
+// DH-1679: Done, last 24 hours lists its tasks in these columns; a title wraps in its cell, and DH-1836: an Elapsed
+// duration stays on one line (OVERVIEW_STYLE). DH-1766: Running now draws the shared run row (src/ui-run-row.mjs) with the
+// task's title beside Task.
 const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
 const RUNNING_COLUMNS = ['Task', 'Title', ...RUN_HEADERS.slice(1)];
 const two = (n) => String(n).padStart(2, '0');
@@ -133,7 +134,7 @@ function doneRows(p, titles, journal) {
   return (p.done ?? []).map((d) => {
     const b = found.get(d.id);
     const elapsed = b?.start != null ? duration(Date.parse(d.at) - b.start) : null;
-    return `<tr${keyOf('done', p.key, d.id)}><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td>${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
+    return `<tr${keyOf('done', p.key, d.id)}><td>${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id)}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td class="ov-nowrap">${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
   });
 }
 
@@ -286,6 +287,7 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-tag{padding:1px 8px;border-radius:var(--radius-pill);background:var(--chroma-soft);color:var(--text);font-size:12px;font-weight:600}
 .ov-card .task-link{font-size:15px;font-weight:700;text-decoration:none}
 .ov-title{overflow-wrap:anywhere}
+.ov-nowrap{white-space:nowrap}
 .ov-action{font-size:13px;color:var(--muted)}
 .ov-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:4px}
 .ov-bar{display:block;flex:1 0 4em;max-width:8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}

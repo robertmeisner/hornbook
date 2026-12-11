@@ -129,11 +129,11 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
   await drain();
   const after = await metricsAt(b, reader.read, signal);
   assert.ok(!after.includes(NOTICE), 'the report is read');
-  assert.equal(tileValue(after, 'First-pass build rate'), '50 %', 'the Metrics answer shows the report values');
+  assert.equal(tileValue(after, 'First-pass build rate'), '50%', 'the Metrics answer shows the report values');
   // The ladder's `--view` read is demanded once its default report is read, so the next request queues it.
   assert.ok((await metricsAt(b, reader.read, signal, NOW, ['class-ladder'])).includes(NOTICE), 'the ladder waits for its --view read');
   await drain();
-  assert.ok((await metricsAt(b, reader.read, signal, NOW, ['class-ladder'])).includes('<strong>50 %</strong>'), 'the ladder shows its column');
+  assert.ok((await metricsAt(b, reader.read, signal, NOW, ['class-ladder'])).includes('<strong>50%</strong>'), 'the ladder shows its column');
   assert.equal(reader.max(), 1);
 });
 
@@ -153,26 +153,26 @@ test('a kept good read 11 minutes old is answered unchanged and renewed once thr
   const defaults = () => calls.filter((args) => !args.length).length;
   await metricsAt(a, read, signal);
   await drain();
-  assert.equal(tileValue(await metricsAt(a, read, signal), 'First-pass build rate'), '50 %');
+  assert.equal(tileValue(await metricsAt(a, read, signal), 'First-pass build rate'), '50%');
   assert.equal(calls.length, 5, 'the first request read the five reads');
   pass = 0.75;
   const later = NOW + 11 * MIN;
   const stale = await metricsAt(a, read, signal, later);
   assert.ok(!stale.includes(NOTICE), 'the old report is answered at once, with no notice');
-  assert.equal(tileValue(stale, 'First-pass build rate'), '50 %', 'unchanged');
+  assert.equal(tileValue(stale, 'First-pass build rate'), '50%', 'unchanged');
   await metricsAt(a, read, signal, later);
   await drain();
   assert.equal(defaults(), 2, 'the default report was renewed once');
   assert.equal(calls.length, 10, 'each of the five kept reads was renewed once');
   assert.equal(max, 1, 'through the queue, one at a time');
-  assert.equal(tileValue(await metricsAt(a, read, signal, later), 'First-pass build rate'), '75 %', 'the renewed report replaces it');
+  assert.equal(tileValue(await metricsAt(a, read, signal, later), 'First-pass build rate'), '75%', 'the renewed report replaces it');
   fail = true;
   const failing = NOW + 22 * MIN;
   await metricsAt(a, read, signal, failing);
   await drain();
   assert.equal(defaults(), 3, 'the renewal was tried');
   const kept = await metricsAt(a, read, signal, failing);
-  assert.equal(tileValue(kept, 'First-pass build rate'), '75 %', 'a failed renewal keeps the old value');
+  assert.equal(tileValue(kept, 'First-pass build rate'), '75%', 'a failed renewal keeps the old value');
   assert.ok(!kept.includes('could not be read') && !kept.includes('renewal refused'), 'and shows no failure');
 });
 
@@ -216,7 +216,7 @@ test('pending Metrics and ladder pages fill in place: no reload tag, a marker an
   const done = await metricsAt(a, reader.read, signal, NOW + 4 * MIN);
   assert.deepEqual(marked(done), [], 'nothing is pending once every read is in');
   assert.ok(!done.includes('metrics-live'), 'and the page carries no script');
-  assert.equal(tileValue(done, 'First-pass build rate'), '50 %');
+  assert.equal(tileValue(done, 'First-pass build rate'), '50%');
 });
 
 test('a pending part says how long the project\'s newest good read took: nothing before one finished, usually about 2 min after one of 130 seconds', async (t) => {

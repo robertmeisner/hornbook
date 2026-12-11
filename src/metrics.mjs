@@ -81,6 +81,12 @@ const nonFinal = new Set(['queued', 'pending', 'running', 'starting', 'paused', 
 const final = new Set(['passed', 'blocked', 'launch-failed']);
 const contradicts = (a, b) => a != null && b != null && a !== b;
 
+// Rows hb writes itself that add no run and change no verdict (DH-1917): hb deliver's admission, hb pump's deferred
+// launch, and hb run's interrupted verdict, which the pass rate leaves out.
+const ownRow = (row) => object(row) && (row.run === undefined
+  ? object(row.admission) || (label(row.workflow) && label(row.task) && label(row.deferred))
+  : label(row.run) && row.verdict === 'interrupted');
+
 // `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task.
 // `progress(read, total)` is called once before the first run is read and after each one.
 export function readMetricSources(project, activation = readMetricActivations(project), { home, since, progress } = {}) {
@@ -94,6 +100,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   const launches = [], statuses = [], runs = [], launchWorkflows = new Map();
   const latest = new Map(), launchesByRun = new Map(), launchTasksByRun = new Map(), claudeConfigByRun = new Map(), launchTasks = new Map();
   for (const { row } of runJournalRows(content)) {
+    if (ownRow(row)) continue;
     if (!object(row) || (row.run !== undefined && !label(row.run))
       || (row.verdict !== undefined && !final.has(row.verdict) && !nonFinal.has(row.verdict))) {
       journal.invalid++;

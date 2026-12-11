@@ -186,6 +186,26 @@ test('selftest runs are counted apart as passed, probe blocks or other and never
   assert.equal(releases[0].builds, 0); assert.equal(releases[0].blocked, 0);
 });
 
+// DH-1916: a day row shows its planned selftest stops in their own column.
+test('a day row counts its selftest probe blocks apart, and the day table prints them after Passed first time', async () => {
+  const { formatReport } = await import('../src/runs.mjs');
+  const j = journal();
+  const gates = (extra = {}) => ({ provenance: 'completed', 'required-check': 'failed', 'verdict-gate': 'skipped', ...extra });
+  const only = ['gate required-check is failed', 'gate final-gate is skipped'];
+  j.add('pass', 'hornbook-selftest', 'passed', { gates: gates({ 'required-check': 'completed' }) });
+  j.add('probe', 'hornbook-selftest', 'blocked', { gates: gates(), problems: only });
+  j.add('no-provenance', 'hornbook-selftest', 'blocked', { gates: gates({ provenance: 'failed' }), problems: ['gate provenance is failed', ...only] });
+  j.add('task', 'hornbook-task', 'blocked', { gates: gates(), problems: only });
+  const data = await j.report('1');
+  const row = (workflow) => data.rows.find(r => r.workflow === workflow);
+  assert.equal(row('hornbook-selftest').runs, 3);
+  assert.equal(row('hornbook-selftest').probeBlocks, 1);
+  assert.equal(row('hornbook-task').probeBlocks, 0);
+  const text = formatReport(data).split('\n');
+  assert.ok(text[1].includes('Passed first time | Probe blocks'), text[1]);
+  assert.ok(text.includes('2026-11-07 | hornbook-selftest | 3 | 1 | 1 | 1 | – | – | – | – | – | – | –'), text.join('\n'));
+});
+
 test('the printed report holds the Builds and Selftest tables, then the profile table, after the earlier tables unchanged', async () => {
   const { formatReport } = await import('../src/runs.mjs');
   const j = journal();

@@ -3,7 +3,7 @@
 // and the checkout commands.
 import fs from 'node:fs';
 import path from 'node:path';
-import { details, escapeHtml as escape, howLink } from './ui-components.mjs';
+import { details, escapeHtml as escape, howLink, panel } from './ui-components.mjs';
 import { slug } from './ui-documents.mjs';
 import { MANUAL_DIR } from './ui-manual.mjs';
 import { CREDITS } from './ui-photos.mjs';
@@ -67,11 +67,9 @@ function helpPane({ project, named, views }) {
 <section class="help-grid">
 ${views.map((view) => viewCard(project.key, view)).join('\n')}
 <p class="help-wide">The <strong>Archon console</strong> link starts the console if needed and opens it in a new tab; the <strong>Backlog board</strong> link (on a copy of the ledger) starts the board if needed and opens it in this tab; neither is embedded. The top bar's <strong>need you</strong> and <strong>running</strong> counters link the Overview's Needs you and Running now panels. The theme switch's <strong>Auto</strong>, the default, follows the computer's setting; in Green, links in the page are underlined.</p>
-<article class="help-box"><h2>Project selection and links</h2>
-<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project; its first choice, All projects, opens the Overview of every named project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe, and a name two projects share is shown with its folder.</p>
-</article>
-<article class="help-box"><h2>How to read the backlog</h2>
-<p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>
+${panel('Project selection and links', `<p>The page opens on the Overview. The Project dropdown moves every view to the chosen project; its first choice, All projects, opens the Overview of every named project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe, and a name two projects share is shown with its folder.</p>
+`, 'help-box')}
+${panel('How to read the backlog', `<p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>
 <ul>
 <li><strong>IDEA</strong> — a wish, not yet shaped or agreed.</li>
 <li><strong>REFINING</strong> — being turned into a clear, testable task.</li>
@@ -82,17 +80,14 @@ ${views.map((view) => viewCard(project.key, view)).join('\n')}
 <li><strong>ACCEPTANCE</strong> — waiting for the owner's decision.</li>
 <li><strong>DONE</strong> — accepted and finished.</li>
 </ul>
-</article>
-<article class="help-box"><h2>Who decides what</h2>
-<p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it. Decisions happen in chat, not on this page.</p>
-</article>
-<article class="help-box"><h2>When something looks wrong or stale</h2>
-<p>The page is read-only: it reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages. Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself. Metrics and Setup keep what they first read. To read everything again, stop the page with the Turn off button in the sidebar footer (or Ctrl+C where it runs) and run it again; Turn off stops only the page and its reads, while builds, the pump, hb monitor and the Archon console keep running:</p>
+`, 'help-box')}
+${panel('Who decides what', `<p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it. Decisions happen in chat, not on this page.</p>
+`, 'help-box')}
+${panel('When something looks wrong or stale', `<p>The page is read-only: it reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages. Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself. Metrics and Setup keep what they first read. To read everything again, stop the page with the Turn off button in the sidebar footer (or Ctrl+C where it runs) and run it again; Turn off stops only the page and its reads, while builds, the pump, hb monitor and the Archon console keep running:</p>
 <p><code>${escape(command)}</code></p>
 <p>If a project cannot be read, its views name the reason while healthy projects stay served. The running counter, Overview's Running now and the top of Workflows read Archon's run list through its command line, as <code>hb report</code> does, so they need no console; a running console adds each run's live step detail. <code>hb doctor</code> checks the harness and project setup, <code>hb report</code> sums up the current state, and <code>hb task show &lt;id&gt;</code> shows one task in full.</p>
-</article>
-<article class="help-box"><h2>Commands for a project checkout</h2>
-<dl>${commands}</dl></article>
+`, 'help-box')}
+${panel('Commands for a project checkout', `<dl>${commands}</dl>`, 'help-box')}
 </section>
 ${photoCredits()}
 </div>`;
@@ -106,13 +101,14 @@ export const HELP_VIEW = {
   // glass on the Help pane's glass, so the text sits on a near-opaque ground; a chroma bar marks each section heading
   // and the cards come into focus as they scroll in.
   style: '.help-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}'
-    + '.help-card,.help-box{--tint:var(--chroma-2);min-width:0;padding:14px 16px;background:radial-gradient(90% 70% at 100% 0%,color-mix(in srgb,var(--tint) 12%,transparent),transparent 70%),var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi)}'
+    + '.help-card,.help-box{--tint:var(--chroma-2);min-width:0;margin:0;background:radial-gradient(90% 70% at 100% 0%,color-mix(in srgb,var(--tint) 12%,transparent),transparent 70%),var(--glass-2)}'
+    + '.help-card{padding:14px 16px;border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi)}'
     + '.help-grid>:nth-child(3n+1){--tint:var(--chroma-1)}.help-grid>:nth-child(3n){--tint:var(--chroma-3)}'
-    + '.help-card>:last-child,.help-box>:last-child{margin-bottom:0}.help-card h3{margin:0 0 6px;font-size:15px}'
-    + '.help-card h3>a{color:var(--text);text-decoration:none}.help-card h3 .icon{display:inline;color:var(--accent)}.help-box h2{margin:0 0 6px}.help-wide{grid-column:1/-1}'
-    + '.help-inner>h2::after,.help-box h2::after{content:"";display:block;width:32px;height:2px;margin-top:6px;border-radius:2px;background:var(--chroma)}'
-    + '.help-points{margin:0;padding-left:18px;font-size:14px}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}'
-    + '.photo-credits{margin:18px 0 0}.photo-credits ul{margin:6px 0 0;padding-left:18px;columns:2 300px;column-gap:28px;font-size:13px}.photo-credits li{margin:0 0 4px;break-inside:avoid}'
+    + '.help-card>:last-child,.help-box>:last-child{margin-bottom:0}.help-card h3{margin:0 0 6px}'
+    + '.help-card h3>a{color:var(--text);text-decoration:none}.help-card h3 .icon{display:inline;color:var(--accent)}.help-wide{grid-column:1/-1}'
+    + '.help-inner>h2::after,.help-box>h2::after{content:"";display:block;width:32px;height:2px;margin-top:6px;border-radius:var(--radius-sm);background:var(--chroma)}'
+    + '.help-points{margin:0;padding-left:18px;font-size:var(--text-md)}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}'
+    + '.photo-credits{margin:18px 0 0}.photo-credits ul{margin:6px 0 0;padding-left:18px;columns:2 300px;column-gap:28px;font-size:var(--text-sm)}.photo-credits li{margin:0 0 4px;break-inside:avoid}'
     + '@keyframes hb-focus{from{opacity:0;transform:scale(.97);filter:blur(8px) saturate(1.6)}}'
     + '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.help-card,.help-box{animation:hb-focus linear both;animation-timeline:view();animation-range:entry 0% entry min(160px,100%)}}}'
     + '@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',

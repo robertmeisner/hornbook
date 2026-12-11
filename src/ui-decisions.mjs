@@ -2,13 +2,12 @@
 // ledger revision. PO approvals and owner acceptances are read on each task's page and History, not here (DH-1395).
 // Nothing here writes: the decision itself stays in the chat. Every value is escaped.
 import { errorView, listArgs } from './ui-backlog.mjs';
-import { chip, escapeHtml as esc, howLink, markdown, stableLink, taskLink } from './ui-components.mjs';
+import { chip, details, escapeHtml as esc, howLink, markdown, stableLink, taskLink } from './ui-components.mjs';
 import { firstSentence } from './ui-documents.mjs';
 
 const FOLD_AT = 8;
-// shortcut: local stand-in for DH-1312 child 1's shared fold helper; switch to it once it lands.
-const fold = (items, wrap) => (items.length <= FOLD_AT ? wrap(items.join(''))
-  : `${wrap(items.slice(0, FOLD_AT).join(''))}<details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary>${wrap(items.slice(FOLD_AT).join(''))}</details>`);
+// The shared Show N more fold, with each half in its own list, since a fold cannot sit inside the list.
+const fold = (items, wrap) => wrap(items.slice(0, FOLD_AT).join('')) + (items.length > FOLD_AT ? details(`Show ${items.length - FOLD_AT} more`, wrap(items.slice(FOLD_AT).join(''))) : '');
 const text = (value) => (typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value));
 
 // The selected project's decisions at the page's ledger revision (a newer one read in the background drops them, DH-1399), with its task
@@ -111,7 +110,7 @@ function decisionsView(project, data, loading) {
   const current = data.decisions.filter((d) => !superseded(d));
   const earlier = data.decisions.filter(superseded);
   const list = current.length ? fold(rows(current), wrap) : `<p class="empty">${earlier.length ? 'No decision is in force.' : 'No decisions are recorded.'}</p>`;
-  const folded = earlier.length ? `<details class="fold earlier"><summary>Earlier decisions (${earlier.length})</summary>${wrap(rows(earlier).join(''))}</details>` : '';
+  const folded = earlier.length ? details(`Earlier decisions (${earlier.length})`, wrap(rows(earlier).join(''))) : '';
   const notes = data.unavailable.map((u) => `<li>${esc(u)}</li>`);
   return `<h1>Decisions</h1>${howLink(project.key, 'decisions', 'decisions')}
 <p class="lead">What waits for a decision, then what the project has decided; decisions are made in chat, not on this page.</p>
@@ -149,16 +148,14 @@ const DECISIONS_STYLE = `
 .decision-row>details>summary{cursor:pointer;list-style:none}
 .decision-row>details>summary::-webkit-details-marker{display:none}
 .decision-row>details>summary::before{content:'▸';color:var(--accent)}.decision-row>details[open]>summary::before{content:'▾'}
-.decision-rows .decision-date,.decision-facts .decision-date{font-size:13px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+.decision-rows .decision-date,.decision-facts .decision-date{font-size:var(--text-sm);font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
 .decision-row .decision-title{font-weight:600;color:var(--text)}
-.decision-rows .question{flex:1 1 100%;min-width:0;order:2;color:var(--text);font-size:14px}
-.decision-rows .who,.decision-row .replaced,.decision-task{color:var(--muted);font-size:12px}
+.decision-rows .question{flex:1 1 100%;min-width:0;order:2;color:var(--text);font-size:var(--text-md)}
+.decision-rows .who,.decision-row .replaced,.decision-task{color:var(--muted);font-size:var(--text-xs)}
 .decision-rows .who{order:3}
-.decision-rows .stage-tag,.decision-facts .stage-tag{padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
-.decision-row .record{margin-top:10px;padding-top:2px;border-top:1px solid var(--glass-line)}.decision-row .record h3{margin:10px 0 4px;font-size:14px}
+.decision-row .record{margin-top:10px;padding-top:2px;border-top:1px solid var(--glass-line)}.decision-row .record h3{margin:10px 0 4px}
 .record-part :is(p,ul,ol),.record-context :is(p,ul,ol){margin:0 0 8px}
-.decision-relations{list-style:none;margin:0 0 8px;padding:0;font-size:13px}.decision-relations .type{color:var(--muted)}
-.fold>summary{cursor:pointer;color:var(--muted);margin:8px 0;font-size:13px}
+.decision-relations{list-style:none;margin:0 0 8px;padding:0;font-size:var(--text-sm)}.decision-relations .type{color:var(--muted)}
 .detail.full{max-width:none}
 .detail:has(>.record-part){padding:20px 24px;background:color-mix(in srgb,var(--panel) 94%,transparent);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){

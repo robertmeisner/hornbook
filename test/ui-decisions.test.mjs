@@ -220,10 +220,10 @@ test('fold: of 30 decisions 8 show, the rest in a closed Show 22 more toggle', a
   const row = '<li class="decision-row"';
   const part = section(html, 'Project decisions');
   assert.equal(outsideDetails(part).split(row).length - 1, 8, 'at most 8 decisions outside a details element');
-  const fold = /<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>$/.exec(part);
+  const fold = /<details class="more"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>$/.exec(part);
   assert.ok(fold, 'one Show 22 more toggle');
   assert.equal(fold[1].split(row).length - 1, 22, 'the toggle holds the other 22');
-  assert.ok(!html.includes('<details class="fold" open'), 'the toggle is closed');
+  assert.ok(!html.includes('<details class="more" open'), 'the toggle is closed');
 });
 
 // DH-1728 replaced the Ledger toggle: the page shows no ledger revision, and Help states the revision rule.
@@ -307,13 +307,13 @@ test('DH-1728 #2: three accepted decisions show as three compact rows with a rea
 test('DH-1728 #3: a superseded decision shows only under a closed Earlier decisions (1), naming its replacement', async () => {
   const data = { decisions: [dated(1, { status: 'superseded', superseded_by: 'decision-2' }), dated(2, { supersedes: 'decision-1' }), dated(3, { partly_superseded_by: 'decision-2' })], unavailable: [], taskIds: new Set(['DH-1']) };
   const part = section(await decisionsView(data), 'Project decisions');
-  const earlier = /<details class="fold earlier"><summary>Earlier decisions \(1\)<\/summary>([\s\S]*)<\/details>/.exec(part);
+  const earlier = /<details class="more"><summary>Earlier decisions \(1\)<\/summary>([\s\S]*)<\/details>/.exec(part);
   assert.ok(earlier, 'one closed Earlier decisions (1) fold');
   const inside = rowsOf(earlier[1]);
   assert.equal(inside.length, 1);
   assert.ok(inside[0].includes('Choice 1 '), 'the superseded decision is the folded one');
   assert.ok(summaryOf(inside[0]).includes('Replaced by <a class="decision-link" href="/p/shop/decision/decision-2">Choice 2 &lt;b&gt;bold&lt;/b&gt;</a>'), 'its row names its replacement');
-  const current = rowsOf(part.slice(0, part.indexOf('<details class="fold earlier">')));
+  const current = rowsOf(part.slice(0, part.indexOf('<details class="more"><summary>Earlier decisions')));
   assert.deepEqual(current.map((r) => /Choice (\d)/.exec(summaryOf(r))[1]), ['2', '3'], 'the superseded one is not among the current rows; a partly superseded one stays');
 });
 

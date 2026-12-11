@@ -13,6 +13,8 @@ const SAFE = '&lt;script&gt;&quot;&amp;';
 test('panel, label and tabs draw their part in one call and escape plain text', () => {
   assert.equal(panel('Runs', '<p>body</p>'), '<section class="panel"><h2>Runs</h2><p>body</p></section>');
   assert.equal(panel('Runs', '', 'line'), '<section class="panel line"><h2>Runs</h2></section>', 'a view adds its own hook class');
+  assert.equal(panel('Log', '', 'run-detail', { id: 'log', 'data-run': HOSTILE }),
+    `<section class="panel run-detail" id="log" data-run="${SAFE}"><h2>Log</h2></section>`, 'a view adds its own attributes, escaped');
   assert.equal(label('Lead time'), '<span class="label">Lead time</span>');
   assert.equal(tabs('Metrics views', [['/a', 'Cohorts'], ['/b', 'Steps']], '/b'),
     '<nav class="tabs" aria-label="Metrics views"><a class="tab" href="/a">Cohorts</a><a class="tab" href="/b" aria-current="page">Steps</a></nav>');
@@ -75,9 +77,6 @@ const CEILING = {
   // Tasks, Pipeline and Overview (DH-1881)
   'ui-tasks.mjs': 15, 'ui-board.mjs': 11, 'ui-connections.mjs': 8, 'ui-pipeline.mjs': 10, 'ui-overview.mjs': 14,
   'ui-overview-tracks.mjs': 1,
-  //
-  // Workflows and run pages (DH-1882)
-  'ui-workflows.mjs': 28, 'ui-flow.mjs': 22, 'ui-run-detail.mjs': 14, 'ui-run-now.mjs': 5, 'ui-live.mjs': 1,
   //
   // The page frame keeps only the Green h1 size test/ui-design-tokens.test.mjs pins (DH-1884)
   'ui-shell.mjs': 1,

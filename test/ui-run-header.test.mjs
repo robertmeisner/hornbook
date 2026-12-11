@@ -44,8 +44,8 @@ const count = (text, re) => (text.match(re) ?? []).length;
 test('one header card', async () => {
   const body = await runPage(9);
   assert.equal(count(body, /id="outcome"/g), 1, 'one header card');
-  for (const gone of ['<aside class="run-panel"', '<div class="run-top">', '<div class="run-header">']) assert.ok(!body.includes(gone), `no ${gone}`);
-  const graph = body.indexOf('<section class="graph-section">');
+  for (const gone of ['<section class="panel run-panel"', '<div class="run-top">', '<div class="run-header">']) assert.ok(!body.includes(gone), `no ${gone}`);
+  const graph = body.indexOf('<section class="panel graph-section">');
   assert.ok(graph > body.indexOf('id="outcome"'), 'the step graph follows the card');
   const between = body.slice(body.indexOf('<details class="wf-fold">'), graph);
   assert.equal(between.replace(/<details class="(?:wf-fold|run-id)">[\s\S]*?<\/details>/g, '').trim(), '', `only the two folds stand between the card and the step graph: ${between}`);

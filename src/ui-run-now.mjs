@@ -60,14 +60,14 @@ const COPY = `document.querySelectorAll('.now-copy').forEach(function(b){b.oncli
 
 // The block's own style, so the view's style (read when src/ui-workflows.mjs loads) needs nothing from this module.
 const STYLE = `.run-now{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}
-.run-now h2{margin:0 0 8px;font-size:15px}
-.now-facts{display:grid;gap:6px;margin:0;font-size:14px}.now-facts div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:0 10px}
-.now-facts dt{color:var(--muted);font-weight:650}.now-facts dd{margin:0;overflow-wrap:anywhere}
-.now-health{display:inline-block;padding:1px 10px;border-radius:7px;font-size:12px;font-weight:650}
+.run-now h2{margin:0 0 8px;font-size:var(--text-md)}
+.now-facts{display:grid;gap:6px;margin:0;font-size:var(--text-md)}.now-facts div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:0 10px}
+.now-facts dt{color:var(--muted);font-weight:600}.now-facts dd{margin:0;overflow-wrap:anywhere}
+.now-health{display:inline-block;padding:1px 10px;border-radius:var(--radius-sm);font-size:var(--text-xs);font-weight:600}
 .now-health.h-ok{background:var(--ok-bg);color:var(--ok)}.now-health.h-warn{background:var(--warn-bg);color:var(--warn)}
 .run-now details.more{margin:8px 0 0}
 .now-commands{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.now-commands li{display:flex;gap:8px;align-items:center;min-width:0}.now-cmd{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-size:13px}
-.now-copy{flex:none;padding:2px 10px;border:1px solid var(--glass-line);border-radius:7px;background:var(--glass-2);color:var(--text);font-size:12px;cursor:pointer}
+.now-commands li{display:flex;gap:8px;align-items:center;min-width:0}.now-cmd{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-size:var(--text-sm)}
+.now-copy{flex:none;padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-sm);background:var(--glass-2);color:var(--text);font-size:var(--text-xs);cursor:pointer}
 @media (max-width:760px){.now-facts div{grid-template-columns:minmax(0,1fr)}}
 `;

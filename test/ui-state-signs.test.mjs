@@ -89,7 +89,7 @@ test("the list's Step timings and a run page's Flow bars draw a waiting step wit
   writeJournal(s.dir, s.b, [{ run: ID(6), task: 'DH-1' }]);
   const body = await page(s.url, `/p/shop/workflows/run/${ID(6)}`);
   const list = await page(s.url, '/p/shop/workflows');
-  assert.ok(list.includes(`<aside class="run-panel" data-panel="${ID(6)}"`), "the list's panel is the waiting run's");
+  assert.ok(list.includes(`<section class="panel run-panel" data-panel="${ID(6)}"`), "the list's panel is the waiting run's");
   const timing = list.slice(list.indexOf('<li data-step="b">')).split('</li>')[0];
   assert.match(timing, /<span class="sign-icon sign-paused" title="waiting">⏸<\/span>b<\/span>/, 'Step timings: the paused icon');
   assert.match(timing, /class="fill sign-paused"/, 'Step timings: the paused class');

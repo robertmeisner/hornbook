@@ -396,7 +396,7 @@ const frameOf = (html, name) => {
   for (let depth = 0, m; (m = re.exec(html));) if (!(depth += m[0] === '</li>' ? -1 : 1)) return html.slice(at, re.lastIndex);
   return null;
 };
-const labelOf = (frame) => frame.match(/^<li [^>]*><p class="pf-label">([^<]*)<\/p>/)?.[1];
+const labelOf = (frame) => frame.match(/^<li [^>]*><span class="label">([^<]*)<\/span>/)?.[1];
 // A round step is one card under its name without `-r<N>`; a wait on an earlier round is the cycle repeating, no order.
 const base = (id) => id.replace(/-r\d+$/, '');
 const roundOf = (id) => Number(id.match(/-r(\d+)$/)?.[1] ?? 0);
@@ -440,7 +440,7 @@ test('plan cycles', () => {
   assert.ok(review && fix && review.includes(fix), 'the fix cycle is framed inside the review cycle');
   assert.match(labelOf(review), /^review-cycle\b.*up to 3\b/, 'the review cycle has its own label naming its limit');
   assert.match(labelOf(fix), /^fix\b.*up to 3\b/, 'and so has the fix cycle');
-  assert.equal(review.match(/class="pf-label"/g).length, 2, 'two label elements, never one over the other');
+  assert.equal(review.match(/class="label"/g).length, 2, 'two label elements, never one over the other');
   assert.deepEqual(cards(fix).map((c) => c.id), ['fix', 'fix-check']);
   assert.deepEqual(cards(review).map((c) => c.id), ['review-head', 'review', 'save-review', 'fix', 'fix-check', 'review-cycle-check']);
   // A plain round with no round check is one `rounds` frame; a step only later rounds hold runs only in some cases.

@@ -120,7 +120,7 @@ export const LIVE_STATUS = '<span class="live-status" id="live-status"></span>';
 // header row's right edge, over the page's top margin, so the row stays one line.
 export const LIVE_STYLE = `
 [data-live]{display:contents}
-.live-status{color:var(--muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.live-status{color:var(--muted);font-size:var(--text-xs);white-space:nowrap;font-variant-numeric:tabular-nums}
 .live-changed{outline:2px solid transparent;outline-offset:-2px;animation:hb-live 2s ease-out 1}
 @keyframes hb-live{from{background-color:var(--accent-soft);outline-color:var(--accent)}to{background-color:transparent;outline-color:transparent}}
 .live-updated .attention:not(.live-changed),.live-updated .stage-card:not(.live-changed){animation:none}

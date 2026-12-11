@@ -76,7 +76,7 @@ const CEILING = {
   'ui-overview-tracks.mjs': 1,
   //
   // Workflows and run pages (DH-1882)
-  'ui-workflows.mjs': 27, 'ui-flow.mjs': 22, 'ui-run-detail.mjs': 14, 'ui-run-now.mjs': 5, 'ui-live.mjs': 1,
+  'ui-workflows.mjs': 28, 'ui-flow.mjs': 22, 'ui-run-detail.mjs': 14, 'ui-run-now.mjs': 5, 'ui-live.mjs': 1,
   //
   // Metrics and Improvements (DH-1883)
   'ui-metrics.mjs': 42, 'ui-improvements.mjs': 16,

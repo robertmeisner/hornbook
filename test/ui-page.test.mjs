@@ -270,7 +270,7 @@ test('the Help view keeps its named sections, rerun command and checkout command
   assert.ok(nav && !nav.includes('/manual') && !nav.includes('Manual'), 'the main nav lists no Manual entry');
   const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(manual)?.[1] ?? '';
   assert.match(foot, /<a class="foot-link" href="\/p\/shop\/help">[\s\S]*?Help<\/a>\n<a class="foot-link on" href="\/p\/shop\/manual">[\s\S]*?Manual<\/a>/, 'the footer has a Manual link beside Help, marked current on a manual page');
-  assert.match(manual, /<span aria-current="page">Manual<\/span>/, 'the breadcrumb names the manual');
+  assert.match(manual, /<title>[^<]*Manual · shop — Hornbook<\/title>/, 'the tab names the manual (DH-1844)');
   assert.match(body, /<a class="foot-link on" href="\/p\/shop\/help">[\s\S]*?<a class="foot-link" href="\/p\/shop\/manual">/, 'on Help, Help is current and Manual is not');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -300,7 +300,8 @@ test('the shell carries its Light, Dark and Green palettes, visible focus and si
   assert.match(body, /<div class="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="auto" aria-pressed="false">Auto<\/button><button type="button" data-theme-choice="light" aria-pressed="false">Light<\/button><button type="button" data-theme-choice="dark" aria-pressed="false">Dark<\/button><button type="button" data-theme-choice="green" aria-pressed="false">Green<\/button><\/div>/, 'the served page offers exactly Auto, Light, Dark and Green');
   assert.match(css, /\.brand\{[^}]*color:var\(--brand\)/, 'the brand word takes the brand colour');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
-  assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr[;}]/, 'a narrow window lays the shell out as one column');
+  // DH-1844: the menu button and the top bar share the header row; the page spans the whole width below it.
+  assert.match(css, /@media \(max-width:760px\)\{\.app\{[^}]*grid-template-columns:auto minmax\(0,1fr\)[;}][^@]*\.release-banner,\.main\{grid-column:1\/-1\}/, 'a narrow window lays the page out in one column under the header row');
   // DH-1478: Help's cards use the window's width in a grid and stack in one column on a narrow window.
   assert.ok(!/\.help-inner\{max-width/.test(css), 'the Help pane is not capped to a narrow column');
   assert.match(css, /\.help-grid\{display:grid;/, 'the Help cards sit in a grid');
@@ -916,8 +917,9 @@ test('the sidebar nav follows the mockup order with Tasks current, no Board or B
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/tasks">/, 'Tasks links its own view');
   assert.ok(!/href="\/p\/shop\/(?:board|backlog)"/.test(nav), 'no Board or Backlog link');
-  assert.equal(textOf(section(body, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Tasks', 'the breadcrumb names Tasks');
-  assert.match(body, /<p class="breadcrumb"><a href="\/p\/shop\/tasks">shop<\/a>/, 'and its project link opens Tasks');
+  // DH-1844: the trail names only the project, as the page title names the view, and opens the project's Overview.
+  assert.equal(textOf(section(body, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop', 'the breadcrumb names the project');
+  assert.match(body, /<p class="breadcrumb"><a href="\/p\/shop\/overview">shop<\/a>/, 'and its project link opens the Overview');
   // DH-1440: the old Board and Backlog addresses answer 302 to Tasks, keeping ?done=all and the Backlog's ?task=.
   for (const [from, to] of [['/p/shop/board?done=all', '/p/shop/tasks?done=all'], ['/p/shop/backlog?task=DH-4', '/p/shop/tasks?task=DH-4'],
     ['/p/shop/board', '/p/shop/tasks'], ['/p/shop/board?task=DH-4', '/p/shop/tasks'], ['/p/shop/backlog?done=all&task=a%20b%26c', '/p/shop/tasks?done=all&task=a%20b%26c']]) {
@@ -1026,7 +1028,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters of 
   await openConsole(url);
   const board = await readAt(new URL('/p/shop/tasks', url).toString());
   const bar = section(board, /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
-  assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Tasks');
+  assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop');
   assert.ok(bar.includes(`<span class="counter amber">${shopNeeds} need you</span>`), 'need you counts the project in view, in amber');
   assert.ok(bar.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'running counts the active runs of the project in view');
   assert.equal(lists.length, 1, 'the page reads only its project\'s run list');
@@ -1035,7 +1037,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters of 
   assert.ok(lab.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'a queued run counts as running');
   assert.equal(lists.length, 2, 'one run-list read per project');
   const workflows = await readAt(new URL('/p/lab/workflows', url).toString());
-  assert.equal(textOf(section(workflows, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'lab / Workflows');
+  assert.equal(textOf(section(workflows, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'lab');
   assert.ok(workflows.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), 'the counter is the same on every view of the project');
   const every = await readAt(new URL('/overview', url).toString());
   assert.ok(every.includes(`<span class="counter amber">${needYou} need you</span>`), 'All projects counts every named project');

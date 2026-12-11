@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { taskRuns } from '../components/backlog/lib/groom.mjs';
-import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
@@ -1851,9 +1851,10 @@ function onRoute(project, route, args, refs) {
 }
 
 // Ledger commits made while a run was going, with their recorded actors; other agents may write too.
+// hb's own ledger fetch, which never moves the ledger ref back over another process's write (DH-1864); a failed fetch
+// leaves the last fetched tip, as before.
 function ledgerTip(project, route = originRoute) {
-  if (!route.key) git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
-  else onRoute(project, route, ['fetch', '-q'], [`+refs/heads/hb/backlog:${route.ref('hb/backlog')}`]);
+  try { fetchLedger(project, route); } catch {}
   return git(project, 'rev-parse', '-q', '--verify', route.ref('hb/backlog')).stdout.trim() || null;
 }
 

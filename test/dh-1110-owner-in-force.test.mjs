@@ -29,7 +29,8 @@ test('after an owner handover from human:a to agent:b, the refusals and the brie
   assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE', 'the refusals wrote nothing');
 
   // An unbound accept by the former owner is recorded but does not count; the DONE gate names the owner in force.
-  task(p.project, ['accept', 'DH-1', '--channel', 'chat: yes'], { as: 'human:a' });
+  // The accept fails because it leaves the task short of DONE, and names that reason (DH-1864).
+  assert.match(task(p.project, ['accept', 'DH-1', '--channel', 'chat: yes'], { as: 'human:a', fail: true }), /not DONE: human:a is not the owner \(agent:b\) or a delegate/);
   const s = task(p.project, ['status', 'DH-1', '--json']);
   assert.equal(s.stage, 'ACCEPTANCE');
   assert.ok(s.gates.find((g) => g.into === 'DONE').reasons.includes('human:a is not the owner (agent:b) or a delegate'), JSON.stringify(s.gates));

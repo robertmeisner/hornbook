@@ -10,7 +10,7 @@ The owner accepts or rejects the finished result. A task names its owner in its 
 ## What you decide, one command each
 
 - See the exact accept line for a task at ACCEPTANCE, with its real version, verify receipt and integrated commit: `hb task next-step <id> --as <you>`
-- Accept, after checking the integrated result against each acceptance criterion (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as <you>`
+- Accept, after checking the integrated result against each acceptance criterion (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as <you>`. It prints the stage at the commit it wrote; when the task there is not DONE, the receipt stays and the command exits 1 with the reason.
 - Reject, sending it back to a stage with a reason: `hb task reject <id> --to <STAGE> --reason "<why>" --channel "<your words>" --as <you>`
 - Delegate the role, for one task or all (`*`): `hb task delegate <id|*> --role owner --delegate <actor> --channel "<your words>" --as <you>`
 

@@ -24,14 +24,13 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
 Object.assign(process.env, { HB_HOME: HOME, NODE_OPTIONS: `--require="${SHIM.replaceAll('\\', '/')}"` });
 delete process.env.HB_READONLY;
 
-// One project for the file, its origin a local bare repository: DH-1 CLOSED and DH-2 IDEA on the fetched ledger.
+// One project for the file, its origin a local bare repository: DH-1 DONE and DH-2 IDEA on the fetched ledger.
 const PO = 'human:robert';
 const { project, remote } = makeProject();
 task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
 const md = path.join(TEST_TMP, 'backlog.md');
-fs.writeFileSync(md, '## DH-1: Closed\n\n- **Outcome:** dropped.\n\n## DH-2: Open\n\n- **Outcome:** later.\n');
-task(project, ['migrate', md, '--stage', 'DH-1=IDEA', '--stage', 'DH-2=IDEA', '--po', PO, '--coordinator', 'claude:coord'], { as: 'claude:coord' });
-task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'Not needed.'], { as: PO });
+fs.writeFileSync(md, '## DH-1: Done\n\n- **Outcome:** shipped.\n\n## DH-2: Open\n\n- **Outcome:** later.\n');
+task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IDEA', '--po', PO, '--coordinator', 'claude:coord'], { as: 'claude:coord' });
 fs.mkdirSync(statePath(project, 'releases/test'), { recursive: true });
 fs.writeFileSync(statePath(project, 'active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(statePath(project, 'releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
@@ -55,8 +54,8 @@ test('a receipt naming a listed run branch, added after the listing, keeps that 
   assert.ok(!branches().has('hb/hornbook-task-4002'));
 });
 
-test('under --archive, a CLOSED task\'s worktree is kept with the task\'s new stage when the task is reopened after the listing', () => {
-  const dir = path.join(TEST_TMP, 'wt', 'closed');
+test('under --archive, a DONE task\'s worktree is kept with the task\'s new stage when its owner sends the task back after the listing', () => {
+  const dir = path.join(TEST_TMP, 'wt', 'done');
   git(project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-4101', dir, 'main');
   git(dir, 'commit', '-q', '--allow-empty', '-m', 'stray work');
   const listed = git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((l) => fs.realpathSync(l) === fs.realpathSync(dir));
@@ -64,12 +63,12 @@ test('under --archive, a CLOSED task\'s worktree is kept with the task\'s new st
   fs.writeFileSync(statePath(project, 'runs.jsonl'), `${JSON.stringify({ run: id(1), verdict: 'passed' })}\n`);
   git(project, 'branch', 'hb/hornbook-task-4102', 'main');
   const r = cleanRemove(project, { archive: true, now: new Date('2026-01-02T12:00:00Z'), beforeRemove: ({ remove }) => {
-    assert.match(remove.find((i) => i.kind === 'worktree' && i.path === listed)?.reason ?? '', /task DH-1 is CLOSED/);
-    task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO });
+    assert.match(remove.find((i) => i.kind === 'worktree' && i.path === listed)?.reason ?? '', /task DH-1 is DONE/);
+    task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'chat: "it needs more"'], { as: PO });
   } });
   const kept = r.failed.find((i) => i.kind === 'worktree' && i.path === listed);
   const stage = task(project, ['status', 'DH-1', '--json']).stage;
-  assert.notEqual(stage, 'CLOSED');
+  assert.notEqual(stage, 'DONE');
   assert.equal(kept?.reason, `task DH-1 is ${stage} since the listing`, JSON.stringify(r.failed));
   assert.ok(fs.existsSync(dir));
   assert.ok(!fs.existsSync(statePath(project, 'archive')), 'nothing is archived');

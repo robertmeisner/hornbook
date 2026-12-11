@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
+import runtimeFakes from './runtime-fakes.cjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const project = path.join(TEST_TMP, 'project');
@@ -43,6 +45,7 @@ Object.defineProperty(process.stdin, 'isTTY', { value: true });
 Object.defineProperty(process.stdout, 'isTTY', { value: true });
 `;
 
+let stubs = 0;
 function invoke(argv, { extraEnv = {}, setup = '', expectedContent, status = 200 } = {}) {
   const stub = `
     import assert from 'node:assert/strict';
@@ -74,9 +77,12 @@ function invoke(argv, { extraEnv = {}, setup = '', expectedContent, status = 200
     globalThis.fetch = async () => { throw Error('unexpected fetch'); };
     process.on('exit', () => assert.equal(calls, ${expectedContent === undefined ? 0 : 1}));
   `;
-  const preload = 'data:text/javascript,' + encodeURIComponent(stub);
-  return spawnSync(process.execPath, ['--import', preload, installed, ...argv], {
-    cwd: project, env: { ...env, ...extraEnv }, encoding: 'utf8', windowsHide: true,
+  // A file, not a data: URL, so Bun's --preload loads it as Node's --import does.
+  const preload = path.join(TEST_TMP, `stub-${++stubs}.mjs`);
+  writeFileSync(preload, stub);
+  // USER: Bun's os.userInfo() takes the user name from it, Node's from the password database.
+  return spawnSync(process.execPath, [...runtimeFakes.preloadArgs(preload), installed, ...argv], {
+    cwd: project, env: { USER: os.userInfo().username, ...env, ...extraEnv }, encoding: 'utf8', windowsHide: true,
   });
 }
 

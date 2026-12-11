@@ -78,16 +78,21 @@ export function readAnswers(common, scriptHash, route) {
 }
 
 // The git answers the ledger-history replay (flow-history.mjs) keeps between reads (DH-1671), shared by every worktree:
-// only ancestry, merge bases, counts, first-parent lists and patch ids, which hold for fixed commits whatever the code
+// only ancestry, merge bases, counts, first-parent lists, patch ids and present commits, which hold for fixed commits whatever the code
 // version. None in a shallow repository or without a common dir. The file is read once; remember saves every `saveEvery`
 // new answers, merged with the file's current ones, and save writes only when there are new answers.
 // Format 2 (DH-1781): patch ids leave out Markdown context lines, so a format-1 file's patch answers are not reused;
 // `q` answers are the context-full ids the comparison also accepts.
 // Each format has a file of its own (DH-1809): history-answers.json is format 1, an older release's, never read or written
 // here; format n from 2 on is history-answers-<n>.json, so two releases on one repository keep each other's answers.
-const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
+// `e` (DH-1923) is only "the commit is present": an absent commit may be fetched later, so it is asked again on every read.
+// It is checked here, not in ANSWER, so the live task-state answers (state.mjs) keep their own rules.
+const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q', 'e']);
 const HISTORY_FORMAT = 2;
-const historyAnswer = (k, v) => HISTORY_KINDS.has(k.split(':')[0]) && validAnswer(k, v);
+const historyAnswer = (k, v) => {
+  const kind = k.split(':')[0];
+  return kind === 'e' ? v === true : HISTORY_KINDS.has(kind) && validAnswer(k, v);
+};
 export function historyAnswers(common, saveEvery = 2000) {
   const file = common && !fs.existsSync(path.join(common, 'shallow')) ? path.join(common, `hb/cache/history-answers-${HISTORY_FORMAT}.json`) : null;
   const stored = () => {

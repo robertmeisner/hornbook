@@ -106,3 +106,21 @@ test('a gate routes advice-only forward and a blocker to repair', () => {
   assert.equal(call('head', 1).status, 0);
   assert.notEqual(call('save-review', 1, { verdict: 'approve', findings: [] }).status, 0);
 });
+
+const failed = (data) => ({ workflow_run_id: run, event_type: 'node_failed', step_name: 'review-r1', data });
+const resumed = (failure) => [
+  { workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'x' } } },
+  failure,
+  ...events(output),
+];
+
+test('a review that failed at a usage limit and completed after the resume is confirmed', () => {
+  assert.deepEqual(reviewProblems([node], [saved(output)], resumed(failed({ attempt: { id: 'x' }, error: 'usage limit' })), run, output.policy), []);
+});
+
+test('review output that cannot be tied to one completed attempt is still refused', () => {
+  assert.match(reviewProblems([node], [saved(output)], resumed(failed({ attempt: { id: 'a' } })), run, output.policy).join(), /review unconfirmed/);
+  assert.match(reviewProblems([node], [saved(output)], resumed(failed({ error: 'usage limit' })), run, output.policy).join(), /review unconfirmed/);
+  const twice = resumed(failed({ attempt: { id: 'x' } })); twice.push(twice.at(-1));
+  assert.match(reviewProblems([node], [saved(output)], twice, run, output.policy).join(), /review unconfirmed/);
+});

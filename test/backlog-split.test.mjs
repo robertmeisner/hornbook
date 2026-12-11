@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git, ledgerTip, refine, run, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { parseTask, renderTask, sha256 } from '../components/backlog/lib/format.mjs';
+import { handedOverRoleValue } from '../components/backlog/task.mjs';
 
 const COORD = 'claude:coord';
 const PO = 'human:robert';
@@ -334,4 +335,14 @@ test('split gives an agent-pool implementer an agent took over the pool default'
   const { p, evidence } = implementerHandover('pool:agents', { from: 'pool:agents', to: 'claude:new' });
   task(p.project, ['split', 'DH-1', '--run', evidence.run], { as: COORD });
   for (const id of ['DH-2', 'DH-3']) assert.equal(task(p.project, ['show', id, '--json']).meta.implementer, 'pool:agents', id);
+});
+
+// hb refuses a person as a handover delegate (lib/handover.mjs), so the ledger cannot hold this takeover; the split's rule is
+// checked directly: a pool that does not admit the current holder is no authorized default, and the split refuses.
+test('split\'s role rule refuses an agent-pool default for a pool role a person took over', () => {
+  const role = { original: 'pool:agents', parentValue: 'pool:agents', draft: 'pool:agents', replacement: 'pool:agents' };
+  assert.equal(handedOverRoleValue({ ...role, current: 'human:taker' }), null);
+  assert.equal(handedOverRoleValue({ ...role, current: 'claude:new' }), 'pool:agents');
+  assert.equal(handedOverRoleValue({ ...role, current: 'human:taker', original: 'pool:any', parentValue: 'pool:any', draft: 'pool:any', replacement: 'pool:any' }), 'pool:any');
+  assert.equal(handedOverRoleValue({ original: 'codex:old', parentValue: 'codex:old', draft: 'codex:old', replacement: 'codex:old', current: 'claude:new' }), null);
 });

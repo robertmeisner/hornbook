@@ -12,6 +12,7 @@ import { cohortSummary, cohortWindow, observedKind, readCohorts, sliceWindow } f
 import { headline, releasesIn } from './metrics-headline.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
+import { activeWallMs } from './run-wall.mjs';
 
 export const NS_PER_MS = 1000000n;
 export const DAY = 86400000n * NS_PER_MS;
@@ -194,7 +195,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     });
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
-    const wallMs = completedAt !== null && completedAt > startedAt ? Number((completedAt - startedAt) / NS_PER_MS) : null;
+    const wallMs = completedAt !== null && completedAt > startedAt ? activeWallMs(record) : null;
     runs.push({ run: entry.run, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
       timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.

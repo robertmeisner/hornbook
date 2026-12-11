@@ -28,7 +28,7 @@ import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
-import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
+import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
@@ -36,6 +36,7 @@ import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/arch
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
+import { laneHostNotice } from '../src/lane-host-notice.mjs';
 import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
@@ -2159,6 +2160,12 @@ if (asked) {
           recovery = { ...reader, workflow: detail.workflow_name, status: detail.status };
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
+      // A lane command handed to the active release's hb says when this hb holds changes that release lacks (DH-1918).
+      if (cmd === 'lane' && fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
+        let line = null;
+        try { line = laneHostNotice(versionsOf(project)); } catch { /* the versions cannot be read: print nothing */ }
+        if (line) console.error(line);
+      }
       if (recovery) await handler();
       else if (invocationGate?.state === 'landing' && cmd === 'lane' && args[0] === 'land') {
         // The caller has passed its own orientation gate. Invoke only the verified active host's landing API;

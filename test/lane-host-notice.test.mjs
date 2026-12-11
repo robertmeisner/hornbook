@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { laneHostNotice } from '../src/lane-host-notice.mjs';
-import { fixture as integrateFixture, ROOT, useArchon } from './integrate-helpers.mjs';
+import { hb, fixture as integrateFixture, ROOT, useArchon } from './integrate-helpers.mjs';
 import { COORD } from './lane-fixture.mjs';
 
 const versions = (order) => ({ hb: '0.12.423 (aaaaaaaaaaaa)', built: '0.12.422 (bbbbbbbbbbbb)', release: 'hornbook-0.12.422', order });
@@ -33,8 +33,12 @@ function newerCli(p) {
 test('lane commands through a newer hb print the notice on stderr and keep JSON on stdout', () => {
   const p = integrateFixture();
   useArchon(p);
+  // The fixture's own hb, the release's builder, registers the host the newer hb hands over to, and says nothing.
+  const own = hb(p, ['lane', 'status']);
+  assert.equal(own.status, 0, own.stderr + own.stdout);
+  assert.doesNotMatch(own.stderr, /do not run in lanes/);
   const newer = newerCli(p);
-  const notice = /^hb: lanes run release test, built by hb .+; changes in this hb \(99\.0\.0.*\) do not run in lanes .*hb upgrade --bump patch/m;
+  const notice = /^hb: lanes run release test, built by hb .+, not this hb 99\.0\.0.*; changes in this hb do not run in lanes .*hb upgrade --bump patch/m;
   const status = newer(['lane', 'status', '--json']);
   assert.equal(status.status, 0, status.stderr + status.stdout);
   assert.match(status.stderr, notice);

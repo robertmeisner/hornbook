@@ -84,3 +84,17 @@ test('AC 3: the policy Lean code line and the first line of hb-engineering, hb-t
   assert.ok(tests >= 0, 'hb-review has a Tests section');
   assert.match(review[tests], /apply to code and tests/);
 });
+
+// DH-141: a change that makes something people look at is judged by opening it, not only by its diff.
+test('DH-141 AC 1: hb-review has a kind of change for made results that says to open the file and how to open a picture, a PDF page, a video and a page', () => {
+  const skill = read('components/delivery/skills/hb-review/SKILL.md');
+  const section = skill.slice(skill.indexOf('## The questions, by kind of change'));
+  const kinds = section.slice(0, section.indexOf('\n## ', 1)).split(/\n(?=- \*\*)/);
+  const made = kinds.find((k) => /^- \*\*[^*]*people look at/.test(k));
+  assert.ok(made, 'a kind of change for a file people look at');
+  const text = made.replace(/\s+/g, ' ');
+  assert.match(text, /open the file itself and judge it against the task's criteria/i);
+  assert.match(text, /in Claude Code, Read shows a picture or a PDF page/, 'a picture and a PDF page, naming the host');
+  assert.match(text, /video[^.]*hb-frames/, 'a video through hb-frames still frames');
+  assert.match(text, /page[^.]*browser at the widths and themes the task names/, 'a page in a browser');
+});

@@ -206,3 +206,9 @@ test('only the task to repair first is amber', () => {
   assert.deepEqual(decl(wide, '.pl-groups', 'align-items'), ['start'], 'the groups grid does not stretch a card to its row');
   assert.deepEqual(decl(wide, '.pl-first', 'color'), ['var(--warn)'], 'repair first keeps the warning colour');
 });
+
+// DH-1894: a ready row holds a title that wraps on a phone, so it takes the row radius, not the pill radius.
+test('a ready task whose title wraps reads as a rounded row', () => {
+  for (const css of [wide, phone]) assert.ok(decl(css, '.pl-chips li', 'border-radius').every((v) => v === 'var(--radius)'), 'no pill radius at any width');
+  assert.deepEqual(decl(wide, '.pl-chips li', 'border-radius'), ['var(--radius)'], 'the ready rows take the row radius');
+});

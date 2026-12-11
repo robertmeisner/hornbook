@@ -470,7 +470,7 @@ test('DH-1477: an index row shows the heading as title, the first sentence as on
   assert.match(ruleOf(style, '.doc-summary'), /white-space:nowrap/, 'the summary stays on one line');
   assert.match(ruleOf(style, '.doc-summary'), /text-overflow:ellipsis/);
   assert.match(ruleOf(style, '.doc-path'), /color:var\(--muted\)/, 'the path is muted');
-  assert.match(ruleOf(style, '.doc-path'), /font-size:1[0-2]px/, 'the path is small');
+  assert.match(ruleOf(style, '.doc-path'), /font-size:var\(--text-xs\)/, 'the path is small');
   assert.match(style, /@media \(min-width:\d+px\)\{\.docs-list\{[^}]*grid-template-columns:repeat\(2,/, 'a wide window shows the rows in two columns');
 });
 

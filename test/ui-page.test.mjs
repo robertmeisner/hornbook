@@ -307,7 +307,7 @@ test('the shell carries its Light, Dark and Green palettes, visible focus and si
   assert.match(css, /\.help-grid\{display:grid;/, 'the Help cards sit in a grid');
   assert.match(css, /@media \(max-width:760px\)\{\.help-grid\{grid-template-columns:1fr\}\}/, 'a narrow window stacks them in one column');
   assert.match(css, /\.help p\{/, 'the Help paragraph rule targets the served pane');
-  assert.match(css, /\.help h2\{/, 'the Help section rule targets the served headings');
+  assert.match(css, /\.help>h2\{/, 'the Help section rule targets the served headings');
   const help = await readAt(new URL('/p/theme/help', url).toString());
   assert.match(help, /<div class="help help-inner">/, 'the Help pane carries both classes its rules target');
   assert.match(body, /<svg class="icon glyph-console"/, 'the console icon has its own class');

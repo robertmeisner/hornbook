@@ -79,8 +79,8 @@ const CEILING = {
   // Workflows and run pages (DH-1882)
   'ui-workflows.mjs': 28, 'ui-flow.mjs': 22, 'ui-run-detail.mjs': 14, 'ui-run-now.mjs': 5, 'ui-live.mjs': 1,
   //
-  // Setup, Documents, Decisions, Help, the Manual and the page frame (DH-1884)
-  'ui-setup.mjs': 13, 'ui-documents.mjs': 13, 'ui-decisions.mjs': 7, 'ui-help.mjs': 3, 'ui-manual.mjs': 1, 'ui-shell.mjs': 32,
+  // The page frame keeps only the Green h1 size test/ui-design-tokens.test.mjs pins (DH-1884)
+  'ui-shell.mjs': 1,
 };
 const rawSizes = (text) => (text.match(RAW_SIZE) ?? []).length;
 const overCeiling = (file, text) => rawSizes(text) > (CEILING[file] ?? 0);

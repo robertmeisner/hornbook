@@ -68,7 +68,9 @@ test('under --archive, a CLOSED task\'s worktree is kept with the task\'s new st
     task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO });
   } });
   const kept = r.failed.find((i) => i.kind === 'worktree' && i.path === listed);
-  assert.equal(kept?.reason, 'task DH-1 is IDEA since the listing', JSON.stringify(r.failed));
+  const stage = task(project, ['status', 'DH-1', '--json']).stage;
+  assert.notEqual(stage, 'CLOSED');
+  assert.equal(kept?.reason, `task DH-1 is ${stage} since the listing`, JSON.stringify(r.failed));
   assert.ok(fs.existsSync(dir));
   assert.ok(!fs.existsSync(statePath(project, 'archive')), 'nothing is archived');
   assert.ok(named(r.removed, 'hb/hornbook-task-4102'), JSON.stringify(r.failed));

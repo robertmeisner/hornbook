@@ -463,8 +463,9 @@ test('DoD #1 private route ignores origin decoy, stays write-free offline, and r
     ]);
   }
 
-  // The one write allowed is the git answers file (DH-1671) and the folders its save creates.
-  const answers = [path.join('.git', 'hb'), path.join('.git', 'hb', 'cache'), path.join('.git', 'hb', 'cache', 'history-answers-2.json')];
+  // The writes allowed are the git answers file (DH-1671), the kept replay (DH-1925) and the folders their saves create.
+  const answers = [path.join('.git', 'hb'), path.join('.git', 'hb', 'cache'), path.join('.git', 'hb', 'cache', 'history-answers-2.json'),
+    path.join('.git', 'hb', 'cache', 'history-replay-1.json')];
   const snapshot = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => {
     const file = path.join(e.parentPath, e.name);
     return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];

@@ -146,6 +146,8 @@ describe('the folder resolver and the run environment', () => {
 
 // DH-1178: hb's own choice of the default folder leaves CLAUDE_CONFIG_DIR unset, so Claude reads ~/.claude.json, where the
 // person's trust lives; and hb bench trusts its throwaway project in the file Claude reads, then takes only that entry back.
+// Bun's os.homedir() keeps the HOME the process started with, so underHome would reach the person's own ~/.claude (DH-1911).
+const HOME_UNDER_BUN = { skip: process.versions.bun && "under Bun: os.homedir() does not follow a HOME the running process sets, which these cases change" };
 describe('the default folder and the bench trust entry', () => {
   // os.homedir() follows HOME, so each case runs under a temporary home and never touches the person's ~/.claude.json.
   const underHome = (fn) => {
@@ -157,7 +159,7 @@ describe('the default folder and the bench trust entry', () => {
   };
   const readFile = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-  test('HB_CLAUDE_CONFIG_DIR at the default folder removes CLAUDE_CONFIG_DIR and the credentials; another folder is still set', () => underHome((tmpHome) => {
+  test('HB_CLAUDE_CONFIG_DIR at the default folder removes CLAUDE_CONFIG_DIR and the credentials; another folder is still set', HOME_UNDER_BUN, () => underHome((tmpHome) => {
     const dir = path.join(tmpHome, '.claude');
     for (const env of [{ ...ENV, [HB]: dir }, { ...ENV, [HB]: `${dir}${path.sep}` }]) {
       const config = claudeConfig(claudeRelease.archon, env);
@@ -172,7 +174,7 @@ describe('the default folder and the bench trust entry', () => {
     assert.equal(other.env.CLAUDE_CONFIG_DIR, WORK);
   }));
 
-  test('the trust entry is added beside the other keys, and the restore takes back only that entry', () => underHome((tmpHome) => {
+  test('the trust entry is added beside the other keys, and the restore takes back only that entry', HOME_UNDER_BUN, () => underHome((tmpHome) => {
     const project = folder('trust-project');
     const file = path.join(tmpHome, '.claude.json');
     const before = { numStartups: 3, projects: { '/elsewhere': { hasTrustDialogAccepted: true } } };
@@ -189,7 +191,7 @@ describe('the default folder and the bench trust entry', () => {
   }));
 
   // The file holds the account, so Claude keeps it private; neither write may widen its mode, and a new one is private.
-  test('the trust and the restore keep the file mode, and a file the trust creates is private', { skip: process.platform === 'win32' }, () => underHome((tmpHome) => {
+  test('the trust and the restore keep the file mode, and a file the trust creates is private', { skip: process.platform === 'win32' || HOME_UNDER_BUN.skip }, () => underHome((tmpHome) => {
     const file = path.join(tmpHome, '.claude.json');
     const modeOf = () => fs.statSync(file).mode & 0o777;
     const saved = process.umask(0o022);
@@ -208,7 +210,7 @@ describe('the default folder and the bench trust entry', () => {
     } finally { process.umask(saved); }
   }));
 
-  test('a file the trust created is deleted by the restore', () => underHome((tmpHome) => {
+  test('a file the trust created is deleted by the restore', HOME_UNDER_BUN, () => underHome((tmpHome) => {
     const project = folder('trust-created');
     const file = path.join(tmpHome, '.claude.json');
     const restore = trustFolder(folderInForce({}), {}, project);
@@ -217,7 +219,7 @@ describe('the default folder and the bench trust entry', () => {
     assert.equal(fs.existsSync(file), false);
   }));
 
-  test('the trust is written to the file Claude reads under the arm environment', () => underHome((tmpHome) => {
+  test('the trust is written to the file Claude reads under the arm environment', HOME_UNDER_BUN, () => underHome((tmpHome) => {
     const project = folder('trust-where');
     const own = folder('trust-own');
     const key = fs.realpathSync(project);

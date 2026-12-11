@@ -46,7 +46,7 @@ if (!process.argv.includes('--supervise') && !/[\\\\/]tools[\\\\/]archon[\\\\/]/
   };
 }`;
 
-test('a launch line the supervisor records as Archon exits is not reported as a failed launch', () => {
+test('a launch line the supervisor records as Archon exits is not reported as a failed launch', { skip: process.versions.bun && 'under Bun: the case patches hb\'s own file reads through a NODE_OPTIONS preload, which Bun does not read (DH-1912)' }, () => {
   const p = fixture();
   useArchon(p);
   // A state folder has a run journal before a launch; the launcher's first launch-line read sees it empty, and the

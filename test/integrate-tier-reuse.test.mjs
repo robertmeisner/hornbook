@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checksKey } from '../src/archon.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
+import { GATE_NODE } from './integrate-helpers.mjs';
 import { tierReuse } from './integrate-tier-reuse-helper.mjs';
-const EXECUTION = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+const EXECUTION = { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
 
 test('integration reuse requires the full tier key even when quick commands match', () => {
   const tree = 'a'.repeat(40), head = 'b'.repeat(40), release = 'r1';

@@ -16,6 +16,9 @@ export const COORD = 'claude:coord';
 export const ROOT = path.resolve(import.meta.dirname, '..');
 // The fixture release's check limit, recorded with every host check (DH-678).
 export const CHECK_LIMIT_SECONDS = 300;
+// The runtime version a host check records (DH-678): this Node, or under Bun the `node` on PATH that runs the gate and the
+// checks (DH-1119, DH-1911).
+export const GATE_NODE = process.versions.bun ? spawnSync('node', ['--version'], { encoding: 'utf8', windowsHide: true }).stdout.trim() : process.version;
 const GATES = ['provenance', 'candidate', 'final-gate'];
 const plat = `${process.platform}-${process.arch}`;
 

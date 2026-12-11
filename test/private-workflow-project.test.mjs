@@ -228,7 +228,7 @@ test('documented private setup, delivery, activation and landing keep every Horn
   const runs = archon.argv().filter((a) => a[0] === 'run').map((a) => a[1]);
   assert.deepEqual(runs, ['hornbook-task', 'hornbook-integrate']);
   const artifacts = path.join(archon.state, 'arch/artifacts/runs');
-  const provenance = fs.readdirSync(artifacts).map((id) => JSON.parse(fs.readFileSync(path.join(artifacts, id, 'provenance.json'), 'utf8')));
+  const provenance = fs.readdirSync(artifacts).sort().map((id) => JSON.parse(fs.readFileSync(path.join(artifacts, id, 'provenance.json'), 'utf8')));
   assert.deepEqual(provenance.map((p) => [p.workflow, p.release]), [['hornbook-task', release], ['hornbook-integrate', release]]);
   assert.equal(git(s.privateRepo, 'show', 'main:docs/change.md'), 'small change');
   task(s.project, ['accept', ID, '--channel', 'chat: "accepted"'], { as: 'human:robert' });

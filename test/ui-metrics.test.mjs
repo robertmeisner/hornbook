@@ -486,7 +486,7 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
   });
 });
 
-test('dashboard charts: a line chart with both periods and the five newest release markers, and a bar per build step, longest first', async (t) => {
+test('dashboard charts: a line chart with both periods and a marker on every release day, and a bar per build step, longest first', async (t) => {
   await withPage(t, dashReader(), async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
     assert.equal(top.match(/class="line-chart"/g)?.length, 1, 'one line chart');
@@ -498,12 +498,10 @@ test('dashboard charts: a line chart with both periods and the five newest relea
     assert.ok(top.includes('Previous 7 days, Nov 17 to Nov 23'), 'the previous period is named by its UTC dates');
     assert.match(lineOf(top), /<span class="axis x[^"]*"[^>]*>Nov 24<\/span>/, 'the first day is an axis label');
     assert.ok(!line.includes('release-label'), 'no release text inside the chart');
-    assert.equal(line.match(/<line class="release"/g)?.length, 5, 'one marker line per release day');
-    const after = top.slice(top.indexOf('</svg>', top.indexOf('<svg class="line-chart"')));
-    const list = after.slice(after.indexOf('<ul class="release-list">'), after.indexOf('</ul>'));
-    assert.deepEqual([...list.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]),
-      ['Release 0.12.303 · Nov 26', 'Release 0.12.304 · Nov 27', 'Release 0.12.305 · Nov 28', 'Release 0.12.306 · Nov 29', 'Release 0.12.307 · Nov 30'], 'the five newest, oldest first, under the chart');
-    assert.match(after, /\+2 more in this period/);
+    assert.equal(line.match(/<line class="release"/g)?.length, 7, 'one marker line per release day, every day of the period');
+    assert.deepEqual(countsOf(top), ['1', '1', '1', '1', '1', '1', '1'], 'each marker says how many releases its day had');
+    assert.equal(foldOf(top).summary, '7 releases on 7 days');
+    assert.ok(!lineOf(top).includes('more in this period'), 'no release is only counted');
     assert.ok(!lineOf(top).includes('0.12.299'), 'a release of the previous window is not marked on the build-time chart');
 
     const bars = panelOf(top, 'bar-chart');
@@ -530,7 +528,7 @@ test('chart text size: no <text> element sits inside an <svg> that has a viewBox
 const editedReader = (edit) => fakeReader((args) => (args.includes('--view') ? providerReport(args) : edit(dashReport())));
 const svgOf = (body, cls) => body.slice(body.indexOf(`<svg class="${cls}"`), body.indexOf('</svg>', body.indexOf(`<svg class="${cls}"`)));
 
-test('dashboard charts: two releases on one day draw one marker line at that day, and the list names both', async (t) => {
+test('dashboard charts: two releases on one day draw one marker line at that day with the count 2, and the fold names both', async (t) => {
   const reader = editedReader((report) => {
     report.projects[0].releases = [{ release: 'hornbook-0.12.310', at: '2026-11-25T08:00:00.000Z' }, { release: 'hornbook-0.12.311', at: '2026-11-25T18:00:00.000Z' }];
     return report;
@@ -540,11 +538,22 @@ test('dashboard charts: two releases on one day draw one marker line at that day
     const marks = [...svgOf(top, 'line-chart').matchAll(/<line class="release" x1="([^"]+)"/g)].map((m) => m[1]);
     // Nov 25 is the second of seven days: 64 + (560 - 64 - 28) / 6.
     assert.deepEqual(marks, ['142.0'], 'one line at the shared day');
-    const list = top.slice(top.indexOf('<ul class="release-list">'), top.indexOf('</ul>', top.indexOf('<ul class="release-list">')));
-    assert.deepEqual([...list.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]), ['Release 0.12.310 · Nov 25', 'Release 0.12.311 · Nov 25']);
+    assert.deepEqual(countsOf(top), ['2'], 'its count');
+    assert.match(svgOf(top, 'line-chart'), /<line class="release"[^>]*><title>Nov 25 · 2 releases: 0\.12\.310, 0\.12\.311<\/title><\/line>/);
+    const fold = foldOf(top);
+    assert.equal(fold.summary, '2 releases on 1 day');
+    assert.deepEqual(fold.lines, ['Nov 25 · 0.12.310, 0.12.311']);
     assert.ok(!top.includes('earlier releases'), 'two releases need no earlier line');
   });
 });
+
+// DH-1939: the release counts over the line chart in day order, and its release fold's summary, lines and open state.
+const countsOf = (body) => [...lineOf(body).matchAll(/<span class="axis count[^"]*"[^>]*>([^<]+)<\/span>/g)].map((m) => m[1]);
+const foldOf = (body) => {
+  const m = lineOf(body).match(/<details([^>]*)><summary>([^<]*)<\/summary>([\s\S]*?)<\/details>/);
+  assert.ok(m, 'the line chart panel holds a release fold');
+  return { open: /\bopen\b/.test(m[1]), summary: m[2], lines: [...m[3].matchAll(/<li>([^<]+)<\/li>/g)].map((l) => l[1]) };
+};
 
 // DH-1401: every day with a value is a dot, the previous period stays visible or says it has no builds, and the chart
 // says on how many days the shown cohort built.
@@ -1079,7 +1088,7 @@ test('dashboard questions: with 24 ran cohorts the panel draws the 8 largest, ea
   });
 });
 
-test('dashboard charts: with 99 releases in the period the legend lists the five newest and says "+94 more in this period"', async (t) => {
+test('dashboard charts: with 99 releases in the period every day is marked with its count and a closed fold lists them by day', async (t) => {
   const reader = editedReader((report) => {
     const start = Date.parse('2026-11-24T00:00:00.000Z');
     report.projects[0].releases = [{ release: 'hornbook-0.12.199', at: '2026-11-20T10:00:00.000Z' },
@@ -1088,11 +1097,33 @@ test('dashboard charts: with 99 releases in the period the legend lists the five
   });
   await withPage(t, reader, async ({ at }) => {
     const panel = lineOf(dash((await settled(at('/p/shop/metrics'))).body));
-    const list = panel.slice(panel.indexOf('<ul class="release-list">'), panel.indexOf('</ul>'));
-    assert.deepEqual([...list.matchAll(/<li>Release ([^ ]+)/g)].map((m) => m[1]), ['0.12.294', '0.12.295', '0.12.296', '0.12.297', '0.12.298'], 'the five newest');
-    assert.match(panel, /\+94 more in this period/);
+    assert.deepEqual(countsOf(panel), ['16', '16', '16', '16', '16', '16', '3'], 'each day says how many releases it had');
+    assert.ok(!/class="axis count alt"/.test(panel), 'with 8 days or fewer no count is hidden on a narrow screen');
+    assert.match(panel, /<line class="release"[^>]*><title>Nov 30 · 3 releases: 0\.12\.296, 0\.12\.297, 0\.12\.298<\/title><\/line>/);
+    const fold = foldOf(panel);
+    assert.equal(fold.open, false, 'the fold is closed');
+    assert.equal(fold.summary, '99 releases on 7 days');
+    assert.equal(fold.lines.length, 7, 'one line per release day');
+    assert.equal(fold.lines[0], `Nov 24 · ${Array.from({ length: 16 }, (_, i) => `0.12.${200 + i}`).join(', ')}`, 'oldest first, every release named');
+    assert.ok(!panel.includes('more in this period'), 'no release is only counted');
     assert.ok(!panel.includes('earlier'), 'never "earlier"');
     assert.ok(!panel.includes('0.12.199'), 'a release outside the period does not appear');
+  });
+});
+
+test('dashboard charts: over more than 8 drawn days every second count is marked to hide on a narrow screen, its line kept', async (t) => {
+  const reader = editedReader((report) => {
+    const p = report.projects[0];
+    p.current.headline[OPUS].buildDays = days('2026-11-21', [300000, null, null, 300000, null, 420000, 360000, null, 900000, 480000]);
+    return report;
+  });
+  await withPage(t, reader, async ({ at }) => {
+    const panel = lineOf(dash((await settled(at('/p/shop/metrics'))).body));
+    assert.equal(svgOf(panel, 'line-chart').match(/<line class="release"/g)?.length, 7, 'every release day keeps its line');
+    // The releases fall on drawn days 3 to 9; the odd ones are hidden on a narrow screen like the alternate day labels.
+    assert.deepEqual([...panel.matchAll(/<span class="(axis count[^"]*)"/g)].map((m) => m[1]),
+      ['axis count alt', 'axis count', 'axis count alt', 'axis count', 'axis count alt', 'axis count', 'axis count alt']);
+    assert.match(METRICS_VIEW.style, /@media \(max-width:600px\)\{\.line-plot \.axis\.alt\{display:none\}\}/, 'alt labels hide under 600 px');
   });
 });
 

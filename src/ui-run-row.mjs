@@ -91,7 +91,7 @@ table.run-list td,table.run-list tr.selected>td:first-child{display:inline;paddi
 table.run-list tr.selected{box-shadow:inset 3px 0 0 var(--accent)}
 table.run-list td.run-lead+td.run-lead{margin-left:.5em}
 table.run-list td.run-lead:not(:has(+td.run-lead))::after{content:"\\A";white-space:pre}
-table.run-list td:not(.run-lead){font-size:13px;color:var(--muted)}
+table.run-list td:not(.run-lead){font-size:var(--text-sm);color:var(--muted)}
 table.run-list td:not(.run-lead):has(>.dash:only-child){display:none}
 table.run-list td:not(.run-lead):not(:has(>.dash:only-child))~td:not(.run-lead):not(:has(>.dash:only-child))::before{content:" · "}
 table.run-list .ov-usual{display:inline-flex;margin:0 0 0 6px;vertical-align:middle}

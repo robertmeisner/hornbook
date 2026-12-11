@@ -27,3 +27,13 @@ npm run test:bun -- --dh1753 "runner (mock API)"
 - **Exit.** 0 when every file passed; 1 when a file failed, was stopped or is missing; 2 when the request is refused (no `HB_TEST_BUN`, no files, an unknown cause, or not Linux x64).
 
 The six files that test Node's own test runner (`node --test`) skip under Bun with that reason, since that runner stays on Node; the checks gate never runs `test:bun`.
+
+## The stand-in Archon under each runtime
+
+Most run, integration and clean-up tests answer for Archon with a stand-in placed under `tools/archon/` by `placeStandIn` (`test/stand-in-binary.mjs`) and a shim named in `NODE_OPTIONS` (DH-1911).
+
+- **Under Node** the stand-in is a hardlink to the running `node` (or one shared copy where the filesystem refuses the link, DH-1238), and Node loads the shim through `NODE_OPTIONS`; the shim acts only when `process.execPath` lies under `tools/archon/`.
+- **Under Bun** a copy of Bun would read no `NODE_OPTIONS` and take `workflow` as a script name, so the stand-in is a new two-line script, `#!<bun>` and a require of `test/stand-in-launch.cjs`. That file loads the shims `NODE_OPTIONS` names with `process.execPath` set to the stand-in's path and `process.argv` shaped as under Node, so the same shims work unchanged. With no shim in `NODE_OPTIONS`, or an option first (`-e`), it runs plain Bun, as a Node stand-in without its shim runs plain Node. Fixtures that pin Archon's digest take the stand-in's own bytes from `standInBytes()`.
+- **hb's run supervisor.** Under Bun, `test/archon-stand-in.mjs` sets `BUN_OPTIONS` to preload `test/stand-in-supervise.cjs`, which loads the `NODE_OPTIONS` shim into a `--supervise` process only, so the supervisor records itself as it does under Node. Other `NODE_OPTIONS` preloads are left to DH-1912.
+
+The few cases that stay Node-only skip under Bun and name their cause in the skip reason.

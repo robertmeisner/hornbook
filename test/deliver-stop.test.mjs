@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, task } from './backlog-helpers.mjs';
-import { deliverProject, GATES, writeDeliveryArchonShim } from './deliver-fixture.mjs';
+import { deliverProject, GATES, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 import { buildBatch, checkRun } from '../src/archon.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -211,7 +211,7 @@ test('explicit branch and no-worktree launches cannot deliver a later caller com
   // Each launch mode is independent, so its copy of the project and its launch run side by side with the other's; the
   // in-process checks then follow one at a time, because each reads its copy's Archon home from the process environment.
   const prepare = async (mode) => {
-    const { p, hbAsync, check, runCase, origin, receipts } = project();
+    const { p, hbAsync, check, runCase, origin, receipts, fixture } = project();
     const base = origin();
     const run = runCase();
     const branch = `hb/hornbook-task-${Number(run.run.slice(-12))}`;
@@ -219,15 +219,20 @@ test('explicit branch and no-worktree launches cannot deliver a later caller com
     const args = mode === '--branch' ? ['--branch', branch] : ['--no-worktree'];
     const launched = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1', ...args);
     assert.equal(launched.status, 0, launched.stderr);
+    // The launch's supervisor runs Git in the run's worktree while it records; commit only once it has ended (DH-1888).
+    await supervisorEnded(p);
     fs.writeFileSync(path.join(run.wt, 'src/dh-1/later.txt'), 'later\n');
     git(run.wt, 'add', 'src/dh-1/later.txt');
     git(run.wt, 'commit', '-qm', 'later caller commit');
     const later = git(run.wt, 'rev-parse', 'HEAD');
     git(p, 'branch', '-f', branch, later);
+    // The run ends only now, in the detail and in the row the launch registered, so the check below records it first.
+    for (const file of [fixture, `${fixture}.run`]) fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), status: 'completed' }));
     return { mode, run, base, check, origin, receipts };
   };
   const prepared = await Promise.all(['--branch', '--no-worktree'].map(prepare));
   for (const { mode, run, base, check, origin, receipts } of prepared) {
+    assert.equal(receipts(run.run).filter((r) => r.type === 'run').length, 0, `${mode}: the run was recorded before its own check`);
     const checked = await check(run.run);
     assert.equal(checked.recorded.delivery.outcome, 'refused', mode);
     assert.match(checked.recorded.delivery.reason, /missing or mismatched host launch proof/, mode);

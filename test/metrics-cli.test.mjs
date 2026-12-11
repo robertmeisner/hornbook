@@ -180,7 +180,8 @@ test('read-boundary fixture works offline and checks each checkout without writi
   const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
   f.run('one', start);
   const fixtureTrace = path.join(TEST_TMP, 'metrics-fixture-git-trace');
-  for (const args of [['init', '-q'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture']]) {
+  // DH-1589: the commit would start Git's detached auto maintenance, whose objects/maintenance.lock can vanish mid-snapshot().
+  for (const args of [['init', '-q'], ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture']]) {
     const git = spawnSync('git', args, { cwd: f.project, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_TRACE2_EVENT: fixtureTrace } });
     assert.equal(git.status, 0, git.stderr);
   }

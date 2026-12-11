@@ -3,7 +3,7 @@
 // the CLI from a temp folder with HB_UI_BROWSER set to the browser the drawn-page helper finds. Without a browser the
 // drawn cases are skipped with the lookup's reason.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -38,9 +38,15 @@ const PAGES = {
 <section id="panel" style="position:relative;z-index:1;margin-top:10px;height:200px;background:#eef"></section>`),
 };
 
-// The callback form keeps stdout and stderr on a failed run; the server answers from this process meanwhile.
+// Runs a child without blocking, so the server answers from this process meanwhile; returns { code, stdout, stderr }.
 const run = (file, args, options) => new Promise((resolve, reject) => {
-  execFile(file, args, options, (error, stdout, stderr) => (error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr })));
+  const child = spawn(file, args, { ...options, windowsHide: true });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  child.on('error', reject);
+  child.on('close', (code) => resolve({ code, stdout, stderr }));
 });
 let server;
 let base;
@@ -60,13 +66,7 @@ let runs = 0;
 async function inspect(address, { env = {}, args = [] } = {}) {
   const out = path.join(TEST_TMP, `inspect-${runs += 1}`);
   const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'cwd-'));
-  try {
-    const r = await run(process.execPath, [HB, 'ui', 'inspect', address, '--out', out, ...args], { cwd, env: { ...process.env, ...env }, timeout: 120000 });
-    return { code: 0, stdout: r.stdout, stderr: r.stderr, out };
-  } catch (e) {
-    if (typeof e.code !== 'number') throw e;
-    return { code: e.code, stdout: e.stdout, stderr: e.stderr, out };
-  }
+  return { ...await run(process.execPath, [HB, 'ui', 'inspect', address, '--out', out, ...args], { cwd, env: { ...process.env, ...env }, timeout: 120000 }), out };
 }
 const browserEnv = () => { if (lookup.error) throw lookup.error; return { HB_UI_BROWSER: lookup.binary }; };
 const json = (r) => { try { return JSON.parse(r.stdout); } catch { assert.fail(`no JSON from hb ui inspect (exit ${r.code}):\n${r.stdout}\n${r.stderr}`); } };
@@ -133,5 +133,7 @@ test('clean and refused: a clean page gives no findings, and a refused run says 
 
 test('a usage error such as a missing address exits 2', async () => {
   const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'cwd-'));
-  await assert.rejects(run(process.execPath, [HB, 'ui', 'inspect'], { cwd }), (e) => e.code === 2 && /usage: hb ui inspect <address>/.test(e.stderr));
+  const r = await run(process.execPath, [HB, 'ui', 'inspect'], { cwd });
+  assert.equal(r.code, 2, r.stderr);
+  assert.match(r.stderr, /usage: hb ui inspect <address>/);
 });

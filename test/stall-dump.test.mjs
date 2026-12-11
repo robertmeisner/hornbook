@@ -6,11 +6,18 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import test, { describe } from 'node:test';
+import nodeTest, { describe as nodeDescribe } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { stallDumpDir } from './run-suite.mjs';
 import { MAX_ENTRIES, QUIET_MS, listFolder, processForest, stallFolder, stallWatch } from './stall-dump.mjs';
+
+// This file tests Node's own test runner (node --test), whose output Bun's test runner does not give: under Bun the file
+// is one skipped case naming that reason, and its cases do not register (DH-1910).
+const UNDER_BUN = process.versions.bun ? "under Bun: this file tests Node's test runner (node --test), which Bun's runner does not replace" : '';
+if (UNDER_BUN) nodeTest(UNDER_BUN, { skip: UNDER_BUN }, () => {});
+const test = UNDER_BUN ? () => {} : nodeTest;
+const describe = UNDER_BUN ? () => {} : nodeDescribe;
 
 const here = import.meta.dirname;
 const LINUX = process.platform === 'linux';

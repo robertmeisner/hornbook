@@ -3,9 +3,14 @@
 // landing is open. The page frame is rendered in-process with the registered views; the live-update script runs in
 // node:vm against the stub document (test/ui-live-dom.mjs), a stub fetch and captured timers.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { TEST_TMP } from './temp-root.mjs';
 import { parse } from './ui-live-dom.mjs';
+import { statePath } from '../src/names.mjs';
+import { landingOf } from '../src/ui-pipeline.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
@@ -49,6 +54,21 @@ test('DH-1979 #2: Pipeline shows the live dot while a landing of two tasks is op
   assert.equal(cue[4], '2 tasks are landing');
   assert.equal(cue[2], cue[4]);
   assert.equal(entry(page(project(), 0), 'pipeline').includes('nav-cue'), false, 'no landing, no cue');
+});
+
+test('DH-1979 #2: the server reads the open landing\'s tasks from the lane state the Pipeline view reads', (t) => {
+  const dir = path.join(TEST_TMP, `ui-sidebar-cues-${process.pid}`);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(landingOf({ dir }), null, 'no open landing: nothing');
+  const file = statePath(dir, 'integration', 'lane', 'current.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const sha = (c) => c.repeat(40);
+  fs.writeFileSync(file, JSON.stringify({ v: 1, id: 'lane-1', integration: 'main', remote: 'origin', base: sha('b'), worktree: dir, at: '2026-12-12T12:00:00.000Z', pushed: null, conflicts: [],
+    steps: [{ task: 'DH-1', merge: sha('1'), how: 'merged', samePatch: true }, { task: 'DH-2', merge: sha('2'), how: 'merged', samePatch: true }] }));
+  assert.deepEqual(landingOf({ dir }), ['DH-1', 'DH-2']);
+  assert.equal(cueOf(entry(page(project(), 0, { landing: landingOf({ dir }) }), 'pipeline'))?.[4], '2 tasks are landing');
+  fs.writeFileSync(file, '{not json');
+  assert.equal(landingOf({ dir }), null, 'an unreadable lane state: nothing');
 });
 
 test('criterion 3: Workflows shows the pulsing dot while a run is in progress', () => {

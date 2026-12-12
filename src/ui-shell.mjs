@@ -163,6 +163,7 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 /* DH-1929: a menu entry's cue sits at the row's end: a count pill in the shared badge fill, or the shared live dot. */
 .nav-cue{margin-left:auto;padding:calc(var(--space-1) / 2) var(--space-2);border-radius:var(--radius-pill);background:var(--badge-bg);color:var(--accent);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
 .nav-cue-dot{display:inline-flex;background:none}
+.nav-cue.amber{background:var(--warn-bg);color:var(--warn)}
 .side-heading{margin:0 0 6px;padding:0 10px;font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .menu{display:flex;flex-direction:column;gap:2px}
 .menu-link{padding:6px 10px;border-radius:var(--radius-sm);color:var(--accent);text-decoration:none;word-break:break-word}
@@ -391,18 +392,21 @@ function nav(views, view, key, all, cues = {}) {
   return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
 }
 
-// DH-1929: the small cues beside Tasks, Decisions and Workflows, from the project's waiting items (people's and agents')
-// and the top bar's running count; a cue only where something waits or runs. Each count is of distinct tasks, as the
-// views list them; the Workflows dot carries no number, so no total of the top bar is repeated.
+// DH-1929: the small cues beside Tasks, Decisions and Workflows. DH-1979: a number counts only what waits for you (the
+// project's `needsYou`, distinct tasks, amber as the top bar's need-you counter); the live dot says work moves there now:
+// beside Workflows while runs go, beside Pipeline while a landing is open (`landing`, its task ids, or null).
 const cue = (shown, said, cls = '') => `<span class="nav-cue${cls}" title="${said}"><span aria-hidden="true">${shown}</span><span class="sr-only">${said}</span></span>`;
-export function navCues(project, running) {
-  const tasks = (outcomes) => new Set([...(project.needsYou ?? []), ...(project.agentQueue ?? [])].filter((i) => outcomes.includes(i.outcome)).map((i) => i.id)).size;
+const dot = (said) => cue('<span class="live-dot"></span>', said, ' nav-cue-dot');
+export function navCues(project, running, landing = null) {
+  const tasks = (outcomes) => new Set((project.needsYou ?? []).filter((i) => outcomes.includes(i.outcome)).map((i) => i.id)).size;
   const [ready, decide] = [tasks(['PO approval', 'Acceptance']), tasks(['Decision'])];
   const { count } = typeof running === 'number' ? { count: running } : running ?? {};
+  const landingTasks = Array.isArray(landing) ? new Set(landing).size : null;
   return {
-    ...(ready > 0 && { tasks: cue(ready, `${ready} ${ready === 1 ? 'task waits' : 'tasks wait'} for approval or acceptance`) }),
-    ...(decide > 0 && { decisions: cue(decide, `${decide} ${decide === 1 ? 'task waits' : 'tasks wait'} for a decision`) }),
-    ...(Number.isInteger(count) && count > 0 && { workflows: cue('<span class="live-dot"></span>', 'Runs in progress', ' nav-cue-dot') }),
+    ...(ready > 0 && { tasks: cue(ready, `${ready} ${ready === 1 ? 'task waits' : 'tasks wait'} for your approval or acceptance`, ' amber') }),
+    ...(decide > 0 && { decisions: cue(decide, `${decide} ${decide === 1 ? 'task waits' : 'tasks wait'} for your decision`, ' amber') }),
+    ...(landingTasks !== null && { pipeline: dot(landingTasks ? `${landingTasks} ${landingTasks === 1 ? 'task is' : 'tasks are'} landing` : 'A landing is open') }),
+    ...(Number.isInteger(count) && count > 0 && { workflows: dot('Runs in progress') }),
   };
 }
 
@@ -453,8 +457,9 @@ function runningCounter(running, to) {
 // project switcher and the views open over the page; the button reads Close while the menu is open.
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
-// ({ token, command }) renders the footer's Turn off button, its status line and script.
-export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null, stop = null }) {
+// ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
+// landing's task ids, or null) puts the live dot beside Pipeline.
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null }) {
   const key = encodeURIComponent(current.key);
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
   const live = isLive(content);
@@ -501,7 +506,7 @@ ${REST_SCRIPT}
 ${BRAND}
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
-${nav(views, view, key, all, all ? {} : navCues(current, running))}
+${nav(views, view, key, all, all ? {} : navCues(current, running, landing))}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 <footer class="side-foot">

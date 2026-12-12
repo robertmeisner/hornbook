@@ -89,6 +89,12 @@ export const PIPELINE_STYLE = `.pl-line{display:flex;flex-wrap:wrap;align-items:
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.pl-ready,.pl-group{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(160px,100%)}.pl-group:nth-child(even){animation-range:entry min(40px,25%) entry min(200px,100%)}}}
 @media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid;border-image:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3)) 1}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:var(--space-3)}.pl-facts{grid-template-columns:1fr}}`;
 
+// DH-1979: the open landing's task ids for the menu's Pipeline cue, from the lane state this view reads (a local file: no
+// process, no ledger read); null without an open landing or when its state cannot be read.
+export function landingOf(project) {
+  try { const state = laneState(project.dir); return state.lane ? state.steps.map((s) => s.task) : null; } catch { return null; }
+}
+
 // What the page shows on `/p/<project>/pipeline`; `now` is the page clock that ages closed lanes' conflicts.
 export function pipelineView(project, { read, now }) {
   const tasks = read(listArgs(project)).tasks ?? [];

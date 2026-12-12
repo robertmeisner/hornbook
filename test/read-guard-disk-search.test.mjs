@@ -1,0 +1,55 @@
+// DH-1987: the read guard, which Claude workflow steps load, refuses a find from the root folder without -xdev or -mount, because
+// it crosses into mounted drives (/mnt/c under WSL) and can hold a step open long after its answer.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const PLUGIN = path.resolve(import.meta.dirname, '../components/hb-read-guard');
+const HOOKS = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8')).hooks.PreToolUse;
+const bash = HOOKS.find((g) => g.matcher === 'Bash');
+
+// Runs the program hooks.json names for Bash, as Claude Code would.
+function run(input) {
+  assert.ok(bash, 'the read guard\'s hooks.json names no Bash program');
+  const { command, args } = bash.hooks[0];
+  assert.equal(command, 'node');
+  const argv = args.map((a) => a.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN));
+  return spawnSync(process.execPath, argv, { input, encoding: 'utf8', windowsHide: true });
+}
+const call = (command) => run(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }));
+
+function assertDenies(res, command) {
+  assert.equal(res.status, 0, res.stderr);
+  assert.notEqual(res.stdout, '', `no refusal for ${command}`);
+  const out = JSON.parse(res.stdout).hookSpecificOutput;
+  assert.equal(out.hookEventName, 'PreToolUse');
+  assert.equal(out.permissionDecision, 'deny', command);
+  assert.match(out.permissionDecisionReason, /-xdev/);
+  assert.match(out.permissionDecisionReason, /folder/);
+}
+function assertSilent(res, what) {
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, '', `refused ${what}`);
+}
+
+test('a find of the whole disk is refused with a reason naming -xdev and a folder', () => {
+  for (const command of ['find / -name x', 'ls; find / -name x', 'rtk find / -name x', 'hb-rtk find / -name x', 'echo $(find / -name x)',
+    'ls && find / -name x | head -3', 'find / -path /proc -prune -o -type d -name "archon*" -print 2>/dev/null | head -3',
+    'find -L / -name x', 'find "/" -name x', 'cat <<EOF\nfind / -name x\nEOF']) assertDenies(call(command), command);
+});
+
+test('any other find, find / only mentioned in quotes, and malformed input are not refused', () => {
+  for (const command of ['find . -name x', 'find /etc -name x', 'find / -xdev -name x', 'find / -mount -name x', 'echo "find / -name x"',
+    "echo 'ls; find / -name x'", 'git status']) assertSilent(call(command), command);
+  for (const input of ['', 'not json', 'null', '{}', '{"tool_input":{"command":7}}']) assertSilent(run(input), input);
+});
+
+test('hooks.json filters the Bash handler to commands holding find and keeps the Read entry', () => {
+  assert.ok(bash, 'the read guard\'s hooks.json names no Bash program');
+  assert.equal(bash.if, undefined, 'Claude Code ignores "if" on the group');
+  assert.deepEqual(bash.hooks, [{ type: 'command', if: 'Bash(*find *)', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/disk-search.mjs'] }]);
+  assert.deepEqual(HOOKS.find((g) => g.matcher === 'Read'),
+    { matcher: 'Read', hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs'] }] });
+});

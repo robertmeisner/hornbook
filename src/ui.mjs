@@ -20,6 +20,7 @@ import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, ui
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { listArgs } from './ui-backlog.mjs';
 import { escapeHtml } from './ui-components.mjs';
+import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
@@ -213,7 +214,8 @@ async function answer(state, project, parts, query) {
 }
 
 // The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
-const frameOf = (state, running, all = false) => ({ views: state.views, pagePort: state.pagePort, running, all, notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) } });
+// DH-1980: asking for the computer's load marks that a page asked; the frame shows the last reading and never waits.
+const frameOf = (state, running, all = false) => ({ views: state.views, pagePort: state.pagePort, running, all, notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) }, hostLoad: state.hostLoad?.latest() ?? null });
 
 // DH-1829: what a stale address names, for `hb ui cannot find <what>.`: the run, task, decision or workflow it names
 // when its view says so (`message`, the error the view threw), else `this page`.
@@ -339,7 +341,7 @@ export async function openUi(named = [], options = {}) {
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, runList, runRead,
-    restart = null, updateCheck = {}, updateMs = 60000, startWaitMs,
+    restart = null, updateCheck = {}, updateMs = 60000, startWaitMs, hostLoad = null,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -379,6 +381,9 @@ export async function openUi(named = [], options = {}) {
   // DH-1600: the Updates on GitHub check, started only by its own timer below, with its own run-list reader bounded at 30 s.
   const updates = updateChecker({ runs: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: LIST_MS }), now: () => now().getTime(), signal: reads.signal, ...updateCheck });
   const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), runState: runStateReader({ read: runRead, now: () => now().getTime() }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
+  // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
+  // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
+  state.hostLoad = hostLoad && hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal });
   const started = [];
   // A console the page started is kept apart from the boards: a restart leaves it running (DH-1599).
   const consoles = [];

@@ -15,6 +15,7 @@ import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, c
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
+import { readHostLoad } from '../src/host-load.mjs';
 import { inspectCommand } from '../src/ui-inspect.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
 import { LANE_MAX, laneSizeOk, listRuns } from '../src/pump.mjs';
@@ -1943,7 +1944,7 @@ const commands = {
   async ui() {
     // DH-1599: the restart facts let the page's Restart dashboard button replace this process with the same hb program.
     const restart = { execve: process.execve, execPath: process.execPath, execArgv: process.execArgv, entry: process.argv[1] };
-    process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart, startWaitMs: 1000 });
+    process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart, startWaitMs: 1000, hostLoad: readHostLoad });
   },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {

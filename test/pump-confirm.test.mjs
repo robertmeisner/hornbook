@@ -9,8 +9,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { pumpConfirmSetting } from '../components/backlog/lib/state.mjs';
-import { pumpCycle } from '../src/pump.mjs';
-import { git, importCommits, ledgerTip, setup, task, writeJsonFile, tmp } from './backlog-helpers.mjs';
+import { projectIo, pumpCycle } from '../src/pump.mjs';
+import { gate, git, importCommits, ledgerTip, setup, task, writeJsonFile, tmp } from './backlog-helpers.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -222,5 +222,50 @@ test('a distinct PO pumps a digest-bound adjudication on an unset ledger through
     assert.equal(receipt.proposalDigest, digest);
     assert.ok(!status.ignored.some((r) => r.receipt === receiptPath), 'status counts the receipt');
     assert.equal(stored(remote), undefined, 'the pump stored no setting');
+  }
+});
+
+// DH-1971: the pump's own READY approval under --land reads the ledger. A task whose counted task adjudication of its
+// current version accepted a blocker finding still has that fault in its text, so the pump leaves it to the coordinator
+// until a groom after that adjudication leaves no accepted blocker; one whose adjudication rejected every finding is
+// approved once, as before. The ledger and the pump's reads and READY write are real; only scheduling is stubbed.
+test('the pump does not approve READY while an accepted blocker finding is still in the task, and does once a later groom leaves none', async () => {
+  for (const disposition of ['accepted', 'rejected']) {
+    const { project: p } = setup(1);
+    const dir = tmp();
+    task(p, ['delegate', 'DH-1', '--role', 'po', '--delegate', PO, '--channel', 'chat: delegate'], { as: 'human:robert' });
+    task(p, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'the criterion contradicts the scope' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 'review' } });
+    const grill = task(p, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
+    task(p, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'a.json', { subject: 'task', taskVersion: task(p, ['show', 'DH-1', '--json']).version, dispositions: [{ receipt: grill, finding: 'F1', disposition, note: 'weighed' }] })], { as: 'claude:coord' });
+    assert.deepEqual(gate(p, 'DH-1', 'READY').reasons, ['no PO approval for the current version'], disposition);
+    const real = projectIo(p, PO);
+    const lines = [];
+    const io = {
+      status: real.status, roles: real.roles, splitDrafts: real.splitDrafts, brief: real.brief, ready: real.ready, acceptedBlockers: real.acceptedBlockers,
+      runs: () => [], recorded: () => new Map(), refining: () => [], verifying: () => [], launches: () => ({ tasks: [], unnamed: [] }),
+      lane: (sub) => { if (sub === 'status') return { lane: null, steps: [] }; throw new Error(`unexpected lane ${sub}`); },
+      propose: () => ({ ids: [], free: 0 }), start: () => { throw new Error('unexpected launch'); }, claim: () => { throw new Error('unexpected claim'); },
+    };
+    const memo = { said: new Set(), tried: new Set() };
+    const cycle = () => pumpCycle({ actor: PO, builds: 0, grooms: 0, land: true, io, memo, now: NOW, say: (l) => lines.push(l) });
+    const readied = () => lines.filter((l) => l.startsWith('recorded READY for DH-1')).length;
+    await cycle();
+    await cycle();
+    if (disposition === 'rejected') {
+      assert.equal(readied(), 1, lines.join('\n'));
+      assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'READY');
+      continue;
+    }
+    assert.equal(readied(), 0, lines.join('\n'));
+    assert.notEqual(task(p, ['status', 'DH-1', '--json']).stage, 'READY');
+    const asked = lines.filter((l) => l.startsWith('NEEDS COORDINATOR: approve READY for DH-1'));
+    assert.equal(asked.length, 1, lines.join('\n'));
+    assert.ok(asked[0].includes(`${grill}#F1`) && asked[0].includes('groom DH-1 again') && asked[0].includes('approve READY by hand'), asked[0]);
+    // A later groom round of the same version that leaves no blocker clears it: the pump approves as before.
+    task(p, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g2.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 'review-2' } });
+    assert.deepEqual(gate(p, 'DH-1', 'READY').reasons, ['no PO approval for the current version']);
+    await cycle();
+    assert.equal(readied(), 1, lines.join('\n'));
+    assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'READY');
   }
 });

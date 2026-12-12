@@ -1,8 +1,8 @@
 // DH-1687: pages that show live work update themselves. A view wraps each part of its page that updates in an element
 // with `data-live="<name>"` and marks each item in it with a unique `data-key`; the page frame (src/ui-shell.mjs) adds
 // LIVE_STYLE, LIVE_STATUS and LIVE_SCRIPT only to a page holding such a part. While the tab is visible the script asks for
-// the page's current address every LIVE_MS, puts each answer part in place of its own and the answer's top-bar counters
-// and menu cues in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
+// the page's current address every LIVE_MS, puts each answer part in place of its own and the answer's top-bar counters,
+// computer readout and menu cues in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
 // the items that are new or whose text changed. It runs no script that arrives in an answer.
 import { duration } from './ui-flow.mjs';
 
@@ -100,6 +100,13 @@ export const LIVE_SCRIPT = `(() => {
       parts.forEach((p, i) => swap(p, found[i]));
       const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
       if (bar && nextBar) bar.replaceChildren(...fresh(nextBar));
+      // DH-1989: the computer readout takes the answer's, before the top bar's counters and before the menu's footer.
+      for (const [box, anchor] of [['.topbar', '.counters'], ['.side-body', '.side-foot']]) {
+        const old = document.querySelector(box + ' .host-load'), got = next.querySelector(box + ' .host-load'), at = document.querySelector(box + ' ' + anchor);
+        if (old && got && old.textContent === got.textContent && old.getAttribute('title') === got.getAttribute('title')) continue;
+        if (old) old.remove();
+        if (got && at) at.before(document.importNode(got, true));
+      }
       // DH-1929: each menu entry takes its cue from the answer's entry of the same address; the links stay, so focus stays.
       const links = [...next.querySelectorAll('nav.sections a.section-link')];
       for (const a of document.querySelectorAll('nav.sections a.section-link')) {

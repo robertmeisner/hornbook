@@ -2,10 +2,16 @@
 // page is started once over a real project with a stand-in reader and a fixed clock, so no PowerShell or /proc read runs.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test, { after, before, describe } from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
+import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 
 const project = { key: 'shop', name: 'Shop' };
 const GB = 2 ** 30;
@@ -33,10 +39,10 @@ test('the top bar shows CPU, graphics, disk and free space with a hover text, an
   for (const none of [null, undefined, { at: AT }]) assert.doesNotMatch(page(none), /class="host-load"/, 'nothing read shows no readout');
 });
 
-test('below 760 px the readout sits in the opened menu, so the header keeps its one row', () => {
+test('below 1200 px the readout sits in the left menu in balanced lines, so the header keeps its one row', () => {
   const style = /<style>([\s\S]*?)<\/style>/.exec(page({ cpu: 1, at: AT }))[1];
-  assert.match(style, /\.side-body \.host-load\{display:none\}/, 'wide, the menu copy is hidden');
-  const narrow = /@media \(max-width:760px\)\{[^@]*/g;
+  assert.match(style, /\.side-body \.host-load\{display:none;[^}]*white-space:normal;text-wrap:balance\}/, 'wide, the menu copy is hidden; it wraps in even lines');
+  const narrow = /@media \(max-width:1199px\)\{[^@]*/g;
   assert.ok([...style.matchAll(narrow)].some(([m]) => m.includes('.topbar .host-load{display:none}') && m.includes('.side-body .host-load{display:block}')), 'narrow, the top bar copy hides and the menu copy shows');
 });
 
@@ -94,4 +100,54 @@ test('a reader that never answers lets every page be served; twenty page loads i
     assert.doesNotMatch(await res.text(), /class="host-load"/, 'nothing read yet, no readout');
   }
   assert.equal(calls, 1, 'twenty page loads within a minute, one reading');
+});
+
+// DH-1989: the frame drawn in a headless browser, with and without a reading. Without a browser the case is skipped
+// with the lookup's reason.
+const WIDTHS = [1440, 1200, 1199, 960, 780, 761];
+function frameFile(name, hostLoad) {
+  const shop = { key: 'hornbook', name: 'hornbook', needsYou: [{ id: 'DH-1' }, { id: 'DH-2' }] };
+  const file = path.join(TEST_TMP, `${name}.html`);
+  fs.writeFileSync(file, shell([shop], shop, 'overview', '<div data-live="overview"><h1>Overview</h1></div>', { views: REGISTERED, pagePort: 4000, running: 2, hostLoad }));
+  return pathToFileURL(file).href;
+}
+
+// Runs in the drawn page: opens the menu when `open`, then returns the top bar's height and, for each readout copy that
+// shows, where it is, whether it lies wholly inside the window and how many lines it takes.
+function readouts(open) {
+  if (open) document.querySelector('.menu-button').click();
+  return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => ({
+    bar: Math.round(document.querySelector('.topbar').getBoundingClientRect().height),
+    shown: [...document.querySelectorAll('.host-load')].filter((el) => el.checkVisibility() && el.getBoundingClientRect().height > 0).map((el) => {
+      const b = el.getBoundingClientRect();
+      return { in: el.closest('.topbar') ? 'topbar' : 'menu', inside: b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight, lines: Math.round(b.height / parseFloat(getComputedStyle(el).lineHeight)) };
+    }),
+  }));
+}
+
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+let browser = null;
+
+// The suite's own hooks end the browser before the file's leak check runs, which a top-level after hook would follow.
+describe('the readout, drawn', { skip: lookup.reason ?? false }, () => {
+  before(async () => { if (lookup.binary) browser = await openBrowser(lookup.binary); });
+  after(async () => { await browser?.close(); });
+
+  test('criteria 2 and 3: the top bar keeps its height and one copy shows inside the window, in the menu below 1200 px', async () => {
+    if (lookup.error) throw lookup.error;
+    const [withReading, without] = [frameFile('with', { cpu: 58, gpu: 65, disk: 10, freeBytes: 364 * GB, at: AT }), frameFile('without', null)];
+    const rows = [], want = [];
+    for (const width of WIDTHS) {
+      const draw = (url) => inPage(browser, url, { width, scheme: 'dark' }, readouts, false);
+      const [seen, bare] = [await draw(withReading), await draw(without)];
+      rows.push({ width, bar: seen.bar, shown: seen.shown.map((c) => ({ in: c.in, inside: c.inside, upToTwoLines: c.lines <= 2 })) });
+      want.push({ width, bar: bare.bar, shown: [{ in: width >= 1200 ? 'topbar' : 'menu', inside: true, upToTwoLines: true }] });
+    }
+    assert.deepEqual(rows, want, 'at each width the top bar is as tall as without a reading and exactly one copy shows, wholly inside the window, in at most two lines');
+    const closed = await inPage(browser, withReading, { width: 390, scheme: 'dark' }, readouts, false);
+    assert.deepEqual(closed.shown, [], '390 px: no copy shows while the menu is closed');
+    const opened = await inPage(browser, withReading, { width: 390, scheme: 'dark' }, readouts, true);
+    assert.deepEqual(opened.shown.map((c) => [c.in, c.inside]), [['menu', true]], "390 px: the opened menu's copy shows");
+  });
 });

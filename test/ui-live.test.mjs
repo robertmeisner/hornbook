@@ -6,27 +6,30 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { shell } from '../src/ui-shell.mjs';
 import { allDoneLink } from '../src/ui-board.mjs';
+import { hostLoadHtml } from '../src/host-load.mjs';
 import { parse } from './ui-live-dom.mjs';
 
 const project = { key: 'shop', name: 'Shop', needsYou: [{ id: 'DH-1' }] };
-const page = (content, running = 1) => shell([project], project, 'overview', content, { views: [], pagePort: 4000, running });
+const page = (content, running = 1, hostLoad = null) => shell([project], project, 'overview', content, { views: [], pagePort: 4000, running, hostLoad });
 const scriptOf = (html) => /<script id="live-update">([\s\S]*?)<\/script>/.exec(html)?.[1];
 const style = /<style>([\s\S]*?)<\/style>/.exec(page('<div data-live="x"></div>'))[1];
 // The stub parses markup only: the page's scripts, styles and comments are dropped first.
 const markup = (html) => parse(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').replace(/<!--[\s\S]*?-->/g, ''));
 
 // The page of `content` with its live script running; `answer` is what the fetch answers (an HTML page), `status` its
-// HTTP status and `fail` makes it reject. Returns the document, the captured timers and calls, and `tick`, which fires
-// the 15-second timer and waits for its update.
-function live(content, { answer = '', status = 200, fail = false, href = 'http://127.0.0.1:4000/p/shop/overview' } = {}) {
-  const html = page(content);
+// HTTP status, `fail` makes it reject and `hostLoad` is the page's own reading. Returns the document, the captured timers
+// and calls, `reply` (whose `answer` a test may change between updates) and `tick`, which fires the 15-second timer and
+// waits for its update.
+function live(content, { answer = '', status = 200, fail = false, href = 'http://127.0.0.1:4000/p/shop/overview', hostLoad = null } = {}) {
+  const html = page(content, 1, hostLoad);
+  const reply = { answer };
   const doc = markup(html);
   const timers = [], calls = { fetched: [], reloads: 0, cleared: [], scrolled: [], replaced: [] };
   const clock = { now: Date.parse('2026-12-10T10:00:00.000Z') };
   const win = {
     document: doc, selection: '', scrollX: 0, scrollY: 120,
     location: { href, reload: () => { calls.reloads += 1; } },
-    fetch: async (url) => { calls.fetched.push(url); if (fail) throw new TypeError('fetch failed'); return { ok: status < 400, status, text: async () => answer }; },
+    fetch: async (url) => { calls.fetched.push(url); if (fail) throw new TypeError('fetch failed'); return { ok: status < 400, status, text: async () => reply.answer }; },
     DOMParser: class { parseFromString(h) { return markup(h); } },
     setInterval: (fn, ms) => timers.push({ fn, ms }),
     clearInterval: (id) => calls.cleared.push(id),
@@ -46,13 +49,13 @@ function live(content, { answer = '', status = 200, fail = false, href = 'http:/
     doc.listeners.click?.(e);
     return e;
   };
-  return { doc, win, timers, calls, clock, every, tick, click, status: line, counters };
+  return { doc, win, timers, calls, clock, every, tick, click, reply, status: line, counters };
 }
 
 const OVERVIEW = (cards) => `<div data-live="overview"><h1>Overview</h1><ul class="ov-cards">${cards}</ul></div>`;
 const card = (id, text, extra = '') => `<li class="ov-card attention" data-key="need:shop:${id}">${id} ${text}${extra}</li>`;
-// A whole answer page: the frame around `content`, `running` builds counted in its top bar.
-const answer = (content, running) => page(content, running);
+// A whole answer page: the frame around `content`, `running` builds counted in its top bar and `hostLoad` its reading.
+const answer = (content, running, hostLoad) => page(content, running, hostLoad);
 const keyed = (doc, key) => doc.querySelectorAll('[data-key]').find((e) => e.getAttribute('data-key') === key);
 
 test('criterion 1: 15 seconds after load the page asks for its current address, the one the pane pushed included, and shows the answer and its counters', async () => {
@@ -250,4 +253,34 @@ test('DH-1940 criterion 2: a click with a modifier key or the middle button open
     assert.deepEqual(p.calls.replaced, [], JSON.stringify(opts));
     assert.equal(p.win.location.href, TASKS);
   }
+});
+
+// DH-1989: an open page takes over the answer's computer readout, in the top bar and in the left menu.
+const reading = (cpu, at) => ({ cpu, freeBytes: 364 * 2 ** 30, at: Date.parse(at) });
+const readout = (r) => markup(hostLoadHtml(r)).querySelector('.host-load');
+const nextElement = (el) => { const kids = el.parentNode.children; return kids[kids.indexOf(el) + 1]; };
+
+test('DH-1989 criterion 1: an open page shows the newest reading in the top bar and the menu, gets a first one and loses a gone one', async () => {
+  const p = live(OVERVIEW(''), { hostLoad: reading(73, '2026-12-12T18:18:00.000Z'), answer: answer(OVERVIEW(''), 1, reading(98, '2026-12-12T18:19:00.000Z')) });
+  const want = readout(reading(98, '2026-12-12T18:19:00.000Z'));
+  await p.tick();
+  for (const box of ['.topbar', '.side-body']) {
+    const shown = p.doc.querySelectorAll(`${box} .host-load`);
+    assert.equal(shown.length, 1, `${box}: one readout`);
+    assert.equal(shown[0].textContent, want.textContent, `${box}: the answer's numbers`);
+    assert.equal(shown[0].getAttribute('title'), want.getAttribute('title'), `${box}: the answer's hover text, with its time`);
+  }
+
+  const q = live(OVERVIEW(''), { answer: answer(OVERVIEW(''), 1, reading(5, '2026-12-12T18:20:00.000Z')) });
+  assert.equal(q.doc.querySelector('.host-load'), null, 'a page opened before the first reading has no readout');
+  await q.tick();
+  const bar = q.doc.querySelector('.topbar .host-load'), side = q.doc.querySelector('.side-body .host-load');
+  assert.equal(bar?.textContent, 'CPU 5% · 364 GB free', 'the first reading shows in the top bar');
+  assert.ok(nextElement(bar).classList.contains('counters'), 'beside the counters');
+  assert.equal(side?.textContent, 'CPU 5% · 364 GB free', 'and in the menu');
+  assert.ok(nextElement(side).classList.contains('side-foot'), 'above Help');
+  q.reply.answer = answer(OVERVIEW(''), 1, null);
+  await q.tick();
+  assert.equal(q.doc.querySelector('.host-load'), null, 'an answer without a reading takes it away');
+  assert.ok(q.doc.querySelector('.counters') && q.doc.querySelector('.side-foot'), 'and leaves the counters and the footer');
 });

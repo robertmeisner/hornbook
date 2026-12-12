@@ -4,6 +4,7 @@ import { bench } from '../src/bench.mjs';
 import { replaySetText, selectReplaySet } from '../src/bench-replay-select.mjs';
 import { gradeAttempt, gradeText, validateSet, validateText } from '../src/bench-replay-grade.mjs';
 import { replayRun, replayRunText } from '../src/bench-replay-run.mjs';
+import { replayPlan, replayPlanText } from '../src/bench-replay-plan.mjs';
 import { replayReport } from '../src/bench-replay-report.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -189,6 +190,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     a workflow-models.yaml file, else on the run's model; where the arms' models for a step differ, their model classes
     must be one known class unless --cross-class; each card's setup names the arm's profile or step models (null on the
     run's model); the provider must be claude only when a direct-kind arm runs; harness-kind arms run first
+  bench-replay run --plan --set <replay-set.json> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>]
+    [--cross-class] [--json]
+    starts and spends nothing, at any size and without --approved or --work: it prints the tasks and attempts,
+    each arm's setup, whether a run needs --approved, and an estimated cost: per harness-kind arm the sum of the
+    replayed tasks' recorded run costs (tasks with none are named as unknown), per direct-kind arm its cap per attempt
   bench-replay report --work <dir> [--json]
     compare each arm's cards with the reference arm's (the first --arms arm; direct without --arms) per model and
     effort, overall, per size class and per kind of work; writes <work>/report.md and <work>/scorecard.json and
@@ -571,7 +577,7 @@ const HELP = {
   deliverables: 'hb deliverables protect <file> --task <id> --as host:name | hb deliverables list [--task <id>] [--json]',
   store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...] | hb store prune [--yes]',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
-  'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--cross-class] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay report --work <dir> [--json]',
+  'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--cross-class] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay run --plan --set <replay-set.json> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--cross-class] [--json] (size, setups and estimated cost; starts nothing) | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--archive] [--yes] [--json] | hb clean --records --older-than <days> [--yes] [--json]',
   tools: 'hb tools [--ref <ref>]',
@@ -696,7 +702,7 @@ try {
   const benchCommand = (argv.includes('bench') || argv.includes('bench-replay'))
     && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
-  if (benchCommand && argv.includes('bench-replay')) Object.assign(options, { arms: { type: 'string' }, 'cross-class': { type: 'boolean' } });
+  if (benchCommand && argv.includes('bench-replay')) Object.assign(options, { arms: { type: 'string' }, 'cross-class': { type: 'boolean' }, plan: { type: 'boolean' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
@@ -1411,10 +1417,14 @@ const commands = {
     console.log(result.report);
   },
   'bench-replay'() {
-    if (args.length !== 1 || !['select', 'validate', 'grade', 'run', 'report'].includes(args[0])) throw new Error(`usage: ${HELP['bench-replay']}`);
+    if (args.length !== 1 || !['select', 'validate', 'grade', 'run', 'report'].includes(args[0]) || (opts.plan && args[0] !== 'run')) throw new Error(`usage: ${HELP['bench-replay']}`);
     if (args[0] === 'report') {
       const { text, ...r } = replayReport({ work: opts.work });
       return opts.json ? show(r) : console.log(`${text}\nWrote ${r.report} and ${r.scorecard}`);
+    }
+    if (args[0] === 'run' && opts.plan) {
+      const p = replayPlan(project, { set: opts.set, arms: opts.arms, model: opts.model, effort: opts.effort, crossClass: opts['cross-class'] });
+      return opts.json ? show(p) : console.log(replayPlanText(p));
     }
     if (args[0] === 'run') {
       const r = replayRun(project, {

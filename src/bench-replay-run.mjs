@@ -15,13 +15,15 @@ import { baseManifestPath } from './names.mjs';
 import { exists, readJson, run, writeJsonAtomic } from './util.mjs';
 
 // Without --arms: the harness arm, then the direct arm, which the report takes as the reference (DH-1448).
-const DEFAULT_ARMS = [{ name: 'harness', kind: 'harness' }, { name: 'direct', kind: 'direct' }];
+export const DEFAULT_ARMS = [{ name: 'harness', kind: 'harness' }, { name: 'direct', kind: 'direct' }];
 const KINDS = ['harness', 'direct'];
 const ARM_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 const ARM_KEYS = ['name', 'kind', 'overlay', 'profile', 'models'];
 // More attempts (instances times arms) than this in one set are a paid heavy run, which the owner reserves (DH-1412,
 // DH-1657): today's 2 instances of 2 arms.
 const MAX_UNAPPROVED_ATTEMPTS = 4;
+// The most instances a set of these arms may hold without --approved.
+export const maxUnapproved = (arms) => Math.floor(MAX_UNAPPROVED_ATTEMPTS / arms.length);
 const SETTINGS_FILE = 'batch.json';
 const APPROVAL_FILE = 'approved.txt';
 const RESERVED = new Set(['cards', 'archon-home']);
@@ -84,7 +86,7 @@ function armMapping(arm) {
 }
 
 // What a card names as the arm's setup: its profile, or its step models; null for an arm on the run's model.
-function setupOf(arm) {
+export function setupOf(arm) {
   if (arm.profile) return { profile: arm.profile };
   if (!arm.models) return null;
   return { models: Object.fromEntries(armMapping(arm).entries.map((e) => [e.key, `${e.provider}/${e.model}${e.effort ? ` ${e.effort}` : ''}`])) };
@@ -182,6 +184,39 @@ function savedSettings(work, opts, given) {
   return saved;
 }
 
+// The set's instances, checked as a run checks them: at least one, each id once and fit to name a work folder.
+export function readInstances(setFile) {
+  const instances = readReplaySet(setFile).tasks;
+  const ids = instances.map((t) => t.id);
+  if (!ids.length) fail(`bench-replay run: the replay set ${setFile} holds no task`);
+  if (new Set(ids).size !== ids.length || ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(String(id)) || RESERVED.has(String(id).toLowerCase()))) {
+    fail(`bench-replay run: the replay set ${setFile} names a task id twice, or one that cannot name a work folder`);
+  }
+  return instances;
+}
+
+// Only a direct-kind arm needs Claude Code; harness-kind arms run on any provider (DH-1962).
+const anyProviderOf = (arms) => !arms.some((a) => a.kind === 'direct');
+
+// A new run's settings from its options: the model the project's release names unless --model, and its effort.
+export function newSettings(project, { model, effort, crossClass } = {}, set, givenArms) {
+  const release = projectRelease(project);
+  const choice = chooseModel(model, release, { anyProvider: anyProviderOf(givenArms ?? DEFAULT_ARMS) });
+  const settings = { schema: 1, set, model: `${choice.provider}/${choice.model}`, effort: effort ?? release?.archon?.effort ?? 'high' };
+  if (givenArms) settings.arms = givenArms;
+  if (crossClass) settings.crossClass = true;
+  return settings;
+}
+
+// The arms of saved or new settings, checked before anything spends: one model class per step and a known effort.
+export function checkedSettings(project, settings) {
+  const arms = settings.arms ?? DEFAULT_ARMS;
+  const choice = chooseModel(settings.model, undefined, { anyProvider: anyProviderOf(arms) });
+  checkClasses(project, arms, choice, settings.crossClass === true);
+  if (!EFFORTS.includes(settings.effort)) fail(`bench-replay run --effort must be one of ${EFFORTS.join(', ')}`);
+  return { arms, choice };
+}
+
 export function replayRun(project, opts = {}) {
   if (!opts.work) fail('bench-replay run needs --work <dir>');
   if (opts.batch !== undefined && !/^[1-9]\d*$/.test(String(opts.batch))) fail(`bench-replay run --batch needs a positive whole number, not "${opts.batch}"`);
@@ -194,35 +229,19 @@ export function replayRun(project, opts = {}) {
     set: opts.set === undefined ? undefined : path.resolve(opts.set), model: opts.model, effort: opts.effort, arms: givenArms, crossClass: opts.crossClass || undefined,
   });
   const setFile = saved?.set ?? path.resolve(opts.set ?? fail('bench-replay run needs --set <replay-set.json>'));
-  const instances = readReplaySet(setFile).tasks;
+  const instances = readInstances(setFile);
   const ids = instances.map((t) => t.id);
-  if (!ids.length) fail(`bench-replay run: the replay set ${setFile} holds no task`);
-  if (new Set(ids).size !== ids.length || ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(String(id)) || RESERVED.has(String(id).toLowerCase()))) {
-    fail(`bench-replay run: the replay set ${setFile} names a task id twice, or one that cannot name a work folder`);
-  }
 
-  let settings = saved;
-  // Only a direct-kind arm needs Claude Code; harness-kind arms run on any provider (DH-1962).
-  const anyProvider = !(settings?.arms ?? givenArms ?? DEFAULT_ARMS).some((a) => a.kind === 'direct');
-  if (!settings) {
-    const release = projectRelease(project);
-    const choice = chooseModel(opts.model, release, { anyProvider });
-    settings = { schema: 1, set: setFile, model: `${choice.provider}/${choice.model}`, effort: opts.effort ?? release?.archon?.effort ?? 'high' };
-    if (givenArms) settings.arms = givenArms;
-    if (opts.crossClass) settings.crossClass = true;
-  }
-  const arms = settings.arms ?? DEFAULT_ARMS;
+  const settings = saved ?? newSettings(project, opts, setFile, givenArms);
+  const { arms, choice } = checkedSettings(project, settings);
   // Harness-kind arms run first within an instance, so a direct-kind arm finds the first one's throwaway (DH-1657).
   const order = [...arms.filter((a) => a.kind === 'harness'), ...arms.filter((a) => a.kind === 'direct')];
   const harnessArm = order.find((a) => a.kind === 'harness');
-  const choice = chooseModel(settings.model, undefined, { anyProvider });
-  checkClasses(project, arms, choice, settings.crossClass === true);
-  if (!EFFORTS.includes(settings.effort)) fail(`bench-replay run --effort must be one of ${EFFORTS.join(', ')}`);
   // Read before any arm starts, so a malformed bench.grader stops the call before it spends; every card names it (DH-1656).
   const grader = graderOf(project) ?? 'tests';
   const approvalFile = path.join(work, APPROVAL_FILE);
   const approved = opts.approved ?? (saved && exists(approvalFile) ? fs.readFileSync(approvalFile, 'utf8').trim() : undefined);
-  const maxInstances = Math.floor(MAX_UNAPPROVED_ATTEMPTS / arms.length);
+  const maxInstances = maxUnapproved(arms);
   if (ids.length > maxInstances && !approved) {
     fail(`bench-replay run: the set holds ${ids.length} instances; a run of more than ${maxInstances} needs --approved "<the owner's recorded approval>", since paid heavy runs are the owner's decision (${ids.length} instances of ${arms.length} arms are ${ids.length * arms.length} attempts, over ${MAX_UNAPPROVED_ATTEMPTS} without approval)`);
   }

@@ -4,10 +4,16 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { promisify } from 'node:util';
 import { escapeHtml as escape } from './ui-components.mjs';
 
-const run = promisify(execFile);
+// One short program run as a promise of its output on exit 0, as src/ui-update-check.mjs does (options last, windowsHide).
+const run = (bin, args, signal) => new Promise((resolve, reject) => {
+  const child = execFile(bin, args, { signal, maxBuffer: 1 << 16, windowsHide: true });
+  let stdout = '';
+  child.stdout?.on('data', (d) => { stdout += d; });
+  child.on('error', reject);
+  child.on('close', (code) => (code === 0 ? resolve({ stdout }) : reject(new Error(`${bin} exited ${code}`))));
+});
 const WSL_POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
 const SAMPLE_MS = 500;
 const GB = 2 ** 30;
@@ -61,14 +67,14 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
 
 async function fromPowerShell(bin, signal) {
   const encoded = Buffer.from(WINDOWS_SCRIPT, 'utf16le').toString('base64');
-  const { stdout } = await run(bin, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { signal, windowsHide: true, maxBuffer: 1 << 16 });
+  const { stdout } = await run(bin, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], signal);
   return fromWindows(stdout);
 }
 
 async function fromLinux(signal) {
   const [stat, disks] = [() => fs.readFileSync('/proc/stat', 'utf8').split('\n')[0], () => fs.readFileSync('/proc/diskstats', 'utf8')];
   const before = [stat(), disks()];
-  const gpu = run('nvidia-smi', ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'], { signal })
+  const gpu = run('nvidia-smi', ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'], signal)
     .then(({ stdout }) => percent(Math.max(...stdout.trim().split('\n').map(Number))), () => undefined);
   await wait(SAMPLE_MS, signal);
   return { cpu: cpuBusy(before[0], stat()), disk: diskBusy(before[1], disks(), SAMPLE_MS), gpu: await gpu };

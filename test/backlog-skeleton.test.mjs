@@ -51,9 +51,11 @@ test('a long Korean title survives new and show with a shorter filename', () => 
   const p = fixtures.tasks(0);
   const title = '한'.repeat(120);
   const id = newTask(p, title);
-  assert.equal(task(p.project, ['show', id, '--json']).meta.title, title);
-  const name = path.basename(taskPath(p.project, id));
+  const shown = task(p.project, ['show', id, '--json']);
+  assert.equal(shown.meta.title, title);
+  const name = path.basename(shown.file);
   assert.ok(Buffer.byteLength(name) <= 240);
+  assert.equal(path.basename(taskPath(p.project, id)), name);
   assert.equal(name, `dh-1 - ${'한'.repeat(76)}.md`);
 });
 

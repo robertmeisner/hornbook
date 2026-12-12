@@ -68,7 +68,11 @@ else if (cmd === 'run') {
   if (sub === 'hornbook-groom') {
     fs.copyFileSync(path.join(cwd, 'backlog', 'tasks', 'bx-1.md'), path.join(OUT, 'hb-task.md'));
     // What this arm's first run sees, keyed by its folder (<instance>/<arm>), since <prog>-start.json holds the last arm only.
-    fs.writeFileSync(path.join(OUT, 'run-' + path.basename(path.dirname(cwd)) + '-' + path.basename(cwd) + '.json'), JSON.stringify({ files: git('ls-files').split('\\n') }));
+    // trusted: the Claude folders of HB_REPLAY_FIXTURE_TRUST whose .claude.json trusts this folder while the arm runs (DH-1962).
+    const real = fs.realpathSync(cwd);
+    const trusts = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, '.claude.json'), 'utf8')).projects?.[real]?.hasTrustDialogAccepted === true; } catch { return false; } };
+    const trusted = JSON.parse(process.env.HB_REPLAY_FIXTURE_TRUST ?? '[]').filter(trusts);
+    fs.writeFileSync(path.join(OUT, 'run-' + path.basename(path.dirname(cwd)) + '-' + path.basename(cwd) + '.json'), JSON.stringify({ files: git('ls-files').split('\\n'), trusted }));
   }
   if (sub === 'hornbook-task') {
     git('checkout', '-q', '-B', 'hb/task/BX-1', 'main');

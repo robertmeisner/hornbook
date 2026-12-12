@@ -14,7 +14,7 @@ import { standInBin } from './bench-replay-standins.mjs';
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds', 'grader', 'score'];
+const FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'setup', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds', 'grader', 'score'];
 const PATH = [standInBin(), path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter);
 
 function hb(args, { project = tmp(), env = {} } = {}) {
@@ -30,7 +30,7 @@ function report(work) {
 
 // A card as DH-1448 writes it: [task, size, kind, harness solved, regressed, wall, cost, direct solved, regressed, wall, cost].
 const card = (t, arm, size, kind, solved, regressed, wallSeconds, costUsd, model = 'claude/m1', effort = 'high') => ({
-  task: t, arm, sizeClass: size, kind, model, effort, solved, regressed, wallSeconds, costUsd, reviewRounds: arm === 'harness' ? 2 : 0, grader: 'tests', score: null,
+  task: t, arm, sizeClass: size, kind, model, effort, setup: null, solved, regressed, wallSeconds, costUsd, reviewRounds: arm === 'harness' ? 2 : 0, grader: 'tests', score: null,
 });
 const pair = ([t, size, kind, hs, hr, hw, hc, ds, dr, dw, dc], model, effort) => [
   card(t, 'harness', size, kind, hs, hr, hw, hc, model, effort), card(t, 'direct', size, kind, ds, dr, dw, dc, model, effort),
@@ -44,9 +44,10 @@ const SIX = [
   ['T5', 'L', 'code', true, false, 500, 5, false, false, 80, 1],
   ['T6', 'L', 'docs', true, false, 600, 6, true, false, 90, 1],
 ];
-function workWith(cards) {
+function workWith(cards, settings) {
   const work = path.join(tmp(), 'work');
   fs.mkdirSync(path.join(work, 'cards'), { recursive: true });
+  if (settings) fs.writeFileSync(path.join(work, 'batch.json'), JSON.stringify(settings));
   for (const c of cards) fs.writeFileSync(path.join(work, 'cards', `${c.task}-${c.arm}.json`), `${JSON.stringify(c, null, 2)}\n`);
   return work;
 }
@@ -111,6 +112,30 @@ test('cohorts: cards of two models give two separate sections and no pooled row'
   const text = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
   assert.equal(text.match(/^## Cohort /gm).length, 2);
   assert.equal(text.match(/^### Overall/gm).length, 2);
+});
+
+test('setups: the report header names each arm\'s setup above the paired difference, and a card without one reads as the run\'s model', () => {
+  const MODELS = { default: 'claude/opus', 'hornbook-groom.grill-*': 'codex/gpt-6.2-sol' };
+  const setups = { opus: { models: MODELS }, sol: { profile: 'codex-sol' } };
+  const cards = SIX.flatMap((row) => pair(row)).map((c) => ({ ...c, arm: c.arm === 'harness' ? 'sol' : 'opus', setup: setups[c.arm === 'harness' ? 'sol' : 'opus'] }));
+  const work = workWith(cards, { schema: 1, arms: [{ name: 'opus', kind: 'harness' }, { name: 'sol', kind: 'harness' }] });
+  const r = report(work);
+  const text = fs.readFileSync(r.report, 'utf8');
+  const at = text.indexOf('### Overall: sol minus opus');
+  assert.ok(at > 0, text);
+  const header = text.slice(0, at);
+  assert.match(header, /^- Arm opus: models default claude\/opus, hornbook-groom\.grill-\* codex\/gpt-6\.2-sol$/m);
+  assert.match(header, /^- Arm sol: profile codex-sol$/m);
+  assert.doesNotMatch(text, /Cross-class/);
+  assert.equal(group(r.cohorts[0], 'all').difference.mean, 0.5);
+
+  // Cards written before cards named their setup read as the run's model; a saved --cross-class is named.
+  const plain = workWith(cards.map(({ setup: _s, ...old }) => old), { schema: 1, arms: [{ name: 'opus', kind: 'harness' }, { name: 'sol', kind: 'harness' }], crossClass: true });
+  const again = report(plain);
+  const plainText = fs.readFileSync(again.report, 'utf8');
+  assert.match(plainText, /^- Arm sol: the run's model$/m);
+  assert.match(plainText, /^- Cross-class: /m);
+  assert.ok(JSON.parse(fs.readFileSync(again.scorecard, 'utf8')).cards.every((c) => c.setup === null));
 });
 
 test('scorecard: scorecard.json holds cards with exactly the card fields, and no card file changes', () => {

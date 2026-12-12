@@ -1,6 +1,7 @@
 // DH-1657: hb bench-replay run --arms attempts each instance once per declared arm (harness or direct kind, each with an
 // optional overlay of files) and writes one card per arm; hb bench-replay report compares each arm with the first
-// declared. Stand-in claude and hb programs on PATH record what they receive; no network and no model.
+// declared. DH-1962: a harness-kind arm may run on its own provider profile or models file, compared within one model
+// class. Stand-in claude and hb programs on PATH record what they receive; no network and no model.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,8 +14,19 @@ import { standInBin } from './bench-replay-standins.mjs';
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+// Two provider profiles whose models are both frontier; the Claude one names its own folder, which the arm is trusted in.
+const PROFILE_HOME = tmp();
+const CLAUDE_HOME = path.join(PROFILE_HOME, 'claude');
+fs.mkdirSync(CLAUDE_HOME);
+const PROFILES = {
+  profiles: {
+    'codex-sol': { modelSet: 'codex-sol', accounts: { codex: { codexHome: path.join(PROFILE_HOME, 'codex') } } },
+    'claude-opus': { mapping: { default: 'claude/opus' }, accounts: { claude: { claudeConfigDir: CLAUDE_HOME } } },
+  },
+  allowed: ['codex-sol', 'claude-opus'],
+};
 // The project's own run limit is not the benchmark's 150, so a cap read from it shows.
-const MANIFEST = { checkTiers: { full: { test: 'node run-all.mjs' }, singleTest: ['node', '{test}'] }, limits: { runUsd: 7 } };
+const MANIFEST = { checkTiers: { full: { test: 'node run-all.mjs' }, singleTest: ['node', '{test}'] }, limits: { runUsd: 7 }, providerProfiles: PROFILES };
 const RUN_ALL = `import { readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const bad = readdirSync('test').filter((f) => f.endsWith('.test.mjs')).filter((f) => spawnSync(process.execPath, ['test/' + f], { windowsHide: true }).status !== 0);
@@ -52,9 +64,11 @@ const fixture = () => shared ??= (() => {
   return { project, one: setOf(['DH-1']), two: setOf(['DH-1', 'DH-2']) };
 })();
 
-// An arms file in its own folder; overlays maps a relative overlay folder to its files and removed paths.
-function armsFile(arms, overlays = {}) {
+// An arms file in its own folder; overlays maps a relative overlay folder to its files and removed paths, and files
+// holds other files beside it (models files).
+function armsFile(arms, overlays = {}, files = {}) {
   const dir = tmp();
+  for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), text);
   for (const [rel, { files = {}, removed = [] }] of Object.entries(overlays)) {
     for (const [f, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(dir, rel, 'files', f)), { recursive: true });
@@ -79,10 +93,12 @@ function hb(args, { out = tmp(), env = {} } = {}) {
   const calls = fs.existsSync(path.join(out, 'calls.jsonl')) ? fs.readFileSync(path.join(out, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return { ...res, out, calls };
 }
-const run = (set, arms, env) => {
+const run = (set, arms, env, model = 'claude/replay-model', extra = []) => {
   const work = path.join(tmp(), 'work');
-  return { ...hb(['run', '--set', set, '--work', work, '--model', 'claude/replay-model', '--effort', 'high', '--arms', arms], { env }), work };
+  return { ...hb(['run', '--set', set, '--work', work, '--model', model, '--effort', 'high', '--arms', arms, ...extra], { env }), work };
 };
+const cardOf = (work, arm) => JSON.parse(fs.readFileSync(path.join(work, 'cards', `DH-1-${arm}.json`), 'utf8'));
+const throwaway = (work, arm, file = 'hornbook.json') => fs.readFileSync(path.join(work, 'DH-1', arm, file), 'utf8');
 const armOf = (call) => path.basename(call.cwd);
 
 // base: a harness arm whose overlay adds a.md and removes the project's own skill; derived: the harness as it is.
@@ -136,6 +152,12 @@ test('refusals: a malformed arms file, or more than 4 attempts without --approve
     [armsFile([harness, { name: 'two', kind: 'codex' }]), fixture().one, /the arm two has kind "codex"/],
     [armsFile([harness, { name: 'two', kind: 'direct', overlay: 'nowhere' }]), fixture().one, /the overlay folder .*nowhere does not exist/],
     [armsFile([harness, { name: 'two', kind: 'direct' }, { name: 'three', kind: 'direct' }]), fixture().two, /2 instances; a run of more than 1 needs --approved .*6 attempts/],
+    [armsFile([harness, { name: 'two', kind: 'harness', profile: 'claude-opus', models: 'm.yaml' }], {}, { 'm.yaml': 'default: claude/opus\n' }), fixture().one, /the arm two names both a profile and a models file/],
+    [armsFile([harness, { name: 'two', kind: 'harness', profile: 'nobody' }]), fixture().one, /the arm two names the profile "nobody", which .*hornbook\.json does not define/],
+    [armsFile([harness, { name: 'two', kind: 'harness', models: 'missing.yaml' }]), fixture().one, /the arm two: cannot read the models file .*missing\.yaml/],
+    [armsFile([harness, { name: 'two', kind: 'harness', models: 'm.yaml' }], {}, { 'm.yaml': 'review: claude/opus\n' }), fixture().one, /the arm two: .*m\.yaml: default is required/],
+    [armsFile([harness, { name: 'two', kind: 'harness', model: 'claude/opus' }]), fixture().one, /the arm two has the key "model", which is not an arm setting/],
+    [armsFile([harness, { name: 'two', kind: 'direct', profile: 'claude-opus' }]), fixture().one, /the arm two is direct-kind, so it takes no profile or models/],
   ]) {
     const res = run(set, arms);
     assert.equal(res.status, 1, res.stdout);
@@ -177,4 +199,66 @@ test('surface: an overlay that removes an installed hb-* skill stops the run nam
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stripped.work, 'DH-1', 'strip', '.harness', 'ledger.json'), 'utf8')),
     { files: { '.claude/skills/hb-alpha/SKILL.md': hash }, preexisting: {}, reused: {} });
   assert.deepEqual(fs.readdirSync(path.join(stripped.work, 'cards')), []);
+});
+
+const flag = (call) => (call.argv.includes('--profile') ? call.argv[call.argv.indexOf('--profile') + 1] : null);
+test('profiles: two harness arms on two provider profiles, with no direct arm, launch on their own profile and wait without one', () => {
+  const arms = armsFile([{ name: 'sol', kind: 'harness', profile: 'codex-sol' }, { name: 'opus', kind: 'harness', profile: 'claude-opus' }]);
+  const res = run(fixture().one, arms, { HB_REPLAY_FIXTURE_TRUST: JSON.stringify([CLAUDE_HOME]) }, 'codex/gpt-6.2-sol');
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  const runs = res.calls.filter((c) => c.prog === 'hb' && c.argv[0] === 'run');
+  for (const [arm, profile, provider] of [['sol', 'codex-sol', 'codex'], ['opus', 'claude-opus', 'claude']]) {
+    const launches = runs.filter((c) => armOf(c) === arm && c.argv[1] !== '--wait');
+    assert.deepEqual(launches.map((c) => [c.argv[1], flag(c)]), [['hornbook-groom', profile], ['hornbook-task', profile], ['hornbook-integrate', profile]]);
+    // The throwaway allows its own profile alone, copied from the project's manifest, and its agents hold its provider.
+    const manifest = JSON.parse(throwaway(res.work, arm));
+    assert.deepEqual(manifest.providerProfiles, { profiles: { [profile]: PROFILES.profiles[profile] }, allowed: [profile] });
+    assert.ok(manifest.agents.includes(provider), JSON.stringify(manifest.agents));
+    assert.deepEqual(manifest.archon, { provider: 'codex', model: 'gpt-6.2-sol', effort: 'high' });
+    const card = cardOf(res.work, arm);
+    assert.deepEqual([card.setup, card.model, card.effort], [{ profile }, 'codex/gpt-6.2-sol', 'high']);
+  }
+  const waits = runs.filter((c) => c.argv[1] === '--wait');
+  assert.equal(waits.length, 6);
+  assert.deepEqual(waits.map(flag), [null, null, null, null, null, null]);
+  // Only the arm whose profile names a Claude folder is trusted in that folder.
+  const trusted = (arm) => JSON.parse(fs.readFileSync(path.join(res.out, `run-DH-1-${arm}.json`), 'utf8')).trusted;
+  assert.deepEqual([trusted('opus'), trusted('sol')], [[CLAUDE_HOME], []]);
+});
+
+const MIXED = '# grill steps on Codex\ndefault: claude/opus\nhornbook-groom.grill-*: codex/gpt-6.2-sol\n';
+test('models: an arm with its own step models gets them in its throwaway and its card; an arm without keeps the run\'s model', () => {
+  const arms = armsFile([{ name: 'plain', kind: 'harness' }, { name: 'mixed', kind: 'harness', models: 'mixed.yaml' }], {}, { 'mixed.yaml': MIXED });
+  const res = run(fixture().one, arms, {}, 'claude/opus');
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  assert.equal(throwaway(res.work, 'mixed', 'workflow-models.yaml'), MIXED);
+  assert.match(throwaway(res.work, 'plain', 'workflow-models.yaml'), /^default: claude\/opus$/m);
+  assert.ok(JSON.parse(throwaway(res.work, 'mixed')).agents.includes('codex'));
+  assert.deepEqual(cardOf(res.work, 'mixed').setup, { models: { default: 'claude/opus', 'hornbook-groom.grill-*': 'codex/gpt-6.2-sol' } });
+  assert.equal(cardOf(res.work, 'plain').setup, null);
+  assert.deepEqual(res.calls.filter((c) => c.argv[0] === 'run').map(flag).filter(Boolean), []);
+  // The models text is saved with the arm, so a resume uses the same mapping.
+  const saved = JSON.parse(fs.readFileSync(path.join(res.work, 'batch.json'), 'utf8'));
+  assert.deepEqual(saved.arms[1], { name: 'mixed', kind: 'harness', models: path.join(path.dirname(arms), 'mixed.yaml'), mapping: MIXED });
+  assert.equal(Object.hasOwn(saved, 'crossClass'), false);
+});
+
+test('classes: arms whose models for one step differ in class are refused before any stand-in, unless --cross-class, which the report names', () => {
+  const arms = armsFile([{ name: 'opus', kind: 'harness' }, { name: 'cheap', kind: 'harness', models: 'cheap.yaml' }], {},
+    { 'cheap.yaml': 'default: claude/opus\nhornbook-task.review: claude/haiku\n' });
+  const refused = run(fixture().one, arms, {}, 'claude/opus');
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /hornbook-task\.review/);
+  assert.match(refused.stderr, /opus claude\/opus \(frontier\)/);
+  assert.match(refused.stderr, /cheap claude\/haiku \(light\)/);
+  assert.match(refused.stderr, /--cross-class/);
+  assert.deepEqual(refused.calls, []);
+  assert.equal(fs.existsSync(refused.work), false);
+
+  const crossed = run(fixture().one, arms, {}, 'claude/opus', ['--cross-class']);
+  assert.equal(crossed.status, 0, crossed.stderr + crossed.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(crossed.work, 'batch.json'), 'utf8')).crossClass, true);
+  const report = hb(['report', '--work', crossed.work]);
+  assert.equal(report.status, 0, report.stderr + report.stdout);
+  assert.match(fs.readFileSync(path.join(crossed.work, 'report.md'), 'utf8'), /^- Cross-class: /m);
 });

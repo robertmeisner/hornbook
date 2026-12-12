@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { preloadArgs, syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as cacheModule from '../components/backlog/lib/cache.mjs';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
 import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, staleRefs } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -46,6 +47,8 @@ const cacheRoot = (p) => path.join(commonDir(p), 'hb/cache');
 const versionDirs = (p) => (fs.existsSync(cacheRoot(p)) ? fs.readdirSync(cacheRoot(p)).sort() : []);
 const cacheDir = (p) => path.join(cacheRoot(p), versionDirs(p)[0]);
 const tipOf = (p) => git(p, 'rev-parse', 'origin/hb/backlog');
+// Drops a version folder's answers and printed results, so the next read asks again and writes them anew.
+const forget = (dir) => { for (const f of fs.readdirSync(dir).filter((f) => f === 'answers.json' || f.startsWith('result-'))) fs.rmSync(path.join(dir, f)); };
 
 // The git processes (their arguments) this process starts in `cwd` while fn runs.
 function gitCalls(cwd, fn) {
@@ -351,6 +354,63 @@ describe('ledger cache', () => {
     none(read(a).cmds, READS);
   });
 
+  // DH-2000: a new script version starts from the newest other version's answers about fixed commits.
+  test('the first status in a new script version asks git nothing an earlier version answered, and keeps those answers', () => {
+    for (const stage of ['REVIEW', 'DONE']) {
+      const { project } = fixtures.at(stage);
+      const args = ['status', 'DH-1', '--json', ...NOW];
+      const own = cacheDir(project);
+      // Answers written by this code, so the file carries the format mark.
+      forget(own);
+      const want = counted(project, args).out;
+      const taken = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
+      const other = path.join(cacheRoot(project), '0'.repeat(64));
+      fs.renameSync(own, other);
+      const first = counted(project, args);
+      assert.equal(first.out, want, stage);
+      none(first.cmds, ['merge-base', 'rev-list', 'patch-id']);
+      const kept = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
+      for (const [k, v] of Object.entries(taken)) if (/^[amcfpq]:/.test(k)) assert.deepEqual(kept[k], v, `${stage} ${k}`);
+      fs.rmSync(other, { recursive: true, force: true });
+      for (const f of fs.readdirSync(own).filter((f) => f.startsWith('result-'))) fs.rmSync(path.join(own, f));
+      const second = counted(project, args);
+      assert.equal(second.out, want, stage);
+      none(second.cmds, ['merge-base', 'rev-list', 'patch-id']);
+    }
+  });
+
+  test('a new script version takes no owner or version answers, and nothing from a file of another format or none', () => {
+    // At DONE the status depends on merge bases and patch ids as well as on ancestry and counts.
+    const stage = 'DONE';
+    const { project } = fixtures.at(stage);
+    const args = ['status', 'DH-1', '--json', ...NOW];
+    const own = cacheDir(project);
+    fs.rmSync(cacheRoot(project), { recursive: true, force: true });
+    const want = counted(project, args).out;
+    const right = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
+    const id = (c) => c.repeat(40);
+    // Every fixed-commit answer turned into another valid one, so a taken wrong answer shows in the status.
+    const flip = (k, v) => (k.startsWith('a:') ? !v : k.startsWith('c:') ? v + 1 : k.startsWith('m:') ? (v ? null : id('1')) : /^[pq]:/.test(k) ? (v === 'empty' ? id('2') : 'empty') : v);
+    const flipped = Object.fromEntries(Object.entries(right).filter(([k]) => /^[amcfpq]:/.test(k)).map(([k, v]) => [k, flip(k, v)]));
+    const ownerVersion = { [`o:${id('3')}:${'4'.repeat(64)}`]: 'claude:nobody', [`v:${id('3')}:${'4'.repeat(64)}`]: null };
+    const fromOther = (answers) => {
+      fs.rmSync(cacheRoot(project), { recursive: true, force: true });
+      const other = path.join(cacheRoot(project), '0'.repeat(64));
+      fs.mkdirSync(other, { recursive: true });
+      fs.writeFileSync(path.join(other, 'used'), '');
+      fs.writeFileSync(path.join(other, 'answers.json'), JSON.stringify(answers));
+      return counted(project, args).out;
+    };
+    // The control: wrong answers of the current format are taken and change the status.
+    assert.notEqual(fromOther({ ...flipped, format: 2 }), want, stage);
+    for (const [name, answers] of [['owner and version', { ...right, ...ownerVersion }], ['another format', { ...flipped, format: 1 }], ['no format', flipped]]) {
+      assert.equal(fromOther(answers), want, `${stage} ${name}`);
+      const kept = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
+      assert.deepEqual(Object.keys(ownerVersion).filter((k) => k in kept), [], `${stage} ${name}`);
+      for (const [k, v] of Object.entries(right)) assert.deepEqual(kept[k], v, `${stage} ${name} ${k}`);
+    }
+  });
+
   test('a write stores the given bytes whatever the line-end settings, and its snapshot names that blob', () => {
     const { project } = makeProject();
     fs.writeFileSync(path.join(project, '.gitattributes'), '* text=auto eol=crlf\n');
@@ -396,4 +456,48 @@ test('merge-base answers survive reopening and malformed answers miss', () => {
   assert.equal(reopened.answer(`m:${a}:${b}`), a);
   assert.equal(reopened.answer(`m:${b}:${a}`), null);
   assert.equal(reopened.answer(`m:${a}:${a}`), undefined);
+});
+
+test('a version without answers starts from the most recently used other version\'s fixed-commit answers, of the current format only (DH-2000)', () => {
+  const common = tmp();
+  const a = 'a'.repeat(40), b = 'b'.repeat(40);
+  const keys = { a: `a:${a}:${b}`, m: `m:${a}:${b}`, c: `c:${a}:${b}:${b}`, f: `f:${a}:${b}`, p: `p:${a}:${b}`, q: `q:${a}:${b}`, o: `o:${a}:${'c'.repeat(64)}`, v: `v:${a}:${'c'.repeat(64)}` };
+  const values = { a: true, m: a, c: 3, f: [[a, b]], p: 'empty', q: b, o: 'claude:old', v: 'd'.repeat(64) };
+  const older = openCache(common, 'older');
+  older.remember(keys.a, false);
+  older.flush();
+  const newer = openCache(common, 'newer');
+  for (const [k, key] of Object.entries(keys)) newer.remember(key, values[k]);
+  newer.flush();
+  const used = (name, t) => fs.utimesSync(path.join(common, 'hb/cache', name, 'used'), t, t);
+  used('older', new Date('2026-12-01'));
+  used('newer', new Date('2026-12-02'));
+  const fixed = Object.keys(keys).filter((k) => !['o', 'v'].includes(k));
+  const read = (store) => Object.fromEntries(Object.entries(keys).map(([k, key]) => [k, store.answer(key)]));
+  const want = { ...Object.fromEntries(fixed.map((k) => [k, values[k]])), o: undefined, v: undefined };
+  // The read-only load takes the same answers and creates nothing.
+  const { readAnswers } = cacheModule;
+  assert.deepEqual(read(readAnswers(common, 'fresh-read')), want);
+  assert.equal(fs.existsSync(path.join(common, 'hb/cache/fresh-read')), false);
+  const fresh = openCache(common, 'fresh');
+  assert.deepEqual(read(fresh), want);
+  fresh.remember(`a:${b}:${a}`, false);
+  fresh.flush();
+  const file = JSON.parse(fs.readFileSync(path.join(common, 'hb/cache/fresh/answers.json'), 'utf8'));
+  assert.deepEqual(Object.keys(file).sort(), [...fixed.map((k) => keys[k]), `a:${b}:${a}`, 'format'].sort());
+  // A version that has a file of its own takes nothing.
+  assert.equal(openCache(common, 'older').answer(keys.m), undefined);
+  // The newest other folder's file without the format mark gives nothing.
+  const raw = path.join(common, 'hb/cache/newer/answers.json');
+  const { format, ...unmarked } = JSON.parse(fs.readFileSync(raw, 'utf8'));
+  assert.equal(format, 2);
+  fs.writeFileSync(raw, JSON.stringify(unmarked));
+  used('older', new Date('2026-12-01'));
+  used('fresh', new Date('2026-12-02'));
+  used('newer', new Date('2026-12-03'));
+  assert.equal(openCache(common, 'unmarked').answer(keys.m), undefined);
+  // With the mark back, the same folder lends its answers.
+  fs.writeFileSync(raw, JSON.stringify({ ...unmarked, format }));
+  used('unmarked', new Date('2026-11-01'));
+  assert.equal(openCache(common, 'marked').answer(keys.m), a);
 });

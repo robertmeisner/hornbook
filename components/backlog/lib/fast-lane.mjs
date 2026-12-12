@@ -47,6 +47,23 @@ export function fastLaneCriteriaProblem(task) {
   return null;
 }
 
+const plannedPaths = (task) => (Array.isArray(task.meta.paths) ? task.meta.paths.filter((file) => file.trim()) : []);
+const harnessReason = (file) => `planned path is harness-managed: ${file}`;
+
+function plannedClass(file, project) {
+  const path = file.replaceAll('\\', '/');
+  const planned = relative(project, resolve(project, path)).replaceAll(sep, '/');
+  return HARNESS_DIRS.includes(planned) || LOCK_NAMES.includes(planned)
+    ? 'harness'
+    : fastLanePathClass(path.endsWith('/') ? `${planned}/` : planned, { planned: true });
+}
+
+// The lane never lands a harness-managed path, so even a coordinator's observable choice is refused for one (DH-1997).
+export function fastLaneHarnessProblem(task, project) {
+  const managed = plannedPaths(task).filter((file) => plannedClass(file, project) === 'harness');
+  return managed.length ? managed.map(harnessReason).join('; ') : null;
+}
+
 export function fastLaneProposal(task, limits, { project, stage, condition, claim, parent, regrill, groomed, hasSelection, checksNone }) {
   if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || parent || regrill || groomed || hasSelection) return null;
   const reasons = [];
@@ -57,16 +74,12 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   if (missing.length) reasons.push(`required fields are empty: ${missing.join(', ')}`);
   if (openQuestions(task).some((q) => q.material)) reasons.push('a material question is open');
 
-  const paths = Array.isArray(task.meta.paths) ? task.meta.paths.filter((file) => file.trim()) : [];
+  const paths = plannedPaths(task);
   if (!paths.length) reasons.push('field paths is empty');
   const files = { source: 0, support: 0 };
   for (const file of paths) {
-    const path = file.replaceAll('\\', '/');
-    const planned = relative(project, resolve(project, path)).replaceAll(sep, '/');
-    const kind = HARNESS_DIRS.includes(planned) || LOCK_NAMES.includes(planned)
-      ? 'harness'
-      : fastLanePathClass(path.endsWith('/') ? `${planned}/` : planned, { planned: true });
-    if (kind === 'harness') reasons.push(`planned path is harness-managed: ${file}`);
+    const kind = plannedClass(file, project);
+    if (kind === 'harness') reasons.push(harnessReason(file));
     else files[kind]++;
     if (SENSITIVE_PATH.test(file)) reasons.push(`planned path names a sensitive area: ${file}`);
   }

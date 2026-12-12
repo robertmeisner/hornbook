@@ -750,6 +750,14 @@ function branchMismatches(model, t) {
 }
 const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configured default is ${m.configured}. If genuinely wrong, have the PO or delegate use scope-change --regrill, change and save the task, run grooming and obtain READY approval again.`;
 
+function ideaTitle(text) {
+  if (text.length <= 80) return text;
+  const sentenceEnd = text.search(/[.!?] /) + 1;
+  if (sentenceEnd >= 20 && sentenceEnd <= 120) return text.slice(0, sentenceEnd);
+  const space = text.lastIndexOf(' ', 77);
+  return text.slice(0, space < 0 ? 77 : space) + '...';
+}
+
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }. Its four roles are the project's role
 // defaults, as `new` gives them, because hb pump acts only on a task whose coordinator or PO is its actor.
 function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask }) {
@@ -2155,9 +2163,8 @@ const commands = {
       const { source } = e;
       let dup = duplicate(model, source);
       if (!dup) {
-        // The title as hb task lesson makes it.
         const words = breakOpeners(scrub(e.title).replace(/\s+/g, ' ').trim());
-        const title = words.length > 80 ? `${words.slice(0, 77)}...` : words;
+        const title = ideaTitle(words);
         const text = breakOpeners(scrub(e.body).replace(/\r\n?/g, '\n'));
         const description = [INTAKE_DATA_LINE, '', sourceLine(source), '', ...text.slice(0, INTAKE_BODY).split('\n').map((l) => `> ${l}`),
           ...(text.length > INTAKE_BODY ? [`(cut at ${INTAKE_BODY} characters; the full text is at the source)`] : [])].join('\n');
@@ -2187,7 +2194,7 @@ const commands = {
     if (opts.answers && !opts.task) throw new Error('usage: lesson <text> --task ID --answers <finding ref> --as <po>');
     if (!opts.task) {
       const res = write(opts, actor, (model) => {
-        const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'], sourceTask: opts.sourceTask });
+        const { id, change } = newIdea(model, { title: ideaTitle(text), description: text, labels: ['improvement'], sourceTask: opts.sourceTask });
         return { message: `Lesson ${id}`, result: id, changes: [change] };
       });
       return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);

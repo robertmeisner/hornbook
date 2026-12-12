@@ -11,6 +11,7 @@ import { errorView, listArgs } from './ui-backlog.mjs';
 import { MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
+import { hasOpenLanding } from './ui-own-runs.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
 import { flowFacts, flowLines } from './flow-pace.mjs';
@@ -198,7 +199,7 @@ function summaryRow(p, run) {
   const view = (name) => `/p/${encodeURIComponent(p.key)}/${name}`;
   const cell = (href, value) => `<td class="ov-num"><a href="${href}">${value}</a></td>`;
   const runs = (n) => (run.unknown ? MISSING : n);
-  return `<tr${keyOf('project', p.key)}><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), runs(run.running))}${cell(view('workflows'), runs(run.paused))}${cell('#done', p.done?.length ?? 0)}</tr>`;
+  return `<tr${keyOf('project', p.key)}><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), runs(run.running + (hasOpenLanding(p) ? 1 : 0)))}${cell(view('workflows'), runs(run.paused))}${cell('#done', p.done?.length ?? 0)}</tr>`;
 }
 
 // DH-1470: an empty panel is its heading and one line beside it.

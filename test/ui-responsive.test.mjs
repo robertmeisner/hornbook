@@ -56,6 +56,9 @@ test('narrow shell: a menu button before the navigation opens the sidebar conten
   assert.ok(button.index < body && body < html.indexOf('<nav class="sections"'), 'the button comes before the navigation, which it controls');
   for (const part of ['<div class="menu">', '<footer class="side-foot">']) assert.ok(html.indexOf(part) > body, `${part} is in the folded content`);
   const css = styleOf(html);
+  const ground = 'background:linear-gradient(var(--glass),var(--glass)),var(--bg)';
+  assert.ok(/\.side-foot\{([^}]*)\}/.exec(css)[1].includes(ground));
+  assert.ok(/\.side-body\{([^}]*)\}/.exec(narrow(css))[1].includes(ground), 'the phone menu matches its opaque footer');
   const small = narrow(css);
   assert.match(small, /(?:^|[}\n])\.side-body\{display:none[;}]/, 'a narrow window hides the sidebar content');
   assert.match(small, /\.sidebar\.open \.side-body\{display:flex[;}]/, 'and shows it once the menu is opened');

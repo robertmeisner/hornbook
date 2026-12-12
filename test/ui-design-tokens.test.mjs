@@ -67,13 +67,24 @@ test('Light and Dark are Chromatic Motion, Green the green one, and each is dist
   assert.ok(!('--band' in light) && !('--band' in dark), 'the band tokens belong to Green alone');
 });
 
-// DH-1999: Dark's tokens as they were before Light was redone; only --hue-turn and --photo-veil are new.
+// DH-1999: Dark's tokens as they were before Light was redone; only --hue-turn and the photo veils are new.
 const DARK_BEFORE = '--bg:#07060e;--panel:#13111f;--panel-2:#1c1930;--line:#2c2846;--text:#f4f1ff;--muted:#b1aacb;--accent:#c6aaff;--accent-soft:#2a1d52;--badge-bg:#2a1d52;--brand:#ffc2e6;--done:#7cf0c4;--done-bg:#0e2a22;--trouble:#ff8fab;--trouble-text:#ff9db5;--trouble-bg:#3a1224;--warn:#ffc36e;--warn-bg:#33230b;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 10px 28px rgba(0,0,0,.5);--elev-3:0 22px 52px rgba(0,0,0,.6);--dot:#9a92b8;--stage-idea:#8b84a8;--stage-refining:#f59e0b;--stage-ready:#14b8a6;--stage-implementing:#6c6ff2;--stage-review:#a855f7;--stage-verify:#06b6d4;--stage-acceptance:#ec4899;--stage-done:#10b981;--stage-closed:#9ca3af;--ok-step:#0f2620;--ok-step-line:#1f5a45;--bad-step:#2b1220;--glass:rgba(19,17,31,.74);--glass-2:rgba(30,27,52,.72);--glass-line:rgba(255,255,255,.09);--glass-hi:inset 0 1px 0 rgba(255,255,255,.06);--sheen:rgba(255,255,255,.07);--chroma-1:#ff2e88;--chroma-2:#7c5cff;--chroma-3:#22d3ee;--chroma-4:#ffb347;--chroma:linear-gradient(100deg,#ff2e88,#7c5cff 48%,#22d3ee);--chroma-strong:linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490);--chroma-soft:linear-gradient(100deg,rgba(255,46,136,.18),rgba(124,92,255,.18) 50%,rgba(34,211,238,.18));--brand-text:linear-gradient(100deg,#ff7ac0,#c6aaff 50%,#67e8f9);--glow:0 10px 34px rgba(124,92,255,.28);--ca-1:rgba(255,46,136,.45);--ca-2:rgba(34,211,238,.45);--ground:linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12);--aura-opacity:.4;--streak-opacity:.55;--grain-opacity:.09;--photo-opacity:.82';
+
+test('phone title photos use the palette veil', () => {
+  assert.equal(light['--photo-veil-phone'], 'color-mix(in srgb,var(--bg) 64%,transparent)');
+  for (const set of [green, greenDark]) assert.equal(set['--photo-veil-phone'], 'none');
+  assert.match(style, /@media \(max-width:760px\)\{(?:[^{}]*\{[^}]*\})*\.view-photo::after\{background:var\(--photo-veil-phone\)\}/);
+});
+
+test('the Documents note wraps before the bright part of the photo', () => {
+  assert.match(REGISTERED.find((v) => v.id === 'docs').style, /\.docs-left-out\{[^}]*max-width:72ch[;}]/);
+});
 
 test('Dark keeps every colour, and each palette sets how far the backdrop hue turns and how the title photo is veiled', () => {
   const before = Object.fromEntries(DARK_BEFORE.split(';').map((d) => [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1)]));
-  const { '--hue-turn': turn, '--photo-veil': veil, ...rest } = darkChosen;
+  const { '--hue-turn': turn, '--photo-veil': veil, '--photo-veil-phone': phone, ...rest } = darkChosen;
   assert.deepEqual(rest, before, 'every other Dark token keeps its value');
+  assert.equal(phone, 'color-mix(in srgb,var(--bg) 50%,transparent)');
   assert.equal(turn, '1', 'Dark turns the backdrop hue in full');
   assert.equal(veil, 'linear-gradient(100deg,color-mix(in srgb,var(--bg) 72%,transparent),transparent 58%)', "Dark's veil is the earlier scrim");
   assert.equal(light['--hue-turn'], '.15', 'Light turns the backdrop hue a little');

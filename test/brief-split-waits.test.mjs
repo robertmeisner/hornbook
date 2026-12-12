@@ -44,3 +44,9 @@ test('a paused task is not listed for its split', () => {
   task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: COORD });
   assert.deepEqual(decisions(project).filter((d) => d.kind === 'split'), []);
 });
+
+test('a groom that failed is no split decision, though its last round left drafts (DH-1948)', () => {
+  const { project } = setup(1);
+  groomRun(project, { status: 'failed', verdict: 'blocked' });
+  assert.deepEqual(decisions(project).filter((d) => d.task === 'DH-1' && d.kind === 'split'), []);
+});

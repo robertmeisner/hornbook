@@ -13,8 +13,9 @@ const gateSplitHash = (dir, names) => sha256(names.map((f) => `${f}\0${hash32(fs
 
 let seq = 0;
 // A settled groom run of task `id` at its current version: the artifacts with `drafts` split drafts in round 1, a launch
-// line and a settled line in runs.jsonl, and the run's draft and grill node receipts.
-export function groomRun(project, { drafts = 2, id = 'DH-1' } = {}) {
+// line and a settled line in runs.jsonl, and the run's draft and grill node receipts. `status` and `verdict` are the run
+// record's, the verdict also the settled line's (DH-1948).
+export function groomRun(project, { drafts = 2, id = 'DH-1', status = 'completed', verdict = 'passed' } = {}) {
   const run = `0000000${++seq}-1111-2222-3333-444444444444`;
   const artifacts = tmp();
   const round = path.join(artifacts, 'rounds', '1');
@@ -30,7 +31,7 @@ export function groomRun(project, { drafts = 2, id = 'DH-1' } = {}) {
   for (const reviewer of ['grill-structure', 'grill-risk']) writeJsonFile(round, `${reviewer}.json`, { node: reviewer, round: 1, version, findings: [] });
   writeJsonFile(artifacts, 'task.json', { id, version });
   writeJsonFile(artifacts, 'run-record.json', {
-    run, workflow: 'hornbook-groom', status: 'completed', verdict: 'passed', problems: [], artifacts,
+    run, workflow: 'hornbook-groom', status, verdict, problems: [], artifacts,
     outputs: {
       'check-proposal-r1': `round 1: proposal version ${version} sha256 ${hash32(fs.readFileSync(path.join(round, 'proposal.md')))}${drafts ? `\nround 1: split ${drafts} sha256 ${gateSplitHash(split, names)}` : ''}`,
       'save-grills-r1': ['grill-structure', 'grill-risk'].map((r) => `${r} round 1 sha256 ${hash32(fs.readFileSync(path.join(round, `${r}.json`)))}`).join('\n'),
@@ -39,7 +40,7 @@ export function groomRun(project, { drafts = 2, id = 'DH-1' } = {}) {
   });
   const runs = statePath(project, 'runs.jsonl');
   fs.appendFileSync(runs, `${JSON.stringify({ launch: true, run, workflow: 'hornbook-groom', task: id, at: '2026-12-01T00:00:00Z' })}\n`);
-  fs.appendFileSync(runs, `${JSON.stringify({ run, workflow: 'hornbook-groom', verdict: 'passed', artifacts, at: '2026-12-01T00:01:00Z' })}\n`);
+  fs.appendFileSync(runs, `${JSON.stringify({ run, workflow: 'hornbook-groom', verdict, artifacts, at: '2026-12-01T00:01:00Z' })}\n`);
   const actor = (node) => ({ id: `archon:${run}:${node}`, kind: 'workflow-node', host: 'stub', model: 'stub', session: `${run}:${node}` });
   const receipts = [
     { task: id, type: 'draft', run, node: 'draft-r1', role: 'drafter', taskVersion: version, actor: actor('draft-r1') },

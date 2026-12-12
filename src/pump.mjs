@@ -1430,10 +1430,12 @@ export const pumpLaneSetting = (project) => readProjectManifest(project)?.pump?.
 export const pumpReleaseOn = (project, own = ownCheckout) => (own(project) || !sourceCheckout(project)) && readProjectManifest(project)?.pump?.release === true;
 
 // Brings the checkout's integration branch up to origin's, fast-forward only, as hb release requires; a HEAD on another
-// branch is left for the release's own preflight to refuse. Throws git's output.
+// branch is left for the release's own preflight to refuse. Throws git's output. It merges the branch by name, not
+// FETCH_HEAD, which another command's fetch in this checkout rewrites between the two calls (DH-1992).
 export function syncIntegration(project, branch) {
   if (git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD').stdout.trim() !== branch) return;
-  for (const args of [['fetch', '--quiet', 'origin', branch], ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']]) {
+  const tracking = `refs/remotes/origin/${branch}`;
+  for (const args of [['fetch', '--quiet', 'origin', `+refs/heads/${branch}:${tracking}`], ['merge', '--ff-only', '--quiet', tracking]]) {
     const r = git(project, ...args);
     if (!r.ok) throw new Error(`git ${args.join(' ')}: ${(r.stderr || r.stdout).trim().slice(-600)}`);
   }

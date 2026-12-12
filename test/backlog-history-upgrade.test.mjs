@@ -144,3 +144,57 @@ test('a task list that cannot be read stops a candidate with the same reader fil
   assert.equal(readActive(p).release, first.release);
   assert.deepEqual(files.map((f) => fs.readFileSync(f)), before);
 });
+
+// DH-2004: the comparison gives the active reader the answers kept on disk, and the candidate too while its code that asks
+// git (asker in lib/state.mjs, lib/patch-id.mjs) is the active one's; a candidate that changes that code asks git itself.
+// A project whose DH-1 is DONE and whose answers a status read has just kept.
+async function finished() {
+  const { advance, makeReady } = await import('./backlog-helpers.mjs');
+  const p = project();
+  use(p, reader(path.join(tmp(), 'ledger.log'), {}, p));
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'claude:coord');
+  makeReady(p, 'DH-1');
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p, 'DH-1', 'DONE');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
+  return p;
+}
+// A source edit that fails when its text is not there, so a candidate never silently equals the active reader.
+const swap = (from, to) => (s) => { assert.ok(s.includes(from), `missing: ${from}`); return s.replace(from, to); };
+// The `git patch-id` and `git merge-base` processes started in p while fn runs.
+async function gitAsks(p, fn) {
+  const cp = await import('node:child_process');
+  const { syncBuiltins } = await import('./runtime-fakes.cjs');
+  const asked = [];
+  const original = cp.default.spawnSync;
+  cp.default.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && options?.cwd === p && ['patch-id', 'merge-base'].includes(args?.[0])) asked.push(args.join(' '));
+    return original.call(this, command, args, options);
+  };
+  syncBuiltins();
+  try { return { result: await fn(), asked }; } finally { cp.default.spawnSync = original; syncBuiltins(); }
+}
+
+test('a candidate that changes another function of lib/state.mjs starts no patch-id or merge-base for a kept answer', async () => {
+  const p = await finished();
+  use(p, reader(path.join(tmp(), 'ledger.log'), { state: swap('  const s = hb ?? {};\n', '  const s = hb || {};\n') }, p));
+  const { result, asked } = await gitAsks(p, () => upgrade(p, { validate }));
+  assert.equal(result.activated, true);
+  assert.deepEqual(asked, [], 'every patch-id and merge-base answer is kept');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
+});
+
+test('a candidate whose asker or patch-id.mjs answers wrong is refused although the right answers are kept', async () => {
+  const p = await finished();
+  const refused = /backlog task DH-1: active stage DONE, candidate stage (?!DONE)\w+/;
+  use(p, reader(path.join(tmp(), 'ledger.log'), { state: swap('return { value: res.ok, keep: res.status', 'return { value: !res.ok, keep: res.status') }, p));
+  await assert.rejects(upgrade(p, { validate }), refused);
+  const dir = reader(path.join(tmp(), 'ledger.log'), {}, p);
+  const file = path.join(dir, 'lib/patch-id.mjs');
+  fs.writeFileSync(file, swap("value: res.stdout.split(' ')[0] || 'empty'", 'value: b')(fs.readFileSync(file, 'utf8')));
+  use(p, dir);
+  await assert.rejects(upgrade(p, { validate }), refused);
+});

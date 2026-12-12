@@ -2525,15 +2525,22 @@ function cardEffort(shown) {
   return level;
 }
 
-// The effort a task's hornbook-task run applies, and where it came from: the card's level when it names one, else the
-// release's manifest level.
-function runEffort(release, task, level) {
-  return level ? { level, source: `task ${task}` } : { level: release?.archon?.effort ?? null, source: 'manifest' };
+function workflowEffort(text, release) {
+  return parseNodes(text).lines.map((line) => line.match(/^effort:\s*(\S+)/)).find(Boolean)?.[1] ?? release.archon?.effort;
+}
+
+function runEffort(project, release, selection, task, level) {
+  if (level) return { level, source: `task ${task}` };
+  if (selection) {
+    const text = variantText(releasePath(project, release.id), selection.id, selection.workflow);
+    return { level: workflowEffort(text, release), source: `profile ${selection.id}` };
+  }
+  return { level: release?.archon?.effort ?? null, source: 'manifest' };
 }
 const effortLine = ({ level, source }) => `effort: ${level} (${source})`;
 
 // The release's rendered hornbook-task YAML with one run's effort: the top-level effort and every AI step whose value is the
-// release's archon.effort carry `to`, while a step a model mapping or an effort hint gave another effort keeps it. Only the
+// workflow's own effort carry `to`, while a step a model mapping or an effort hint gave another effort keeps it. Only the
 // replaced effort values change.
 export function rewriteEffort(text, { from, to }) {
   const { lines, nodes } = parseNodes(text);
@@ -2554,7 +2561,7 @@ export function rewriteEffort(text, { from, to }) {
 export function writeWorkflowSource(project, release, workflow, { level = null, profile = null } = {}) {
   const releaseDir = releasePath(project, release.id);
   const text = profile ? variantText(releaseDir, profile, workflow) : fs.readFileSync(workflowFile(releaseDir, workflow), 'utf8');
-  const from = parseNodes(text).lines.map((line) => line.match(/^effort:\s*(\S+)/)).find(Boolean)?.[1] ?? release.archon?.effort;
+  const from = workflowEffort(text, release);
   const composed = level ? rewriteEffort(text, { from, to: level }) : text;
   const dir = profile ? writeProfileWorkflowSource(releaseDir, workflow, composed) : fs.mkdtempSync(path.join(os.tmpdir(), 'hb-workflow-source-'));
   try {
@@ -2751,7 +2758,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       // The read-only report changes nothing, so a stale task branch is reported, never refreshed here (DH-1182).
       const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false, profile });
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
-      if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(release, task, checked.effortCard)));
+      if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(project, release, selection, task, checked.effortCard)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
@@ -3056,8 +3063,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   release = activeRelease(project);
   plain = archonEnv(release);
   checkStepRelease(release.id);
-  // The effort this task's implementation run applies: the card's level, else the release's manifest level.
-  const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
+  const effort = kind === 'hornbook-task' && task ? runEffort(project, release, selection, task, pre.effortCard) : null;
   // The provider profile this fresh run selected, and the model facts of its compiled variant: the run's keys, routing,
   // charge mode and steps are judged for the variant it will actually run, not the conventional render (DH-1170).
   const archonForRun = selection ? { ...release.archon, models: selection.profile.models, modelSource: null } : release.archon;
@@ -3129,9 +3135,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
   // that owns the run. It is written once every other refusal passed, after the branch and base.
   let runProfile = null;
-  if (selection || (effort && effort.source !== 'manifest')) {
+  const override = effort && pre.effortCard;
+  if (selection || override) {
     const written = writeWorkflowSource(project, release, workflow, {
-      level: effort && effort.source !== 'manifest' ? effort.level : null, profile: selection?.id ?? null,
+      level: override, profile: selection?.id ?? null,
     });
     workflowSourceDir = written.dir;
     where.push('--workflow-source', workflowSourceDir);

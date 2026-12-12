@@ -6,6 +6,12 @@
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs"] }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "if": "Bash(*find *)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/disk-search.mjs"] }
+        ]
       }
     ]
   }

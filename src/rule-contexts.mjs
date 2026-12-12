@@ -188,7 +188,7 @@ export function ruleContexts(f) {
   const ponytailCodex = Object.values(f.release?.skills ?? {}).some((s) => s.component === 'ponytail' && s.surfaces?.includes('codex'));
   return [
     { rule: 'policy', claudeSession: claudePlugin(f, 'hb-core', 'advisory', 'the hb-core session hook adds the policy text, which a model may ignore'), codexSession: codexPolicy(f), ...step('policy') },
-    guard('read-guard', 'refuses an unbounded read of a large file'),
+    guard('read-guard', 'refuses an unbounded read of a large file and a find of the whole disk'),
     {
       rule: 'ponytail',
       claudeSession: claudePlugin(f, 'ponytail', 'advisory', "Ponytail's lean-code guidance is loaded; its hooks are not checked"),

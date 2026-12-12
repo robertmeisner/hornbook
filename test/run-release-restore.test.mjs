@@ -30,7 +30,7 @@ function fixture(name, onBranch) {
     write(`.hornbook/releases/${ID}/bin/run.sh`, '#!/bin/sh\n', 0o755);
     fs.rmSync(path.join(folder, 'release.json'), { force: true });
     write(`.hornbook/releases/${ID}/release.json`, JSON.stringify({ id: ID, content: treeHash(folder), skills: {}, gates: {} }));
-    write('.hornbook/ledger.json', JSON.stringify({ release: ID, files: { '.hornbook/bin/task.mjs': hashFile(path.join(folder, 'bin/task.mjs')) } }));
+    write('.hornbook/ledger.json', JSON.stringify({ release: ID, files: Object.fromEntries(['task.mjs', 'run.sh'].map((f) => [`.hornbook/bin/${f}`, hashFile(path.join(folder, 'bin', f))])) }));
     git('add', '-f', '.hornbook/ledger.json', `.hornbook/releases/${ID}`);
   };
   git('init', '-q', '-b', 'main');

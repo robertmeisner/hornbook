@@ -132,13 +132,27 @@ node scripts/export-public-candidate.mjs verify ../hornbook-candidate <manifest-
 
 The export command resolves the explicitly named commit once and reads its Git objects, ignoring working-tree edits, untracked files, Git replacement objects and `export-ignore` attributes. Its destination must not exist, and its parent must already exist. It creates `tree/` for the committed contents and `manifest.json` beside it, avoiding collisions with tracked names. An I/O failure can leave an incomplete owned destination; verification must pass before that copy is used.
 
-Every tracked entry is exported except the exact path `docs/costs.md`, the protected development cost report. The manifest inventories that exclusion and whether the path was present without reading its blob. The export does not access or change the working cost report. Git metadata and the separate backlog ledger are outside the committed-tree input. Tracked `tasks/`, `.hornbook/` and other files remain included; this helper performs no privacy scan or cleanup.
+Every tracked entry is exported except the exact path `docs/costs.md`, the protected development cost report. The manifest inventories that exclusion and whether the path was present without reading its blob. The export does not access or change the working cost report. Git metadata and the separate backlog ledger are outside the committed-tree input. Tracked `tasks/`, `.hornbook/` and other files remain included; this helper performs no privacy scan or cleanup (the scan below finds such material).
 
 The manifest contains the resolved source commit and each exported path, Git mode and SHA-256 content hash in a deterministic order, with no timestamp or destination path. Repeated exports of the same commit have identical contents and manifests. Preserve the printed `manifestSha256` separately: verification requires that original digest, checks the manifest and exact file and directory inventory, hashes regular-file bytes and link targets, and checks executable Git modes. It does not follow candidate symlinks.
 
 Relative symlinks must resolve within the exported tree to an included file or directory. Absolute links, escapes, cycles, excessive chains and missing or excluded targets are refused before the destination is created. Committed empty subtrees, gitlinks/submodules and unsupported modes or pathname encodings are refused rather than fetched or silently omitted. Supported paths are UTF-8 relative paths without backslashes, colons or Git metadata components. No new external data is fetched.
 
 A verified export is still a local review candidate. Privacy cleanup, independent review of the exact final manifest-bound candidate, and the owner's publication authorization remain pending. Export success does not establish that this source repository or its candidate is publication-clean.
+
+### Scanning for private material
+
+```sh
+node scripts/scan-private-material.mjs [--list <file>] [--exclude <prefix>]... <path>...
+```
+
+The scan (DH-1955) reads the named files and every file under each named folder (only the tracked files when the folder is the root of a Git checkout), skips each path that starts with an `--exclude` prefix, and never opens the exact path `docs/costs.md`. It reports three categories:
+
+- `home-path`: an absolute path into a person's home folder on Linux (`home`), macOS (`Users`) or Windows (the drive's `Users` folder), also with escaped backslashes. Placeholder names (`<name>` in angle brackets, alice, bob, carol, me, u, x, someone, tester, user, you, and names starting `a-person`), the sandbox users bench, codex and ok, `~/` and relative paths such as `$T/home/xdg` are no match.
+- `email`: an address whose domain ends in a label of letters, outside example.com, example.org, example.net, users.noreply.github.com and domains ending `.invalid` or `.test`. SSH remotes (`git@host:`), the user part of a URL such as an `ssh://` remote, dotless plugin ids and version pins (`pkg@1.2.3`) are no match.
+- `term`: a whole-word, case-insensitive match of a line of the `--list` file. Keep that file outside the repository: it holds this machine's user names and private e-mail domains, which must never be committed.
+
+Each match prints as `<path>:<line>: <category>`, followed by one count line; the matched text is never printed, in output or in errors. Binary files are skipped and counted. The scan exits 1 when anything matched, 0 when nothing did and 2 on an error such as a missing path or an unreadable list. The source checkout is scanned with `--exclude .hornbook --exclude .claude --exclude .agents --exclude .archon` for the generated folders; `hornbook.json` (this machine's account folders, which the profile check needs as absolute paths) and `test/fixtures/probe/jev-acceptance.json` (hash-pinned to a recorded answer) are kept and excluded as well. Scanning the exported candidate's `tree/` with the private list, without those excludes, is the coordinator's step before any publication decision.
 
 ## Building a Bun-compiled hb
 

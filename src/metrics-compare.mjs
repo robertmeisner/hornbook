@@ -8,11 +8,12 @@ import {
   DAY, DATE_LIMIT, NS_PER_MS, bucketKey, cells, iso, metricCatalogue, readMetricSources, representable, timestamp,
 } from './metrics.mjs';
 import { cohortSummary, cohortWindow, observedKind } from './metrics-cohorts.mjs';
+import { LATER_FIX_MEASURES } from './metrics-later-fixes.mjs';
 import { bareFileName } from './util.mjs';
 
 const DEFAULT_DAYS = 7n;
 // Rows replayed from the backlog ledger have their own first observation; every other row uses the run journal's.
-const LEDGER_ROWS = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns']);
+const LEDGER_ROWS = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns', ...LATER_FIX_MEASURES]);
 const ledgerRow = (id) => id.startsWith('flow.') || LEDGER_ROWS.has(id);
 const textLabel = (value) => String(value).replace(/[\\|\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0).toString(16)}}`);
 

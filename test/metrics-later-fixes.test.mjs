@@ -79,5 +79,8 @@ test('AC5: later fixes per cohort, at and after acceptance, with the median days
   // Nothing pooled: every row of both measures names a cohort, and none names two.
   for (const r of rows.filter((x) => x.measureId.startsWith('quality.later_fix'))) assert.ok([FRONTIER, LIGHT, 'none'].includes(r.cohort), `${r.measureId} names one cohort`);
   assert.equal(report.measures['quality.later_fixes'].observed, 'task');
-  assert.match(formatMetrics(report), /quality\.later_fixes/);
+  // The text table tells the two found rows apart and counts both measures over tasks.
+  const text = formatMetrics(report);
+  for (const found of ['at', 'after']) assert.match(text, new RegExp(`quality\\.later_fixes \\| Found, Size \\| ${found} acceptance, S \\|`));
+  assert.match(text, /quality\.later_fix_days \| Total, Size \| all tasks, S \|/);
 });

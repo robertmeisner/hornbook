@@ -448,7 +448,7 @@ function withContents(html) {
 export const DOCS_STYLE = `
 .docs-search{display:flex;gap:8px;margin:0 0 20px;max-width:640px}
 .docs-search input{flex:1;min-width:0}
-.docs-left-out{margin:0 0 18px;color:var(--muted);font-size:var(--text-sm)}
+.docs-left-out{max-width:72ch;margin:0 0 18px;color:var(--muted);font-size:var(--text-sm)}
 .docs-group{max-width:1200px;margin:0 0 16px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);overflow:hidden}
 .docs-group h2{position:relative;margin:0;padding:10px 18px;background:var(--glass-2);border-bottom:1px solid var(--glass-line);font-size:var(--text-xs);font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .docs-group h2::after{content:"";position:absolute;left:18px;bottom:-1px;width:36px;height:2px;border-radius:var(--radius-sm);background:var(--chroma)}

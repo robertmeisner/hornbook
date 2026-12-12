@@ -9,6 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before, describe } from 'node:test';
 import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { MIN, T0, runObject } from './ui-workflow-helpers.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
@@ -58,6 +59,35 @@ function lastBubble(theme) {
   });
 }
 
+// DH-1983: the page's short timers (under a second) are held until the test fires them, so the rest before a pointed
+// bubble opens or closes passes without waiting on the clock; longer timers run as usual.
+const HELD_TIMERS = `(() => {
+  const real = setTimeout, clear = clearTimeout, held = new Map();
+  let n = 0;
+  window.setTimeout = (fn, ms, ...a) => (ms >= 1000 ? real(fn, ms, ...a) : (held.set(--n, () => fn(...a)), n));
+  window.clearTimeout = (id) => (held.has(id) ? held.delete(id) : clear(id));
+  window.fireTimers = () => { const due = [...held.values()]; held.clear(); for (const f of due) f(); };
+})();`;
+
+// Runs in the drawn page: the centre of the second step's dot, scrolled to the window's middle, and a point away from
+// every step and bubble.
+function spots() {
+  const dot = document.querySelectorAll('.ov-tip > summary')[1];
+  dot.scrollIntoView({ block: 'center' });
+  const r = dot.getBoundingClientRect(), away = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top - 80) };
+  return { dot: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }, away, awayClear: !document.elementFromPoint(away.x, away.y)?.closest('.ov-tip') };
+}
+
+// Runs in the drawn page: fires the held timers, waits two frames and returns whether the second step's bubble is open
+// and drawn, and how many bubbles are open.
+function tipState() {
+  window.fireTimers();
+  return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => {
+    const tips = [...document.querySelectorAll('.ov-tip')], box = tips[1].querySelector('.ov-tip-box'), b = box.getBoundingClientRect();
+    return { open: tips[1].open, shown: box.checkVisibility() && b.width > 0 && b.height > 0, opened: tips.filter((d) => d.open).length };
+  });
+}
+
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 let browser = null;
@@ -80,5 +110,31 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
       if (seen.covered.length) failures.push(`${width} ${theme}: ${seen.covered.length} points covered, first ${seen.covered[0]}`);
     }
     assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
+  });
+
+  test('resting the mouse on a step shows its bubble, leaving hides it, and after a click it stays open', async () => {
+    if (lookup.error) throw lookup.error;
+    const url = await overviewFile();
+    const features = [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }];
+    const seen = await withPage(browser, url, { width: 1440, features, preload: HELD_TIMERS }, async ({ sessionId, evaluate }) => {
+      const at = await evaluate(`(${spots})()`);
+      const mouse = (type, p, extra = {}) => browser.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, ...extra }, sessionId);
+      const state = () => evaluate(`(${tipState})()`);
+      const out = { awayClear: at.awayClear };
+      await mouse('mouseMoved', at.dot);
+      out.pointed = await state();
+      await mouse('mouseMoved', at.away);
+      out.left = await state();
+      await mouse('mouseMoved', at.dot);
+      await state();
+      for (const type of ['mousePressed', 'mouseReleased']) await mouse(type, at.dot, { button: 'left', clickCount: 1 });
+      await mouse('mouseMoved', at.away);
+      out.clicked = await state();
+      return out;
+    });
+    assert.ok(seen.awayClear, 'the point the mouse leaves to is away from every step');
+    assert.deepEqual(seen.pointed, { open: true, shown: true, opened: 1 }, 'resting on the dot shows its bubble, and only that one');
+    assert.deepEqual(seen.left, { open: false, shown: false, opened: 0 }, 'leaving the dot hides it');
+    assert.deepEqual(seen.clicked, { open: true, shown: true, opened: 1 }, 'a click keeps it open with the mouse away');
   });
 });

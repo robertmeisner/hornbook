@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 import { advance, makeReady, setup, sharedSnapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { EventEmitter, MIN, T0, box, definition, eventsFor, install, iso, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
@@ -652,4 +654,13 @@ test('when Archon\'s run list cannot be read, Running and Paused show the unknow
   const missing = '<span class="gap">missing</span>';
   assert.deepEqual(runCells(body), [['/p/shop/workflows', missing], ['/p/shop/workflows', missing]], 'the unknown placeholder the rate and cost use, never 0');
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');
+});
+
+test('All projects counts an open landing in Running with no runs', async () => {
+  const shop = inProcess('shop');
+  shop.project.dir = fs.mkdtempSync(path.join(TEST_TMP, 'overview-lane-'));
+  writeJson(statePath(shop.project.dir, 'integration/lane', 'current.json'), {
+    id: 'lane-1', integration: 'main', at: iso(T0), steps: [{ task: 'DH-1', merge: 'a1' }],
+  });
+  assert.deepEqual(summaryOf(await shop.render(true))[0][2], ['/p/shop/workflows', '1']);
 });

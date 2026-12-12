@@ -553,8 +553,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!land) return false;
     if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
     if (busy(id)) return 'a run of it is running';
-    let s, roles, drafts;
-    try { s = io.status(id); roles = io.roles(id); drafts = io.splitDrafts?.(id, roles.version); } catch (e) { return `it could not be read: ${String(e.message).slice(0, 200)}`; }
+    let s, roles, drafts, accepted;
+    try { s = io.status(id); roles = io.roles(id); drafts = io.splitDrafts?.(id, roles.version); accepted = io.acceptedBlockers?.(id, roles.version) ?? []; } catch (e) { return `it could not be read: ${String(e.message).slice(0, 200)}`; }
     if (['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'].includes(s?.stage)) return null;
     const reasons = s?.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     if (s?.stage !== 'REFINING' || s.condition || reasons.length !== 1 || reasons[0] !== 'no PO approval for the current version') return `its READY gate needs more: ${reasons.join('; ') || s?.stage}`;
@@ -562,6 +562,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (s.fastLane) return 'it is on the fast lane';
     if (roles?.material) return `it has ${roles.material} open material question(s)`;
     if (drafts) return `its last groom left ${drafts.count} split drafts`;
+    // An accepted finding is a fault the text still holds until a new version or a later groom round (DH-1971).
+    if (accepted.length) return `its counted adjudication accepted the blocker finding${accepted.length === 1 ? '' : 's'} ${accepted.map((f) => `${f.receipt}#${f.finding}`).join(', ')}, which no new version or groom has addressed; groom ${id} again (hb run hornbook-groom --task ${id} --as <coordinator>) or approve READY by hand`;
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
     const channel = `approved by hb pump --land under the ledger setting pumpConfirm: the READY gate of ${id} missed only the PO approval of version ${roles.version}; READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
     try { io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
@@ -1606,6 +1608,27 @@ export function projectIo(project, actor) {
         return JSON.parse(r.stdout);
       });
       return lastGroomSplit(drafts, id, version, statePath(project, 'runs.jsonl'));
+    },
+    // DH-1971: the blocker findings the last counted task adjudication accepted, as { receipt, finding }, while it weighed
+    // `version` (or names none) and no grill or task recheck came after it; [] otherwise.
+    acceptedBlockers(id, version) {
+      const { ledger, history } = taskScript(project, ['history', '--task', id, '--no-fetch', '--json']);
+      const cache = new Map();
+      const read = (receipt) => {
+        if (!cache.has(receipt)) {
+          const r = git(project, 'show', `${ledger}:${receipt}`);
+          if (!r.ok) throw new Error(`cannot read the receipt ${receipt} of ${id}`);
+          cache.set(receipt, JSON.parse(r.stdout));
+        }
+        return cache.get(receipt);
+      };
+      const at = history.findLastIndex((h) => h.type === 'adjudication' && h.counted !== false && read(h.receipt).subject === 'task');
+      if (at < 0) return [];
+      const adjudication = read(history[at].receipt);
+      if (adjudication.taskVersion && adjudication.taskVersion !== version) return [];
+      if (history.slice(at + 1).some((h) => h.type === 'grill' || (h.type === 'recheck' && read(h.receipt).subject === 'task'))) return [];
+      return adjudication.dispositions.filter((d) => d.disposition === 'accepted'
+        && (read(d.receipt).findings ?? []).some((f) => f.id === d.finding && f.severity === 'blocker')).map((d) => ({ receipt: d.receipt, finding: d.finding }));
     },
     verifying: () => taskScript(project, ['list', '--status', 'VERIFY', '--no-fetch', '--json']).tasks,
     conflicts: () => closedLaneConflicts(project),

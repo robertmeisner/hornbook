@@ -20,7 +20,8 @@ export function draftNames(dir) {
 // The split drafts a task's last groom left at its current version, as { run, count }, or null when there are none or a
 // record cannot be read: the latest node draft receipt at that version names the run, whose settled runs.jsonl line
 // (found as hb task split finds it) gives the artifacts; the run must have groomed this task, not the parent of a child
-// split from it, and its last saved round must have settled at that version. `read` gives runs.jsonl's text, so a
+// split from it, its run record must say completed, passed and no problems, as hb task split requires (DH-1948), and
+// its last saved round must have settled at that version. `read` gives runs.jsonl's text, so a
 // caller that asks for many tasks reads the file once.
 export function lastGroomSplit(receipts, id, version, runsFile, read = () => fs.readFileSync(runsFile, 'utf8')) {
   const run = receipts.filter((r) => r.type === 'draft' && r.run && r.node && r.taskVersion === version).at(-1)?.run;
@@ -29,6 +30,8 @@ export function lastGroomSplit(receipts, id, version, runsFile, read = () => fs.
     const line = read().split('\n').filter((l) => l.includes(run)).map(JSON.parse)
       .filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-groom' && r.artifacts).at(-1);
     if (JSON.parse(fs.readFileSync(path.join(line.artifacts, 'task.json'), 'utf8')).id !== id) return null;
+    const record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8'));
+    if (record.status !== 'completed' || record.verdict !== 'passed' || (record.problems ?? []).length) return null;
     const roundsDir = path.join(line.artifacts, 'rounds');
     const n = Math.max(...fs.readdirSync(roundsDir).filter((d) => /^[1-9]\d*$/.test(d) && fs.existsSync(path.join(roundsDir, d, 'round.json'))).map(Number));
     const round = JSON.parse(fs.readFileSync(path.join(roundsDir, String(n), 'round.json'), 'utf8'));

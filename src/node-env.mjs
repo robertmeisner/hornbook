@@ -75,7 +75,7 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
   // A step cannot leave its agent CLI half updated if the step's process tree ends.
   // A Claude step compacts its context at 20 percent of the ~1,000,000-token window Claude Code assumes for Opus 5.5
   // and an unrecognized model ID such as deepseek-flash, about 200,000 tokens, instead of re-reading 300,000-480,000.
-  // The percentage, not CLAUDE_CODE_AUTO_COMPACT_WINDOW, because the pinned Archon 0.18.0 deletes every CLAUDE_CODE_*
+  // The percentage, not CLAUDE_CODE_AUTO_COMPACT_WINDOW, because the pinned Archon 0.19.0 deletes every CLAUDE_CODE_*
   // variable except CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK and CLAUDE_CODE_USE_VERTEX at startup.
   const pct = env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
   return {
@@ -83,6 +83,8 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
     ...(!String(pct ?? '').trim() ? { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '20' } : {}),
   };
 }
+
+export const claudeConfigFiles = (project, archonHomeDir) => [path.join(archonHomeDir, 'config.yaml'), path.join(archonHomeDir, '.env'), path.join(project, '.archon', 'config.yaml'), path.join(project, '.archon', 'config.yml')];
 
 // The Claude Code executable Archon's provider starts before its PATH step: a non-empty CLAUDE_BIN_PATH, then
 // `assistants.claude.claudeBinaryPath` in its config, then <home>/.local/bin/claude. That is the whole 0.17.2 order;

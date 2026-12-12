@@ -123,7 +123,7 @@ The first cold `status` (2.98 s) was faster than the four after it (3.57 to 4.59
 
 ## The first read after a ledger write
 
-This state was measured in an isolated clone, `git clone --shared --branch main /home/user/dev-harness /tmp/hb-dh1505-25UW/clone`, with `maintenance.auto false` and `gc.auto 0`. The clone has its own git common dir, so it has its own cache folder. The worktree's script was run there with `HB_PROJECT=<clone>`, through the same profiler and with the same `--no-fetch` reads of DH-1505. The clone's `refs/remotes/origin/hb/backlog` was set with `git update-ref`:
+This state was measured in an isolated clone, `git clone --shared --branch main ~/dev-harness /tmp/hb-dh1505-25UW/clone`, with `maintenance.auto false` and `gc.auto 0`. The clone has its own git common dir, so it has its own cache folder. The worktree's script was run there with `HB_PROJECT=<clone>`, through the same profiler and with the same `--no-fetch` reads of DH-1505. The clone's `refs/remotes/origin/hb/backlog` was set with `git update-ref`:
 
 1. The ref was set to `2709a19c6778`, the parent of ledger commit `a8d2af147375`, which the shared ledger tip had reached by then. Then one `status` read was run. That read started from an empty cache folder and built the parent's snapshot.
 2. The ref was set to `a8d2af147375`, which is one ledger write later (20,358 receipts).
@@ -230,7 +230,7 @@ Not proposed now, noted for the coordinator: reading the 108.7 MiB snapshot is t
 The driver below ran each block. It is not part of the repository; it lived in `/tmp/hb-dh1505-25UW/measure.mjs`. The copy here leaves out only its console progress line. Usage: `node measure.mjs <label> <folder> <cache dir> <script> <id> <pairs> <out.jsonl> <repo>`, with `<repo>` this worktree. The blocks were run as follows:
 
 - fixture: `<cache dir>` `<fixture>/.git/hb/cache/5152718312f2…`, `<script>` `<fixture>/.harness/bin/task.mjs`, `DH-1`, 5 pairs;
-- this repository: `<cache dir>` `/home/user/dev-harness/.git/hb/cache/5152718312f2…`, `<script>` `components/backlog/task.mjs`, `DH-1505`, 5 pairs;
+- this repository: `<cache dir>` `~/dev-harness/.git/hb/cache/5152718312f2…`, `<script>` `components/backlog/task.mjs`, `DH-1505`, 5 pairs;
 - clone comparison: as for this repository, with `HB_PROJECT=<clone>` set and the clone as `<folder>`, 3 pairs.
 
 The snapshot-miss block used a variant that follows the three steps in [The first read after a ledger write](#the-first-read-after-a-ledger-write).

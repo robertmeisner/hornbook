@@ -85,3 +85,62 @@ test('a reader with a point reader gets it and builds no past snapshot; an older
   use(p, differs);
   await assert.rejects(upgrade(p, { validate }), /backlog task DH-1: active stage \w+, candidate stage DONE/);
 });
+
+// DH-1986: when both releases hold the same bin/lib files, the check reads the list and builds the model once and derives
+// no stage; one changed byte in one lib file brings back the full comparison with both readers.
+const logDerive = (log) => (s) => `import { appendFileSync as logDerive } from 'node:fs';\n${s.replace('export function deriveTask(', 'function deriveTaskOnce(')}
+export function deriveTask(model, id, ...rest) { logDerive(${JSON.stringify(log)}, \`\${import.meta.url} \${id}\\n\`); return deriveTaskOnce(model, id, ...rest); }\n`;
+const touchPolicy = (p, line) => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  manifest.policy = { append: [...(manifest.policy?.append ?? []), line] };
+  writeJson(path.join(p, 'harness.json'), manifest);
+};
+
+test('a candidate with the same reader files derives no stage; one changed byte makes both readers derive every task', async () => {
+  const p = project();
+  const derived = path.join(tmp(), 'derive.log');
+  const dir = reader(path.join(tmp(), 'ledger.log'), { state: logDerive(derived) }, p);
+  use(p, dir);
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  task(p, ['new', 'Another task'], { as: 'claude:coord' });
+  touchPolicy(p, 'A changed policy.');
+  fs.rmSync(derived, { force: true });
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  assert.deepEqual(calls(derived), [], 'the same reader files derive no stage');
+  // One changed byte in one lib file: both readers derive every task.
+  const changed = fs.mkdtempSync(path.join(p, 'reader-'));
+  fs.cpSync(dir, changed, { recursive: true });
+  fs.appendFileSync(path.join(changed, 'lib/names.mjs'), '\n');
+  use(p, changed);
+  fs.rmSync(derived, { force: true });
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  const byReader = new Map();
+  for (const [url, id] of calls(derived).map((line) => line.split(' '))) byReader.set(url, new Set([...(byReader.get(url) ?? []), id]));
+  assert.equal(byReader.size, 2, 'both readers derive');
+  for (const ids of byReader.values()) assert.deepEqual([...ids].sort(), ['DH-1', 'DH-2']);
+});
+
+test('a task list that cannot be read stops a candidate with the same reader files and leaves the files as they were', async () => {
+  const { readActive } = await import('../src/project.mjs');
+  const { lockPath, manifestPath, statePath } = await import('../src/names.mjs');
+  const p = project();
+  use(p, reader(path.join(tmp(), 'ledger.log'), {}, p));
+  const first = await upgrade(p, { validate });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  // A task file no reader can parse, written to the ledger and published.
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(tmp(), 'index') };
+  const plumb = (args, input) => execFileSync('git', args, { cwd: p, encoding: 'utf8', env, input }).trim();
+  plumb(['read-tree', 'refs/heads/hb/backlog']);
+  plumb(['update-index', '--add', '--cacheinfo', `100644,${plumb(['hash-object', '-w', '--stdin'], 'not a task\n')},tasks/broken.md`]);
+  git(p, 'update-ref', 'refs/heads/hb/backlog', plumb(['commit-tree', plumb(['write-tree']), '-p', 'refs/heads/hb/backlog', '-m', 'broken task']));
+  git(p, 'push', '-q', 'origin', 'hb/backlog');
+  touchPolicy(p, 'A changed policy.');
+  const files = [manifestPath(p), lockPath(p), statePath(p, 'active.json')];
+  const before = files.map((f) => fs.readFileSync(f));
+  await assert.rejects(upgrade(p, { validate }), /backlog reader: tasks\/broken\.md: /);
+  assert.equal(readActive(p).release, first.release);
+  assert.deepEqual(files.map((f) => fs.readFileSync(f)), before);
+});

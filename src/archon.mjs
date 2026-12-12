@@ -44,6 +44,8 @@ import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { releaseAnchor } from './host.mjs';
+import { restoreRelease } from './release-restore.mjs';
+import { integrationBranch } from './session.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
@@ -665,8 +667,12 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
   const blocked = (problems) => ({ id, release: null, ledger: null, problems });
   // The named release is checked the same way whether or not it is active: its copy must hash as installed, and the
   // baseline ledger at the run's commit must name it and match its copy. Missing evidence blocks the run.
-  const found = readRelease(project, id);
-  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`]);
+  let found = readRelease(project, id);
+  // A folder another checkout's activation untracked is restored from the integration ref, never from the run's commits
+  // (DH-1957); the copy is then checked as any other. Read again whatever the outcome: a concurrent check may have restored it.
+  const restored = found.missing ? restoreRelease(project, id, () => { const branch = integrationBranch(project); return branch && runRoute(project).ref(branch); }) : null;
+  if (restored) found = readRelease(project, id);
+  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`, ...(restored?.reason ? [restored.reason] : [])]);
   if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
   if (!base) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline; not verified against another release`]);
   if (holds.length) return blocked(holds);

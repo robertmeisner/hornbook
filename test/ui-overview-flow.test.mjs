@@ -39,13 +39,13 @@ const order = (html, marks) => {
   assert.deepEqual([...at].sort((a, b) => a - b), at, `in the order ${marks.join(', ')}`);
 };
 
-test('Flow row: below the stage row, started and landed per day, VERIFY with landing behind starts and the estimate, as flowLines says', async () => {
+test('Flow row: below the stage row, started and landed per day, VERIFY with the last 24 hours and the estimate, as flowLines says', async () => {
   const { html, reads } = await render(busy());
   const lines = flowRow(html);
   assert.deepEqual(lines, flowLines(flowFacts(busy(), OPEN, NOW)));
   assert.match(lines[0], /started 50\/day/);
   assert.match(lines[0], /landed 20\/day/);
-  assert.match(lines[0], /VERIFY 70, landing behind starts/);
+  assert.match(lines[0], /VERIFY 70; last 24 hours: 20 landed, 50 started, landing is behind/);
   assert.match(lines[0], /estimate: about 5 days for 100 open tasks at 20\/day/);
   order(html, ['<section class="panel ov-needs"', '<section class="panel ov-stages"', '<section class="panel ov-flow"', '<section class="panel ov-running"']);
   // One history read pinned to the page's ledger revision, and the page's kept task list; nothing replays the ledger.
@@ -61,7 +61,7 @@ test('Bottleneck: the bottleneck fixture adds DH-1757\'s bottleneck line, and a 
   const kept = flowRow((await render(even())).html);
   assert.deepEqual(kept, flowLines(flowFacts(even(), OPEN, NOW)));
   assert.equal(kept.length, 1);
-  assert.doesNotMatch(kept.join('\n'), /bottleneck|landing behind starts/);
+  assert.doesNotMatch(kept.join('\n'), /bottleneck|last 24 hours|landing is behind|landing behind starts/);
 });
 
 test('Unreadable: a failing history read shows one Flow unavailable line, and Needs you and Running now still render', async () => {

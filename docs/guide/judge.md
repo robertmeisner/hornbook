@@ -10,8 +10,10 @@ writes nothing on the ledger.
 ## The judge
 
 The `hornbook-judge` workflow reads one accepted task. Its evidence step takes the acceptance criteria that name no test
-file (the rule `hb deliver` uses for its acceptance packet) and the change that landed for the task, from the claim
-baseline to the integrated commit of its first landing receipt. A fresh judge that cannot edit anything answers `met`,
+file (the rule `hb deliver` uses for its acceptance packet) and the change its owner first accepted: the range, base to
+head, of the verify receipt that acceptance names, so work returned after acceptance is judged on what was returned and
+not on its repair. `hb task show <id> --json` gives that change as `acceptedChange` (`base`, `head`, `integrated`,
+`verify` and `at`), or null when the task has no acceptance. A fresh judge that cannot edit anything answers `met`,
 `partly met` or `not met` for each criterion, with the evidence it saw, and the run keeps the answers in `answer.json`
 in its artifacts. See [the workflows](../workflows.md) for its steps. One run is started with
 `hb run hornbook-judge --task <id> --as <you>`.
@@ -32,8 +34,8 @@ outcome people already know:
 At most half of the chosen tasks are known flawed, and the newest acceptances come first. An owner rejection is not a
 known outcome: the rejected result was replaced by the one finally accepted.
 
-A task is left out, and named with the reason, when its landed change cannot be read (for example it has no landing
-receipt, recorded with `hb task landing`) or when the judge's own model built it. An AI that judges its own model's work
+A task is left out, and named with the reason, when its accepted change cannot be read (for example it reached DONE with
+no recorded acceptance that names its change, as a migrated task can) or when the judge's own model built it. An AI that judges its own model's work
 tends to favour it, so such a task is judged only with `--same-model`. The builder's model is the model of the
 implementing steps of the task's `hornbook-task` runs; a task whose builder's model cannot be told (no build on record,
 builds on more than one setup, or a release no longer kept) is judged and marked so.

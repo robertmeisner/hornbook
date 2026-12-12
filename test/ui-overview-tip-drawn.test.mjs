@@ -123,6 +123,9 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
       const out = { awayClear: at.awayClear };
       await mouse('mouseMoved', at.dot);
       out.pointed = await state();
+      const box = await evaluate(`(() => { const b = document.querySelectorAll('.ov-tip-box')[1].getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+      await mouse('mouseMoved', box);
+      out.onBox = await state();
       await mouse('mouseMoved', at.away);
       out.left = await state();
       await mouse('mouseMoved', at.dot);
@@ -134,6 +137,7 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
     });
     assert.ok(seen.awayClear, 'the point the mouse leaves to is away from every step');
     assert.deepEqual(seen.pointed, { open: true, shown: true, opened: 1 }, 'resting on the dot shows its bubble, and only that one');
+    assert.deepEqual(seen.onBox, { open: true, shown: true, opened: 1 }, 'moving from the dot onto its bubble keeps it open');
     assert.deepEqual(seen.left, { open: false, shown: false, opened: 0 }, 'leaving the dot hides it');
     assert.deepEqual(seen.clicked, { open: true, shown: true, opened: 1 }, 'a click keeps it open with the mouse away');
   });

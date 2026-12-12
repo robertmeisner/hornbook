@@ -34,7 +34,7 @@ Each palette has one working colour, and a status colour marks only its status.
   over `--drift`, thin light streaks and a film grain (fine repeating gradients, with no image address). Surfaces are glass: `--glass` with a
   `--glass-line` hairline and the `--glass-hi` highlight, inner rows on `--glass-2`; only the sidebar and top bar blur
   what lies behind them, and the sidebar's sticky footer lays its glass tint on the opaque `--bg` without a blur, so no
-  menu entry shows through it (DH-1999). `--chroma` draws lines, bars and progress, `--chroma-strong` fills primary buttons under white
+  menu entry shows through it (DH-1999). At up to 760 px wide, the open menu and sticky run filter labels use the same opaque ground. `--chroma` draws lines, bars and progress, `--chroma-strong` fills primary buttons under white
   text, `--chroma-soft` marks the selected item, `--glow` lifts what is hovered, and the title carries a faint
   chromatic fringe (`--ca-1`, `--ca-2`). Each family of views has a scene (`src/ui-photos.mjs`, by the families
   credits.json names): a free Unsplash photo graded in the chroma, a dark and a light version, behind its title, and a
@@ -317,3 +317,4 @@ styles that use it follow the palette without edits.
 | `--photo-opacity` | `.85` | `.82` | `0` | `0` | strength of the photo behind the title |
 | `--hue-turn` | `.15` | `1` | `0` | `0` | share of each scene's hue, and of the scroll's hue travel, the backdrop turns |
 | `--photo-veil` | `linear-gradient(100deg,color-mix(in srgb,var(--bg) 88%,transparent) 20%,color-mix(in srgb,var(--bg) 55%,transparent) 62%,transparent 88%)` | `linear-gradient(100deg,color-mix(in srgb,var(--bg) 72%,transparent),transparent 58%)` | `none` | `none` | the veil of the ground colour over the photo where the title sits |
+| `--photo-veil-phone` | `color-mix(in srgb,var(--bg) 64%,transparent)` | `color-mix(in srgb,var(--bg) 50%,transparent)` | `none` | `none` | uniform veil over the title photo at widths up to 760 px |

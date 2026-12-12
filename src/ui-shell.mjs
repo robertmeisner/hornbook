@@ -209,7 +209,7 @@ details.more[open]>summary{margin-bottom:var(--space-2)}
 th{overflow-wrap:normal}
 td{overflow-wrap:break-word}
 td .task-link{white-space:nowrap;overflow-wrap:normal}
-h1{font-size:var(--text-xl);line-height:1.2;letter-spacing:-.02em;font-weight:var(--weight-title);margin:0 0 6px;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
+h1{font-size:var(--text-xl);line-height:1.2;letter-spacing:-.02em;font-weight:var(--weight-title);margin:0 0 var(--space-3);text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
 h2{font-size:var(--text-lg);font-weight:var(--weight-strong);letter-spacing:-.005em;margin:0 0 10px}
 h3{font-size:var(--text-md)}
 .badge{display:inline-block;margin-left:var(--space-2);padding:calc(var(--space-1) / 2) var(--space-2);border-radius:var(--radius-pill);background:var(--badge-bg);color:var(--accent);font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:0;vertical-align:middle}
@@ -245,7 +245,7 @@ h3{font-size:var(--text-md)}
 .needs-outcome{font-weight:var(--weight-strong)}
 .needs-why{color:var(--muted);font-size:var(--text-md)}
 .chat-note{margin:14px 0 0;font-size:var(--text-sm);color:var(--muted)}
-.ledger-more{margin:-14px 0 18px;color:var(--muted);font-size:var(--text-xs)}
+.ledger-more{margin:0 0 18px;color:var(--muted);font-size:var(--text-xs)}
 .ledger-more>summary,.fold>summary{cursor:pointer;color:var(--muted)}
 .fold>summary{margin:var(--space-2) 0;font-size:var(--text-sm)}
 .empty{color:var(--muted)}
@@ -336,7 +336,7 @@ h3{font-size:var(--text-md)}
 @media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:var(--panel)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:color-mix(in srgb,var(--bg) 50%,transparent)}.help-inner{padding:16px}.doc{padding:16px}}
 /* DH-1859: Green stays as it was. Each shared rule the Chromatic look restyled gets its earlier values back under Green;
    :where() keeps the specificity of the rule it restores, so a view's own style still wins as before. */
-:where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px;text-shadow:none}
+:where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 var(--space-3);text-shadow:none}
 :where(:root[data-theme=green]) button.control{border-color:var(--accent);background:var(--accent);color:var(--panel);box-shadow:none;transition:none}
 :where(:root[data-theme=green]) button.control:hover{filter:none;box-shadow:none}
 :where(:root[data-theme=green]) .app{position:static;z-index:auto}

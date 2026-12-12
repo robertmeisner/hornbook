@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { countedReceipts, validateReceipt } from '../components/backlog/lib/state.mjs';
 import { releaseAtTime, releaseTimeline } from './metrics-flow.mjs';
+import { laterFixRows, laterFixesCatalogue, unavailableLaterFixRows } from './metrics-later-fixes.mjs';
 import { firstTimeRound } from './runs.mjs';
 import { statePath } from './names.mjs';
 import { readJson } from './util.mjs';
@@ -64,6 +65,7 @@ export const qualityCatalogue = {
     unit: 'executions',
     source: LANE_SOURCE,
   },
+  ...laterFixesCatalogue,
 };
 
 const text = (value) => (typeof value === 'string' && value.trim() ? value : null);
@@ -372,7 +374,7 @@ export function qualityRows(sources, window, by, helpers) {
   const rows = buildRows(sources, window, by, helpers);
   const ledger = sources.ledger;
   if (!ledger || ledger.coverage.status !== 'readable') {
-    rows.push(...unavailableLedgerRows());
+    rows.push(...unavailableLedgerRows(), ...unavailableLaterFixRows());
   } else {
     const cov = ledger.coverage;
     const overlaps = (spans) => (spans ?? []).some(([start, end]) => start < until && (end === null || end > since));
@@ -382,6 +384,7 @@ export function qualityRows(sources, window, by, helpers) {
     const timeline = releaseTimeline(sources.activations, sources.coverage?.activations, since, until);
     const cohortOf = (run) => sources.cohorts?.ofRun(run) ?? 'unknown';
     rows.push(...ledgerRows(ledger, window, timeline, gaps, helpers.timestamp, cohortOf));
+    rows.push(...(ledger.tipModel ? laterFixRows(ledger, window, gaps) : unavailableLaterFixRows()));
   }
   rows.push(...laneRows(sources, window));
   return rows;

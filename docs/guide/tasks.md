@@ -353,6 +353,16 @@ hb task answer APP-1 --question 2 --decision "Use PostgreSQL" --as <po, owner or
 
 The number counts every checklist line of Open Questions from 1, ticked or not. In one ledger write the command ticks that line and appends the decision: `- [x] <question> - decision (<actor>, <date>): <decision>`. Open Questions is not a normative section, so the task's version, its grill and its READY approval stay as they are, and no receipt is written. When a person decided, the task's coordinator records their words with `--person human:<name> --words "<their exact words>" --source "<where and when>"`, which adds `; <person> said "<words>" (<source>)` to the line; as for every person's decision recorded from the chat, only an agent holding the coordinator role on the task may do so. The command refuses, writing nothing, a question number the task does not have, a question already answered, a paused or closed task, and an actor outside those roles. A finding is still answered with `hb task lesson <text> --task <id> --answers <ref>` (see [Answering a finding with a dated note](findings.md#answering-a-finding-with-a-dated-note)).
 
+### Linking a repair to the work it fixes
+
+When a flaw in accepted work turns up, at the owner's acceptance look or later, its repair is filed as a task of its own. The repair task's coordinator, or a delegate recorded for that role, links it to the work it repairs with one command, so `hb metrics` can count how often accepted work needed a fix:
+
+```bash
+hb task fixes APP-9 APP-3 "the export button overlaps the menu on a phone" --as <coordinator>
+```
+
+In one ledger write the command records a `fixes` receipt on APP-9 and appends one dated line to its Implementation Notes: `- <date>: Repair of APP-3 (found at acceptance): <what>` or `(found after acceptance)`. The flaw was found at acceptance when APP-3 still waits at ACCEPTANCE, or when APP-9 was created no later than the minute of APP-3's owner acceptance; otherwise it was found after acceptance. The repair task's version, grill and READY approval stay as they are, and a DONE repair task may be linked. The command refuses, writing nothing, an unknown task, a task that repairs itself, a repaired task that is not at ACCEPTANCE or DONE, a link already recorded, a paused or closed repair task, and an actor who is not its coordinator. Only the receipt counts: `hb task lesson` refuses a text that carries the `Repair of <id> (found` marker and names this command, and a line typed into the notes and saved counts nothing. The metrics that count the links are `quality.later_fixes` and `quality.later_fix_days` (see [Delivery quality from recorded builds and reviews](runs.md#delivery-quality-from-recorded-builds-and-reviews)).
+
 ### Splitting a task
 
 `hb task save` refuses a newly effective parent link to an accepted task, or one that would invalidate an accepted ancestor. Use a dependency or a separate follow-up task instead. This also applies when unlinking breaks a cycle and makes another link effective.

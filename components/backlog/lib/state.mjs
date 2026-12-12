@@ -21,7 +21,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer', 'landing', 'groom-hold', 'evidence']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'evidence']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 // The four role fields: a save that changes only these keeps the task's version evidence through a role-change receipt.
@@ -42,7 +42,7 @@ const REQUIRED = {
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
-  close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], answer: ['receipt', 'finding'],
+  close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], fixes: ['repaired', 'found', 'what'], answer: ['receipt', 'finding'],
   landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], evidence: ['files'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
@@ -96,6 +96,7 @@ export function validateReceipt(r) {
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   // Files kept with the task (DH-1548): each blob sits at evidence/<task>/<sha256>; the receipt counts for no gate.
   if (r.type === 'evidence') problems.push(...fileListProblems(r.files));
+  if (r.type === 'fixes' && (!['acceptance', 'after'].includes(r.found) || typeof r.repaired !== 'string' || r.repaired === r.task)) problems.push('a repair link names another task in repaired and found as acceptance or after');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
   if (r.type === 'landing') {
     // A model entry's `commit` is the ledger commit that wrote it, so the entry is judged by `landed`, the receipt's own commit
@@ -590,8 +591,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
     if ((r.type === 'interpretation' || r.type === 'answer') && !holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
-    // The goal fit is the coordinator's, as the command checks; a task that names no coordinator takes it from anyone.
-    if (r.type === 'goal-fit' && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
+    // The goal fit and a repair link are the coordinator's, as the commands check; a task that names no coordinator takes them from anyone.
+    if ((r.type === 'goal-fit' || r.type === 'fixes') && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
     // The full route only adds review, so a claimant who is the coordinator or PO (checked below) may record it.
     if (r.type === 'fast-lane' && r.attestation !== 'full' && activeClaim(valid, legacy).claim?.actor.id === r.actor.id) { skip(r, 'the implementer cannot select the fast lane'); continue; }
     if (r.type === 'fast-lane' && r.attestation === 'observable' && (activeClaim(valid, legacy).claim || activeClaim(valid, legacy).released)) { skip(r, 'fast lane must be selected before the task is claimed or implemented'); continue; }

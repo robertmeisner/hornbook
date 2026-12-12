@@ -12,6 +12,7 @@ import { qualityCatalogue, qualityRows, readLaneEvidence } from './metrics-quali
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
 import { cohortSummary, cohortWindow, observedKind, readCohorts, sliceWindow } from './metrics-cohorts.mjs';
+import { LATER_FIX_MEASURES } from './metrics-later-fixes.mjs';
 import { headline, releasesIn } from './metrics-headline.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
@@ -421,9 +422,10 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
   if (d.source) parts.push(['Source', d.source]);
   if (d.outcome) parts.push(['Outcome', d.outcome]);
   if (d.cause) parts.push(['Cause', d.cause]);
+  if (d.found) parts.push(['Found', `${d.found === 'after' ? 'after' : 'at'} acceptance`]);
   if (Object.hasOwn(d, 'release')) parts.push(['Release', d.release ?? 'unattributed']);
   if (d.since) parts.push(['UTC bucket', `${d.since} to ${d.until}`]);
-  if (!parts.length) parts.push(['Total', measureId.startsWith('flow.') || ['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns'].includes(measureId) ? 'all tasks' : 'all runs']);
+  if (!parts.length) parts.push(['Total', measureId.startsWith('flow.') || ['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns', ...LATER_FIX_MEASURES].includes(measureId) ? 'all tasks' : 'all runs']);
   return [measureId, parts.map(([group]) => group).join(', '), parts.map(([, scope]) => textLabel(scope)).join(', '),
     value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
 }

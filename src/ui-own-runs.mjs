@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree, whenReady } from '../components/backlog/lib/process-tree.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
+import { laneState } from './lane.mjs';
 import { checkoutOf, runOwner } from './report.mjs';
 import { ACTIVE, readJournal } from './ui-workflows.mjs';
 
@@ -102,8 +103,13 @@ export function ownRunsReader({ childScript = CHILD, childMs = CHILD_MS, childRe
   });
 }
 
+export function hasOpenLanding(project) {
+  try { return Boolean(laneState(project.dir).lane); }
+  catch { return false; }
+}
+
 // DH-1259: the top bar's running counter over `projects` (the page's project, or every named one on All projects,
-// DH-1604): `{ count, paused }` (running, pending and queued runs, and paused ones apart), `{ error }` when no list could
+// DH-1604): `{ count, paused }` (active runs and open landings, paused runs apart), `{ error }` when no list could
 // be read, and `{ count, paused, unread: [{ name, error }] }` when some answered (DH-1579), so one unreadable project
 // hides no others.
 export async function runningCount(projects, ownRuns) {
@@ -111,7 +117,8 @@ export async function runningCount(projects, ownRuns) {
   const unread = projects.flatMap((p, i) => (lists[i].error ? [{ name: p.name, error: lists[i].error }] : []));
   const runs = lists.flatMap((l) => l.runs ?? []);
   const paused = runs.filter((x) => x.status === 'paused').length;
-  const count = runs.length - paused;
+  const landings = projects.filter((p, i) => !lists[i].error && hasOpenLanding(p)).length;
+  const count = runs.length - paused + landings;
   if (!unread.length) return { count, paused };
   return unread.length === projects.length ? { error: unread[0].error } : { count, paused, unread };
 }

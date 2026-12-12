@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { T0, box, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 import * as own from '../src/ui-own-runs.mjs';
@@ -194,4 +195,17 @@ test("runs under another Archon home the journal names count in Running now and 
   const running = /<section class="panel ov-running"[^>]*>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
   for (const id of [ID(1), ID(2)]) assert.ok(running.includes(runHref(w, id)), `Running now lists ${id}`);
   for (const id of [ID(3), ID(4)]) assert.ok(!running.includes(id), `Running now leaves out ${id}`);
+});
+
+test('the running counter adds one open landing and ignores unreadable lane state', async () => {
+  const p = project();
+  const file = statePath(p.dir, 'integration/lane', 'current.json');
+  const count = async (runs) => (await own.runningCount([p], async () => ({ runs }))).count;
+  const runs = [at(p.dir, ID(1), 'running'), at(p.dir, ID(2), 'running')];
+  assert.equal(await count([]), 0);
+  writeJson(file, { id: 'lane-1', steps: [{ task: 'DH-1', merge: 'a1' }] });
+  assert.equal(await count(runs), 3);
+  assert.equal(await count([]), 1);
+  fs.writeFileSync(file, '{');
+  assert.equal(await count(runs), 2);
 });

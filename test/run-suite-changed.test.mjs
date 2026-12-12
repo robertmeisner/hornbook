@@ -4,6 +4,7 @@
 // DH-1777: a change to a shipped workflow file selects the workflow description tests.
 // DH-1854: a change to a guide page or the guide index selects the opening-summary rule's test.
 // DH-1661: a change to a view module alone selects test/ui-drawn.test.mjs, the drawn-page check.
+// DH-1949: a change to one hb ui source file selects the ui guard tests, and the hb-testing skill states the rule.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -122,4 +123,38 @@ test('a change to a view module alone selects the drawn-page check', () => {
   const selection = changedSelection(start, repo);
   assert.deepEqual(selection.files, ['test/ui-drawn.test.mjs']);
   assert.equal(selection.capped, false);
+});
+
+// DH-1949: the ui guard tests read every src/ui-*.mjs file through a folder walk or the view registry, import none of the
+// changed view modules directly, and still run when one view module alone changes.
+const GUARDS = ['test/ui-shared-parts.test.mjs', 'test/ui-theme.test.mjs', 'test/ui-view-styles.test.mjs'];
+test('a change to one hb ui source file alone selects the tests that guard every ui file', () => {
+  const repo = fs.mkdtempSync(path.join(TEST_TMP, 'ui-guards-'));
+  const put = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), text);
+  };
+  put('src/ui-run-row.mjs', 'export const runRow = 1;\n');
+  put('src/ui-views.mjs', "import { runRow } from './ui-run-row.mjs';\nexport const REGISTERED = [runRow];\n");
+  put('test/ui-view-styles.test.mjs', "import { REGISTERED } from '../src/ui-views.mjs';\n");
+  put('test/ui-theme.test.mjs', "import fs from 'node:fs';\nfs.readdirSync('src').filter((f) => /^ui-.*\\.mjs$/.test(f));\n");
+  put('test/ui-shared-parts.test.mjs', "import fs from 'node:fs';\nfs.readdirSync('src').filter((f) => /^ui-.*\\.mjs$/.test(f));\n");
+  for (const pad of ['a', 'b', 'c']) put(`test/pad-${pad}.test.mjs`, '\n');
+  const commit = (message) => git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', message);
+  git(repo, 'init', '-q');
+  git(repo, 'add', '-A');
+  commit('base');
+  const start = git(repo, 'rev-parse', 'HEAD');
+  put('src/ui-run-row.mjs', 'export const runRow = 2;\n');
+  commit('change the run row');
+  const selection = changedSelection(start, repo);
+  assert.deepEqual(selection.files, GUARDS);
+  assert.equal(selection.capped, false);
+});
+
+test('the shipped testing guidance says a guard test that reads every file of a kind runs in the changed tier', () => {
+  const skill = fs.readFileSync(path.join(import.meta.dirname, '../components/delivery/skills/hb-testing/SKILL.md'), 'utf8');
+  const lines = skill.split('\n').filter((line) => line.startsWith('- '));
+  assert.ok(lines.some((line) => /guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes/.test(line)),
+    'one hb-testing bullet states the guard-test rule');
 });

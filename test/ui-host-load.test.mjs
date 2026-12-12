@@ -39,10 +39,10 @@ test('the top bar shows CPU, graphics, disk and free space with a hover text, an
   for (const none of [null, undefined, { at: AT }]) assert.doesNotMatch(page(none), /class="host-load"/, 'nothing read shows no readout');
 });
 
-test('below 760 px the readout sits in the opened menu, so the header keeps its one row', () => {
+test('below 1200 px the readout sits in the left menu in balanced lines, so the header keeps its one row', () => {
   const style = /<style>([\s\S]*?)<\/style>/.exec(page({ cpu: 1, at: AT }))[1];
-  assert.match(style, /\.side-body \.host-load\{display:none\}/, 'wide, the menu copy is hidden');
-  const narrow = /@media \(max-width:760px\)\{[^@]*/g;
+  assert.match(style, /\.side-body \.host-load\{display:none;[^}]*white-space:normal;text-wrap:balance\}/, 'wide, the menu copy is hidden; it wraps in even lines');
+  const narrow = /@media \(max-width:1199px\)\{[^@]*/g;
   assert.ok([...style.matchAll(narrow)].some(([m]) => m.includes('.topbar .host-load{display:none}') && m.includes('.side-body .host-load{display:block}')), 'narrow, the top bar copy hides and the menu copy shows');
 });
 

@@ -219,6 +219,7 @@ const TEXT_READERS = [
   [/^src\/ui-[^/]+\.mjs$/, 'ui-shared-parts ui-theme ui-view-styles'],
   ['docs/guide/ui-tasks.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
+  [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],
   ['bin/hb.mjs', 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],

@@ -1,4 +1,4 @@
-// DH-1349: the hb-core PreToolUse hook warns a Claude session that starts the whole test suite by hand, and never blocks.
+// DH-1349: the hb-core PreToolUse hook warns a Claude session that starts the whole test suite by hand, and never blocks it.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

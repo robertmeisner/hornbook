@@ -41,6 +41,7 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, lane
 import { laneHostNotice } from '../src/lane-host-notice.mjs';
 import { promote } from '../src/promote.mjs';
 import { soak, soakLines } from '../src/soak.mjs';
+import { cut } from '../src/cut.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
@@ -235,6 +236,12 @@ const USAGE = `hb <command> [--project dir] [--help]
     hornbook-groom run, a passed hornbook-task run, a landed task, five finished runs, no blocked run the harness may
     have caused unless --work-fault names it, no rollback, two hours. It reads and changes nothing; exits 1 while a
     condition is not met. docs/guide/soak.md
+  cut <commit> [--release <release-id>] [--since <commit-or-tag>] [--work-fault <run-id>[,<run-id>...]] [--urgent "<reason>"]
+    print the tag, push and GitHub release commands and the release notes that publish the release (default: the
+    active one) as v<version> at <commit>: the commit is on origin's integration branch and holds the release in its
+    active.json, the release has soaked unless --urgent gives the reason, and the notes list the tasks delivered since
+    the newest v<x.y.z> tag on origin or --since. It tags, pushes and publishes nothing; exits 1 with every cause.
+    docs/guide/cut.md
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
     the lane rechecks of --land included;
@@ -587,6 +594,7 @@ const HELP = {
   lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
   promote: 'hb promote <task>... --to <branch>',
   soak: 'hb soak [<release-id>] [--work-fault <run-id>[,<run-id>...]]',
+  cut: 'hb cut <commit> [--release <release-id>] [--since <commit-or-tag>] [--work-fault <run-id>[,<run-id>...]] [--urgent "<reason>"]',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
@@ -646,6 +654,7 @@ const EXAMPLE = {
   lane: 'hb lane prep APP-3 APP-4, then hb lane recheck --as claude:coordinator beside hb lane check, then hb lane land --as claude:coordinator; hb lane prep APP-5 --bootstrap-merge-suffix "[skip ci]" for the one task that adds integration.mergeMessageSuffix',
   promote: 'hb promote APP-3 APP-4 --to main',
   soak: 'hb soak (the active release), or hb soak hornbook-0.12.40 --work-fault 1a2b3c4d-0000-4000-8000-000000000000 for a blocked run that was the work\'s own fault',
+  cut: 'hb cut 8d287a3e3f7d581da5fde6a4fb41cfa618494a4e, or hb cut <commit> --since v0.12.0 --urgent "fixes a data loss in hb clean"',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1; a route held after a credits error is cleared with hb run --clear-route-hold claude/claude-sonnet-5-5 --as claude:coordinator',
   guide: 'hb guide',
@@ -689,7 +698,7 @@ try {
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
-    'work-fault': { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -710,7 +719,8 @@ try {
   if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
-  if (opts['work-fault'] !== undefined && positionals[0] !== 'soak') throw new Error("unknown option '--work-fault'");
+  if (opts['work-fault'] !== undefined && positionals[0] !== 'soak' && positionals[0] !== 'cut') throw new Error("unknown option '--work-fault'");
+  if (opts.urgent !== undefined && positionals[0] !== 'cut') throw new Error("unknown option '--urgent'");
   if (opts.tap !== undefined && (positionals[0] !== 'ui' || positionals[1] !== 'inspect')) throw new Error("unknown option '--tap'");
   if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
   if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
@@ -1606,6 +1616,14 @@ const commands = {
     const r = soak(project, { release: args[0], workFault });
     for (const line of soakLines(r)) console.log(line);
     if (!r.ok) process.exitCode = 1;
+  },
+  // The commands and notes that publish a soaked version; prints, tags and publishes nothing.
+  cut() {
+    if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.cut}`), { exitCode: 2 });
+    const workFault = (opts['work-fault'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const r = cut(project, { commit: args[0], release: opts.release, since: opts.since, workFault, urgent: opts.urgent });
+    if (!r.ok) throw new Error(`cannot cut ${args[0]}; nothing to run:\n${r.causes.map((c) => `  ${c}`).join('\n')}`);
+    for (const line of r.lines) console.log(line);
   },
   // Keeps the places full between a coordinator's decisions; it starts runs through hb run and decides nothing itself.
   async pump() {

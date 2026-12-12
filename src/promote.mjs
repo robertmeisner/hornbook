@@ -9,10 +9,10 @@ import { exists, git } from './util.mjs';
 const ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const short = (sha) => String(sha).slice(0, 12);
 // An argument a POSIX shell reads as one word as it is, or else in single quotes with each embedded quote as '\''.
-const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+export const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
 // true, false, or git's own text when it cannot tell (a commit this clone does not hold).
-function holds(project, ref, commit) {
+export function holds(project, ref, commit) {
   const r = git(project, 'merge-base', '--is-ancestor', commit, ref);
   return r.status <= 1 ? r.status === 0 : r.stderr.trim() || `git exited ${r.status}`;
 }

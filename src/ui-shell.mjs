@@ -411,9 +411,10 @@ export function navCues(project, running, landing = null) {
 }
 
 // DH-1430: polls the page's release route every 10 seconds and reloads once when the server has restarted (another boot
-// id); a failed poll is ignored, as the server is down while it restarts.
+// id); a failed poll is ignored, as the server is down while it restarts. DH-1988: an answer carrying the newer-release
+// banner adds it once before the main part, leaving the rest of the page as it is; insertAdjacentHTML runs no script.
 export const reloadScript = (boot) => `(function(){var B=${JSON.stringify(String(boot)).replace(/</g, '\\u003c')},done=false;
-setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(!done&&j&&j.boot&&j.boot!==B){done=true;location.reload()}},function(){})},10000);})();`;
+setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(done||!j||!j.boot)return;if(j.boot!==B){done=true;location.reload()}else if(typeof j.banner==='string'&&!document.getElementById('release-banner')){var m=document.querySelector('main.main');if(m)m.insertAdjacentHTML('beforebegin',j.banner)}},function(){})},10000);})();`;
 
 // DH-1682: every `time.ticking` counts up each second from its datetime in the server's elapsed format (`duration`,
 // serialised from src/ui-flow.mjs, so both agree); aria-live off keeps a clock in a status region from being read out
@@ -435,8 +436,9 @@ export function waitingFor(what, { since, now, every = 5, cls = 'empty' } = {}) 
 }
 
 // DH-1430: the newer-release banner, when the active release is no longer the one the page started on. DH-1599: it
-// carries the restart token, and the Restart dashboard button, its status line and script only with an owned restart path.
-const releaseBanner = ({ running, active, command, token = '', owned = false }, boot) => `<p class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''}</p>${owned ? `<script id="release-restart">${restartScript(boot, token, command)}</script>` : ''}`;
+// carries the restart token, and the Restart dashboard button and its status line only with an owned restart path.
+// DH-1988: it also carries the command for the page's restart script, and `/hb-ui/release` answers it to open pages.
+export const releaseBanner = ({ running, active, command, token = '', owned = false }) => `<p class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}" data-restart-command="${escape(command)}">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''}</p>`;
 
 // DH-1469: `running` is a count, or `{ error }` when Archon's run list cannot be read; DH-1579: `{ count, unread }` when
 // some projects answered, the count with a muted mark whose hover names each unread project and why.
@@ -522,8 +524,8 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </aside>
 <div class="content">
 <header class="topbar">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${counters}</header>
-${notice ? releaseBanner(notice, boot) : ''}<main class="main">${viewPhoto(family)}${content}</main>
+${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content}</main>
 </div>
 </div>
-${TICKING.test(content) || live ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script>` : ''}</body></html>`;
+${TICKING.test(content) || live ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
 }

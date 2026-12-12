@@ -29,7 +29,7 @@ import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { runStateReader } from './ui-run-state.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
-import { shell } from './ui-shell.mjs';
+import { releaseBanner, shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { updateChecker } from './ui-update-check.mjs';
 import { readJournal } from './ui-workflows.mjs';
@@ -262,7 +262,11 @@ function handler(state) {
       const host = String(req.headers.host ?? '').toLowerCase();
       if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return send(res, 403, '<!doctype html><p>Unrecognized Host.</p>', method);
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
-      if (url.pathname === '/hb-ui/release') return send(res, 200, JSON.stringify({ boot: state.boot, release: activeRelease(state) }), method, 'application/json; charset=utf-8');
+      // DH-1988: with a newer release active the answer also carries the banner, which an open page adds by itself.
+      if (url.pathname === '/hb-ui/release') {
+        const notice = releaseNotice(state);
+        return send(res, 200, JSON.stringify({ boot: state.boot, release: activeRelease(state), ...(notice && { banner: releaseBanner(notice) }) }), method, 'application/json; charset=utf-8');
+      }
       // DH-1858: a bundled photo by its name, cached for a day; any other name falls through to the missing page.
       const photo = url.pathname.startsWith(PHOTO_PATH) ? PHOTOS.get(url.pathname.slice(PHOTO_PATH.length)) : null;
       if (photo) {

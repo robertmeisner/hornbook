@@ -33,11 +33,13 @@ export function restartAllowed(headers, { port, token }) {
 
 const js = (value) => JSON.stringify(String(value)).replace(/</g, '\\u003c');
 
-// The banner's script: on a click it POSTs once with the token, shows Restarting…, then polls `/hb-ui/release` until a
-// boot id other than `boot` answers (Ready, then a reload of the same address) or RESTART_POLLS polls pass (failure).
-export const restartScript = (boot, token, command) => `(function(){var B=${js(boot)},T=${js(token)},C=${js(command)},N=${RESTART_POLLS},MS=${RESTART_POLL_MS};
-var b=document.getElementById('restart-button'),s=document.getElementById('restart-status');
-b.addEventListener('click',function(){var n=0;b.disabled=true;s.textContent='Restarting\\u2026';
+// The page's restart script: it listens on the page, so a banner that arrives later (DH-1988) works too. On a click of
+// the Restart dashboard button it POSTs once with the token of the banner clicked, shows Restarting…, then polls
+// `/hb-ui/release` until a boot id other than `boot` answers (Ready, then a reload of the same address) or RESTART_POLLS
+// polls pass (failure, naming the banner's command).
+export const restartScript = (boot) => `(function(){var B=${js(boot)},N=${RESTART_POLLS},MS=${RESTART_POLL_MS};
+document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('#restart-button'),p=b&&b.closest('#release-banner');if(!p||b.disabled)return;
+var s=document.getElementById('restart-status'),T=p.getAttribute('data-restart-token'),C=p.getAttribute('data-restart-command'),n=0;b.disabled=true;s.textContent='Restarting\\u2026';
 function fail(){s.textContent='Restart failed; run: '+C;b.disabled=false}
 function next(){if(n>=N)fail();else setTimeout(poll,MS)}
 function poll(){n+=1;fetch('/hb-ui/release').then(function(r){return r.json()}).then(function(j){if(j&&j.boot&&j.boot!==B){s.textContent='Ready';location.reload()}else next()},next)}

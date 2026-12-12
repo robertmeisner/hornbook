@@ -235,6 +235,11 @@ for (const effort of [undefined, 'medium']) {
     writeJson(path.join(codexHome, 'auth.json'), { tokens: { access_token: 'synthetic', account_id: 'fixture' } });
     const profile = { id: 'build', providers: ['codex'], accounts: { codex: { codexHome } }, variants: { [name]: hashFile(variant) } };
     const providerProfiles = { runtime: 'profile-selection', failover: false, profiles: [profile] };
+    const pick = { provider: 'codex', model: 'test' };
+    profile.models = { [name]: { implement: pick, review: pick, fix: pick } };
+    profile.gates = { [name]: ['provenance'] };
+    profile.sessions = { [name]: {} };
+    writeJson(path.join(release, 'provider-profiles.json'), providerProfiles);
     writeJson(file, { ...readJson(file), providerProfiles });
     const options = { task: ID, actor: ACTOR };
     const report = standIn(() => preflightReport(project, name, { ...options, auth: () => ({ codex: true }) }));

@@ -20,7 +20,7 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, workflowSteps } from './archon.mjs';
+import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { toolInstalled, toolWaitLine } from './tools.mjs';
@@ -91,7 +91,7 @@ export { taskIdInRun as taskOf } from './task-launch.mjs';
 // repository; the project and the source may each be the main checkout or any linked worktree. A run shown as running
 // whose owner process on this machine is gone is stale, not live. A run with a status this code does not know stops
 // the count, because a place could then be filled twice.
-export function projectRuns(runs, project, { isGone = gone, host = os.hostname() } = {}) {
+export function projectRuns(runs, project, { isGone, host } = {}) {
   const own = repositoryOf(project);
   const repositories = new Map();
   const foreign = (origin) => {
@@ -103,8 +103,7 @@ export function projectRuns(runs, project, { isGone = gone, host = os.hostname()
   for (const r of runs) {
     if (foreign(r?.metadata?.workflow_source?.origin)) continue;
     if (typeof r?.id !== 'string' || typeof r.workflow_name !== 'string' || !STATUSES.includes(r.status)) throw new Error(`Archon lists a run this pump cannot read (${r?.id ?? 'no id'}, status ${r?.status ?? 'none'})`);
-    const owner = r.metadata?.execution_owner;
-    const stale = r.status === 'running' && owner?.host === host && isGone(owner.pid);
+    const stale = r.status === 'running' && ownerGone(r, { host, isGone });
     const task = taskIdInRun(r.user_message);
     // An adjudication or recheck message is `<task> <subject> ...`; any other message names no subject.
     const words = String(r.user_message ?? '').trim().split(/\s+/);
@@ -351,8 +350,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         let out;
         try { out = await io.releaseStale(r.id); } catch (e) { out = { released: false, text: e.message }; }
         if (out?.released) say(`released run ${r.id}${of(r)}: Archon showed this ${kind} running after its process was gone; its work is saved, and this pump starts the ${kind} again`);
-        else need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone, and this pump did not release it because not all of its work is saved: ${String(out?.text || 'no reason given').slice(0, 4000)}`);
-      } else need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone; end it with hb run --cancel ${r.id}, or continue a build with hb run --resume ${r.id} --as ${actor}`);
+        else need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone, and this pump did not release it because not all of its work is saved: ${String(out?.text || 'no reason given').slice(0, 4000)}; save its commits and get the release command with: ${waitCommand(r.id, actor)}`);
+      } else need(`stale:${r.id}`, goneAnswer(r.id, r.task ? `${r.workflow}, ${r.task}` : r.workflow, actor));
     }
     if (r.status === 'paused') {
       if (recorded.get(r.id) === 'retired') continue;

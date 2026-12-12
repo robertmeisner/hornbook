@@ -5,6 +5,7 @@ import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
+import { HOST_LOAD_STYLE, hostLoadHtml } from './host-load.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { SCENES, viewPhoto } from './ui-photos.mjs';
@@ -183,6 +184,7 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .breadcrumb a{color:var(--muted);text-decoration:none}
 .breadcrumb [aria-current]{color:var(--text);font-weight:600}
 .counters{display:flex;flex-wrap:wrap;gap:8px}
+${HOST_LOAD_STYLE}
 .counter-link{display:inline-flex;border-radius:var(--radius-pill);text-decoration:none}
 .counter-link:hover .counter{border-color:var(--accent)}
 .theme-switch{display:flex;margin:8px 0 0;padding:2px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2)}
@@ -334,7 +336,7 @@ h3{font-size:var(--text-md)}
 /* DH-1844: below 760 px the sidebar (only the menu button there) and the top bar share one sticky header row; the menu
    opens over the page. The sidebar's glass is on ::before, as a backdrop-filter or overflow on the sidebar itself would
    hold the fixed menu inside it. */
-@media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:var(--panel)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:color-mix(in srgb,var(--bg) 50%,transparent)}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:var(--panel)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.topbar .host-load{display:none}.side-body .host-load{display:block}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:color-mix(in srgb,var(--bg) 50%,transparent)}.help-inner{padding:16px}.doc{padding:16px}}
 /* DH-1859: Green stays as it was. Each shared rule the Chromatic look restyled gets its earlier values back under Green;
    :where() keeps the specificity of the rule it restores, so a view's own style still wins as before. */
 :where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 var(--space-3);text-shadow:none}
@@ -458,8 +460,9 @@ function runningCounter(running, to) {
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
 // ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
-// landing's task ids, or null) puts the live dot beside Pipeline.
-export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null }) {
+// landing's task ids, or null) puts the live dot beside Pipeline. DH-1980: `hostLoad`, the last reading of how busy the
+// computer is (src/host-load.mjs), shows in the top bar, and below 760 px in the opened menu.
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null }) {
   const key = encodeURIComponent(current.key);
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
   const live = isLive(content);
@@ -483,6 +486,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const needYou = (all ? projects.filter((p) => !repeatsBacklog(p, projects)) : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
   // DH-1737: each counter links the Overview panel it counts; need you is amber only when something waits.
   const overview = all ? '/overview' : `/p/${key}/overview`;
+  const load = hostLoadHtml(hostLoad);
   const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, `${overview}#running-now`)}<a class="counter-link" href="${overview}#needs-you"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
@@ -509,7 +513,7 @@ ${switcher(projects, current, view, views, all)}
 ${nav(views, view, key, all, all ? {} : navCues(current, running, landing))}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
-<footer class="side-foot">
+${load}<footer class="side-foot">
 <a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
 <a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${consoleLink}
@@ -521,7 +525,7 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </div>
 </aside>
 <div class="content">
-<header class="topbar">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${counters}</header>
+<header class="topbar">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}${counters}</header>
 ${notice ? releaseBanner(notice, boot) : ''}<main class="main">${viewPhoto(family)}${content}</main>
 </div>
 </div>

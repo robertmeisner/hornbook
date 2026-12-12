@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { settleLine } from '../components/backlog/lib/format.mjs';
-import { startRunsListing } from './archon.mjs';
+import { goneAnswer, ownerGone, startRunsListing } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, runAsync, writeJsonAtomic } from './util.mjs';
@@ -204,8 +204,11 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
       .sort((a, b) => time(b.started_at) - time(a.started_at));
     for (const x of inFlight) {
       const first = String(x.user_message ?? '').trim().split(/\s+/)[0];
+      const id = TASK_ID.test(first) ? first : String(x.id ?? '').slice(0, 8);
+      // Shown as running with its process gone: it waits on a person, who saves it with hb run --wait (DH-1969).
+      if (x.status === 'running' && ownerGone(x)) { needsYou.push({ id, outcome: 'Run stopped', result: goneAnswer(x.id, currentWorkflow(x.workflow_name)) }); continue; }
       running.push({
-        id: TASK_ID.test(first) ? first : String(x.id ?? '').slice(0, 8),
+        id,
         outcome: workflowOutcome(x.workflow_name),
         result: `${x.current_step_name ?? x.status}, ${elapsed(x.started_at, nowMs)}`,
       });

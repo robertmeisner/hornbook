@@ -1,7 +1,7 @@
 // DH-1661: a headless Chrome or Chromium for test/ui-drawn.test.mjs. Not a test file; `npm test` runs only files named
 // *.test.mjs. The lookup, the DevTools-protocol driver and the rules are hb ui inspect's (src/ui-inspect.mjs, DH-1943,
 // DH-1977); this helper reads HB_TEST_UI_BROWSER and HB_TEST_REAL_HOME, keeps the browser profile in the test temp folder,
-// and measure draws a page at one width and colour scheme and returns the defects hb ui inspect's rules and its own three
+// and measure draws a page at one width and colour scheme and returns the defects hb ui inspect's rules and its own four
 // rules find.
 import * as shared from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -32,8 +32,9 @@ export function inPage(browser, url, { width, scheme, motion = 'reduce' }, fn, a
   return shared.withPage(browser, url, { width, features: features(scheme, motion) }, ({ evaluate }) => evaluate(`(${fn})(${JSON.stringify(arg)})`));
 }
 
-// This file's three rules beside hb ui inspect's, run inside the drawn page: small text, an element off-screen and a
-// cramped title. Each defect is { rule, selector, detail }, one per rule and selector.
+// This file's four rules beside hb ui inspect's, run inside the drawn page: small text, an element off-screen, a
+// cramped title and (DH-1985) a line cramped above a box. Each defect is { rule, selector, detail }, one per rule and
+// selector.
 // Only visible elements count: a box larger than 2 x 2 px, not hidden, transparent or inside a closed details element.
 function defects() {
   const doc = document.documentElement;
@@ -80,6 +81,38 @@ function defects() {
       && ((b) => b.left < t.right && b.right > t.left && b.bottom > t.top)(el.getBoundingClientRect()));
     const gap = under ? under.getBoundingClientRect().top - t.bottom : Infinity;
     if (gap < 7.95) add('title-gap', under, `"${title.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)}" is ${Math.round(gap * 10) / 10} px above it`);
+  }
+  // text-gap (DH-1985): the title-gap rule for any line of text outside tables, code and drawings that stands 0 to 8 px
+  // above the top border of a box under it. A line is an element with text of its own, no top border and no heading (a
+  // heading leads what is under it); a box is a block, neither inside the line's element nor holding it, and neither a
+  // pill in running text nor a form control nor an item of the same flex or grid row as the line, which a label sits
+  // close to by design.
+  // Both are measured where their scrolling boxes show them, so a card scrolled out of its column under a pane is not.
+  const shown = (el) => {
+    let { left, right, top, bottom } = el.getBoundingClientRect();
+    for (let e = el.parentElement; e && e !== doc && e !== document.body; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      const c = e.getBoundingClientRect();
+      left = Math.max(left, c.left); right = Math.min(right, c.right); top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom);
+    }
+    return right - left > 2 && bottom - top > 2 ? { left, right, top, bottom } : null;
+  };
+  const lines = [];
+  const boxes = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName) || !visible(el)) continue;
+    const s = getComputedStyle(el);
+    const bordered = parseFloat(s.borderTopWidth) >= 1 && !['none', 'hidden'].includes(s.borderTopStyle);
+    const r = shown(el);
+    if (!r) continue;
+    if (bordered && !s.display.startsWith('inline') && !['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(el.tagName) && r.top === el.getBoundingClientRect().top) boxes.push([el, r]);
+    if (!bordered && text(el) && !/^H[1-6]$/.test(el.tagName) && !el.closest('table, pre, code, svg')) lines.push([el, r]);
+  }
+  for (const [el, t] of lines) {
+    const hit = boxes.find(([box, b]) => b.top - t.bottom < 7.95 && b.top - t.bottom > -1 && b.left < t.right && b.right > t.left && !el.contains(box) && !box.contains(el)
+      && !(box.parentElement === el.parentElement && /flex|grid/.test(getComputedStyle(el.parentElement).display)));
+    if (hit) add('text-gap', el, `"${text(el).slice(0, 40)}" is ${Math.round((hit[1].top - t.bottom) * 10) / 10} px above ${name(hit[0])}`);
   }
   return [...found.values()];
 }

@@ -31,7 +31,7 @@ var m=/^#stage-([\\w-]+)$/.exec(location.hash),a=m&&n.querySelector('a[data-stag
 export const BOARD_STYLE = `
 .stage-scroll{isolation:isolate;min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:10px;background:color-mix(in srgb,var(--glass-2) 40%,transparent);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--glass-hi)}
 .stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content}
-.stage-calm{position:sticky;left:0;margin:0;padding:8px 0 0;font-size:var(--text-sm)}
+.stage-calm{position:sticky;left:0;margin:0 0 var(--space-2);padding:var(--space-2) 0 0;font-size:var(--text-sm)}
 .stage-col[data-stage=needs-you],.stage-tabs [data-stage=needs-you]{--dot:var(--warn)}
 .stage-col[data-stage=with-agents],.stage-tabs [data-stage=with-agents]{--dot:var(--chroma-2)}
 .stage-col[data-stage=running-now],.stage-tabs [data-stage=running-now]{--dot:var(--accent)}
@@ -98,16 +98,15 @@ export function runsByTask(runs, journal) {
   return out;
 }
 
-const DOING = { 'hornbook-task': 'building', 'hornbook-groom': 'grooming' };
-// DH-1982: the Running now cards say refining for a groom, as the task's stage reads.
-const RUNNING = { ...DOING, 'hornbook-groom': 'refining' };
+// DH-1982, DH-1985: every live line says refining for a groom, as the task's stage reads.
+const DOING = { 'hornbook-task': 'building', 'hornbook-groom': 'refining' };
 
 // DH-1685: a card's live line, linked to the run's page: a pulsing dot (none while the run is paused), what is happening
-// ('building', 'grooming' or another workflow's name), the step and a clock that counts from the run's start (DH-1682).
-export function liveLine(project, run, now, doing = DOING) {
+// ('building', 'refining' or another workflow's name), the step and a clock that counts from the run's start (DH-1682).
+export function liveLine(project, run, now) {
   if (!run) return '';
   const paused = run.status === 'paused';
-  const what = [doing[currentWorkflow(run.workflow_name)] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.current_step_name].filter(Boolean).join(' · ');
+  const what = [DOING[currentWorkflow(run.workflow_name)] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.current_step_name].filter(Boolean).join(' · ');
   const start = Date.parse(run.started_at);
   const clock = Number.isFinite(start) ? ` <time class="ticking" datetime="${new Date(start).toISOString()}">${duration(Math.max(0, now - start))}</time>` : '';
   return `<a class="card-live" href="${runHref(project, run.id)}" title="Run ${esc(run.id)}">${paused ? '' : '<span class="live-dot" aria-hidden="true"></span>'}${esc(what)}${clock}</a>`;
@@ -117,7 +116,7 @@ export function liveLine(project, run, now, doing = DOING) {
 // per other task in the open landing (lane, laneState) unless that lane is landed and recorded, its line linked to the
 // Pipeline with the lane's stage and a clock from when it reached it.
 export function runningNow(project, live, lane, now) {
-  const items = [...(live ?? [])].map(([id, run]) => ({ id, line: liveLine(project, run, now, RUNNING) }));
+  const items = [...(live ?? [])].map(([id, run]) => ({ id, line: liveLine(project, run, now) }));
   if (!lane?.lane || lane.recorded) return items;
   const since = Date.parse(lane.since);
   const clock = Number.isFinite(since) ? ` <time class="ticking" datetime="${new Date(since).toISOString()}">${duration(Math.max(0, now - since))}</time>` : '';

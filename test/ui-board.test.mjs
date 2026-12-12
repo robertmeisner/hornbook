@@ -310,12 +310,13 @@ test('a task whose build is running shows building · implement with a pulsing d
   assert.match(BOARD_STYLE, /\.stage-card \.card-live\{/, 'the board styles the live line');
 });
 
-test('a task being groomed reads grooming, another workflow shows its name, a paused run has no pulsing dot, and a task with no run no live line', () => {
+test('a task being refined reads refining, as Running now does, with no grooming on the page; another workflow shows its name, a paused run has no pulsing dot, and a task with no run no live line', () => {
   const tasks = ['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id, i) => ({ id, title: id, stage: 'REFINING', ordinal: i + 1 }));
   const live = new Map([['DH-1', run('groom-run-1', 'hornbook-groom', 'draft')], ['DH-2', run('integ-run-2', 'hornbook-integrate', 'merge')],
     ['DH-3', run('build-run-3', 'hornbook-task', 'implement', { status: 'paused' })]]);
   const body = fake(tasks).body({ live });
-  assert.match(cardOf(body, 'DH-1'), /<span class="live-dot" aria-hidden="true"><\/span>grooming · draft <time class="ticking"/);
+  assert.match(cardOf(body, 'DH-1'), /<span class="live-dot" aria-hidden="true"><\/span>refining · draft <time class="ticking"/);
+  assert.ok(!body.includes('grooming'), 'one word names the refinement on the whole page');
   assert.match(cardOf(body, 'DH-2'), /<span class="live-dot" aria-hidden="true"><\/span>hornbook-integrate · merge <time class="ticking"/);
   assert.match(cardOf(body, 'DH-3'), /title="Run build-run-3">building · paused <time class="ticking"/, 'a paused run says so, with no pulsing dot');
   assert.ok(!cardOf(body, 'DH-4').includes('card-live'), 'a task with no run shows no live line');

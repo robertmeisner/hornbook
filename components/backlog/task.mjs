@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plainTextFindings } from './lib/plain-text.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from './lib/fixes.mjs';
-import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, fullTaskFileName, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
@@ -4334,7 +4334,7 @@ function migrateManifest(opts) {
     if (!/^[A-Z]+-\d+$/.test(m.id ?? '') || !nonempty(m.title) || /[\r\n]/.test(m.title)) throw new Error('invalid canonical id or title');
     if (ids.has(m.id)) throw new Error(`duplicate task id: ${m.id}`);
     ids.set(m.id, t);
-    const filename = taskFileName(m.id, m.title).toLowerCase();
+    const filename = fullTaskFileName(m.id, m.title).toLowerCase();
     if (filename.length > 240 || /[. ]\.md$/.test(filename) || filenames.has(filename)) throw new Error('unsafe or duplicate task filename');
     filenames.add(filename);
     for (const [k, v] of Object.entries(m)) if (!metaKeys.has(k) || (lists.has(k) ? !list(v) : k === 'ordinal' ? !Number.isSafeInteger(v) || v < 1 : typeof v !== 'string')) throw new Error(`invalid metadata: ${k}`);

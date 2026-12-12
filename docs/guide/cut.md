@@ -1,6 +1,6 @@
 # Hornbook guide: Cut
 
-`hb cut` prepares the publication of a version: once a release has soaked (it has run enough real work here without trouble), it checks that, lists the tasks delivered since the last published version and prints the exact commands and release notes that tag and publish it. It tags, pushes and publishes nothing, so the coordinator can read every word first.
+`hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble, listing the tasks delivered since the last published version. It tags, pushes and publishes nothing.
 
 ## The command
 

@@ -102,3 +102,9 @@ test('on a phone the board opens on the stage a link names, and its stage tabs k
   assert.deepEqual(state(), { shown: ['READY'], current: ['READY'] }, 'the tapped column shown and its tab current');
   assert.equal(win.location.hash, '#stage-READY', 'the address names the tapped stage');
 });
+
+test('the live outline on a stage list item follows the tile corners', () => {
+  const radius = decl('.strip-tile', 'border-radius');
+  assert.ok(radius.length);
+  assert.deepEqual(decl('.stage-strip>li', 'border-radius'), radius);
+});

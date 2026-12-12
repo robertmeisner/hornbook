@@ -17,6 +17,7 @@ import { exists, git, readJson, run } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
 import { markUpgrade } from './upgrade-mark.mjs';
+import { commonDir, readAnswers } from '../components/backlog/lib/cache.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
@@ -53,7 +54,11 @@ async function checkLedger(project, active, candidate) {
   const files = new Map(snap.files.map(([p, , content]) => [p, content]));
   const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
   const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));
-  const stages = (reader, derive = true) => {
+  // The answers kept on disk, read only: no version is named 'upgrade', so they are the newest version's (DH-2000, DH-2004).
+  const kept = readAnswers(commonDir(project), 'upgrade', route.key);
+  // Each reader keeps its own new answers: the `o` and `v` answers (state.mjs, pointKey) depend on the reader's code.
+  const store = () => { const own = new Map(); return { answer: (k) => (own.has(k) ? own.get(k) : kept.answer(k)), remember: (k, v) => own.set(k, v) }; };
+  const stages = (reader, derive = true, useKept = true) => {
     try {
       const model = reader.state.buildModel(new Map(files), new Map(order));
       if (!(model.tasks instanceof Map) || !Array.isArray(model.errors)) throw new Error('incompatible model');
@@ -63,7 +68,7 @@ async function checkLedger(project, active, candidate) {
       if (!derive) return null;
       model.refs = new Map(refs);
       model.commit = commit;
-      model.ask = reader.state.asker(project);
+      model.ask = useKept ? reader.state.asker(project, store()) : reader.state.asker(project);
       // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
       if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
       else model.history = (at) => reader.ledger.readLedger(project, at, null);
@@ -77,7 +82,9 @@ async function checkLedger(project, active, candidate) {
   };
   // Readers with the same bin/lib bytes cannot derive different stages, so the list is only read and built (DH-1986).
   if (sameFiles(path.join(releasePath(project, active.release), 'bin/lib'), path.join(candidate, 'bin/lib'))) return void stages(next, false);
-  const a = stages(old), b = stages(next);
+  // A candidate whose code that asks git differs asks it everything, so a wrong answer there shows as a different stage.
+  const asks = (reader, dir) => { const file = path.join(dir, 'bin/lib/patch-id.mjs'); return `${reader.state.asker}\0${exists(file) ? fs.readFileSync(file, 'utf8') : ''}`; };
+  const a = stages(old), b = stages(next, true, asks(old, releasePath(project, active.release)) === asks(next, candidate));
   for (const id of new Set([...a.keys(), ...b.keys()])) if (!a.has(id) || !b.has(id) || a.get(id) !== b.get(id)) throw new Error(`backlog task ${id}: active stage ${a.get(id) ?? 'missing'}, candidate stage ${b.get(id) ?? 'missing'}`);
 }
 

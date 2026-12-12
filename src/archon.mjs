@@ -543,6 +543,17 @@ export function gone(pid) {
   try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
 }
 
+// A run whose recorded owner process is on this machine and gone, as after a restart or a kill; callers test its status.
+// An owner on another machine, absent or unreadable, never counts as gone.
+export function ownerGone(run, { host = os.hostname(), isGone = gone } = {}) {
+  const owner = run?.metadata?.execution_owner;
+  return owner?.host === host && isGone(owner.pid);
+}
+// The one step that works for such a run (DH-1969): hb run --wait saves its commits and prints the release command.
+export const waitCommand = (runId, actor = '<you>') => `hb run --wait ${runId} --as ${actor}`;
+export const goneAnswer = (runId, workflow, actor = '<you>') =>
+  `run ${runId} (${workflow ?? 'unknown workflow'}) is shown as running but its process is gone; save its commits and get the release command with: ${waitCommand(runId, actor)}`;
+
 // The active release and its pinned Archon CLI, without throwing when there is no readable active release.
 // A console's observed version is compared with this pin, never with a candidate lock value.
 export function activeFacts(project) {
@@ -619,7 +630,7 @@ export function uiLine(ui) {
 export function staleRuns(project, { timeout = 60000, env, bin = archonBin(project) } = {}) {
   const runs = archonTry(bin, project, ['workflow', 'status', '--json'], timeout, env)?.runs;
   if (!Array.isArray(runs)) return [];
-  return runs.filter((r) => r?.status === 'running' && r.metadata?.execution_owner?.host === os.hostname() && gone(r.metadata.execution_owner.pid))
+  return runs.filter((r) => r?.status === 'running' && ownerGone(r))
     .map((r) => ({ id: r.id, workflow: r.workflow_name, pid: r.metadata.execution_owner.pid }));
 }
 
@@ -3428,6 +3439,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   let detail;
   try { detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS, activeRelease(project)); }
   catch (e) { throw recoveryRefused(`run ${runId} cannot be read: ${e.message}; check the id with hb runs report or archon workflow runs`); }
+  if (detail.status === 'running' && ownerGone(detail)) throw recoveryRefused(goneAnswer(runId, detail.workflow_name, actor));
   if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') {
     throw recoveryRefused(`run ${runId} is ${detail.workflow_name ?? 'an unknown workflow'}, not hornbook-task; only a hornbook-task run can be continued`);
   }
@@ -4231,7 +4243,10 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     if (interrupted && !continuedAs && !recordedStop(project, runId)) return { result: recordInterrupted(project, runId, detail, actor, interrupted) };
     if (ACTIVE.includes(detail.status)) {
       const claudeConfig = claudeConfigOf(project, runId);
-      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };
+      // A run whose process is gone keeps verdict running (the pump and hb deliver branch on it) with the mark and answer.
+      const dead = detail.status === 'running' && ownerGone(detail);
+      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }),
+        ...(dead && { ownerGone: true, message: goneAnswer(runId, detail.workflow_name, actor ?? '<you>') }) } };
     }
     if (continuedAs) {
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuedAs,
@@ -4675,8 +4690,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     const status = detail?.status ?? null;
     if (stop) return interrupted(status);
     if (status === 'paused' || (status && !ACTIVE.includes(status))) break;
-    const owner = detail?.metadata?.execution_owner;
-    if (owner?.host === os.hostname() && gone(owner.pid)) {
+    if (ownerGone(detail)) {
       off();
       return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1,
         message: `hb: ${staleReport(project, runId, detail, { bin, env: plain, readMs })}` };
@@ -4880,8 +4894,7 @@ export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMI
       if (stop) throw interrupted();
       if (!starting) return host;
       // The starting error names the run's detail, so a local owner that has gone is reported here, not at the limit.
-      const owner = starting.detail?.metadata?.execution_owner;
-      if (onStale && owner?.host === os.hostname() && gone(owner.pid)) throw Object.assign(new Error(onStale(starting.detail)), { exitCode: 1 });
+      if (onStale && ownerGone(starting.detail)) throw Object.assign(new Error(onStale(starting.detail)), { exitCode: 1 });
       if (now() >= end) throw new Error(`run ${runId} still has no readable provenance.json after ${limit}; it keeps going and nothing was recorded; wait again with: hb run --wait ${runId} --as ${actor}`);
       if (!said) { say(`hb: run ${runId} is still starting: its provenance.json is not written yet; waiting up to ${limit} for it`); said = true; }
       const due = now() + readMs;

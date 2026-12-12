@@ -84,7 +84,7 @@ test('the report lists a run whose process is gone under Needs you and counts it
   assert.match(item.result, GONE);
   assert.match(item.result, waitFor(UUID));
   assert.ok(!data.running.some((i) => i.id === 'abcdef01'), JSON.stringify(data.running));
-  assert.match(render(data), /### Needs you\n- abcdef01 — .*hb run --wait abcdef01-/);
+  assert.match(render(data).split('### Done')[0], /### Needs you\n(?:- .*\n)*- abcdef01 — Run stopped: .*hb run --wait abcdef01-/);
 });
 
 for (const [name, owner] of [['a live owner on this machine', LIVE], ['an owner on another machine', REMOTE]]) {

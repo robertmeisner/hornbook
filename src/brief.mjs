@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, ownerGone, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -204,9 +204,12 @@ function decisionOf(r, client) {
 }
 
 // A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision, and a pending run that never
-// started (DH-1707) will not run: each is stale and is retired. `why` says which.
+// started (DH-1707) will not run: each is stale and is retired. A running run whose process is gone is stale too, and
+// hb run --wait saves its commits (DH-1969). `why` says which.
 const retireNext = (r) => `hb run --retire ${r.id} --as <you> --reason "<why>"`;
-const staleRunOf = (r, finished, now) => (r.status === 'paused' && finished?.has(taskOf(r))
+const staleRunOf = (r, finished, now) => (r.status === 'running' && ownerGone(r)
+  ? { stale: true, why: 'its process is gone', next: waitCommand(r.id) }
+  : r.status === 'paused' && finished?.has(taskOf(r))
   ? { stale: true, why: 'its task is DONE or CLOSED', next: retireNext(r) }
   : neverStarted(r, now ?? Date.now())
     ? { stale: true, why: `pending with no owner and no step for over ${NEVER_STARTED_MS / 60000} minutes, so it never started`, next: retireNext(r) }

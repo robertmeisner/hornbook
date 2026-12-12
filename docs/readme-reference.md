@@ -135,7 +135,7 @@ hb component add my-rules skills --local ./harness/my-skills
 hb component add their-plugin plugin --git owner/repo
 hb component disable read-guard
 hb component remove shell-guard
-hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
+hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.4.0"}'
 ```
 
 The optional Claude plugin `hb-shell-guard@skills-dir` is enabled with `hb component enable shell-guard` and switched off with `hb component disable shell-guard`, as the read guard is switched off with `hb component disable read-guard`.

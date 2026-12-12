@@ -686,6 +686,40 @@ test('syncIntegration fast-forwards a clone whose origin is ahead, and throws on
   assert.equal(ok(git(a, 'rev-parse', 'HEAD')), before, 'a diverged clone is left as it was');
 });
 
+// DH-1992: another hb command fetching in the same checkout rewrites FETCH_HEAD between the pump's fetch and its merge.
+// The stand-in is a git first on PATH that, right after the pump's own fetch, fetches another branch in the same clone.
+test('syncIntegration ends on origin\'s main when another fetch in the clone lands between its fetch and its merge', { skip: process.platform === 'win32' && 'a shell stand-in for git' }, () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'sync-race-'));
+  const ok = (r) => { assert.ok(r.ok, r.stderr); return r.stdout.trim(); };
+  const origin = path.join(root, 'origin.git'), b = path.join(root, 'b');
+  ok(git(root, 'init', '-q', '--bare', '-b', 'main', origin));
+  ok(git(root, 'clone', '-q', origin, b));
+  ok(git(b, 'checkout', '-q', '-b', 'main'));
+  const commit = (name) => { fs.writeFileSync(path.join(b, name), name); ok(git(b, 'add', name)); ok(git(b, 'commit', '-q', '-m', name)); return ok(git(b, 'rev-parse', 'HEAD')); };
+  const zero = commit('zero');
+  commit('one');
+  ok(git(b, 'push', '-q', 'origin', 'main'));
+  const clones = ['diverged', 'ahead'].map((other) => { const dir = path.join(root, `a-${other}`); ok(git(root, 'clone', '-q', origin, dir)); return [other, dir]; });
+  const main = commit('two');
+  ok(git(b, 'push', '-q', 'origin', 'main'));
+  commit('ahead');
+  ok(git(b, 'push', '-q', 'origin', 'main:ahead'));
+  ok(git(b, 'checkout', '-q', '-b', 'diverged', zero));
+  commit('diverged');
+  ok(git(b, 'push', '-q', 'origin', 'diverged'));
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  // Drops its own folder from PATH, runs the real git, then once fetches HB_OTHER as another command would.
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nPATH="${PATH#*:}"\ngit "$@" || exit $?\nif [ "$1" = fetch ] && [ ! -e "$HB_MARK" ]; then : > "$HB_MARK"; git fetch --quiet origin "$HB_OTHER"; fi\n', { mode: 0o755 });
+  const saved = { PATH: process.env.PATH, HB_OTHER: process.env.HB_OTHER, HB_MARK: process.env.HB_MARK };
+  for (const [other, dir] of clones) {
+    Object.assign(process.env, { PATH: `${bin}${path.delimiter}${saved.PATH}`, HB_OTHER: other, HB_MARK: path.join(root, `${other}.mark`) });
+    try { pumpModule.syncIntegration(dir, 'main'); } finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    assert.ok(fs.existsSync(path.join(root, `${other}.mark`)), `the stand-in fetched ${other}`);
+    assert.equal(ok(git(dir, 'rev-parse', 'HEAD')), main, `with ${other} fetched in between, the checkout ends on origin's main`);
+  }
+});
+
 // DH-1725: the landing batch size comes from --lane, else pump.lane in the project's hornbook.json read at each landing,
 // else 5. The fake lane records each prep's tasks; the setting is read through projectIo's own laneSetting.
 const fifteen = Array.from({ length: 15 }, (_, i) => `DH-${i + 1}`);

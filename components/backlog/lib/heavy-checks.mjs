@@ -14,7 +14,14 @@ export const ADMITTED_ENV = 'HB_HEAVY_ADMITTED';
 // The worker budget of a check under a held slot (DH-1644): its share of the cores, so its test command sizes its workers by
 // it and the admitted checks together do not oversubscribe the host. Never set for a check without a slot.
 export const WORKERS_ENV = 'HB_HEAVY_WORKERS';
-export const heavyWorkers = ({ cores, limit }) => (limit > 0 ? Math.max(1, Math.floor(cores / limit)) : null);
+// The check that holds the only taken slot gets the larger of its equal share and three fifths of the cores (DH-1990): most
+// checks run alone, and the equal share left the processor mostly idle. `taken` counts the slot files in the lock folder
+// when the check starts; a folder that cannot be read gives the equal share.
+export const heavyWorkers = ({ cores, limit, dir, taken = takenSlots(dir) }) => {
+  if (!(limit > 0)) return null;
+  const share = Math.max(1, Math.floor(cores / limit));
+  return taken === 1 ? Math.max(share, Math.floor(cores * 0.6)) : share;
+};
 // A waiter that cannot get a slot reports again at each interval and keeps waiting while live holders occupy the slots.
 export const WAIT_LIMIT_MS = 30 * 60 * 1000;
 export const POLL_MS = 200;
@@ -24,6 +31,10 @@ export const STOP_WAIT_MS = 5000;
 export const storeDir = (env = process.env) => storePath(env.HB_HOME ?? os.homedir());
 export const lockDirectory = (env = process.env) => path.join(storeDir(env), ...SLOT_DIR);
 export const slotName = (n) => `slot-${n}.lock`;
+// The number of slot files in the lock folder; null when the folder cannot be read.
+export function takenSlots(dir = lockDirectory()) {
+  try { return fs.readdirSync(dir).filter((name) => /^slot-\d+\.lock$/.test(name)).length; } catch { return null; }
+}
 
 // The one-minute host load average in the OS units; null when the platform does not report one.
 export function loadAverage() {

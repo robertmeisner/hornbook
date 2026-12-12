@@ -95,3 +95,21 @@ test('a record page keeps its crumb line as its one breadcrumb and its tab names
   assert.equal(textOf(/<p class="breadcrumb">([\s\S]*?)<\/p>/.exec(barOf(every))?.[1] ?? ''), 'All projects');
   assert.equal(titleOf(every), 'Overview · All projects — Hornbook');
 });
+
+// DH-1999: in a low window the whole menu fits: windows at most 760 px high and wider than 760 px get tighter entries,
+// and the sticky footer has an opaque ground of the glass tint without a blur, so no entry shows through it.
+test('a low window tightens the menu, and nothing shows through the sticky menu footer', () => {
+  const css = styleOf(render('tasks'));
+  const head = '@media (max-height:760px) and (min-width:761px){';
+  const at = css.indexOf(head);
+  assert.ok(at >= 0, `the style has a rule for low, wide windows: ${head}`);
+  const low = rules(css.slice(at + head.length, css.indexOf('}}', at) + 1));
+  const decl = (sel, prop) => low.filter(([sels]) => sels.includes(sel)).map(([, body]) => new RegExp(`(?:^|;)${prop}:([^;]*)`).exec(body)?.[1]).filter(Boolean).at(-1);
+  const px = (v) => parseFloat(v);
+  assert.ok(px(decl('.section-link', 'padding-block')) < 7, `the menu entries are tighter than their 7px: ${decl('.section-link', 'padding-block')}`);
+  assert.ok(px(decl('.foot-link', 'padding-block')) < 6 && px(decl('.console-link', 'padding-block')) < 6, 'the footer links are tighter than their 6px');
+  assert.ok(px(decl('.sidebar', 'gap')) < 18, `the menu's gaps are tighter than 18px: ${decl('.sidebar', 'gap')}`);
+  const foot = /\n\.side-foot\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(foot, /(?:^|;)background:linear-gradient\(var\(--glass\),var\(--glass\)\),var\(--bg\)(?:;|$)/, 'the footer lays its glass tint on the opaque ground');
+  assert.ok(!/backdrop-filter:(?!none)/.test(foot) && !/\.side-foot\{[^}]*backdrop-filter:blur/.test(css), `the footer has no blur: ${foot}`);
+});

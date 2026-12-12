@@ -411,7 +411,7 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   assert.ok(!chart.includes('flow-folded') && !/bookkeeping steps?</.test(chart), 'no bookkeeping disclosure');
   for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-node="${id}"[^>]*href="#card-${id}"`), `${id}'s mark opens its card on the page (DH-1794)`);
   assert.ok(!chart.includes('Show all steps') && !chart.includes('bookkeeping steps hidden') && !chart.includes('steps=all'), 'no toggle and no hidden-steps line');
-  assert.ok(!/<script\b/.test(chart.replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'the chart needs no script');
+  assert.ok(!/<script\b/.test(chart.replace(/<script id="release-(?:reload|restart)">[\s\S]*?<\/script>/g, '')), 'the chart needs no script');
   const old = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
   assert.deepEqual(drawnIds(old).sort(), drawnIds(chart).sort(), 'the old ?steps=all address draws the same chart');
   assert.ok(!old.includes('Hide bookkeeping steps'));
@@ -1390,6 +1390,11 @@ test('source word', () => {
 test('narrow chips', () => {
   const narrow = [...WORKFLOWS_VIEW.style.matchAll(/@media \(max-width:760px\)\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join('');
   const chips = [...narrow.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].split(',').map((s) => s.trim()).includes('.fchips')).map((m) => m[2]).join(';');
+  const label = /\.fchips>\.label\{([^}]*)\}/.exec(narrow)[1];
+  assert.match(label, /position:sticky/);
+  assert.ok(label.includes('background:linear-gradient(var(--glass),var(--glass)),var(--bg)'), 'sticky labels have an opaque glass tint');
+  assert.match(label, /box-shadow:[^;]*var\(--glass\)/);
+  assert.doesNotMatch(label, /var\(--panel\)/);
   assert.match(chips, /(^|;)flex-wrap:nowrap(;|$)/, 'a chip group stays on one row');
   assert.match(chips, /(^|;)overflow-x:auto(;|$)/, 'the row scrolls sideways in its own box');
 });

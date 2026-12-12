@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.447",
+  "version": "0.12.455",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -55,6 +55,9 @@
     ]
   },
   "modelSet": "codex-sol",
+  "modelClasses": {
+    "gpt-6.3-astra": "frontier"
+  },
   "jev": true,
   "limits": {
     "stepUsd": 9999,
@@ -138,6 +141,25 @@
           }
         }
       },
+      "codex-builds": {
+        "mapping": {
+          "default": "claude/opus",
+          "hornbook-task.implement": "codex/gpt-6.3-astra low",
+          "hornbook-task.implement-continue": "codex/gpt-6.3-astra low",
+          "hornbook-task.fix": "codex/gpt-6.3-astra low",
+          "hornbook-task.review": "codex/gpt-6.3-astra high",
+          "hornbook-recheck.review": "codex/gpt-6.3-astra high"
+        },
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "claudeConfigDir": "/home/user/.claude"
+          },
+          "codex": {
+            "codexHome": "/home/user/.codex"
+          }
+        }
+      },
       "claude-subscription": {
         "modelSet": "claude-only",
         "modelClass": "frontier",
@@ -176,6 +198,7 @@
     },
     "allowed": [
       "claude-personal",
+      "codex-builds",
       "claude-subscription",
       "claude-api",
       "pi",

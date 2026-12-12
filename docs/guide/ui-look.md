@@ -4,12 +4,13 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 ## The look
 
-- **Light** is a pale lilac dawn with violet links, and **Dark** a deep ink night with lavender links. The theme switch in the sidebar footer picks them, as [Seeing what is going on](runs.md#seeing-what-is-going-on) says.
+- **Light** is the dark look in daylight: a lilac to blue page, tinted glass panels with white cards on them and violet links, and **Dark** a deep ink night with lavender links. The theme switch in the sidebar footer picks them, as [Seeing what is going on](runs.md#seeing-what-is-going-on) says.
 - **The backdrop**: behind the page, soft colour fields in magenta, violet and cyan drift slowly, with thin light streaks and a film grain.
-- **Glass panels**: sections, cards and tables sit on translucent glass with a hairline edge. The sidebar and the top bar also blur what lies behind them.
+- **Glass panels**: sections, cards and tables sit on translucent glass with a hairline edge. The sidebar and the top bar also blur what lies behind them; the sidebar's footer has a solid ground, so no menu entry shows through it. On phones the open menu and the labels beside the run filters share that solid tint.
 - **Scroll bars** are thin and take the theme's colours, in the sidebar as on the page.
+- **A low window**: in a window up to 760 px high (and wider than 760 px), the menu draws its entries closer together, so the whole menu fits a window as low as 674 px, in every theme.
 - **Colour with a meaning keeps it**: done, waiting and trouble keep their colours, and every text colour reaches WCAG AA contrast.
-- **A scene per family of views**: each family has a colour-graded photo behind its title, the light grade in Light and the dark one in Dark, under a veil of the page colour that keeps the title readable, and a hue its colour fields start from.
+- **A scene per family of views**: each family has a colour-graded photo behind its title, the same scene in Light and in Dark (in Light most scenes show the dark photo turned to daylight), under a veil of the page colour that keeps the title readable, and a hue its colour fields start from (in Light the colour fields keep close to lilac and blue).
 
 | Views | Scene |
 | --- | --- |
@@ -22,7 +23,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 ## How busy the computer is
 
-The top bar has one quiet line, for example `CPU 58% · GPU 65% · Disk 10% · 364 GB free`. CPU is the share of the processor in use across all cores, GPU is the busiest engine of the graphics card, Disk is the share of time the disks were busy, and the last number is the space left on the project's disk. On Windows, and when hb runs in its Linux subsystem (WSL), these are Windows' own numbers, the ones Task Manager shows; in WSL the free space is the smaller of the project's disk and the Windows system drive, because the Linux disk grows inside that drive. On Linux they come from the system's own counters and, for the graphics card, `nvidia-smi` where it is installed. hb ui reads them about once a minute, and only while a page is open: a page never waits for a reading, so it shows the last one, or nothing before the first. A number the computer cannot give is left out, never shown as zero. Hovering over the line names each number and the time it was read. Below 760 px the line sits in the opened menu, so the phone's header keeps its one row.
+The top bar has one quiet line, for example `CPU 58% · GPU 65% · Disk 10% · 364 GB free`. CPU is the share of the processor in use across all cores, GPU is the busiest engine of the graphics card, Disk is the share of time the disks were busy, and the last number is the space left on the project's disk. On Windows, and when hb runs in its Linux subsystem (WSL), these are Windows' own numbers, the ones Task Manager shows; in WSL the free space is the smaller of the project's disk and the Windows system drive, because the Linux disk grows inside that drive. On Linux they come from the system's own counters and, for the graphics card, `nvidia-smi` where it is installed. hb ui reads them about once a minute, and only while a page is open: a page never waits for a reading, so it shows the last one, or nothing before the first. A number the computer cannot give is left out, never shown as zero. Hovering over the line names each number and the time it was read. A page that updates itself, such as Overview or Tasks, shows each new reading as it comes, and the first one on a page opened before it; Documents, Decisions and Help show the reading of the moment they were opened. The line sits in the top bar from 1200 px wide; in a narrower window it sits in the left menu above Help, in at most two lines, so the top bar keeps the project's name and the counters on one row. Below 760 px that menu opens behind its button.
 
 ## How it moves
 

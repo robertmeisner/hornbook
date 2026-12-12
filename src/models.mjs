@@ -243,6 +243,7 @@ export function resolveModels(mapping, workflows, archon, agents) {
   for (const [workflow, text] of Object.entries(workflows)) {
     models[workflow] = {};
     const { lines, nodes } = parseNodes(text);
+    let loop = null; // Archon gives every loop node of a workflow the workflow's one effort line
     for (const node of nodes.filter((n) => n.ai)) {
       const name = `${workflow}: node ${node.id}`;
       const own = node.keys.find((k) => ['provider', 'model', 'effort'].includes(k.name));
@@ -251,7 +252,8 @@ export function resolveModels(mapping, workflows, archon, agents) {
       const pick = { provider: e.provider, model: e.model, effort: e.effort ?? effortHint(lines, node, name) ?? archon.effort, ...(e.variable && { key: e.variable }) };
       const kept = node.keys.find((k) => !k.claudeOnly && PROVIDER_TABLE[pick.provider].unsupported.includes(k.name));
       if (kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which ${display[pick.provider] ?? pick.provider} cannot load; ${at(e)} maps it to ${pick.provider}. Mark the line #hb-claude or map the node to claude`);
-      if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but the manifest's archon.effort is ${archon.effort}`);
+      if (node.loop && loop && loop.effort !== pick.effort) throw new Error(`${workflow}: loop nodes ${loop.id} and ${node.id} ask for efforts ${loop.effort} and ${pick.effort}; Archon gives every loop node of a workflow the workflow's one effort, so give them the same effort`);
+      if (node.loop) loop ??= { id: node.id, effort: pick.effort };
       models[workflow][node.id] = pick;
       (onDeepseek(pick) ? on : off).push(`${workflow}.${node.id}`);
     }
@@ -399,8 +401,12 @@ export function providerProfileFacts(release, dir, parser = {}) {
 
 // Adds node-level provider, model, (except on loop nodes) effort and non-loop fixed lines, then the provider's fixed lines, after each AI node's id line, and renders
 // {{skill:x}} and #hb-claude lines for the provider of the node they sit in; lines outside AI nodes use the workflow provider.
+// A loop node's effort goes on the workflow's own effort line (added before nodes: when missing), the only one Archon reads for it.
 export function applyModels(text, models, provider) {
-  const { lines, owner } = parseNodes(text);
+  const { lines, owner, nodes } = parseNodes(text);
+  const effort = models[nodes.find((n) => n.loop && models[n.id])?.id]?.effort;
+  let top = effort ? lines.findIndex((l) => /^effort:/.test(l)) : -1;
+  if (effort && top < 0) top = lines.findIndex((l) => /^nodes:/.test(l));
   const out = [];
   let held = []; // a step's model lines, written after the comment lines directly under its id (DH-1486: hb:about markers)
   lines.forEach((l, i) => {
@@ -409,6 +415,10 @@ export function applyModels(text, models, provider) {
     if (held.length && !lead) { out.push(...held); held = []; }
     // The hint is already in the node's pick, which is written below as its effort line.
     if (node?.keys.some((k) => k.name === 'hb_effort' && k.line === i)) return;
+    if (i === top) {
+      out.push(`effort: ${effort}`);
+      if (l.startsWith('effort:')) return;
+    }
     const pick = node?.ai ? models[node.id] : null;
     const p = pick?.provider ?? provider;
     const claude = l.match(/^(\s*)#hb-claude (.*)$/);

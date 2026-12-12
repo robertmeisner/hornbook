@@ -149,5 +149,6 @@ export function hostLoadHtml(reading) {
   return `<p class="host-load" title="${escape(title)}">${parts.map(([key, show]) => show(reading[key])).join(' · ')}</p>`;
 }
 
-// Wide, the top bar's copy shows; below 760 px the shell hides it and shows the opened menu's copy (src/ui-shell.mjs).
-export const HOST_LOAD_STYLE = '.host-load{margin:0;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}.side-body .host-load{display:none}';
+// From 1200 px the top bar's copy shows; narrower, the left menu's copy above Help (DH-1989), in at most two even lines,
+// so the top bar keeps the project's name on one row. Below 760 px that menu opens behind its button (src/ui-shell.mjs).
+export const HOST_LOAD_STYLE = '.host-load{margin:0;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}.side-body .host-load{display:none;padding:0 10px;white-space:normal;text-wrap:balance}@media (max-width:1199px){.topbar .host-load{display:none}.side-body .host-load{display:block}}';

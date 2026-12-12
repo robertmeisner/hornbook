@@ -38,8 +38,11 @@ test('the design document has a section for each part of the system and a token 
 });
 
 test('Light and Dark are Chromatic Motion, Green the green one, and each is distinct', () => {
-  assert.equal(light['--bg'], '#f6f2fb', 'the Light ground is the lilac dawn');
-  assert.equal(light['--accent'], '#6b2bd9', 'the Light accent is violet');
+  // DH-1999: Light is the dark look in daylight: a tinted lilac ground with white cards and tinted inner rows.
+  assert.equal(light['--bg'], '#e2ddf1', 'the Light ground is tinted lilac, not near-white');
+  assert.equal(light['--panel'], '#ffffff', 'the Light cards are white');
+  assert.equal(light['--panel-2'], '#ece8f8', 'the Light inner rows are tinted');
+  assert.equal(light['--accent'], '#5a1fc8', 'the Light accent is violet');
   assert.equal(dark['--bg'], '#07060e', 'the Dark ground is the ink night');
   assert.equal(dark['--accent'], '#c6aaff', 'the Dark accent is lavender');
   for (const [name, set] of [['Light', light], ['Dark', dark]]) {
@@ -62,6 +65,36 @@ test('Light and Dark are Chromatic Motion, Green the green one, and each is dist
   for (const k of Object.keys(lightChosen)) assert.ok(k in greenChosen, `Green sets ${k}, so no neutral colour leaks into it`);
   assert.deepEqual(Object.keys(greenDarkSystem), Object.keys(greenChosen), 'Green dark sets every colour Green sets');
   assert.ok(!('--band' in light) && !('--band' in dark), 'the band tokens belong to Green alone');
+});
+
+// DH-1999: Dark's tokens as they were before Light was redone; only --hue-turn and the photo veils are new.
+const DARK_BEFORE = '--bg:#07060e;--panel:#13111f;--panel-2:#1c1930;--line:#2c2846;--text:#f4f1ff;--muted:#b1aacb;--accent:#c6aaff;--accent-soft:#2a1d52;--badge-bg:#2a1d52;--brand:#ffc2e6;--done:#7cf0c4;--done-bg:#0e2a22;--trouble:#ff8fab;--trouble-text:#ff9db5;--trouble-bg:#3a1224;--warn:#ffc36e;--warn-bg:#33230b;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 10px 28px rgba(0,0,0,.5);--elev-3:0 22px 52px rgba(0,0,0,.6);--dot:#9a92b8;--stage-idea:#8b84a8;--stage-refining:#f59e0b;--stage-ready:#14b8a6;--stage-implementing:#6c6ff2;--stage-review:#a855f7;--stage-verify:#06b6d4;--stage-acceptance:#ec4899;--stage-done:#10b981;--stage-closed:#9ca3af;--ok-step:#0f2620;--ok-step-line:#1f5a45;--bad-step:#2b1220;--glass:rgba(19,17,31,.74);--glass-2:rgba(30,27,52,.72);--glass-line:rgba(255,255,255,.09);--glass-hi:inset 0 1px 0 rgba(255,255,255,.06);--sheen:rgba(255,255,255,.07);--chroma-1:#ff2e88;--chroma-2:#7c5cff;--chroma-3:#22d3ee;--chroma-4:#ffb347;--chroma:linear-gradient(100deg,#ff2e88,#7c5cff 48%,#22d3ee);--chroma-strong:linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490);--chroma-soft:linear-gradient(100deg,rgba(255,46,136,.18),rgba(124,92,255,.18) 50%,rgba(34,211,238,.18));--brand-text:linear-gradient(100deg,#ff7ac0,#c6aaff 50%,#67e8f9);--glow:0 10px 34px rgba(124,92,255,.28);--ca-1:rgba(255,46,136,.45);--ca-2:rgba(34,211,238,.45);--ground:linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12);--aura-opacity:.4;--streak-opacity:.55;--grain-opacity:.09;--photo-opacity:.82';
+
+test('phone title photos use the palette veil', () => {
+  assert.equal(light['--photo-veil-phone'], 'color-mix(in srgb,var(--bg) 64%,transparent)');
+  for (const set of [green, greenDark]) assert.equal(set['--photo-veil-phone'], 'none');
+  assert.match(style, /@media \(max-width:760px\)\{(?:[^{}]*\{[^}]*\})*\.view-photo::after\{background:var\(--photo-veil-phone\)\}/);
+});
+
+test('the Documents note wraps before the bright part of the photo', () => {
+  assert.match(REGISTERED.find((v) => v.id === 'docs').style, /\.docs-left-out\{[^}]*max-width:72ch[;}]/);
+});
+
+test('Dark keeps every colour, and each palette sets how far the backdrop hue turns and how the title photo is veiled', () => {
+  const before = Object.fromEntries(DARK_BEFORE.split(';').map((d) => [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1)]));
+  const { '--hue-turn': turn, '--photo-veil': veil, '--photo-veil-phone': phone, ...rest } = darkChosen;
+  assert.deepEqual(rest, before, 'every other Dark token keeps its value');
+  assert.equal(phone, 'color-mix(in srgb,var(--bg) 50%,transparent)');
+  assert.equal(turn, '1', 'Dark turns the backdrop hue in full');
+  assert.equal(veil, 'linear-gradient(100deg,color-mix(in srgb,var(--bg) 72%,transparent),transparent 58%)', "Dark's veil is the earlier scrim");
+  assert.equal(light['--hue-turn'], '.15', 'Light turns the backdrop hue a little');
+  assert.equal(light['--photo-veil'], 'linear-gradient(100deg,color-mix(in srgb,var(--bg) 88%,transparent) 20%,color-mix(in srgb,var(--bg) 55%,transparent) 62%,transparent 88%)', 'Light has its own veil');
+  for (const [name, set] of [['Green', green], ['Green dark', greenDark]]) {
+    assert.equal(set['--hue-turn'], '0', `${name} does not turn the hue`);
+    assert.equal(set['--photo-veil'], 'none', `${name} has no veil`);
+  }
+  assert.match(style, /\n\.view-photo::after\{[^}]*background:var\(--photo-veil\)/, 'the scrim over the photo is the palette veil');
+  assert.match(style, /\n\.backdrop\{filter:hue-rotate\(calc\(var\(--scene-hue,0deg\) \* var\(--hue-turn\)\)\)\}/, 'the backdrop turns its scene hue by --hue-turn');
 });
 
 test('the Chromatic sidebar is glass and only Green paints the band', () => {
@@ -132,14 +165,20 @@ test('Chromatic Motion moves gently, by the clock and by scrolling, and stops fo
 // ones credits.json names, so a view's label is in its scene's family (All projects is the Setup family's).
 test("every view carries the backdrop and its family's title photo", () => {
   const family = new Map(CREDITS.files.map((f) => [f.file.slice(0, f.file.lastIndexOf('-')), f.family]));
-  assert.match(style, /\n\.view-photo::after\{[^}]*background:linear-gradient\([^}]*var\(--bg\)/, 'a scrim of the ground colour lies over the photo where the title sits');
+  for (const [name, set] of [['Light', light], ['Dark', dark]]) assert.match(set['--photo-veil'], /^linear-gradient\([^]*var\(--bg\)/, `${name}: a veil of the ground colour lies over the photo where the title sits`);
+  // DH-1999: in Light four scenes show their dark photo turned to daylight (the tunnel's also tinted); figure and horizon keep their light photo.
+  const turned = { trails: 'turned', tunnel: 'turned tinted', dancer: 'turned', prism: 'turned' };
+  assert.match(style, /\n\.view-photo \.turned\{filter:invert\(1\) hue-rotate\(180deg\) saturate\(1\.05\)\}/, 'a turned photo is inverted and its hue turned back');
+  assert.match(style, /\n\.view-photo \.turned\.tinted\{filter:invert\(1\) grayscale\(1\) sepia\(\.35\) hue-rotate\(215deg\) saturate\(2\.2\)\}/, 'a tinted photo is also toned violet');
   const pages = [...REGISTERED.filter((v) => v.label).map((v) => [v.id, v.label, false]), ['overview', 'All projects', true]];
   for (const [id, label, all] of pages) {
     const html = shell([project], project, id, '', { views: REGISTERED, pagePort: 1, running: 0, all });
     const scene = SCENES[all ? 'all' : id];
     assert.ok(family.get(scene)?.includes(label), `${label}: its scene ${scene} serves the family ${family.get(scene)}`);
     assert.ok(html.includes(`<div class="backdrop" data-scene="${scene}" aria-hidden="true">`), `${label}: the backdrop of its scene`);
-    for (const mode of ['dark', 'light']) assert.ok(html.includes(`<img class="photo-${mode}" src="/hb-ui/photo/${scene}-${mode}.webp"`), `${label}: the ${mode} photo`);
+    assert.ok(html.includes(`<img class="photo-dark" src="/hb-ui/photo/${scene}-dark.webp"`), `${label}: the dark photo`);
+    const lightImg = turned[scene] ? `<img class="photo-light ${turned[scene]}" src="/hb-ui/photo/${scene}-dark.webp"` : `<img class="photo-light" src="/hb-ui/photo/${scene}-light.webp"`;
+    assert.ok(html.includes(lightImg), `${label}: the light photo ${lightImg}`);
   }
 });
 
@@ -166,15 +205,18 @@ function hueRotate([r, g, b, a], deg) {
 
 test('every Light and Dark text colour reaches WCAG AA on the glass over each backdrop colour', () => {
   const scenes = [0, ...[...style.matchAll(/\.backdrop\[data-scene=[a-z]+\]\{--scene-hue:(-?\d+)deg\}/g)].map((m) => Number(m[1]))];
-  const travel = Number(/@keyframes hb-hue\{[^}]*\}to\{filter:hue-rotate\(calc\(var\(--scene-hue,0deg\) \+ (\d+)deg\)\)\}\}/.exec(style)?.[1]);
+  const travel = Number(/@keyframes hb-hue\{[^}]*\}to\{filter:hue-rotate\(calc\(\(var\(--scene-hue,0deg\) \+ (\d+)deg\) \* var\(--hue-turn\)\)\)\}\}/.exec(style)?.[1]);
   assert.ok(scenes.length > 1 && travel > 0, `the scene hues (${scenes}) and the scroll hue travel (${travel}deg) are read from the style`);
   for (const [name, set] of [['Light', light], ['Dark', dark]]) {
     const stops = (set['--ground'] ?? '').match(/#[0-9a-f]{3,6}\b/g) ?? [];
     assert.ok(stops.length >= 2, `${name} --ground is a gradient of colours`);
     const aura = Number(set['--aura-opacity']);
     assert.ok(aura > 0, `${name} shows its colour fields`);
+    // DH-1999: the backdrop turns each scene hue and the scroll's travel by the palette's --hue-turn.
+    const turn = Number(set['--hue-turn']);
+    assert.ok(turn > 0 && turn <= 1, `${name} --hue-turn (${set['--hue-turn']}) is a share of the hue`);
     const backdrop = stops.map(rgba).flatMap((g) => [g, ...['--chroma-1', '--chroma-2', '--chroma-3'].map((k) => over([...rgba(set[k]).slice(0, 3), aura], g))]);
-    for (const hue of scenes.flatMap((h) => [h, h + travel / 2, h + travel])) {
+    for (const hue of scenes.flatMap((h) => [h, h + travel / 2, h + travel].map((d) => d * turn))) {
       for (const colour of backdrop.map((c) => hueRotate(c, hue))) {
         const glass = over(rgba(set['--glass']), colour);
         for (const [surface, ground] of [['--glass', glass], ['--glass-2', over(rgba(set['--glass-2']), glass)]]) {

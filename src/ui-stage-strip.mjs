@@ -30,7 +30,7 @@ export function stageStrip(projectKey, list) {
 // name, a name never breaks, and tiles wrap.
 export const STAGE_STRIP_STYLE = `
 .stage-strip{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.stage-strip>li{display:flex;flex:1 1 0;min-width:max-content}
+.stage-strip>li{display:flex;flex:1 1 0;min-width:max-content;border-radius:var(--radius)}
 .strip-tile{position:relative;flex:1;display:flex;flex-direction:column;gap:4px;padding:10px 12px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);color:inherit;text-decoration:none;transition:border-color .25s,box-shadow .25s}
 .strip-tile:hover{border-color:color-mix(in srgb,var(--dot) 55%,transparent);box-shadow:var(--glow)}
 .strip-name{display:flex;align-items:center;gap:5px;font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:.06em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}

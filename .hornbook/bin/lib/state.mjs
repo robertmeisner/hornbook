@@ -1043,8 +1043,24 @@ function integrationSha(model, ask, branch) {
 // The gates' questions about commits. Answers about full object ids never change, so each is kept in `store` the first
 // time git gives it; a question with another argument, or one git could not answer (a missing object), is asked again.
 const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k), remember: (k, v) => m.set(k, v) }; };
+// Past this many ancestry questions git answered about one commit, its history is read once and answers the rest (DH-2002).
+const HISTORY_AFTER = 3;
 export function asker(repo, store = memoryStore()) {
   const causes = new Map();
+  const asked = new Map();
+  const histories = new Map();
+  // The commits b reaches, read with one rev-list once b was asked about more than HISTORY_AFTER times; null before that
+  // or when git cannot list them.
+  const history = (b) => {
+    if (histories.has(b)) return histories.get(b);
+    const n = (asked.get(b) ?? 0) + 1;
+    asked.set(b, n);
+    if (n <= HISTORY_AFTER) return null;
+    const res = git(repo, ['rev-list', b], { allowFail: true });
+    const list = res.ok ? new Set(res.out.split('\n')) : null;
+    histories.set(b, list);
+    return list;
+  };
   const ask = (kind, a, b, query, extra = '') => {
     const key = isId(a) && isId(b) ? `${kind}:${a}:${b}${extra}` : null;
     const known = key ? store.answer(key) : undefined;
@@ -1059,7 +1075,10 @@ export function asker(repo, store = memoryStore()) {
       const res = git(repo, ['cat-file', '-e', `${a}^{commit}`], { allowFail: true });
       return { value: res.ok, keep: res.ok };
     }),
+    // An answer from b's history is not kept: each new tip of main would add one per finished task. A commit the history
+    // lacks is asked on its own.
     isAncestor: (a, b) => ask('a', a, b, () => {
+      if (isId(a) && isId(b) && history(b)?.has(a)) return { value: true, keep: false };
       const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
       return { value: res.ok, keep: res.status === 0 || res.status === 1 };
     }),
@@ -1653,17 +1672,20 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
-  if (!historical && selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
+  const laneSettings = fastLaneSettings(model.hb);
+  if (!historical && selected?.attestation === 'observable' && laneSettings.enabled) {
     // The task's own patch, as lane prep compares it: from the merge base of the reviewed head with the integration branch,
     // so a refresh merge adds none of main's files (DH-1106). An eligible attestation's base stays while both still hold
     // it, so the digest survives the integration push; before that push no common ancestor is newer than the merge base.
     const held = (b) => !!b && !!integrationTip && ask().isAncestor(b, reviewedHead) && ask().isAncestor(b, integrationTip);
     const kept = repo && reviewedHead ? last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.head === reviewedHead && r.attestation === 'eligible' && held(r.base))) : null;
     const base = kept?.base ?? (repo && reviewedHead && integrationTip ? ask().mergeBase(reviewedHead, integrationTip) : null) ?? batchBaseline;
-    const diff = repo ? fastLaneDiff(repo, base, reviewedHead, fastLaneSettings(model.hb)) : { reason: 'diff unavailable' };
+    const diff = repo ? fastLaneDiff(repo, base, reviewedHead, laneSettings) : { reason: 'diff unavailable' };
     // A support-cap overage counts as attested only with the attesting reason (DH-1534).
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === base && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible' && (!diff.supportOver || (typeof r.reason === 'string' && !!r.reason.trim()))));
-    fastLane = { selected: true, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? diff.supportOver ?? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), base, ...(!diff.reason && { digest: diff.digest }), ...(!diff.reason && !attestation && diff.supportOver && { attestable: true }),
+    // The limits in force travel with the lane, so a build can name them to its builder before it starts (DH-2003).
+    const { maxFiles, maxLines, maxSupportFiles, maxSupportLines } = laneSettings;
+    fastLane = { selected: true, limits: { maxFiles, maxLines, maxSupportFiles, maxSupportLines }, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? diff.supportOver ?? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), base, ...(!diff.reason && { digest: diff.digest }), ...(!diff.reason && !attestation && diff.supportOver && { attestable: true }),
       // The command that attests it, named only where it would not refuse: a reviewed open task at VERIFY with an attestable diff (DH-1717).
       ...(stage === 'VERIFY' && !closed && headReviewed && !diff.reason && !attestation && { next: `hb task fast-lane-diff ${id}` }) };
   }

@@ -1,8 +1,8 @@
 // DH-1687: pages that show live work update themselves. A view wraps each part of its page that updates in an element
 // with `data-live="<name>"` and marks each item in it with a unique `data-key`; the page frame (src/ui-shell.mjs) adds
 // LIVE_STYLE, LIVE_STATUS and LIVE_SCRIPT only to a page holding such a part. While the tab is visible the script asks for
-// the page's current address every LIVE_MS, puts each answer part in place of its own and the answer's top-bar counters
-// and menu cues in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
+// the page's current address every LIVE_MS, puts each answer part in place of its own and the answer's top-bar counters,
+// computer readout and menu cues in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
 // the items that are new or whose text changed. It runs no script that arrives in an answer.
 import { duration } from './ui-flow.mjs';
 
@@ -47,6 +47,7 @@ export function folds(part) {
 export const LIVE_SCRIPT = `(() => {
   const DRIFT = ${JSON.stringify(DRIFT)}, FIELD = 'input,select,textarea,[contenteditable]', FOCUS = 'a,summary,button', duration = ${duration}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
   const status = document.getElementById('live-status');
+  const foldsByPart = Object.create(null);
   let last = Date.now(), reason = '', busy = false, again = false, timer = null;
   const show = () => { if (status) status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago'; };
   // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.
@@ -59,7 +60,8 @@ export const LIVE_SCRIPT = `(() => {
   };
   const fresh = (from) => { for (const s of from.querySelectorAll('script')) s.remove(); return [...from.childNodes].map((n) => document.importNode(n, true)); };
   const swap = (part, next) => {
-    const before = texts(part, DRIFT), open = Object.create(null);
+    const before = texts(part, DRIFT);
+    const open = foldsByPart[part.getAttribute('data-live')] ??= Object.create(null);
     for (const [k, d] of folds(part)) open[k] = d.open;
     const picked = part.querySelector('.stage-col.shown'), stage = picked && picked.getAttribute('data-stage');
     const box = part.parentNode, left = box ? box.scrollLeft : 0, x = scrollX, y = scrollY;
@@ -100,6 +102,13 @@ export const LIVE_SCRIPT = `(() => {
       parts.forEach((p, i) => swap(p, found[i]));
       const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
       if (bar && nextBar) bar.replaceChildren(...fresh(nextBar));
+      // DH-1989: the computer readout takes the answer's, before the top bar's counters and before the menu's footer.
+      for (const [box, anchor] of [['.topbar', '.counters'], ['.side-body', '.side-foot']]) {
+        const old = document.querySelector(box + ' .host-load'), got = next.querySelector(box + ' .host-load'), at = document.querySelector(box + ' ' + anchor);
+        if (old && got && old.textContent === got.textContent && old.getAttribute('title') === got.getAttribute('title')) continue;
+        if (old) old.remove();
+        if (got && at) at.before(document.importNode(got, true));
+      }
       // DH-1929: each menu entry takes its cue from the answer's entry of the same address; the links stay, so focus stays.
       const links = [...next.querySelectorAll('nav.sections a.section-link')];
       for (const a of document.querySelectorAll('nav.sections a.section-link')) {

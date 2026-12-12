@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.447`.
-- Lock fingerprint: `f51804ede7372e6d3d9406efce903e076371c701bfc0c4d4e7a07db4c57c7d69`.
-- Builder version: `0.12.447`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.455`.
+- Lock fingerprint: `606e10d3a1eeb1a4a529fd155dd4ee80b768d78c37205aa8651a5362d66cba88`.
+- Builder version: `0.12.455`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,9 +90,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-0374d02790ca, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-9a794c232a37, enabled.
-- `backlog`: backlog, version local-8e38fc9f5685, enabled.
-- `delivery`: plugin, version local-9684c744511c, enabled.
-- `workflows`: workflows, version local-bf2db3f772ac, enabled.
+- `backlog`: backlog, version local-13cff4b844d8, enabled.
+- `delivery`: plugin, version local-70b66c67703e, enabled.
+- `workflows`: workflows, version local-f0ee17d090b9, enabled.
 - `authoring`: skills, version local-cb9bbe394db1, enabled.
 
 ### Workflows
@@ -105,7 +105,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
   Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run hornbook-groom`.
 - `hornbook-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run hornbook-integrate`.
-- `hornbook-judge`: Judge one accepted task. The evidence step reads the task's acceptance criteria that name no test file and the change that landed for it (claim baseline to the integrated commit of its first landing receipt); one fresh, read-only judge answers met, partly met or not met for each, with the evidence it saw; the final gate refuses an answer that leaves out a criterion, uses another word or gives no evidence. It records no receipt and changes nothing. Message is the task id; hb run sets it.
+- `hornbook-judge`: Judge one accepted task. The evidence step reads the task's acceptance criteria that name no test file and the change its owner first accepted (base to head of the range that acceptance names); one fresh, read-only judge answers met, partly met or not met for each, with the evidence it saw; the final gate refuses an answer that leaves out a criterion, uses another word or gives no evidence. It records no receipt and changes nothing. Message is the task id; hb run sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-judge`.
 - `hornbook-maintain`: Maintenance review. Reads the disk, leftover folders, old releases, run records, stray processes, idle claims, overdue optimisation entries and overlapping tasks with read-only reads, a fresh-context node proposes a fix for each and source-fix tasks for the top writers, maintain-guard keeps only the proposals whose proofs pass, and maintenance-report.md lists them by tier. It needs no task and no message; it applies nothing and writes nothing outside its artifacts.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-maintain`.

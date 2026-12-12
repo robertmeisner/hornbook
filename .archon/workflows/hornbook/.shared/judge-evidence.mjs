@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // hornbook-judge's scripts (DH-1974). `gather <artifacts> <message>` reads the accepted task the message names through the
 // task script and writes evidence.json: its acceptance criteria that name no test file (criterion-tests.mjs, the rule hb
-// deliver uses) and the change that landed for it, from the claim baseline to the integrated commit of its first landing
-// receipt. It stops with a named reason when the task is not accepted, has no such criterion or no readable landing.
+// deliver uses) and the change its owner first accepted, base to head of the range that acceptance names (`acceptedChange`
+// of show --json, DH-2001). It stops with a named reason when the task is not accepted, has no such criterion or no change.
 // `check <artifacts>` is the final gate on answer.json: one verdict word and nonempty evidence for every criterion.
 // Both only read the ledger and git, and write nothing but their one file in <artifacts>.
 import { spawnSync } from 'node:child_process';
@@ -28,17 +28,10 @@ export function gather(outDir, message, { cwd = process.cwd() } = {}) {
   if (t.derived?.stage !== 'DONE') throw new Error(`${id} is not accepted (stage ${t.derived?.stage ?? 'unknown'}); the judge reads only accepted tasks`);
   const criteria = (t.sections?.acceptance ?? []).map((c, i) => ({ n: i + 1, text: c?.text ?? '' })).filter((c) => !criterionTests(c.text).length);
   if (!criteria.length) throw new Error(`${id} has no acceptance criterion without a named test file; nothing to judge`);
-  const landing = t.landings?.[0]?.receipt;
-  if (!landing) throw new Error(`${id} has no landing receipt, so the change that landed for it cannot be read`);
-  const baseline = t.derived?.claim?.baseline;
-  if (!SHA.test(baseline ?? '')) throw new Error(`${id} has no claim baseline, so the change that landed for it cannot be read`);
-  // Every counted landing of the accepted verify names the same integrated commit, so the first one answers.
-  let integrated;
-  const receipt = git(cwd, 'show', `${t.ledger}:${landing}`);
-  try { integrated = JSON.parse(receipt.stdout).integrated; } catch { /* named below */ }
-  if (receipt.status !== 0 || !SHA.test(integrated ?? '')) throw new Error(`${id}'s landing receipt ${landing} is unreadable or names no integrated commit`);
+  const { base: baseline, head: integrated } = t.acceptedChange ?? {};
+  if (!SHA.test(baseline ?? '') || !SHA.test(integrated ?? '')) throw new Error(`${id} has no recorded acceptance that names its change`);
   const diff = git(cwd, 'diff', '--name-only', '-z', baseline, integrated);
-  if (diff.status !== 0) throw new Error(`git cannot read ${id}'s landed change ${baseline.slice(0, 12)}..${integrated.slice(0, 12)}: ${diff.stderr.trim()}`);
+  if (diff.status !== 0) throw new Error(`git cannot read ${id}'s accepted change ${baseline.slice(0, 12)}..${integrated.slice(0, 12)}: ${diff.stderr.trim()}`);
   const evidence = {
     task: id, title: t.meta?.title ?? '', version: t.version, ledger: t.ledger, description: t.sections?.description ?? '',
     baseline, integrated, files: diff.stdout.split('\0').filter(Boolean), criteria,

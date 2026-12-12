@@ -3,7 +3,7 @@
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
 import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest } from './lib/handover.mjs';
-import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneProposal } from './lib/fast-lane.mjs';
+import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneHarnessProblem, fastLaneProposal } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +21,7 @@ import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, first
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
-import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
+import { acceptedChangeOf, applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { blobPath, readEvidence, sha256 as bytesDigest } from './lib/evidence.mjs';
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from './lib/goals.mjs';
@@ -749,6 +749,14 @@ function branchMismatches(model, t) {
     .map((field) => ({ task: t.id, field, actual: t.meta[field], configured }));
 }
 const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configured default is ${m.configured}. If genuinely wrong, have the PO or delegate use scope-change --regrill, change and save the task, run grooming and obtain READY approval again.`;
+
+function ideaTitle(text) {
+  if (text.length <= 80) return text;
+  const sentenceEnd = text.search(/[.!?] /) + 1;
+  if (sentenceEnd >= 20 && sentenceEnd <= 120) return text.slice(0, sentenceEnd);
+  const space = text.lastIndexOf(' ', 77);
+  return text.slice(0, space < 0 ? 77 : space) + '...';
+}
 
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }. Its four roles are the project's role
 // defaults, as `new` gives them, because hb pump acts only on a task whose coordinator or PO is its actor.
@@ -2155,9 +2163,8 @@ const commands = {
       const { source } = e;
       let dup = duplicate(model, source);
       if (!dup) {
-        // The title as hb task lesson makes it.
         const words = breakOpeners(scrub(e.title).replace(/\s+/g, ' ').trim());
-        const title = words.length > 80 ? `${words.slice(0, 77)}...` : words;
+        const title = ideaTitle(words);
         const text = breakOpeners(scrub(e.body).replace(/\r\n?/g, '\n'));
         const description = [INTAKE_DATA_LINE, '', sourceLine(source), '', ...text.slice(0, INTAKE_BODY).split('\n').map((l) => `> ${l}`),
           ...(text.length > INTAKE_BODY ? [`(cut at ${INTAKE_BODY} characters; the full text is at the source)`] : [])].join('\n');
@@ -2187,7 +2194,7 @@ const commands = {
     if (opts.answers && !opts.task) throw new Error('usage: lesson <text> --task ID --answers <finding ref> --as <po>');
     if (!opts.task) {
       const res = write(opts, actor, (model) => {
-        const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'], sourceTask: opts.sourceTask });
+        const { id, change } = newIdea(model, { title: ideaTitle(text), description: text, labels: ['improvement'], sourceTask: opts.sourceTask });
         return { message: `Lesson ${id}`, result: id, changes: [change] };
       });
       return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);
@@ -2755,7 +2762,7 @@ const commands = {
         if (!proposal?.eligible) throw refuse(proposal?.reasons.join('; ') || 'no eligible fast lane proposal for this task version');
       } else {
         if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
-        const problem = fastLaneCriteriaProblem(t);
+        const problem = fastLaneCriteriaProblem(t) ?? fastLaneHarnessProblem(t, call.project);
         if (problem) throw refuse(problem);
       }
       // Older task scripts recognize observable selections and tolerate an extra basis field.
@@ -3937,7 +3944,7 @@ const commands = {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, acceptedChange: acceptedChangeOf(model, t.id), ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.

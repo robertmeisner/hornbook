@@ -250,15 +250,15 @@ h3{font-size:var(--text-md)}
 .fold>summary{margin:var(--space-2) 0;font-size:var(--text-sm)}
 .empty{color:var(--muted)}
 .empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--glass-line);border-radius:var(--radius-lg);background:var(--glass);color:var(--muted);text-align:center}
-.is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s ease-in-out infinite}
+.is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s steps(5) infinite}
 @keyframes hb-loading{50%{opacity:.35}}
 /* DH-1682: the shared signs of work happening now; reduced motion stops every animation, the words and clocks stay. */
-.live-dot{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;animation:hb-pulse 1.6s ease-in-out infinite}
+.live-dot{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;animation:hb-pulse 1.6s steps(6) infinite}
 @keyframes hb-pulse{50%{opacity:.35;transform:scale(.75)}}
 .counter:has(.live-dot)::before{content:none}
 .attention{animation:hb-attention 1.2s ease-out 1}
 @keyframes hb-attention{from{box-shadow:0 0 0 0 var(--warn)}to{box-shadow:0 0 0 8px transparent}}
-.waiting-bar{display:block;height:3px;border-radius:var(--radius-pill);background:linear-gradient(90deg,transparent,var(--chroma-1),var(--chroma-3),transparent) no-repeat var(--accent-soft);background-size:40% 100%;animation:hb-slide 1.2s linear infinite}
+.waiting-bar{display:block;height:3px;border-radius:var(--radius-pill);background:linear-gradient(90deg,transparent,var(--chroma-1),var(--chroma-3),transparent) no-repeat var(--accent-soft);background-size:40% 100%;animation:hb-slide 1.2s steps(9) infinite}
 @keyframes hb-slide{from{background-position:-100% 0}to{background-position:200% 0}}
 /* DH-1686: a place still reading its data: the bar over one line with its clock and its countdown. */
 .waiting{margin:0 0 12px}.waiting>p{margin:6px 0 0}.waiting time{font-variant-numeric:tabular-nums}
@@ -269,7 +269,7 @@ h3{font-size:var(--text-md)}
 .sign-stopped,.sign-skipped,.sign-not-yet{--sign:var(--muted);--sign-bg:var(--panel-2)}
 .sign{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:var(--radius-pill);background:var(--sign-bg);color:var(--sign);font-size:var(--text-xs);font-weight:var(--weight-strong);white-space:nowrap;vertical-align:1px}
 .sign-icon{flex:none;min-width:14px;text-align:center;font-weight:700;color:var(--sign)}
-:is(.sign-running .sign-icon,.sign-icon.sign-running){display:inline-block;animation:hb-pulse 1.6s ease-in-out infinite}
+:is(.sign-running .sign-icon,.sign-icon.sign-running){display:inline-block;animation:hb-pulse 1.6s steps(6) infinite}
 @media (prefers-reduced-motion: reduce){.is-loading,.live-dot,.attention,.waiting-bar,.aura,.streaks,:is(.sign-running .sign-icon,.sign-icon.sign-running){animation:none}}
 @media (prefers-reduced-motion: reduce){.card,.card::after{transition:none}.card:hover{transform:none}}
 [data-stage=IDEA]{--dot:var(--stage-idea)}[data-stage=REFINING]{--dot:var(--stage-refining)}[data-stage=READY]{--dot:var(--stage-ready)}[data-stage=IMPLEMENTING]{--dot:var(--stage-implementing)}[data-stage=REVIEW]{--dot:var(--stage-review)}[data-stage=VERIFY]{--dot:var(--stage-verify)}[data-stage=ACCEPTANCE]{--dot:var(--stage-acceptance)}[data-stage=DONE]{--dot:var(--stage-done)}[data-stage=CLOSED]{--dot:var(--stage-closed)}

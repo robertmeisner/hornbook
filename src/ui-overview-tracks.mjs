@@ -103,7 +103,7 @@ table.ov-table tr.ov-track>td{padding-top:0}
 .ov-tip-state{color:var(--muted);font-size:var(--text-xs)}
 .ov-step.ov-flowing::before{background:var(--chroma-2)}
 @keyframes ov-flow{from{background-position:100% 0}to{background-position:-100% 0}}
-@media (prefers-reduced-motion: no-preference){.ov-step.ov-flowing::before{background:linear-gradient(90deg,var(--glass-line),var(--chroma-2),var(--glass-line));background-size:200% 100%;animation:ov-flow 1.8s linear infinite}}
+@media (prefers-reduced-motion: no-preference){.ov-step.ov-flowing::before{background:linear-gradient(90deg,var(--glass-line),var(--chroma-2),var(--glass-line));background-size:200% 100%;animation:ov-flow 1.8s steps(14) infinite}}
 @media (prefers-reduced-motion: reduce){.ov-step.ov-flowing::before{animation:none}}
 table.ov-table tr.ov-lane>td:first-child{box-shadow:inset 3px 0 0 var(--chroma-2)}
 .ov-lane-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}

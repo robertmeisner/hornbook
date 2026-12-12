@@ -115,8 +115,8 @@ function raw(base, target) {
 const article = (body) => body.slice(body.indexOf('<article class="doc">'), body.indexOf('</article>'));
 const hrefs = (html) => [...html.matchAll(/(?:href|src|action)="([^"]*)"/g)].map((m) => m[1]);
 // DH-1314: the brand logo and page icon are the only embedded image, and DH-1859's title photos the only local ones (served
-// by hb ui itself); the asset checks read the page without them.
-const withoutBrand = (html) => html.replace(/<img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>|<link rel="icon" type="image\/png" href="data:image\/png;base64,[A-Za-z0-9+/]+=*">|<img class="photo-(?:dark|light)" src="\/hb-ui\/photo\/[a-z]+-(?:dark|light)\.webp"[^>]*>/g, '');
+// by hb ui itself, DH-1999's light one also turned or turned tinted); the asset checks read the page without them.
+const withoutBrand = (html) => html.replace(/<img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>|<link rel="icon" type="image\/png" href="data:image\/png;base64,[A-Za-z0-9+/]+=*">|<img class="photo-(?:dark|light)(?: turned(?: tinted)?)?" src="\/hb-ui\/photo\/[a-z]+-(?:dark|light)\.webp"[^>]*>/g, '');
 // DH-1736: a search result links to its section's heading, so the fragment is left out of the document it names.
 const docLinks = (body, key = 'shop') => hrefs(body).filter((h) => h.startsWith(`/p/${key}/docs/`)).map((h) => decodeURIComponent(h.slice(`/p/${key}/docs/`.length).split('#')[0]));
 const box = () => fs.mkdtempSync(path.join(TEST_TMP, 'ui-docs-'));

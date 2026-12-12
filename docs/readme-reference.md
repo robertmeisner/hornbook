@@ -197,7 +197,7 @@ For `terra-sol-api`, first use a Hornbook builder that ships the set (`hb doctor
 
 A step also reads the personal instruction files of whoever starts the run (the user-level `CLAUDE.md` of that folder, the `AGENTS.md` or `AGENTS.override.md` of `CODEX_HOME`), and hb does not isolate them: the guide's [Personal instruction files](guide/models.md#choosing-the-model-for-each-step) paragraph gives the reasons, the ways to avoid it and what was not probed.
 
-The `sonnet-only` set runs every AI step on `claude/sonnet` at high effort through Claude Code, which must be signed in. Set `archon.effort` to `high` with it: the loop step takes its effort from there, and `hb build` refuses the set otherwise. A task card's `effort` still replaces it for that task's `hornbook-task` run.
+The `sonnet-only` set runs every AI step on `claude/sonnet` at high effort through Claude Code, which must be signed in. The loop step runs at the set's `high` too, whatever `archon.effort` says. A task card's `effort` still replaces it for that task's `hornbook-task` run.
 
 A workflow step with light work can carry an effort hint, `hb_effort: <effort>`, in its workflow source: it stands in for `archon.effort` unless the mapping gives the step an effort. The `hornbook-groom` synthesis step runs at medium this way. A hint at another level is the step's own effort, so a task card's `effort` leaves it in place; a hint equal to `archon.effort` reads as the default and takes the card's level.
 

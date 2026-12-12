@@ -361,7 +361,7 @@ export async function openUi(named = [], options = {}) {
   const reads = new AbortController();
   // Stopping the page ends the task-script reads still running and waits for them.
   const inflight = new Set();
-  const tracked = (project, args, opts) => {
+  const tracked = (project, args, opts = { signal: reads.signal }) => {
     const read = taskRead(project, args, opts);
     inflight.add(read);
     read.then(() => inflight.delete(read), () => inflight.delete(read));
@@ -446,8 +446,9 @@ export async function openUi(named = [], options = {}) {
     clearInterval(updateTicker);
     off();
     reads.abort();
-    await Promise.allSettled([...inflight]);
+    // A pending report may settle only when its worker exits.
     await endReaders(projects);
+    await Promise.allSettled([...inflight]);
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

@@ -4,7 +4,7 @@ import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask, taskVersion } from '../components/backlog/lib/format.mjs';
+import { parseTask, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 import { guideText } from './guide-text.mjs';
 
@@ -39,6 +39,23 @@ const EMPTY = [
   'field coordinator is empty', 'field implementer is empty',
   'field environment is empty', 'field permissions is empty', 'field paths is empty', 'no grill receipt',
 ];
+
+test('task filenames keep short names and names of exactly 240 UTF-8 bytes', () => {
+  assert.equal(taskFileName('DH-1', 'Short title'), 'dh-1 - Short-title.md');
+  const expected = `dh-1 - ${'한'.repeat(76)}ab.md`;
+  assert.equal(Buffer.byteLength(expected), 240);
+  assert.equal(taskFileName('DH-1', '한'.repeat(76) + 'ab'), expected);
+});
+
+test('a long Korean title survives new and show with a shorter filename', () => {
+  const p = fixtures.tasks(0);
+  const title = '한'.repeat(120);
+  const id = newTask(p, title);
+  assert.equal(task(p.project, ['show', id, '--json']).meta.title, title);
+  const name = path.basename(taskPath(p.project, id));
+  assert.ok(Buffer.byteLength(name) <= 240);
+  assert.equal(name, `dh-1 - ${'한'.repeat(76)}.md`);
+});
 
 describe('hb task new writes the full form', () => {
   // One copy holds the tasks that the tests below only read or refuse; each test that writes gets a copy of its own.

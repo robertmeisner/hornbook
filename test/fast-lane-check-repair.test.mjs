@@ -19,7 +19,9 @@ const quickFails = path.join(TEST_TMP, 'quick-fails');
 const quickScript = path.join(TEST_TMP, 'quick.cjs');
 fs.mkdirSync(dir);
 fs.mkdirSync(shared, { recursive: true });
-const env = { ...process.env, HB_INTEGRATION_BRANCH: 'main', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' };
+// No case reaches a real Archon: the run id and binary are cleared unless a case stubs them.
+const { WORKFLOW_ID: _run, HB_ARCHON: _archon, ...outer } = process.env;
+const env = { ...outer, HB_INTEGRATION_BRANCH: 'main', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' };
 const git = (...args) => {
   const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
@@ -104,14 +106,37 @@ test('a failed quick check goes to the next fast-lane try with its output', () =
   } finally { fs.rmSync(quickFails, { force: true }); }
 });
 
+// The final stop after the last try; with node states, a stand-in Archon answers them as test/implement-complete.test.mjs does.
+const finalStop = (nodes) => {
+  const stub = path.join(TEST_TMP, 'archon-stub.mjs');
+  write(stub, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify({ nodes }))});\n`);
+  fs.chmodSync(stub, 0o755);
+  const extra = nodes ? { WORKFLOW_ID: 'run1', HB_ARCHON: stub } : {};
+  return spawnSync(process.execPath, [gate, 'implement-complete', dir, 'final', '5'], { cwd: repo, env: { ...env, ...extra }, encoding: 'utf8', windowsHide: true });
+};
+
 test('a quick check still failing when the tries run out names the full route', () => {
+  write(quickFails, '');
+  try {
+    for (const nodes of [null, [{ nodeId: 'implement', state: 'failed', error: "Loop node 'implement' exceeded max iterations" }]]) {
+      const last = evaluate({ complete: true, remaining: [] });
+      assert.equal(last.diagnostic.blocked, false, last.diagnostic.message);
+      const end = finalStop(nodes);
+      assert.notEqual(end.status, 0);
+      assert.match(end.stderr, /fast lane check failed; use hb task fast-lane DH-1 --full[\s\S]*QUICK-MARK missing option/);
+      if (nodes) assert.match(end.stderr, /QUICK-MARK missing option[\s\S]*implement failed: Loop node 'implement' exceeded max iterations/);
+    }
+  } finally { fs.rmSync(quickFails, { force: true }); }
+});
+
+test('an implement node that failed for another reason names no route', () => {
   write(quickFails, '');
   try {
     const last = evaluate({ complete: true, remaining: [] });
     assert.equal(last.diagnostic.blocked, false, last.diagnostic.message);
-    const end = spawnSync(process.execPath, [gate, 'implement-complete', dir, 'final', '5'], { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+    const end = finalStop([{ nodeId: 'implement', state: 'failed', error: 'provider reported unknown: API Error: 400 Content Exists Risk' }]);
     assert.notEqual(end.status, 0);
-    assert.match(end.stderr, /fast lane check failed; use hb task fast-lane DH-1 --full/);
-    assert.match(end.stderr, /QUICK-MARK missing option/);
+    assert.match(end.stderr, /implement failed: .*Content Exists Risk/);
+    assert.doesNotMatch(end.stderr, /fast lane check failed/);
   } finally { fs.rmSync(quickFails, { force: true }); }
 });

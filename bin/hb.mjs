@@ -80,6 +80,7 @@ import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
 import { retroFile, retroList, retroText } from '../src/retro-file.mjs';
 import { optimiseReview, reviewText } from '../src/optimise-review.mjs';
+import { calibrate, calibrateText } from '../src/judge.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -398,6 +399,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     the numbered proposals of a passed hornbook-retro run; --file files a task or bug proposal as an idea task
     (a bug labelled hb-bug, with its whole draft), once each; it never publishes and a workflow step cannot file
   optimise review --as host:name [--json]  measure each due optimisation entry, settle it and file the action for a new drop
+  judge calibrate --as host:name [--count <n>] [--profile <id>] [--same-model] [--json]
+    run the AI judge on accepted tasks whose outcome people know and report how often it agrees; within the day limit
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
@@ -609,6 +612,7 @@ const HELP = {
   intake: 'hb intake github --label <label> --as host:name [--json]',
   retro: 'hb retro <run-id> [--file <n> --as host:name] [--json]',
   optimise: 'hb optimise review --as host:name [--json]',
+  judge: 'hb judge calibrate --as host:name [--count <n>] [--profile <id>] [--same-model] [--json]',
   projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
@@ -669,6 +673,7 @@ const EXAMPLE = {
   intake: 'hb intake github --label hb-intake --as claude:coordinator',
   retro: 'hb retro <run-id>, then hb retro <run-id> --file 2 --as claude:coordinator (an optimisation proposal goes to hb task optimise; an hb bug reaches GitHub only on a person\'s approval in chat)',
   optimise: 'hb optimise review --as claude:coordinator',
+  judge: 'hb judge calibrate --as claude:coordinator --count 10 (prints the task count and estimated cost before the first judge run; docs/guide/judge.md)',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
@@ -705,6 +710,7 @@ try {
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
     into: { type: 'string' }, component: { type: 'string', multiple: true }, key: { type: 'string', multiple: true }, policy: { type: 'boolean' },
     max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, tap: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, arm: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
+    count: { type: 'string' }, 'same-model': { type: 'boolean' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -724,6 +730,8 @@ try {
   if (opts.tap !== undefined && (positionals[0] !== 'ui' || positionals[1] !== 'inspect')) throw new Error("unknown option '--tap'");
   if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
   if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
+  const judgeOption = ['count', 'same-model'].find((key) => Object.hasOwn(opts, key));
+  if (judgeOption && positionals[0] !== 'judge') throw new Error(`unknown option '--${judgeOption}'`);
   const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
   if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
   const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
@@ -1542,6 +1550,12 @@ const commands = {
     const r = optimiseReview(project, { actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) show(r); else console.log(reviewText(r));
   },
+  // The judge's agreement trial (DH-1975): judge runs on accepted tasks of known outcome; never a gate, no ledger write.
+  async judge() {
+    if (args.length !== 1 || args[0] !== 'calibrate') throw Object.assign(new Error(`usage: ${HELP.judge}`), { exitCode: 2 });
+    const r = await calibrate(project, { count: opts.count, profile: opts.profile, sameModel: Boolean(opts['same-model']), actor: opts.as ?? process.env.HB_ACTOR }, { print: toStderr });
+    if (opts.json) show(r); else console.log(calibrateText(r));
+  },
   projects() {
     const rows = projectsList();
     if (opts.json) show({ projects: rows }); else console.log(projectsText(rows));
@@ -2095,7 +2109,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
-    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd) && !(cmd === 'lane' && args[0] === 'recheck')) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
+    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd) && !(cmd === 'lane' && args[0] === 'recheck') && !(cmd === 'judge' && args[0] === 'calibrate')) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
     if (opts.lane !== undefined && cmd !== 'pump') throw new Error('--lane applies only to hb pump --land');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');

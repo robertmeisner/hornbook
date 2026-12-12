@@ -32,29 +32,35 @@ const UNKNOWN_BUILDER = {
 const usd = (n) => `$${n.toFixed(2)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-// Every accepted task, read through the task script: its criteria, the newest accept decision, its claim baseline and
-// first landing receipt, as selectReplaySet reads them.
-export function readCandidates(project) {
-  const [list, { history }] = reads(project, [['list'], ['history']]);
-  const done = list.tasks.filter((t) => t.stage === 'DONE').map((t) => t.id);
-  const acceptedAt = new Map();
-  for (const r of history) if (r.type === 'owner-decision' && r.outcome === 'accept' && !(acceptedAt.get(r.task) > r.at)) acceptedAt.set(r.task, r.at);
-  return (done.length ? reads(project, done.map((id) => ['show', id])) : []).filter((t) => t.derived?.stage === 'DONE').map((t) => ({
-    id: t.id, title: t.meta?.title ?? '', acceptedAt: acceptedAt.get(t.id) ?? null, criteria: (t.sections?.acceptance ?? []).map((c) => c?.text ?? ''),
-    baseline: t.derived?.claim?.baseline ?? null, landing: t.landings?.[0]?.receipt ?? null, ledger: t.ledger,
-  }));
+// Every accepted task: its criteria and newest accept decision from the ledger's tip model that readMetricSources read, and
+// the DONE stage from the task script's list. A task's landing is read only when the choice reaches it (landedRange), as
+// one task script show per task costs a few tenths of a second and a ledger holds thousands.
+export function readCandidates(project, sources) {
+  const model = sources.ledger.tipModel;
+  if (!model) throw new Error('the ledger history cannot be read, so no accepted task can be chosen');
+  const [list] = reads(project, [['list']]);
+  return list.tasks.filter((t) => t.stage === 'DONE' && model.tasks.has(t.id)).map((t) => {
+    const receipts = model.receipts.get(t.id) ?? [];
+    const accepts = receipts.filter((r) => r?.type === 'owner-decision' && r.outcome === 'accept' && typeof r.at === 'string').map((r) => r.at).sort();
+    // A task with no landing receipt at all is known unreadable without a show.
+    return { id: t.id, title: t.title ?? '', acceptedAt: accepts.at(-1) ?? null, criteria: (model.tasks.get(t.id).sections?.acceptance ?? []).map((c) => c?.text ?? ''), landing: receipts.some((r) => r?.type === 'landing') };
+  });
 }
 
 // The change that landed for a task, claim baseline to the integrated commit of its first landing receipt, as the judge's
-// evidence step reads it; { reason } when git cannot read it.
-export function landedRange(project, t) {
-  if (!t.landing) return { reason: 'it has no landing receipt' };
-  if (!SHA.test(t.baseline ?? '')) return { reason: 'it has no claim baseline' };
+// evidence step reads it; { reason } when it cannot be read.
+export function landedRange(project, c) {
+  if (c.landing === false) return { reason: 'it has no landing receipt (hb task landing)' };
+  let t;
+  try { [t] = reads(project, [['show', c.id]]); } catch (e) { return { reason: e.message }; }
+  const baseline = t.derived?.claim?.baseline, landing = t.landings?.[0]?.receipt;
+  if (!landing) return { reason: 'it has no landing receipt' };
+  if (!SHA.test(baseline ?? '')) return { reason: 'it has no claim baseline' };
   let integrated;
-  try { integrated = JSON.parse(git(project, 'show', `${t.ledger}:${t.landing}`).stdout).integrated; } catch { /* named below */ }
-  if (!SHA.test(integrated ?? '')) return { reason: `its landing receipt ${t.landing} is unreadable` };
-  for (const sha of [t.baseline, integrated]) if (!git(project, 'cat-file', '-e', `${sha}^{commit}`).ok) return { reason: `git has no commit ${sha.slice(0, 12)}` };
-  return { baseline: t.baseline, integrated };
+  try { integrated = JSON.parse(git(project, 'show', `${t.ledger}:${landing}`).stdout).integrated; } catch { /* named below */ }
+  if (!SHA.test(integrated ?? '')) return { reason: `its landing receipt ${landing} is unreadable` };
+  for (const sha of [baseline, integrated]) if (!git(project, 'cat-file', '-e', `${sha}^{commit}`).ok) return { reason: `git has no commit ${sha.slice(0, 12)}` };
+  return { baseline, integrated };
 }
 
 // The provider and model the judge step runs on: the --profile named, else the release's first allowed profile, as hb run
@@ -121,7 +127,7 @@ export async function calibrate(project, { count, profile, sameModel = false, ac
   const print = deps.print ?? (() => {});
   const judgeModel = deps.judgeModel ?? judgeBinding(project, profile);
   const sources = deps.sources ?? readMetricSources(project);
-  const candidates = deps.candidates ?? readCandidates(project);
+  const candidates = deps.candidates ?? readCandidates(project, sources);
   const landed = deps.landed ?? ((t) => landedRange(project, t));
   const judge = deps.judge ?? ((t) => runJudge(project, { task: t.id, actor, profile }));
 
@@ -159,18 +165,19 @@ export async function calibrate(project, { count, profile, sameModel = false, ac
   const goodN = Math.min(good.length, n - flawed.length);
   // At most half are known flawed: never more flawed tasks than good ones.
   const chosen = [...good.slice(0, goodN), ...flawed.slice(0, Math.min(flawed.length, goodN))].sort(newest);
-  if (!chosen.length) throw new Error(`no accepted task has a known outcome, a criterion no test checks and a readable change${leftOut.length ? `; left out: ${leftOut.map((l) => `${l.id} (${l.reason})`).join('; ')}` : ''}`);
-
   const limits = deps.limits ?? releaseLimits(releasePath(project, readActive(project).release));
-  const spend = deps.spend ?? todaySpend(project);
   const each = perRun(sources.runs ?? [], limits.runUsd);
   const estimate = { usd: each.usd * chosen.length, perRun: each.usd, source: each.source };
-  if (spend.unavailable) throw new Error(`refused: today's spend cannot be read (${spend.unavailable}), so the day limit cannot be kept`);
-  const charged = spend.chargedUsd ?? 0;
-  if (charged + estimate.usd > limits.dayUsd) {
-    throw new Error(`refused: ${plural(chosen.length, 'task')} at an estimated ${usd(estimate.usd)} plus today's charged spend of ${usd(charged)} would pass the day limit of ${usd(limits.dayUsd)} (limits.dayUsd); ask for fewer with --count or try another day`);
+  if (!chosen.length) print('no accepted task has a known outcome, a criterion no test checks and a readable change; no judge run started');
+  else {
+    const spend = deps.spend ?? todaySpend(project);
+    if (spend.unavailable) throw new Error(`refused: today's spend cannot be read (${spend.unavailable}), so the day limit cannot be kept`);
+    const charged = spend.chargedUsd ?? 0;
+    if (charged + estimate.usd > limits.dayUsd) {
+      throw new Error(`refused: ${plural(chosen.length, 'task')} at an estimated ${usd(estimate.usd)} plus today's charged spend of ${usd(charged)} would pass the day limit of ${usd(limits.dayUsd)} (limits.dayUsd); ask for fewer with --count or try another day`);
+    }
+    print(`${plural(chosen.length, 'task')} to judge, estimated ${usd(estimate.usd)} (${usd(each.usd)} a run, ${each.source}); today's charged spend is ${usd(charged)} of the ${usd(limits.dayUsd)} day limit`);
   }
-  print(`${plural(chosen.length, 'task')} to judge, estimated ${usd(estimate.usd)} (${usd(each.usd)} a run, ${each.source}); today's charged spend is ${usd(charged)} of the ${usd(limits.dayUsd)} day limit`);
 
   const tasks = [];
   for (const t of chosen) {
@@ -210,7 +217,10 @@ export function calibrateText(r) {
     const answers = x.answers.map((a) => `#${a.criterion} ${a.verdict}`).join(', ');
     return `${x.id} known ${x.known}, judged ${x.judged}${x.agrees ? '' : ' (disagrees)'}: ${answers}; ${x.profile ?? 'no profile'} ${x.model ?? 'model not recorded'} ${Number.isFinite(x.usd) ? usd(x.usd) : 'cost not recorded'}; ${builder}`;
   });
-  for (const l of r.leftOut) lines.push(`left out ${l.id}: ${l.reason}`);
+  // One line per reason, naming every task left out for it.
+  const reasons = new Map();
+  for (const l of r.leftOut) reasons.set(l.reason, [...(reasons.get(l.reason) ?? []), l.id]);
+  for (const [reason, ids] of reasons) lines.push(`left out ${ids.join(', ')}: ${reason}`);
   lines.push(
     t.judged ? `agreed on ${t.agreed} of ${plural(t.judged, 'task')} (${Math.round(t.agreement * 100)}%); ${plural(t.falseAlarms, 'false alarm')} (judged flawed, known good); ${t.misses} miss${t.misses === 1 ? '' : 'es'} (judged good, known flawed); ${plural(t.partlyMet, 'partly met answer')} on ${plural(t.partlyMetTasks, 'task')}` : 'no task was judged',
     `${t.failed ? `${plural(t.failed, 'judge run')} failed; ` : ''}charged ${usd(t.usd)} against an estimate of ${usd(r.estimate.usd)}; kept in ${r.file}`,

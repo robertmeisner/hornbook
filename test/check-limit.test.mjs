@@ -1589,7 +1589,6 @@ test('a host check is named admitted while its host still holds the slot, and ca
   const custody = 'b'.repeat(32);
   const lock = (extra = {}) => fs.writeFileSync(lockFile, JSON.stringify({ version: extra.custody ? 2 : 1, slot: 1, pid: process.pid, start, project: p.repo, run: 'host-run', at: new Date().toISOString(), ...extra }));
   const runner = path.join(root, 'components/backlog/lib/heavy-check-run.mjs');
-  // The runner counts the slots of its own store's lock folder, where this case's slot is the only one.
   const outer = { ...process.env, HB_HOME: home, [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' };
   const workers = budget(heavyCheckSettings(outer).limit);
   const run = (held, env = outer, cwd = p.repo) => {
@@ -1623,6 +1622,8 @@ test('a host check is named admitted while its host still holds the slot, and ca
   fs.writeFileSync(path.join(p.repo, 'hornbook.json'), JSON.stringify({ heavyChecks: 3 }));
   const { HB_HEAVY_CHECKS: _, ...machineOnly } = outer;
   lock({ custody });
+  assert.deepEqual(run({ ...held, custody }, machineOnly, p.dir), [['1', true, budget(3)]]);
+  holdSlots(home, 2);
   assert.deepEqual(run({ ...held, custody }, machineOnly, p.dir), [['1', true, budget(3)]]);
 });
 

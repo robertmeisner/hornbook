@@ -26,7 +26,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see what waits for a decision and the decisions in force on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat) ([Decisions guide page](ui-decisions.md))
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - see what is moving now: run step tracks (a tap opens a step's name, purpose and state), the open lane, pulsing dots, counting clocks, highlights on what waits on you, wait bars and live pages, even under reduced motion ([signs guide page](ui-signs.md))
-  - see in the menu where something waits or runs: a count beside Tasks and Decisions, a pulsing dot beside Workflows ([sidebar cues guide page](ui-sidebar.md))
+  - see in the menu what waits for you and where work moves: an amber count beside Tasks and Decisions of what waits for you, a pulsing dot beside Pipeline while a landing is open and beside Workflows while runs go ([sidebar cues guide page](ui-sidebar.md))
   - see who took the photos hb ui carries and under which licence, in Help's Photos part ([look guide page](ui-look.md))
   - see the Chromatic Motion look in Light and Dark: drifting colour, glass panels, a graded photo behind each view's title and motion as you scroll, still under reduced motion ([look guide page](ui-look.md))
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way; each link says it starts and where it opens
@@ -69,6 +69,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - A domain workflow can narrow its run worktree to the paths it reads, so a run that reviews a few clips does not carry every other media file; the kept LFS files get their content from the local store. See [Sparse run worktrees](media-storage.md#sparse-run-worktrees).
 - `hb store put <file>` keeps a large file, such as a generated attempt, once under its SHA-256 in the clone's Git folder, where every worktree finds it and Git never commits it; `hb store get` and `hb store verify` check the content against the hash, so a damaged file is refused before it is used; `hb store prune` lists, and with `--yes` removes, stored files that no branch or tag names and that are over 7 days old. See [Artifact store](media-storage.md#artifact-store) and [Pruning the store](media-storage.md#pruning-the-store).
 - `hb soak [<release-id>]` says, condition by condition, whether a release has run enough real work since its latest activation to be offered to other projects as a tagged version. See [soak](soak.md).
+- `hb cut <commit>` prints the tag, push and GitHub release commands and the release notes that publish a soaked release as a version, listing the tasks delivered since the last published version; it tags, pushes and publishes nothing. See [cut](cut.md).
 - One command, `hb`, to set it up, run the work and keep the harness up to date.
 
 ## How work moves

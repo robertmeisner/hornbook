@@ -2,7 +2,7 @@
 
 `<store>` is the [selected user store](guide/overview.md#user-store), separate from project state.
 
-The harness ships nine workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships ten workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 On a release compiled from a `providerProfiles` policy, a fresh run of a model-bearing workflow selects one approved account and model with `hb run <workflow> --profile <id>`; an omitted option takes the first allowed profile. The run executes that profile's compiled variant, and its settlement and continuation stay bound to it. A roster-only release, a model-free workflow and a protected recheck refuse an explicit profile. See [provider profiles](guide/models.md#provider-profiles).
 
@@ -297,6 +297,7 @@ Some steps use a full AI agent only to pick one answer from a few, such as wheth
 | `hornbook-conflict.repair` | the resolution, repaired once from the failed check's output, that the final gate checks again and commits | agent | prose and code |
 | `hornbook-retro.report` | the retrospective report and its proposals, which the coordinator reads | agent | prose |
 | `hornbook-maintain.report` | draft maintenance proposals and source-fix task proposals, which the guard checks and the report quotes | agent | prose |
+| `hornbook-judge.judge` | a verdict and the evidence it saw for each acceptance criterion no test checks, which a person checks line by line | agent | prose read from the landed change |
 | `hornbook-adjudicate.propose` | one disposition and its cited evidence references per finding | Jev | a choice and yes/no questions over handed evidence |
 | `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
 | `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the task, the summary and each criterion's evidence |
@@ -849,6 +850,70 @@ In the run's artifacts folder: `provenance.json`, `evidence.json`, `draft-propos
 ### Time and tokens
 
 Not yet measured: no `hornbook-maintain` run has been recorded in a release that contains it.
+
+## `hornbook-judge`: Judge the criteria no test checks
+
+### What it is for
+
+Much of what a task delivers is judged by a person looking, not by a test: a page, a document, a picture or a plan. It has a fresh AI judge read one accepted task and say, for each acceptance criterion that names no test file, whether the change that landed for the task met it, partly met it or did not meet it, with the evidence it saw, so a person can check every answer line by line. Which criteria name a test file is decided by the same rule `hb deliver` uses for the acceptance packet. It is never a gate: no build, review, READY approval, acceptance or landing waits for its answer, and nothing uses the answer yet.
+
+### Commands
+
+```bash
+hb run hornbook-judge --task DH-12 --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+- It needs `--task`; `hb run` refuses it without one (`hornbook-judge needs --task`). It needs no claim, and the message is the task id, which `hb run` sets.
+
+### Checks before it starts
+
+Only the general ones: an active release, Archon installed, and a sign-in or key for the `judge` step.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> evidence["evidence<br/>untested criteria and the landed change"]
+  evidence --> judge["judge<br/>model, fresh, read-only"]
+  judge --> save["save<br/>answer.json"]
+  save --> final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
+| `evidence` | script | Runs `judge-evidence.mjs gather`: reads the task through the task script and writes `evidence.json` with its acceptance criteria that name no test file, each with its number, and the change that landed for it, from the claim baseline to the integrated commit of its first landing receipt, with the files that change touched. It stops with the reason when the task is not accepted, has no such criterion, or has no readable landing. |
+| `judge` | model | One fresh agent reads `evidence.json`, the landed change and the files at the integrated commit, and answers `met`, `partly met` or `not met` for each criterion with the evidence it saw. It changes nothing. |
+| `save` | script | Writes the agent's output as `answer.json`. |
+| `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, that `answer.json` answers every criterion of `evidence.json` once with one of the three words and nonempty evidence (`judge-evidence.mjs check`), and a clean worktree. |
+
+### What it reads
+
+The task as the ledger holds it, its first landing receipt, and the git history from its claim baseline to that receipt's integrated commit. It reads what the landed change holds, not the private copies under `hb-deliverables/`.
+
+### What it records
+
+Nothing on the ledger and nothing on a remote: the run records no receipt. The result is the files in the run's artifacts.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed | `answer.json` in the artifacts, with a verdict and evidence for each criterion. | Read each answer and check it against the evidence it names. |
+| Stopped: nothing to judge | The `evidence` step failed with `judge-evidence: <task> is not accepted`, `has no acceptance criterion without a named test file` or `has no landing receipt`. | Nothing to do for that task; judge an accepted, landed task with a criterion no test checks. |
+| Refused: answer | `final-gate` failed with `judge-evidence: criterion #<n> has no answer`, `verdict ... is not one of met, partly met, not met` or `gives no evidence`. | Run it again; if it repeats, read the `judge` step's log in hb ui. |
+| Failed Archon run | Status `failed` for another reason, such as a provider error. | Read the failed node's log in hb ui, fix the cause, and run again. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `evidence.json` and `answer.json`. In hb ui, the run is listed as `hornbook-judge`, with five nodes.
+
+### Time and tokens
+
+Not yet measured: no `hornbook-judge` run has been recorded in a release that contains it.
 
 ## `hornbook-task`: Implement and review a task
 

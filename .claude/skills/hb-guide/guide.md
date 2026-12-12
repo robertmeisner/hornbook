@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.442.
+Applies to builder 0.12.444.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -286,7 +286,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [The photos](guide/ui-look.md#the-photos)
   - [Green](guide/ui-look.md#green)
   - [Readable colours in every theme](guide/ui-look.md#readable-colours-in-every-theme)
-- [`guide/ui-sidebar.md`](guide/ui-sidebar.md): On a project's page, hb ui's menu shows a small cue beside an entry where something waits or runs, so you see at a glance where to go. A cue shows only when there is something to show; with nothing waiting and nothing running the menu looks as it always does.
+- [`guide/ui-sidebar.md`](guide/ui-sidebar.md): On a project's page, hb ui's menu follows one rule: a number counts only what waits for you, and a small pulsing dot says that work is going on there now. A cue shows only when there is something to show; with nothing waiting for you and nothing moving the menu looks as it always does.
 - [`guide/ui-inspect.md`](guide/ui-inspect.md): `hb ui inspect` draws a page of a running hb ui at desktop and phone width in every theme, saves a screenshot of each and lists what is cut off, scrolls sideways, overlaps or lies under another element.
   - [The command](guide/ui-inspect.md#the-command)
   - [Shots and themes](guide/ui-inspect.md#shots-and-themes)
@@ -297,6 +297,13 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Two channels](guide/soak.md#two-channels)
   - [The command](guide/soak.md#the-command)
   - [The conditions](guide/soak.md#the-conditions)
+- [`guide/cut.md`](guide/cut.md): `hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble, listing the tasks delivered since the last published version. It tags, pushes and publishes nothing.
+  - [The command](guide/cut.md#the-command)
+  - [What it checks](guide/cut.md#what-it-checks)
+  - [The notes](guide/cut.md#the-notes)
+  - [What it prints](guide/cut.md#what-it-prints)
+  - [What it leaves to the coordinator](guide/cut.md#what-it-leaves-to-the-coordinator)
+- [`guide/pump-restart.md`](guide/pump-restart.md): When the computer restarts during a first build or a groom, [`hb pump`](guide/parallel.md#keeping-the-places-full) saves the dead run's work, releases the run and starts the same build or groom again by itself.
 
 ## Subscription quota
 

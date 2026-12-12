@@ -2855,6 +2855,7 @@ function validateRunTargetOptions(workflow, { task, subject, head }) {
   const kind = currentWorkflow(workflow);
   if (subject !== undefined && kind !== ADJUDICATE && kind !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && kind !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
+  if (kind === JUDGE && !task) throw new Error(`${JUDGE} needs --task`);
   if (kind === RECHECK) {
     if (!task) throw new Error(`${RECHECK} needs --task`);
     if (!['task', 'code'].includes(subject ?? '')) throw new Error(`${RECHECK} needs --subject task or code`);
@@ -3912,6 +3913,31 @@ export function cancelRun(bin, project, id, env, timeout) {
   return { status, text: ACTIVE.includes(status) ? text : note };
 }
 
+// hb pump's release of a stale run (DH-1972): in the run's own engine home, abandonAdvice saves its work first, and only
+// when that answers safe is the run abandoned; once Archon reads it back settled, the run journal gets its interrupted
+// line, so the pump sees the build or groom as stopped from outside. A run no longer stale is left alone. Never throws.
+// Answers { released, text }: text is the advice text, which names the undelivered commits or unsaved files.
+export async function releaseStaleRun(project, runId, actor, { timeout = STATUS_READ_MS } = {}) {
+  try {
+    const found = runHomeFor(project, runId, { timeout });
+    const bin = found?.bin ?? archonBin(project);
+    const env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
+    const get = () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], timeout, env);
+    const owner = get()?.metadata?.execution_owner;
+    // The pump read its list at the start of the cycle; a run resumed by hand since then has a live owner again.
+    if (owner?.host !== os.hostname() || !gone(owner.pid)) return { released: false, text: `run ${runId} is no longer shown with a gone owner process on this machine, so hb released nothing.` };
+    const advice = abandonAdvice(bin, project, runId, env, timeout);
+    if (!advice.safe) return { released: false, text: advice.text };
+    archonTry(bin, project, ['workflow', 'abandon', runId], timeout, env);
+    const detail = get();
+    if (!TERMINAL_RUN.includes(detail?.status)) return { released: false, text: `hb asked Archon to abandon run ${runId}, but Archon reports it ${detail?.status ?? 'unreadably'}, not settled, so nothing was recorded. ${advice.text}` };
+    await withRecordLock(project, runId, () => recordInterrupted(project, runId, detail, actor, { cause: 'its owner process on this machine is gone' }));
+    return { released: true, text: advice.text };
+  } catch (e) {
+    return { released: false, text: `hb could not release run ${runId}: ${String(e.message).slice(0, 300)}.` };
+  }
+}
+
 // hb's own read-only check, after a stop, for processes left in the run's working folder (Linux: /proc): the result a stop
 // prints instead of "process cleanup unconfirmed" when it can say. It ends nothing. A run that works in the project folder
 // itself is not checked, because every shell open there would count.
@@ -4908,6 +4934,8 @@ const ADJUDICATE = 'hornbook-adjudicate';
 const RECHECK = 'hornbook-recheck';
 // Merges the integration branch into a conflicting task branch (DH-1360); a passed run is delivered as a build is.
 const CONFLICT = 'hornbook-conflict';
+// Judges one accepted task's criteria that no test checks (DH-1974); it records no receipt and needs no claim.
+const JUDGE = 'hornbook-judge';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 // The exact bytes the coordinator reads; their digest is what a confirmation must name.

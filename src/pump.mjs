@@ -20,7 +20,7 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, workflowSteps } from './archon.mjs';
+import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { toolInstalled, toolWaitLine } from './tools.mjs';
@@ -151,6 +151,8 @@ export function launchOutcomes(project) {
 //   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired' | 'interrupted')
 //   interruptedAt?() -> Map(run id -> the ms time of its journal's interrupted line); optional, and without it every
 //   interrupted run is checked as before (DH-1866)
+//   releaseStale?(runId) -> { released, text } of releaseStaleRun for a stale groom or first build (DH-1972); optional, and
+//   without it every stale run keeps the request line
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
 //   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake), and
@@ -260,11 +262,15 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // read afresh in each cycle that considers the task, so a task left alone is looked at again once its roles change; the
   // line is said once for the roles it shows.
   const read = new Map();
-  const mine = (id, what) => {
+  const holdsRole = (id) => {
     let roles = read.get(id);
     if (!roles) { try { roles = io.roles(id); } catch { roles = {}; } }
     read.set(id, roles);
-    if ([roles?.coordinator, roles?.po, ...(roles?.coordinators ?? [])].includes(actor)) return true;
+    return [roles?.coordinator, roles?.po, ...(roles?.coordinators ?? [])].includes(actor);
+  };
+  const mine = (id, what) => {
+    if (holdsRole(id)) return true;
+    const roles = read.get(id);
     need(`roles:${id}:${roles?.coordinator ?? ''}:${roles?.po ?? ''}`, `${id} has coordinator ${roles?.coordinator || 'none'} and PO ${roles?.po || 'none'}; ${actor} is neither, so this pump leaves ${what} to them`);
     return false;
   };
@@ -322,9 +328,31 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
   const of = (r) => (r.task ? ` of ${r.task}` : '');
 
+  // A stale groom of a task this actor coordinates or is PO of, or a stale first build of such a task whose claim it holds,
+  // at IMPLEMENTING or at REVIEW with no review covering its batch, is released by this pump once its work is saved, and
+  // started again below (DH-1972). Any other stale run, and every stale run without io.releaseStale, keeps the request line.
+  const restartable = (r) => {
+    if (!io.releaseStale || !r.task || !['hornbook-groom', 'hornbook-task'].includes(r.workflow) || !holdsRole(r.task)) return false;
+    if (r.workflow === 'hornbook-groom') return true;
+    let s;
+    try { s = io.status(r.task); } catch { return false; }
+    if (s?.claim?.actor?.id !== actor || s.condition) return false;
+    return s.stage === 'IMPLEMENTING' || (s.stage === 'REVIEW' && !s.open?.code?.length && !s.open?.owed?.length
+      && !!s.gates?.find((g) => g.into === 'VERIFY')?.reasons?.[0]?.startsWith('no review covering the batch'));
+  };
+
   // (a) Record what ended.
   for (const r of runs) {
-    if (r.stale) need(`stale:${r.id}`, goneAnswer(r.id, r.task ? `${r.workflow}, ${r.task}` : r.workflow, actor));
+    if (r.stale && !memo.tried.has(`release:${r.id}`) && !memo.said.has(`stale:${r.id}`)) {
+      if (restartable(r)) {
+        once(`release:${r.id}`);
+        const kind = r.workflow === 'hornbook-groom' ? 'groom' : 'build';
+        let out;
+        try { out = await io.releaseStale(r.id); } catch (e) { out = { released: false, text: e.message }; }
+        if (out?.released) say(`released run ${r.id}${of(r)}: Archon showed this ${kind} running after its process was gone; its work is saved, and this pump starts the ${kind} again`);
+        else need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone, and this pump did not release it because not all of its work is saved: ${String(out?.text || 'no reason given').slice(0, 4000)}; save its commits and get the release command with: ${waitCommand(r.id, actor)}`);
+      } else need(`stale:${r.id}`, goneAnswer(r.id, r.task ? `${r.workflow}, ${r.task}` : r.workflow, actor));
+    }
     if (r.status === 'paused') {
       if (recorded.get(r.id) === 'retired') continue;
       // A hornbook-task run paused at its decision wait is the coordinator's: it names the items and the exact command,
@@ -408,8 +436,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       ? 'starts no new run' : 'starts at most one new run'} of a workflow that uses it until the reset`);
     return paced.level === 'stop' || live(workflow).length >= 1;
   };
-  // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication.
-  const last = (workflow, task, keep = () => true) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled' && keep(r)).sort((a, b) => b.started - a.started)[0] ?? null;
+  // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication; one this pump released
+  // after a restart (an interrupted journal line) does, so its groom or build starts again (DH-1972).
+  const released = (r) => r.status === 'cancelled' && interrupted.has(r.id);
+  const last = (workflow, task, keep = () => true) => runs.filter((r) => r.workflow === workflow && r.task === task && (r.status !== 'cancelled' || released(r)) && keep(r)).sort((a, b) => b.started - a.started)[0] ?? null;
   const conflicts = new Set();
   // The reason the last start gave for a launcher deferral or an ordinary refusal, so its caller can record it.
   let deferredReason = null, startError = null;
@@ -743,6 +773,20 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         if (result !== false || pending.fromReady) continue;
         once(`idle:${n.id}`);
       }
+    }
+    // A claim of the pump's actor whose last build this pump released after a restart gets one build per released run,
+    // under the claim's receipt and within the build limit, places, pacing and holds, without idle()'s wait (DH-1972). A
+    // start that waits is tried again in a later cycle; a refused one is named once.
+    const lastBuild = buildPending(n) && holders.get(n.id) === actor ? last('hornbook-task', n.id) : null;
+    if (lastBuild && released(lastBuild) && !memo.tried.has(`restart:${lastBuild.id}`) && mine(n.id, 'its build') && live('hornbook-task').length < builds
+      && !placeTaken() && !quotaBlocked('hornbook-task') && !held(n.id, 'build') && !heldRoutes('hornbook-task').length) {
+      once(`restart:${lastBuild.id}`);
+      const claim = readStatus(n.id)?.claim;
+      const receipt = claim?.actor?.id === actor && claim.at === claims.get(n.id)?.since ? claim.receipt : undefined;
+      const result = await startBuild(n.id, { receipt }, true);
+      if ([WAITING, HELD, FULL, QUOTA].includes(result)) memo.tried.delete(`restart:${lastBuild.id}`);
+      else if (result !== true && startError) need(`restart:${lastBuild.id}`, `the build of ${n.id} after its released run ${lastBuild.id} did not start: ${startError.slice(0, 300)}; start it with hb run hornbook-task --task ${n.id} --as ${actor}`);
+      continue;
     }
     if (n.stage === 'REVIEW' && await weighRecheck(n)) continue;
     // A claim of the pump's actor that owes only repair evidence for accepted findings gets its repair build, once per
@@ -1531,6 +1575,8 @@ export function projectIo(project, actor) {
       for (const r of journalLines(project)) if (r.run && r.verdict === 'interrupted' && !out.has(r.run)) out.set(r.run, Date.parse(r.at));
       return out;
     },
+    // A stale run's release after a restart (DH-1972): its work saved first, abandoned only when nothing is lost.
+    releaseStale: (id) => releaseStaleRun(project, id, actor),
     check(id) {
       const r = hb(['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }

@@ -1,6 +1,7 @@
 // DH-1661: every hb ui view drawn in a real headless browser at 390 and 1440 px, in light and dark, and checked against
-// three rules in the drawn page: the page scrolls sideways, visible text is drawn under 12 px, or a visible element with
-// text ends past the window's edge outside any box that scrolls sideways. The page is a real one over a fixture project
+// four rules in the drawn page: the page scrolls sideways, visible text is drawn under 12 px, a visible element with
+// text ends past the window's edge outside any box that scrolls sideways, or (DH-1981) the view's title is less than 8 px
+// above the next visible thing under it. The page is a real one over a fixture project
 // with long titles and many rows; the console is a fake child process and the metrics and doctor readers are injected,
 // so no network or real Archon is used. Without a browser the drawn cases are skipped with the lookup's reason.
 import assert from 'node:assert/strict';
@@ -130,7 +131,7 @@ describe('every view, drawn', { skip }, () => {
   });
 
   for (const [view, address] of ROUTES) {
-    test(`${view} is drawn at 1440 and 390 px in light and dark without a sideways scroll, small text or a column off-screen`, async () => {
+    test(`${view} is drawn at 1440 and 390 px in light and dark without a sideways scroll, small text, a column off-screen or a cramped title`, async () => {
       const found = await drawn(view, new URL(address, page.url).toString());
       const open = found.filter((d) => !EXCEPTIONS.some((x) => x.view === view && x.rule === d.rule));
       assert.deepEqual(open.map((d) => d.line), [], `${view} breaks the drawn-page rules`);
@@ -171,6 +172,7 @@ describe('every view, drawn', { skip }, () => {
 
   test('a planted page that breaks every rule is reported for each rule, naming its view, width, theme and element', async (t) => {
     const planted = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">
+  <h1 style="margin:0">Planted title</h1><p id="under" style="margin:-4px 0 0">A line pulled up into the title</p>
   <div id="wide-row" style="width:2000px;height:20px"></div><p id="small" style="font-size:10px">Ten pixel words</p>
   <svg width="100" height="40" viewBox="0 0 400 160"><text id="tiny" x="0" y="100" font-size="12">Scaled to three pixels</text></svg>
   <div id="column" style="position:absolute;top:200px;left:calc(100vw - 40px);width:200px">A column past the right edge</div>
@@ -186,8 +188,9 @@ describe('every view, drawn', { skip }, () => {
       assert.equal(at('small-text', 'p#small').length, 1, `${width} ${scheme}: the 10 px text`);
       assert.equal(at('small-text', 'text#tiny').length, 1, `${width} ${scheme}: the SVG text scaled to 3 px`);
       assert.equal(at('off-screen', 'div#column').length, 1, `${width} ${scheme}: the column past the right edge`);
+      assert.equal(at('title-gap', 'p#under').length, 1, `${width} ${scheme}: the line pulled up into the title`);
     }
-    assert.equal(found.length, 16, `only the planted defects are reported, not the row in its scroll box or the folded text:\n${found.map((d) => d.line).join('\n')}`);
+    assert.equal(found.length, 20, `only the planted defects are reported, not the row in its scroll box or the folded text:\n${found.map((d) => d.line).join('\n')}`);
   });
 });
 

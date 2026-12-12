@@ -43,6 +43,12 @@ test('QUICK names the size-limit tests a lane meets first', () => {
   for (const f of ['test/workflow-about-shipped.test.mjs', 'test/dh-776-node-policy.test.mjs']) assert.ok(QUICK.includes(f), f);
 });
 
+// DH-1976: the project-wide rules that sent tasks back from landing after DH-1850 stop a build in its quick tier.
+test('QUICK names the project-wide rules a build breaks', () => {
+  const rules = ['guide-index', 'ui-shared-parts', 'ui-theme', 'ui-view-styles'].map((name) => `test/${name}.test.mjs`);
+  assert.deepEqual(rules.filter((f) => !QUICK.includes(f)), []);
+});
+
 test('hornbook.json sets the check tiers, package.json the quick and changed scripts, and validate accepts them', () => {
   const m = read('hornbook.json');
   assert.deepEqual(m.checkTiers, { quick: { test: 'npm run test:quick' }, full: { test: 'npm test' }, afterFix: { test: 'npm run test:changed' }, singleTest: ['npm', 'test', '--', '{test}'] });

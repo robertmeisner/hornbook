@@ -1,6 +1,6 @@
 // DH-1261: the stage board of hb ui, which the Tasks view shows as its default layout (DH-1440). Every task of the
 // selected project is a compact card in a column for its stage, after a first "Needs you" column (one muted line when it
-// is empty, DH-1840) and a "With agents" column (DH-1318), all in one row that scrolls sideways in its own bordered box
+// is empty, DH-1840), a "Running now" column (one muted line when nothing runs, DH-1982) and a "With agents" column (DH-1318), all in one row that scrolls sideways in its own bordered box
 // (DH-1480; below 760 px one stage at a time, DH-1371).
 // It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
 // `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
@@ -34,6 +34,8 @@ export const BOARD_STYLE = `
 .stage-calm{position:sticky;left:0;margin:0;padding:8px 0 0;font-size:var(--text-sm)}
 .stage-col[data-stage=needs-you],.stage-tabs [data-stage=needs-you]{--dot:var(--warn)}
 .stage-col[data-stage=with-agents],.stage-tabs [data-stage=with-agents]{--dot:var(--chroma-2)}
+.stage-col[data-stage=running-now],.stage-tabs [data-stage=running-now]{--dot:var(--accent)}
+.stage-col[data-stage=running-now] h2{color:var(--accent)}
 .stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .stage-col h2{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:-10px -10px 8px;padding:11px 12px;background:color-mix(in srgb,var(--dot) 9%,var(--panel));border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em}
 .stage-col h2::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 3px color-mix(in srgb,var(--dot) 22%,transparent),0 0 12px var(--dot)}
@@ -47,13 +49,13 @@ export const BOARD_STYLE = `
 .stage-card-head .task-link{text-decoration:none}
 .stage-card .age{margin-left:auto;color:var(--muted);font-size:var(--text-xs)}
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.stage-card .card-wait{color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere}
+.stage-card .card-wait{color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
 .stage-card.selected{border-color:var(--accent);background:var(--chroma-soft),var(--glass-2);box-shadow:inset 3px 0 0 var(--accent),var(--glow)}
 .stage-card .card-tag{align-self:flex-start;padding:0 8px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--dot) 15%,transparent);font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn);animation:hb-attention 1.2s ease-out 1}
 @media (prefers-reduced-motion: reduce){.stage-col[data-stage=needs-you] .stage-card{animation:none}}
-.stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:var(--text-xs);text-decoration:none;overflow-wrap:anywhere}
-.stage-card .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
+.task-row .card-live,.stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:var(--text-xs);text-decoration:none;overflow-wrap:anywhere}
+.task-row .card-live time,.stage-card .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-all{display:block;padding:4px 2px;font-size:var(--text-sm)}
 .stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
@@ -97,16 +99,31 @@ export function runsByTask(runs, journal) {
 }
 
 const DOING = { 'hornbook-task': 'building', 'hornbook-groom': 'grooming' };
+// DH-1982: the Running now cards say refining for a groom, as the task's stage reads.
+const RUNNING = { ...DOING, 'hornbook-groom': 'refining' };
 
 // DH-1685: a card's live line, linked to the run's page: a pulsing dot (none while the run is paused), what is happening
 // ('building', 'grooming' or another workflow's name), the step and a clock that counts from the run's start (DH-1682).
-export function liveLine(project, run, now) {
+export function liveLine(project, run, now, doing = DOING) {
   if (!run) return '';
   const paused = run.status === 'paused';
-  const what = [DOING[currentWorkflow(run.workflow_name)] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.current_step_name].filter(Boolean).join(' · ');
+  const what = [doing[currentWorkflow(run.workflow_name)] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.current_step_name].filter(Boolean).join(' · ');
   const start = Date.parse(run.started_at);
   const clock = Number.isFinite(start) ? ` <time class="ticking" datetime="${new Date(start).toISOString()}">${duration(Math.max(0, now - start))}</time>` : '';
   return `<a class="card-live" href="${runHref(project, run.id)}" title="Run ${esc(run.id)}">${paused ? '' : '<span class="live-dot" aria-hidden="true"></span>'}${esc(what)}${clock}</a>`;
+}
+
+// DH-1982: what is being worked on now: [{ id, line }], one per task with a run in progress (live, runsByTask), then one
+// per other task in the open landing (lane, laneState) unless that lane is landed and recorded, its line linked to the
+// Pipeline with the lane's stage and a clock from when it reached it.
+export function runningNow(project, live, lane, now) {
+  const items = [...(live ?? [])].map(([id, run]) => ({ id, line: liveLine(project, run, now, RUNNING) }));
+  if (!lane?.lane || lane.recorded) return items;
+  const since = Date.parse(lane.since);
+  const clock = Number.isFinite(since) ? ` <time class="ticking" datetime="${new Date(since).toISOString()}">${duration(Math.max(0, now - since))}</time>` : '';
+  const line = `<a class="card-live" href="/p/${encodeURIComponent(project.key)}/pipeline" title="The open landing"><span class="live-dot" aria-hidden="true"></span>${esc(['landing', lane.stage].filter(Boolean).join(' · '))}${clock}</a>`;
+  const seen = new Set(items.map((i) => i.id));
+  return [...items, ...(lane.steps ?? []).filter((s) => s?.task && !seen.has(s.task)).map((s) => ({ id: s.task, line }))];
 }
 
 // DH-1578: the line that stands in for what waits on people and agents while the page's start report runs.
@@ -122,8 +139,9 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link
 // to `allHref`; selected: the task whose stage-column card is marked current; href: a card's address for a task id, by
 // default its stable address (DH-1441); loading: the page's start report still runs, so one loading line stands in place of
-// the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards.
-export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map() }) {
+// the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards;
+// lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982).
+export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id));
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
@@ -137,10 +155,12 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
   // DH-1480, DH-1750: a narrow window starts on the selected task's stage, else on urgent work: Needs you when it holds
-  // an item, else With agents when that does, else VERIFY when it holds a task, else the first stage that does.
+  // an item, else Running now (DH-1982), else With agents when that does, else VERIFY when it holds a task, else the
+  // first stage that does.
   const groups = byStage(tasks);
+  const running = loading ? [] : runningNow(project, live, lane, now);
   const start = tasks.find((t) => t.id === selected)?.stage ?? (!loading && project.needsYou?.length ? 'needs-you'
-    : !loading && project.agentQueue?.length ? 'with-agents' : groups.get('VERIFY')?.length ? 'VERIFY'
+    : running.length ? 'running-now' : !loading && project.agentQueue?.length ? 'with-agents' : groups.get('VERIFY')?.length ? 'VERIFY'
       : [...groups].find(([, list]) => list.length)?.[0] ?? 'with-agents');
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
@@ -163,10 +183,15 @@ export function boardView(project, { read, now, dates, allDone = false, selected
     const wait = what === title ? needsText({ ...n, result: '' }).replace(/: $/, '') : needsText(n);
     return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.outcome ?? ''}`)}"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(title ?? '')}</span><span class="card-wait">${esc(wait)}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
-  // DH-1840: once the start report is read, an empty Needs you is one muted line in the live region, not a column.
+  // DH-1982: a Running now card: the task's title and what is happening, never marked selected, like a waiting card.
+  const runningCard = ({ id, line }) => `<li class="stage-card" data-key="${esc(`running-now:${id}`)}"><div class="stage-card-head">${link(id)}</div><span class="card-title">${esc(titles.get(id) ?? '')}</span>${line}</li>`;
+  // DH-1840: once the start report is read, an empty Needs you is one muted line in the live region, not a column; so is
+  // an empty Running now (DH-1982).
   const needs = project.needsYou ?? [];
   const calm = !loading && !needs.length;
-  const columns = loading ? [] : [...(calm ? [] : [column('needs-you', 'Needs you', needs.map(waiting('needs-you')))]), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting('with-agents')))];
+  const idle = !loading && !running.length;
+  const columns = loading ? [] : [...(calm ? [] : [column('needs-you', 'Needs you', needs.map(waiting('needs-you')))]),
+    ...(idle ? [] : [column('running-now', 'Running now', running.map(runningCard))]), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting('with-agents')))];
   for (const [stage, list] of groups) {
     if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
     const done = [...list].sort(byOrdinalDesc);
@@ -177,5 +202,5 @@ ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 ${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
 <nav class="stage-tabs" aria-label="Stages">${tabs.join('')}</nav>
-<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board">${calm ? '<p class="muted stage-calm">Nothing needs you</p>' : ''}<div class="stage-board picked">${columns.join('')}</div></div></div>`;
+<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board">${calm ? '<p class="muted stage-calm">Nothing needs you</p>' : ''}${idle ? '<p class="muted stage-calm">Nothing running now</p>' : ''}<div class="stage-board picked">${columns.join('')}</div></div></div>`;
 }

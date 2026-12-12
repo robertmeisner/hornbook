@@ -10,7 +10,7 @@ const root = path.join(import.meta.dirname, '../components/workflows');
 const shipped = fs.readdirSync(root).filter((name) => !name.startsWith('.')).map((name) => [name, fs.readFileSync(path.join(root, name, `${name}.yaml`), 'utf8')]);
 
 test('described', () => {
-  assert.equal(shipped.length, 9, 'the nine shipped workflows');
+  assert.equal(shipped.length, 10, 'the ten shipped workflows');
   for (const [name, yaml] of shipped) assert.deepEqual(aboutProblems(name, yaml), [], name);
 });
 

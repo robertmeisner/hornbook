@@ -98,6 +98,12 @@
       }
     },
     "hornbook-integrate": {},
+    "hornbook-judge": {
+      "judge": {
+        "usd": 9999,
+        "samples": 0
+      }
+    },
     "hornbook-maintain": {
       "report": {
         "usd": 9999,

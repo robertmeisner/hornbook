@@ -29,20 +29,39 @@ function stepsOf(run, drawn, definition) {
   return definition.nodes.map((n) => ({ id: n.id, state: n.id === named ? (run.status === 'paused' ? 'waiting' : 'running') : null, about: n.about ?? null }));
 }
 
-// One step: the shared sign icon, the step id its hover and accessible name; the step on the move names itself.
+// One step: the shared sign icon, the step id its accessible name; the step on the move names itself.
 // DH-1937: the sign is the summary of a details element whose bubble gives the id, what the step does and its state.
+// DH-1983: no title on the sign, so the browser's own hover never shows beside the bubble pointing opens.
 function step({ id, state, about }) {
   const sign = signOf(state ?? 'pending'), now = state === 'running' || state === 'waiting';
   const cls = ['ov-step', state === null ? 'ov-unread' : '', now ? 'ov-now' : '', state === 'running' ? 'ov-flowing' : ''].filter(Boolean).join(' ');
   const said = state === null ? `${UNREAD[0].toUpperCase()}${UNREAD.slice(1)}` : `State: ${stateWord(state)}`;
   const box = `<div class="ov-tip-box"><strong>${esc(id)}</strong><span>${about ? esc(about) : '<span class="muted">no description</span>'}</span><span class="ov-tip-state">${esc(said)}</span></div>`;
-  return `<li class="${cls}"><details class="ov-tip"><summary><span class="sign-icon sign-${sign}" role="img" aria-label="${esc(id)}" title="${esc(state === null ? `${id}: ${UNREAD}` : id)}">${SIGNS[sign]}</span></summary>${box}</details>${now ? `<span class="ov-step-id">${esc(id)}</span>` : ''}</li>`;
+  return `<li class="${cls}"><details class="ov-tip"><summary><span class="sign-icon sign-${sign}" role="img" aria-label="${esc(id)}">${SIGNS[sign]}</span></summary>${box}</details>${now ? `<span class="ov-step-id">${esc(id)}</span>` : ''}</li>`;
 }
 
 // DH-1937: the page script, outside the live part: Escape, a click outside and opening another bubble close an open one;
 // an opened bubble is moved back inside the window. Listeners sit on the document, so the live update keeps them.
+// DH-1983: a mouse resting 150 ms on a dot opens its bubble, at once while another pointed bubble shows; leaving both dot
+// and bubble for 150 ms closes it. A click opens a bubble for good (pinned), a pointed one included.
 export const TRACK_SCRIPT = `(() => {
   const tips = () => [...document.querySelectorAll('.ov-tip')].filter((d) => d.open);
+  let pinned = false, timer = 0;
+  const later = (fn) => { clearTimeout(timer); timer = setTimeout(fn, 150); };
+  const point = (d) => { pinned = false; d.open = true; };
+  const tipOf = (e) => e.pointerType === 'mouse' && e.target.closest && e.target.closest('.ov-tip');
+  document.addEventListener('pointerover', (e) => {
+    const d = tipOf(e);
+    if (!d) return;
+    if (d.open) return clearTimeout(timer);
+    if (!e.target.closest('summary')) return;
+    if (tips().length && !pinned) { clearTimeout(timer); point(d); } else later(() => { if (d.isConnected && d.matches(':hover')) point(d); });
+  });
+  document.addEventListener('pointerout', (e) => {
+    const d = tipOf(e);
+    if (!d || d.contains(e.relatedTarget)) return;
+    later(() => { if (!pinned) for (const o of tips()) if (!o.matches(':hover')) o.open = false; });
+  });
   const place = (d) => {
     const b = d.querySelector('.ov-tip-box');
     if (!b) return;
@@ -58,7 +77,15 @@ export const TRACK_SCRIPT = `(() => {
     for (const o of tips()) if (o !== d) o.open = false;
     place(d);
   }, true);
-  document.addEventListener('click', (e) => { for (const d of tips()) if (!d.contains(e.target)) d.open = false; });
+  document.addEventListener('click', (e) => {
+    const s = e.target.closest && e.target.closest('.ov-tip > summary');
+    if (s) {
+      clearTimeout(timer);
+      const d = s.parentNode;
+      if (d.open && !pinned) { e.preventDefault(); pinned = true; } else pinned = !d.open;
+    }
+    for (const d of tips()) if (!d.contains(e.target)) d.open = false;
+  });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const d of tips()) d.open = false; });
 })();`;
 
@@ -103,7 +130,7 @@ table.ov-table tr.ov-track>td{padding-top:0}
 .ov-tip-state{color:var(--muted);font-size:var(--text-xs)}
 .ov-step.ov-flowing::before{background:var(--chroma-2)}
 @keyframes ov-flow{from{background-position:100% 0}to{background-position:-100% 0}}
-@media (prefers-reduced-motion: no-preference){.ov-step.ov-flowing::before{background:linear-gradient(90deg,var(--glass-line),var(--chroma-2),var(--glass-line));background-size:200% 100%;animation:ov-flow 1.8s linear infinite}}
+@media (prefers-reduced-motion: no-preference){.ov-step.ov-flowing::before{background:linear-gradient(90deg,var(--glass-line),var(--chroma-2),var(--glass-line));background-size:200% 100%;animation:ov-flow 1.8s steps(14) infinite}}
 @media (prefers-reduced-motion: reduce){.ov-step.ov-flowing::before{animation:none}}
 table.ov-table tr.ov-lane>td:first-child{box-shadow:inset 3px 0 0 var(--chroma-2)}
 .ov-lane-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}

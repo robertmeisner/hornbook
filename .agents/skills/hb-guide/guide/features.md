@@ -26,7 +26,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see what waits for a decision and the decisions in force on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat) ([Decisions guide page](ui-decisions.md))
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - see what is moving now: run step tracks (a tap opens a step's name, purpose and state), the open lane, pulsing dots, counting clocks, highlights on what waits on you, wait bars and live pages, even under reduced motion ([signs guide page](ui-signs.md))
-  - see in the menu where something waits or runs: a count beside Tasks and Decisions, a pulsing dot beside Workflows ([sidebar cues guide page](ui-sidebar.md))
+  - see in the menu what waits for you and where work moves: an amber count beside Tasks and Decisions of what waits for you, a pulsing dot beside Pipeline while a landing is open and beside Workflows while runs go ([sidebar cues guide page](ui-sidebar.md))
   - see who took the photos hb ui carries and under which licence, in Help's Photos part ([look guide page](ui-look.md))
   - see the Chromatic Motion look in Light and Dark: drifting colour, glass panels, a graded photo behind each view's title and motion as you scroll, still under reduced motion ([look guide page](ui-look.md))
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way; each link says it starts and where it opens

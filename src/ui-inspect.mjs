@@ -1,5 +1,5 @@
 // DH-1943: `hb ui inspect <address>` and the headless browser it drives. A view of a running hb ui is drawn at 1440 x 900
-// and as a 390 x 844 phone, each in Light, Dark and Green; each shot saves a screenshot of the window and lists what four
+// and as a 390 x 844 phone, each in Light, Dark and Green; each shot saves a screenshot of the window and lists what five
 // rules find in the drawn page. The browser is driven over the Chrome DevTools protocol through a pipe with Node's own
 // modules (moved from the DH-1661 test helper, test/ui-drawn-browser.mjs, which imports it), so no npm dependency is needed.
 import { spawn } from 'node:child_process';
@@ -168,9 +168,10 @@ export async function inspect(browser, url, { out, tap }) {
   return rows;
 }
 
-// The four rules, run inside the drawn page; each finding is { rule, element, detail }, one per rule and element.
+// The five rules, run inside the drawn page; each finding is { rule, element, detail }, one per rule and element. Exported
+// for test/ui-drawn.test.mjs, which runs them on every view (DH-1977).
 // Only visible elements count: a box larger than 2 x 2 px, not hidden, transparent or inside a closed details element.
-function rules() {
+export function rules() {
   const doc = document.documentElement;
   const width = doc.clientWidth;
   const height = doc.clientHeight;
@@ -196,6 +197,9 @@ function rules() {
     }
     return false;
   };
+  // The number of lines a list of rectangles is drawn on: rectangles whose tops differ by less than half a line share one.
+  const lines = (rects) => rects.map((b) => b.top).sort((a, b) => a - b)
+    .filter((top, i, tops) => i === 0 || top - tops[i - 1] > Math.min(...rects.map((b) => b.height)) / 2).length;
   const quote = (el) => `"${el.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)}"`;
   if (doc.scrollWidth > width + 1) add('sideways-scroll', doc, `the page is ${doc.scrollWidth} px wide in a ${width} px window`);
   // Each visible element with text of its own, with the rectangles its own text is drawn in.
@@ -219,6 +223,23 @@ function rules() {
       .filter((r) => r.right > r.left && r.bottom > r.top);
     if (!rects.length) continue;
     texts.push({ el, rects });
+    // broken-word: a word of up to 20 letters or a task id whose drawn rectangles lie on more than one line. Only a text
+    // node drawn on several lines can hold one; a path or other long run with no spaces may break where it must.
+    for (const n of nodes) {
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      if (lines([...r.getClientRects()]) < 2) continue;
+      for (const m of n.textContent.matchAll(/\S+/g)) {
+        const word = m[0].replace(/^[("'\u2018\u201c[]+|[)"'\u2019\u201d\].,:;!?]+$/g, '');
+        if (!/^\p{L}{2,20}$/u.test(word) && !/^[A-Z][A-Z0-9]*-\d+$/.test(word)) continue;
+        const at = m.index + m[0].indexOf(word);
+        r.setStart(n, at);
+        r.setEnd(n, at + word.length);
+        const drawn = [...r.getClientRects()].filter((b) => b.width > 0 && b.left < clip.right && b.right > clip.left && b.top < clip.bottom && b.bottom > clip.top);
+        const count = lines(drawn);
+        if (count > 1) { add('broken-word', el, `"${word}" is drawn on ${count} lines`); break; }
+      }
+    }
     const left = Math.min(...rects.map((r) => r.left));
     const right = Math.max(...rects.map((r) => r.right));
     if ((right > width + 1 || left < -1) && !scrollsSideways(el)) add('cut-off', el, `${quote(el)} spans ${Math.round(left)} to ${Math.round(right)} px in a ${width} px window`);

@@ -1,6 +1,6 @@
 name: hornbook-judge
 # hb:about Has a fresh AI judge read one accepted task and say, for each acceptance criterion no test checks, whether it was met, partly met or not met, with the evidence it saw. Started with hb run hornbook-judge --task <id>; it writes answer.json in the run's artifacts and records nothing on the ledger.
-description: Judge one accepted task. The evidence step reads the task's acceptance criteria that name no test file and the change that landed for it (claim baseline to the integrated commit of its first landing receipt); one fresh, read-only judge answers met, partly met or not met for each, with the evidence it saw; the final gate refuses an answer that leaves out a criterion, uses another word or gives no evidence. It records no receipt and changes nothing. Message is the task id; hb run sets it.
+description: Judge one accepted task. The evidence step reads the task's acceptance criteria that name no test file and the change its owner first accepted (base to head of the range that acceptance names); one fresh, read-only judge answers met, partly met or not met for each, with the evidence it saw; the final gate refuses an answer that leaves out a criterion, uses another word or gives no evidence. It records no receipt and changes nothing. Message is the task id; hb run sets it.
 provider: codex
 model: gpt-6.2-sol
 effort: high
@@ -10,11 +10,11 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.451 fb2e4884593c8d0e8aec0632ebdc28bdc21cd1fa79e33f470e85c6377794379f
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.452 bed58411fa9fb7e29e2a6f2941cd040b878990bb4d9bed7888c5fddee7dfdda6
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-judge "$ARGUMENTS"
 
   - id: evidence
-    # hb:about Gathers the task's criteria that no test checks and the change that landed for it, and stops with the reason when there is none. It writes evidence.json.
+    # hb:about Gathers the task's criteria that no test checks and the change its owner first accepted, and stops with the reason when there is none. It writes evidence.json.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -73,7 +73,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.451 fb2e4884593c8d0e8aec0632ebdc28bdc21cd1fa79e33f470e85c6377794379f
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.452 bed58411fa9fb7e29e2a6f2941cd040b878990bb4d9bed7888c5fddee7dfdda6
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/judge-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

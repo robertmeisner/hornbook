@@ -28,6 +28,7 @@ Write the task for the people who read the backlog first, then for the agents wh
 - **Plain title:** the title says in plain words what a person gains, not the code it touches: `Exports stay fast for every client`, not `Rate-limit the export endpoint`.
 - **Plain opening:** the Description's first paragraph is two to four plain sentences a newcomer understands, saying what changes, for whom, and what is in and out. Technical detail, file paths and code come after a blank line.
 - **Outcome first:** each acceptance criterion states the outcome a person can see, then the check that proves it: `A client over the limit is told when it may retry. Check: ...`.
+- **Try it for real.** When a task adds or changes something people or other programs use, write one criterion that tries it once as they would with the project's own data or the real program. Say what to expect. If the build can do this in its own worktree without writing, sending or paying anything, it runs the check and saves the output in `$ARTIFACTS_DIR/task-record.md`. Otherwise start the criterion with `after-landing:` and check it before acceptance. Internal cleanups and tests nobody uses directly need no such check. A missing check is a should finding, never a blocker.
 
 `hb task save` prints one `note: <id>:` line when the title or the opening holds backticked code, a file path or a function call, and still saves the task. A grill reports a breach of the three rules as a should finding, never a blocker.
 

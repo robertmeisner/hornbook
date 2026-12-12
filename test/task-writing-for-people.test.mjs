@@ -29,9 +29,19 @@ test('guidance: every place a task is written or groomed states the three rules'
 });
 
 test('grill: task-fields makes a breach of the three rules a should finding, never a blocker', () => {
-  const fields = read(GUIDES[3]);
+  const fields = fs.readFileSync(path.join(REPO, GUIDES[3]), 'utf8').split(/\r?\n\r?\n/)
+    .map(p => p.replace(/\s+/g, ' ')).find(p => p.includes('a breach of the three rules for people'));
+  assert.ok(fields);
   assert.ok(fields.includes('Wording, style and nice-to-haves are nits, with one exception: a breach of the three rules for people (a plain title, a plain opening and outcome first criteria)'));
   assert.ok(fields.includes('is a should finding, never a blocker.'));
+});
+
+test('backlog: the real-use check follows the three writing rules and their review guidance', () => {
+  const guide = fs.readFileSync(path.join(REPO, GUIDES[2]), 'utf8');
+  const [list, review, check] = guide.split(/by three rules:\s*/)[1].split(/\r?\n\r?\n/);
+  assert.equal(list.match(/^- /gm)?.length, 3);
+  assert.match(review, /a breach of the three rules/);
+  assert.match(check, /^\*\*Try it for real/);
 });
 
 test('findings: one per place, every kind it holds, and only in the title and the opening paragraph', () => {

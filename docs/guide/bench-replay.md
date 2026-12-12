@@ -118,7 +118,7 @@ console.log(JSON.stringify({ solved: review.approved === true, score: review.sco
 
 ```sh
 hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>]
-  [--effort <level>] [--batch <k>] [--resume] [--approved <text>] [--json]
+  [--effort <level>] [--cross-class] [--batch <k>] [--resume] [--approved <text>] [--json]
 ```
 
 `run` attempts each instance of the replay set once per arm and writes one card per arm. Without `--arms` there are two
@@ -148,19 +148,57 @@ against its own layer, or its harness with and without one of its rules. `--arms
 - `name` matches `^[a-z][a-z0-9-]{0,30}$`, is unique, does not end in `-head` and is not `cards` or `archon-home`. The
   arm's folders in the instance's work folder are `<name>`, `<name>-head` and `<name>-stream.jsonl`.
 - `kind` is `harness` (a throwaway task through `hb run`, as the `harness` arm) or `direct` (one Claude Code session, as
-  the `direct` arm). All arms share the run's model and effort.
+  the `direct` arm). An arm runs on the run's model and effort unless a harness-kind arm names its own setup, below; a
+  direct-kind arm always runs on the run's model.
 - `overlay` is optional: a folder in the shape `hb ablate plan` writes for a variant. Its `files/` is copied over the
   arm's repository and each path listed in its `variant.json` `removed` is deleted. A relative overlay is read from the
   arms file's folder. A harness-kind arm gets its overlay after the throwaway's `hb init` and `hb apply` and before the
   setup commit; a direct-kind arm gets it as one commit on the baseline.
 - An overlay may not change the harness's installed surface: an `hb-*` skill, the state folder, the installed workflows or
   another file the install ledger owns. The ledger is never edited, so when the overlay changed such a file the run stops,
-  naming the paths, before that arm's first `hb run`. Comparing a different release or profile needs a release per arm,
-  which `--arms` does not do.
+  naming the paths, before that arm's first `hb run`.
+- `profile` or `models` is optional on a harness-kind arm, and an arm names at most one of them: its own AI setup.
+  `profile` names a provider profile defined in `providerProfiles` of the project's current `hornbook.json`. Its
+  definition is copied into the arm's throwaway manifest with `allowed` set to that profile alone, the throwaway is
+  trusted in the profile's Claude folder when it names one, and each groom, build and integration launch passes
+  `--profile <it>` (`hb run --wait` never does). `models` names a `workflow-models.yaml` file, read from the arms file's
+  folder; it replaces the throwaway's shared mapping. The providers the setup names are added to the throwaway's
+  `agents`. An arm naming both, an unknown profile, an unreadable or malformed models file, a setup on a direct-kind arm
+  or any other key is refused before anything starts. `batch.json` saves the profile's definition and the models file's
+  text with the arm, so a `--resume` uses the same setup. Logins and keys stay as `hb run --profile` needs them.
+- **The class rule.** Arms are compared on models of one class (the classes `hb metrics` uses, with the project's own
+  `modelClasses` first). Before any arm starts, each step's model is compared across the arms, per mapping key: the
+  arm's own entry for that key, else its `default`, and the run's model for an arm without a setup. A step whose model
+  is the same on every arm is never refused. Where the models differ, their classes must be one known class; otherwise
+  the run is refused, naming the step and each arm's model and class. `--cross-class` lets such a run go on, and the
+  report then says the comparison is cross-class. A profile's own `modelClass` label is not read.
 - Harness-kind arms run before direct-kind arms within an instance, whatever the declared order. A direct-kind arm takes
   its spending cap and release environment from the first harness-kind arm's throwaway, so its cap is the benchmark limit,
   $150; with no harness-kind arm its cap is that same $150 and its environment the run's model mapping.
 - The first declared arm is the reference the report compares every other arm with.
+
+An arms file that tries two setups on the project's own finished tasks, both frontier models, against the project's
+model:
+
+```json
+{ "arms": [
+  { "name": "today", "kind": "harness" },
+  { "name": "sol", "kind": "harness", "profile": "codex-sol" },
+  { "name": "mixed", "kind": "harness", "models": "mixed.yaml" }
+] }
+```
+
+with `mixed.yaml` beside it:
+
+```yaml
+default: claude/opus
+hornbook-groom.grill-*: codex/gpt-6.2-sol
+```
+
+`hb bench-replay run --set ../replay/replay-set.json --work ../replay/setups --arms ../replay/arms.json --model
+claude/opus` then runs `today` on `claude/opus`, `sol` on the `codex-sol` profile and `mixed` with its grill steps on
+Codex. Replacing `codex-sol` by a profile of `claude/haiku` is refused, since haiku is light and opus frontier, unless
+`--cross-class` is given.
 
 For the base-against-derived example above, `base-overlay/files/` holds the base setup's own files (an `AGENTS.md`
 without the derived rules, say) and `base-overlay/variant.json` lists the derived layer's own skills to remove:
@@ -176,7 +214,9 @@ writes `<task>-base.json` and `<task>-derived.json` per instance, and the report
 exactly these fields:
 
 - `task`, `arm` (`harness` or `direct` without `--arms`, else the arm's name), `sizeClass` and `kind` (from the replay set);
-- `model` (`<provider>/<model>`) and `effort`, the same for every arm;
+- `model` (`<provider>/<model>`) and `effort`, the run's own on every arm, so the arms of one run pair in the report;
+- `setup`: `{ "profile": "<id>" }` for an arm on a profile, `{ "models": { "<key>": "<provider>/<model> [effort]" } }`
+  for an arm on a models file, or `null` for an arm on the run's model. A card written without it reads as `null`;
 - `solved` and `regressed`, from the grader; an arm that stopped before it produced a result is `solved: false` with
   `regressed: null`, and one the grader could not grade has both `null`, with the reason printed;
 - `wallSeconds`, the time the attempt took, without grading;
@@ -188,16 +228,19 @@ exactly these fields:
 
 Options:
 
-- `--model <provider>/<model>` and `--effort <level>` choose the one model and effort every arm uses. Without them the
-  project's release names them, and the effort defaults to `high`. The provider must be `claude`, as for `hb bench`; any
-  other provider, or no model at all, is refused before anything starts.
+- `--model <provider>/<model>` and `--effort <level>` choose the run's model and effort, which every arm without its own
+  setup uses. Without them the project's release names them, and the effort defaults to `high`. When the arms include a
+  direct-kind arm (as a run without `--arms` does), the provider must be `claude`, as for `hb bench`; harness-kind arms
+  alone run on any provider. A refused provider, or no model at all, is refused before anything starts.
+- `--cross-class` lets arms whose models for a step are of different classes run, as the class rule above says. It is
+  saved in `batch.json`, and the report says the comparison is cross-class.
 - `--arms <arms.json>` names the arms, as above. It is checked before anything starts: a malformed file, a bad name, an
   unknown kind or a missing overlay folder is refused. `batch.json` saves the parsed arms with absolute overlay paths.
 - `--work <dir>` holds the settings (`batch.json`), the cards, each instance's arm repositories and the direct sessions'
   streams. It must be outside every git work tree. A work folder that already holds a run is refused without `--resume`.
 - `--batch <k>` runs at most `k` instances that still lack a card in this call.
-- `--resume` continues the run saved in `--work` with its saved settings; a different `--set`, `--model` or `--effort`, or
-  an `--arms` file whose arms differ from the saved ones, is refused. Arms that have a card are skipped, so a finished
+- `--resume` continues the run saved in `--work` with its saved settings; a different `--set`, `--model`, `--effort` or
+  `--cross-class`, or an `--arms` file whose arms differ from the saved ones, is refused. Arms that have a card are skipped, so a finished
   instance starts nothing; an arm a stopped call left without a card starts again, its old folder kept aside as
   `<folder>.interrupted-<id>`.
 - `--json` prints the work folder, the number of instances and the cards; without it the command prints one line per
@@ -219,8 +262,11 @@ hb bench-replay report --work <dir> [--json]
 model. It compares every arm with the reference arm: the first arm of the `--arms` file saved in `batch.json`, or
 `direct` when the run saved no arms, as a run without `--arms` does.
 
-- **Cohorts.** Cards of another model, effort or grader are reported in a section of their own and never pooled, so each
-  section compares the arms on one model, one effort and one grader. The section heading names all three, and every row
+- **Setups.** The report's header names each arm's setup from its cards: `profile <id>`, `models <key> <model>, ...` or
+  `the run's model`. A run saved with `--cross-class` adds a `Cross-class` line, since its arms' models for some step are
+  of different classes.
+- **Cohorts.** Cards of another run model, effort or grader are reported in a section of their own and never pooled, so
+  each section compares the arms of one run model, one effort and one grader; an arm's own setup is named above. The section heading names all three, and every row
   names the model and effort. A card without a `grader` field, written before cards had one, counts as graded by `tests`.
 - **Pairs.** Within a cohort, a task with a card for both an arm and the reference arm is a pair of that arm; without
   `--arms`, a task with a card for both arms. A task missing any arm's card is listed under its cohort and left out of

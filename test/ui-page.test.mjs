@@ -2,7 +2,7 @@
 // Fixtures are real harness projects whose installed backlog script reads their own ledger; the console is a fake child
 // process and its health answer is injected. No network, no browser and no real Archon or npm registry.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -20,6 +20,7 @@ import { listArgs } from '../src/ui-backlog.mjs';
 import { CREDITS, PHOTO_PATH } from '../src/ui-photos.mjs';
 import { ledgerTip, readProject, splitWaiting } from '../src/ui-project.mjs';
 import { pageReader, runScript } from '../src/ui-reads.mjs';
+import { pageRecordPath } from '../src/ui-state.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -1211,13 +1212,72 @@ async function followingPage(t, name, { taskRead = runScript, views = [], extra 
   const url = await pageUrl(out);
   await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
   return {
-    pinned, tip, out, url,
+    pinned, tip, out, url, dir, signals, run,
     // A new task moves the local ledger tip past the page's revision.
     moveOn: () => { task(dir, ['new', 'Newer-Task-Marker'], { as: 'claude:coord' }); tip.now = localTip(dir); return tip.now; },
     tick: () => t.mock.timers.tick(REFRESH_MS),
     page: (view) => readAt(new URL(`/p/shop/${view}`, url).toString()),
     stop: async () => { signals.emit('SIGINT'); assert.equal(await run, 0); },
   };
+}
+
+for (const action of ['SIGTERM', 'restart', 'restart after adoption']) {
+  test(`DH-2020: ${action} ends a stuck ledger refresh and all page workers`, async (t) => {
+    const children = [];
+    let hold = false;
+    let pending;
+    const taskRead = (project, args, { signal } = {}) => {
+      if (hold && args[0] === 'report') pending = { signal };
+      return runScript(project, args, {
+        // Exercise explicit worker shutdown too, even if a worker ignores cancellation.
+        signal: hold && action === 'restart' ? undefined : signal,
+        fork(...argv) {
+          const child = fork(...argv);
+          children.push(child);
+          const send = child.send.bind(child);
+          child.send = (message, callback) => {
+            if (hold && message.args[0] === 'report') return true;
+            return send(message, callback);
+          };
+          return child;
+        },
+      });
+    };
+    const restart = { execPath: process.execPath, execArgv: [], entry: CLI, execve: t.mock.fn() };
+    const p = await followingPage(t, 'stuck', { taskRead, extra: { restart } });
+    try {
+      if (action === 'restart after adoption') {
+        p.moveOn();
+        p.tick();
+        await until(() => swapped(p.out), 'the second worker to take over', 30000);
+      }
+      const token = /data-stop-token="([^"]+)"/.exec(await p.page('tasks'))[1];
+      assert.ok(fs.existsSync(pageRecordPath(p.dir)));
+      hold = true;
+      p.moveOn();
+      p.tick();
+      await until(() => pending, 'the refresh report');
+      if (action === 'SIGTERM') p.signals.emit('SIGTERM');
+      else {
+        const res = await rawRequest(new URL('/hb-ui/restart', p.url), {
+          method: 'POST', headers: { origin: new URL(p.url).origin, 'x-hb-restart-token': token },
+        });
+        assert.equal(res.status, 202);
+      }
+      let timer;
+      try {
+        const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 800, 'still running'); });
+        assert.equal(await Promise.race([p.run, timeout]), 0);
+      } finally { clearTimeout(timer); }
+      assert.ok(pending.signal?.aborted);
+      assert.equal(fs.existsSync(pageRecordPath(p.dir)), false);
+      assert.equal(restart.execve.mock.callCount(), action === 'SIGTERM' ? 0 : 1);
+      assert.ok(children.length >= (action === 'restart after adoption' ? 3 : 2));
+      for (const child of children) assert.ok(child.exitCode !== null || child.signalCode !== null);
+    } finally {
+      for (const child of children) child.kill();
+    }
+  });
 }
 
 test('DH-1399: one tick after the ledger tip moves, Tasks lists the task added at the new revision', async (t) => {

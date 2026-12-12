@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plainTextFindings } from './lib/plain-text.mjs';
+import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from './lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
@@ -1662,7 +1663,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing', 'groom-hold', 'evidence'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'landing', 'groom-hold', 'evidence'];
 
 // --- refreshing a task branch after a release ---
 
@@ -2193,6 +2194,7 @@ const commands = {
     }
     const id = opts.task;
     if (GOAL_FIT_LINE.test(text)) throw new Error(`a "Goal fit (coordinator):" line is the coordinator's and only its own command records it: ${goalFitHow(id)}`);
+    if (REPAIR_MARKER.test(text)) throw new Error(`a "Repair of <id> (found ...)" line is the coordinator's and only its own command records it: ${fixesHow(id)}`);
     // A PO answer counts only as the receipt `answer` records beside its line, so a lesson cannot carry the marker by hand.
     if (!opts.answers && PO_ANSWER_LINE.test(text)) throw new Error(`a "PO answer to <ref>:" line is the PO's and only its command records it: hb task lesson <text> --task ${id} --answers <finding ref> --as <po>`);
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
@@ -2272,6 +2274,35 @@ const commands = {
     });
     print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
     printNext(opts, [id], actor, res.after);
+  },
+
+  // A repair linked to the accepted work it fixes (DH-1960): a `fixes` receipt, which hb metrics counts, and one dated line in
+  // the repair task's Implementation Notes, written the way a lesson is, so its version, grill and approval stay.
+  fixes(opts) {
+    const [repair, repaired, ...words] = opts._;
+    const what = scrub(words.join(' ')).replace(/\s+/g, ' ').trim();
+    if (!repair || !repaired || !what) throw new Error(`usage: fixes <repair id> <repaired id> "<what was found>" --as <coordinator>`);
+    const actor = makeActor(opts, call.env);
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, repair);
+      task(model, repaired);
+      const d = model.derived(repair);
+      const target = model.derived(repaired);
+      const refusal = fixesRefusal(repair, repaired, target.stage);
+      if (refusal) throw refuse(`${refusal}; nothing written`);
+      // A receipt written while the repair task is closed or paused would not count (validReceipts), so none is written.
+      if (d.stage === CLOSED) throw refuse(`${repair} is closed; a repair link counts only after hb task reopen ${repair} --channel "<words>" --as <po>; nothing written`);
+      if (d.condition === 'PAUSED') throw refuse(`${repair} is paused; a repair link counts only after its PO resumes it; nothing written`);
+      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not link ${repair}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may; nothing written`);
+      const counted = countedReceipts(model, repair).valid;
+      if (counted.some((r) => r.type === 'fixes' && r.repaired === repaired)) throw refuse(`${repair} is already linked as a repair of ${repaired}; nothing written`);
+      const acceptedAt = countedReceipts(model, repaired).valid.filter((r) => r.type === 'owner-decision' && r.outcome === 'accept').at(-1)?.at ?? null;
+      const found = foundWhen({ stage: target.stage, acceptedAt, created: t.meta.created_date });
+      return { message: `Repair link ${repair} fixes ${repaired}`, result: t.version, changes: [[t.file, appendNote(t.raw, repairLine(date, repaired, found, what))],
+        newReceipt('fixes', repair, { repaired, found, what }, actor, 'coordinator')] };
+    });
+    print(opts, { id: repair, repaired, version: res.result, ledger: res.commit }, `${repair} linked as a repair of ${repaired}`);
   },
 
   save(opts) {
@@ -4566,6 +4597,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        tick the n-th Open Questions line with its decision (version, grill and READY stay)
   goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes
                                        (version and stage stay); ready warns about a task without one
+  fixes <repair id> <repaired id> "<what was found>"
+                                       the coordinator's link from a repair task to the accepted work it fixes: a dated
+                                       "Repair of <id> (found at|after acceptance)" line (version and stage stay) that hb metrics counts
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
                                        file an improvement IDEA unless one with that cause or title is open
   intake --events FILE [--json]         file outside events (a JSON array of at most 100 {source, title, body}) as IDEA tasks
@@ -4715,6 +4749,7 @@ const EXAMPLES = {
   new: 'hb task new "Rate-limit the export endpoint" --as claude:coordinator',
   save: 'hb task save APP-3 --as claude:coordinator',
   'goal-fit': 'hb task goal-fit APP-3 yes "G1: it removes a wait every build has" --as claude:coordinator',
+  fixes: 'hb task fixes APP-9 APP-3 "the export button overlaps the menu on a phone" --as claude:coordinator',
   list: 'hb task list --json',
   show: 'hb task show APP-3',
   status: 'hb task status APP-3',

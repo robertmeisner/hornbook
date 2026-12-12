@@ -124,8 +124,8 @@ with room to spare on glass. Each pair the test checks, with its contrast ratio 
 | band-muted on band-soft | — | — | 4.93 | 5.57 |
 | trouble (mark, 3:1) on bg | 5.09 | 9.38 | 3.99 | 7.98 |
 | lowest stage colour on bg / panel | 5.13 / 6.79 | 4.99 / 4.61 | 4.61 / 5.01 | 5.06 / 4.61 |
-| accent on badge-bg | 5.74 | 7.59 | 7.89 | 5.09 |
-| badge-bg on bg / panel (1.2:1) | 1.12 / 1.48 | 1.34 / 1.24 | 1.26 / 1.37 | 1.37 / 1.25 |
+| accent on badge-bg | 5.26 | 7.59 | 7.89 | 5.09 |
+| badge-bg on bg / panel (1.2:1) | 1.22 / 1.62 | 1.34 / 1.24 | 1.26 / 1.37 | 1.37 / 1.25 |
 | bg on panel (1.05:1) | 1.33 | 1.08 | 1.09 | 1.10 |
 
 A new colour token that carries text joins these pairs in the test.
@@ -261,7 +261,7 @@ styles that use it follow the palette without edits.
 | `--muted` | `#4d4569` | `#b1aacb` | `#52645f` | `#9fb3ad` | secondary text |
 | `--accent` | `#5a1fc8` | `#c6aaff` | `#00463c` | `#2bb39a` | the working colour: links, focus, primary actions, bars |
 | `--accent-soft` | `#e3d7fc` | `#2a1d52` | `#e3efeb` | `#12352e` | selected background |
-| `--badge-bg` | `#dccdfa` | `#2a1d52` | `#cbe1da` | `#12352e` | count badge fill |
+| `--badge-bg` | `#d4c3f8` | `#2a1d52` | `#cbe1da` | `#12352e` | count badge fill |
 | `--brand` | `#32125f` | `#ffc2e6` | `#e6f5c8` | `#c9ec9a` | the brand word |
 | `--done` | `#075c3d` | `#7cf0c4` | `#2f5d12` | `#c9ec9a` | done and running text |
 | `--done-bg` | `#cdf0df` | `#0e2a22` | `#e6f5c8` | `#1e3a2c` | done and running background |

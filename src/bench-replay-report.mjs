@@ -1,26 +1,27 @@
 // hb bench-replay report (DH-1449): reads the cards a replay run wrote (DH-1448) and compares the two arms per model and
 // effort cohort (and grader, DH-1656), overall, per size class and per kind of work. Writes report.md and scorecard.json in the work folder and
 // changes no card. Reads files only: no arm, grader or model runs. A run with --arms (DH-1657) saves its arms in batch.json;
-// each other arm is compared with the first declared, the reference. Without saved arms: harness against direct.
+// each other arm is compared with the first declared, the reference. Without saved arms: harness against direct. The header
+// names each arm's setup (DH-1962), and a run saved with --cross-class says so.
 import fs from 'node:fs';
 import path from 'node:path';
 import { comparePairs } from './bench-stats.mjs';
 import { exists, readJson, writeJsonAtomic } from './util.mjs';
 
 const DEFAULT_ARMS = ['direct', 'harness'];
-export const CARD_FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds', 'grader', 'score'];
+export const CARD_FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'setup', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds', 'grader', 'score'];
 // Fewer pairs than this in a group are not read as a result.
 const MIN_PAIRS = 5;
 const SIZE_ORDER = ['S', 'M', 'L', 'XL'];
 const SEED = 'hb-bench-replay';
 
-// The arm names with the reference first, from the run's saved settings.
-function readArms(work) {
+// The arm names with the reference first, and whether the run compares across model classes, from its saved settings.
+function readSettings(work) {
   let saved;
   try { saved = readJson(path.join(work, 'batch.json'), null); } catch (e) { throw new Error(`bench-replay report: cannot read ${path.join(work, 'batch.json')}: ${e.message}`); }
   const names = Array.isArray(saved?.arms) ? saved.arms.map((a) => a?.name) : DEFAULT_ARMS;
   if (names.length < 2 || names.some((n) => typeof n !== 'string' || !n)) throw new Error(`bench-replay report: ${path.join(work, 'batch.json')} saves no readable arms`);
-  return names;
+  return { names, crossClass: saved?.crossClass === true };
 }
 
 function readCards(work, names) {
@@ -107,12 +108,17 @@ const percent = (x) => (x === null ? 'n/a' : `${Math.round(x * 100)}%`);
 const points = (x) => `${(x * 100).toFixed(1)} pp`;
 const usd = (x) => (x === null ? 'n/a' : `$${x.toFixed(2)}`);
 const graderName = (g) => (typeof g === 'string' ? g : `${(g?.command ?? []).join(' ')}${g?.version === undefined ? '' : ` (version ${g.version})`}`);
+// A card's setup in words: its profile, its step models, or the run's model.
+const setupText = (s) => (s?.profile ? `profile ${s.profile}` : s?.models ? `models ${Object.entries(s.models).map(([k, v]) => `${k} ${v}`).join(', ')}` : "the run's model");
 const title = (g) => (g.by === 'all' ? 'Overall' : g.by === 'sizeClass' ? `Size class ${g.value ?? 'unknown'}` : `Kind ${g.value ?? 'unknown'}`);
 
-function markdown(cohortList, cardCount, [reference]) {
-  const lines = ['# hb bench-replay report', '', `- Cards read: ${cardCount}`, `- Cohorts: ${cohortList.length} (each model, effort and grader is reported on its own)`,
+function markdown(cohortList, cards, names, crossClass) {
+  const [reference] = names;
+  const lines = ['# hb bench-replay report', '', `- Cards read: ${cards.length}`, `- Cohorts: ${cohortList.length} (each model, effort and grader is reported on its own)`,
     `- A group with fewer than ${MIN_PAIRS} pairs is labelled not enough evidence.`,
-    `- The difference is each arm's solve rate minus the solve rate of the reference arm, ${reference}, over the paired tasks, with its 95% bootstrap interval.`, ''];
+    `- The difference is each arm's solve rate minus the solve rate of the reference arm, ${reference}, over the paired tasks, with its 95% bootstrap interval.`,
+    ...names.map((arm) => `- Arm ${arm}: ${[...new Set(cards.filter((c) => c.arm === arm).map((c) => setupText(c.setup)))].join('; ') || 'no card'}`),
+    ...(crossClass ? ["- Cross-class: the run was started with --cross-class, so for some step the arms' models are of different model classes."] : []), ''];
   for (const c of cohortList) {
     lines.push(`## Cohort ${c.model}, effort ${c.effort}, grader ${graderName(c.grader)}`, '');
     for (const g of c.groups) {
@@ -135,12 +141,12 @@ function markdown(cohortList, cardCount, [reference]) {
 export function replayReport({ work: workDir } = {}) {
   if (!workDir) throw new Error('bench-replay report needs --work <dir>');
   const work = path.resolve(workDir);
-  const arms = readArms(work);
+  const { names: arms, crossClass } = readSettings(work);
   const cards = readCards(work, arms);
   const list = cohorts(cards, arms);
   const report = path.join(work, 'report.md');
   const scorecard = path.join(work, 'scorecard.json');
-  const text = markdown(list, cards.length, arms);
+  const text = markdown(list, cards, arms, crossClass);
   fs.writeFileSync(report, text);
   writeJsonAtomic(scorecard, { schema: 1, reference: arms[0], arms, cards, cohorts: list });
   return { work, report, scorecard, reference: arms[0], arms, cohorts: list, text };

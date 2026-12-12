@@ -1,20 +1,24 @@
 // hb bench-replay run (DH-1448): each replay instance is attempted twice from its baseline commit with the same text,
 // once through the harness (a throwaway task delivered by hb run, keeping the project's own checks) and once by one plain
 // Claude Code session, on one model and effort. Each attempt is graded by DH-1447 and saved as a card per arm. --arms
-// (DH-1657) names 2 to 4 arms instead, each a harness or direct kind with an optional overlay of files.
+// (DH-1657) names 2 to 4 arms instead, each a harness or direct kind with an optional overlay of files; a harness-kind arm
+// may run on its own provider profile or models file, compared within one model class (DH-1962).
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { BENCH_LIMITS, applyOverlay, chooseModel, deliverThrowaway, directSession, harnessStep, insideCheckout, manifestCap, projectRelease, readOverlay, runRecords, withBatchClaim } from './bench.mjs';
 import { gradeAttempt, graderOf, readReplaySet } from './bench-replay-grade.mjs';
 import { reads } from './bench-replay-select.mjs';
-import { EFFORTS } from './models.mjs';
+import { modelClassOf, readProjectModelClasses } from './model-classes.mjs';
+import { EFFORTS, parseModels, readModelSet } from './models.mjs';
+import { baseManifestPath } from './names.mjs';
 import { exists, readJson, run, writeJsonAtomic } from './util.mjs';
 
 // Without --arms: the harness arm, then the direct arm, which the report takes as the reference (DH-1448).
 const DEFAULT_ARMS = [{ name: 'harness', kind: 'harness' }, { name: 'direct', kind: 'direct' }];
 const KINDS = ['harness', 'direct'];
 const ARM_NAME = /^[a-z][a-z0-9-]{0,30}$/;
+const ARM_KEYS = ['name', 'kind', 'overlay', 'profile', 'models'];
 // More attempts (instances times arms) than this in one set are a paid heavy run, which the owner reserves (DH-1412,
 // DH-1657): today's 2 instances of 2 arms.
 const MAX_UNAPPROVED_ATTEMPTS = 4;
@@ -24,29 +28,81 @@ const RESERVED = new Set(['cards', 'archon-home']);
 
 const fail = (message) => { throw new Error(message); };
 
-// The arms file: { "arms": [{ "name", "kind", "overlay"? }] }, 2 to 4 arms; a relative overlay resolves against the
-// file's folder and is saved absolute, so a resume from another folder compares and uses the same overlays.
-export function readArms(file) {
+// The arms file: { "arms": [{ "name", "kind", "overlay"?, "profile"? | "models"? }] }, 2 to 4 arms; a relative overlay or
+// models file resolves against the file's folder and is saved absolute. A profile is saved with its definition from the
+// project's hornbook.json and a models file with its text, so a resume compares and uses the same setups.
+export function readArms(file, project) {
   const where = `bench-replay run --arms ${file}`;
+  const manifestFile = baseManifestPath(project) ?? path.join(project, 'hornbook.json');
+  let profiles = {};
+  try { profiles = JSON.parse(fs.readFileSync(manifestFile, 'utf8')).providerProfiles?.profiles ?? {}; } catch { /* no profile is defined */ }
   let parsed;
   try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`${where}: cannot read the arms file: ${e.message}`); }
   const arms = parsed?.arms;
   if (!Array.isArray(arms) || arms.length < 2 || arms.length > 4) fail(`${where}: "arms" must list 2 to 4 arms`);
   const names = new Set();
   return arms.map((a) => {
-    const { name, kind, overlay } = a ?? {};
+    const { name, kind, overlay, profile, models } = a ?? {};
     if (typeof name !== 'string' || !ARM_NAME.test(name) || name.endsWith('-head') || RESERVED.has(name)) {
       fail(`${where}: the arm name ${JSON.stringify(name)} must match ${ARM_NAME.source}, not end in -head and not be cards or archon-home`);
     }
     if (names.has(name)) fail(`${where}: the arm name ${name} is declared twice`);
     names.add(name);
     if (!KINDS.includes(kind)) fail(`${where}: the arm ${name} has kind ${JSON.stringify(kind)}; it must be harness or direct`);
-    if (overlay === undefined) return { name, kind };
-    if (typeof overlay !== 'string' || !overlay) fail(`${where}: the arm ${name} needs its overlay as a folder path`);
-    const dir = path.resolve(path.dirname(file), overlay);
-    try { readOverlay(dir); } catch (e) { fail(`${where}: the arm ${name}: ${e.message}`); }
-    return { name, kind, overlay: dir };
+    const unknown = Object.keys(a).find((k) => !ARM_KEYS.includes(k));
+    if (unknown) fail(`${where}: the arm ${name} has the key ${JSON.stringify(unknown)}, which is not an arm setting; use ${ARM_KEYS.join(', ')}`);
+    const arm = { name, kind };
+    if (overlay !== undefined) {
+      if (typeof overlay !== 'string' || !overlay) fail(`${where}: the arm ${name} needs its overlay as a folder path`);
+      arm.overlay = path.resolve(path.dirname(file), overlay);
+      try { readOverlay(arm.overlay); } catch (e) { fail(`${where}: the arm ${name}: ${e.message}`); }
+    }
+    if (profile === undefined && models === undefined) return arm;
+    if (kind === 'direct') fail(`${where}: the arm ${name} is direct-kind, so it takes no profile or models; it runs one Claude Code session on the run's model`);
+    if (profile !== undefined && models !== undefined) fail(`${where}: the arm ${name} names both a profile and a models file; name one`);
+    if (profile !== undefined) {
+      if (typeof profile !== 'string' || !Object.hasOwn(profiles, profile)) fail(`${where}: the arm ${name} names the profile ${JSON.stringify(profile)}, which ${manifestFile} does not define`);
+      Object.assign(arm, { profile, definition: profiles[profile] });
+    } else {
+      if (typeof models !== 'string' || !models) fail(`${where}: the arm ${name} needs its models as a file path`);
+      arm.models = path.resolve(path.dirname(file), models);
+      try { arm.mapping = fs.readFileSync(arm.models, 'utf8'); } catch (e) { fail(`${where}: the arm ${name}: cannot read the models file ${arm.models}: ${e.message}`); }
+    }
+    try { armMapping(arm); } catch (e) { fail(`${where}: the arm ${name}: ${e.message}`); }
+    return arm;
   });
+}
+
+// An arm's step models as parseModels gives them: its profile's model set or mapping, or its models file; null without.
+function armMapping(arm) {
+  if (arm.profile) {
+    const def = arm.definition ?? {};
+    return def.modelSet ? readModelSet(def.modelSet)
+      : parseModels(Object.entries(def.mapping ?? {}).map(([key, value]) => `${key}: ${value}`).join('\n'), `profile ${arm.profile} mapping`);
+  }
+  return arm.models ? parseModels(arm.mapping, arm.models) : null;
+}
+
+// What a card names as the arm's setup: its profile, or its step models; null for an arm on the run's model.
+function setupOf(arm) {
+  if (arm.profile) return { profile: arm.profile };
+  if (!arm.models) return null;
+  return { models: Object.fromEntries(armMapping(arm).entries.map((e) => [e.key, `${e.provider}/${e.model}${e.effort ? ` ${e.effort}` : ''}`])) };
+}
+
+// Each mapping key's model on every arm (its own entry, else its default; the run's model without a setup). A key whose
+// models differ needs one known class on every arm (the project's modelClasses first); otherwise the run is refused,
+// naming the arms, the step and the classes, unless crossClass. A profile's own modelClass label is not read.
+function checkClasses(project, arms, runModel, crossClass) {
+  const mappings = arms.map((arm) => armMapping(arm)?.entries ?? [{ key: 'default', provider: runModel.provider, model: runModel.model }]);
+  const classes = readProjectModelClasses(project);
+  for (const key of new Set(mappings.flatMap((entries) => entries.map((e) => e.key)))) {
+    const picks = mappings.map((entries) => entries.find((e) => e.key === key) ?? entries.find((e) => e.key === 'default'));
+    if (new Set(picks.map((p) => `${p.provider}/${p.model}`)).size === 1) continue;
+    const named = picks.map((p) => ({ model: `${p.provider}/${p.model}`, cls: modelClassOf(p.model, classes) }));
+    if ((new Set(named.map((n) => n.cls)).size === 1 && named[0].cls !== 'unknown') || crossClass) continue;
+    fail(`bench-replay run: the arms' models for step ${key} are not of one known model class: ${arms.map((arm, i) => `${arm.name} ${named[i].model} (${named[i].cls})`).join(', ')}; compare models of one class, or pass --cross-class to compare across classes`);
+  }
 }
 
 // The one text both arms get: the task's Description, Scope and Acceptance Criteria as the ledger holds them.
@@ -67,22 +123,25 @@ const checkoutAt = (project, baseline, dir) => () => {
 const aside = (file) => { if (exists(file)) fs.renameSync(file, `${file}.interrupted-${randomUUID()}`); };
 const seconds = (started) => Math.round((Date.now() - started) / 100) / 10;
 
-function attemptHarness({ project, dir, arm: { name, overlay }, instance, text, env, choice, effort }) {
+function attemptHarness({ project, dir, arm, instance, text, env, choice, effort }) {
+  const { name, overlay } = arm;
+  const mapping = armMapping(arm);
+  const setup = mapping && { ...(arm.profile ? { profile: { id: arm.profile, definition: arm.definition } } : { models: arm.mapping }), providers: [...new Set(mapping.entries.map((e) => e.provider))] };
   const armDir = path.join(dir, name);
   const headDir = path.join(dir, `${name}-head`);
   aside(armDir);
   aside(headDir);
   const started = Date.now();
-  const { arm, runIds, head } = deliverThrowaway({
+  const { arm: result, runIds, head } = deliverThrowaway({
     dir: armDir, checkout: checkoutAt(project, instance.baseline, armDir), label: instance.id, title: `${instance.id}: ${instance.title ?? ''}`.slice(0, 140),
-    description: text, hb: 'hb', env, choice, harnessEffort: effort, keepChecks: true, overlay,
+    description: text, hb: 'hb', env, choice, harnessEffort: effort, keepChecks: true, overlay, armSetup: setup,
   });
   const wallSeconds = seconds(started);
-  if (arm.ok) run('git', ['worktree', 'add', '--quiet', '--detach', headDir, head], { cwd: armDir });
+  if (result.ok) run('git', ['worktree', 'add', '--quiet', '--detach', headDir, head], { cwd: armDir });
   const reviewRounds = runRecords(armDir, runIds).flatMap((r) => (r.tokens?.nodes ?? [])
     .filter((n) => typeof n?.node === 'string' && !n.includedIn && harnessStep(r.workflow, n.node) === 'review')).length;
   // shortcut: the integrated head is graded with the throwaway setup (manifest model, workflow mapping) in it, keeping the checks; grade baseline plus the task's diff once a check reads those files.
-  return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? headDir : null, wallSeconds, costUsd: arm.usd, reviewRounds };
+  return { ok: result.ok, reason: result.reason, graded: result.ok ? headDir : null, wallSeconds, costUsd: result.usd, reviewRounds };
 }
 
 // A direct-kind arm takes its cap and release environment from the first harness-kind arm's throwaway, whose runUsd is
@@ -130,8 +189,10 @@ export function replayRun(project, opts = {}) {
   const work = path.resolve(opts.work);
   const tree = insideCheckout(work);
   if (tree) fail(`bench-replay run: the work folder ${work} is inside the git work tree ${tree}; --work must be outside every checkout`);
-  const givenArms = opts.arms === undefined ? undefined : readArms(path.resolve(opts.arms));
-  const saved = savedSettings(work, opts, { set: opts.set === undefined ? undefined : path.resolve(opts.set), model: opts.model, effort: opts.effort, arms: givenArms });
+  const givenArms = opts.arms === undefined ? undefined : readArms(path.resolve(opts.arms), project);
+  const saved = savedSettings(work, opts, {
+    set: opts.set === undefined ? undefined : path.resolve(opts.set), model: opts.model, effort: opts.effort, arms: givenArms, crossClass: opts.crossClass || undefined,
+  });
   const setFile = saved?.set ?? path.resolve(opts.set ?? fail('bench-replay run needs --set <replay-set.json>'));
   const instances = readReplaySet(setFile).tasks;
   const ids = instances.map((t) => t.id);
@@ -141,17 +202,21 @@ export function replayRun(project, opts = {}) {
   }
 
   let settings = saved;
+  // Only a direct-kind arm needs Claude Code; harness-kind arms run on any provider (DH-1962).
+  const anyProvider = !(settings?.arms ?? givenArms ?? DEFAULT_ARMS).some((a) => a.kind === 'direct');
   if (!settings) {
     const release = projectRelease(project);
-    const choice = chooseModel(opts.model, release);
+    const choice = chooseModel(opts.model, release, { anyProvider });
     settings = { schema: 1, set: setFile, model: `${choice.provider}/${choice.model}`, effort: opts.effort ?? release?.archon?.effort ?? 'high' };
     if (givenArms) settings.arms = givenArms;
+    if (opts.crossClass) settings.crossClass = true;
   }
   const arms = settings.arms ?? DEFAULT_ARMS;
   // Harness-kind arms run first within an instance, so a direct-kind arm finds the first one's throwaway (DH-1657).
   const order = [...arms.filter((a) => a.kind === 'harness'), ...arms.filter((a) => a.kind === 'direct')];
   const harnessArm = order.find((a) => a.kind === 'harness');
-  const choice = chooseModel(settings.model);
+  const choice = chooseModel(settings.model, undefined, { anyProvider });
+  checkClasses(project, arms, choice, settings.crossClass === true);
   if (!EFFORTS.includes(settings.effort)) fail(`bench-replay run --effort must be one of ${EFFORTS.join(', ')}`);
   // Read before any arm starts, so a malformed bench.grader stops the call before it spends; every card names it (DH-1656).
   const grader = graderOf(project) ?? 'tests';
@@ -190,7 +255,7 @@ export function replayRun(project, opts = {}) {
           }
         }
         writeJsonAtomic(cardFile(instance.id, arm), {
-          task: instance.id, arm, sizeClass: instance.size ?? null, kind: instance.kind ?? null, model: settings.model, effort: settings.effort,
+          task: instance.id, arm, sizeClass: instance.size ?? null, kind: instance.kind ?? null, model: settings.model, effort: settings.effort, setup: setupOf(spec),
           solved: grade.solved, regressed: grade.regressed, wallSeconds: attempt.wallSeconds, costUsd: attempt.costUsd, reviewRounds: attempt.reviewRounds,
           grader, score: grade.score ?? null,
         });

@@ -10,7 +10,7 @@ import { gone, runEnv } from './archon.mjs';
 import { comparePairs, selectTasks } from './bench-stats.mjs';
 import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
-import { claudeConfig, folderInForce, trustFolder } from './claude-config.mjs';
+import { HB_VAR, claudeConfig, folderInForce, trustFolder } from './claude-config.mjs';
 import { builderIdentity, compiled, startEnv } from './identity.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
@@ -67,8 +67,9 @@ function hbVersionOf(hb, env) {
   return res.stdout.split('\n').map((l) => l.trim()).find((l) => /^hb \S+/.test(l)) ?? null;
 }
 
-// --model is <provider>/<model>; the release names both when the option does not. The direct arm is Claude Code only.
-export function chooseModel(model, release) {
+// --model is <provider>/<model>; the release names both when the option does not. The direct arm is Claude Code only, so
+// any other provider is refused unless the caller runs no direct arm (anyProvider, DH-1962).
+export function chooseModel(model, release, { anyProvider = false } = {}) {
   let provider, name;
   if (model !== undefined) {
     const at = model.indexOf('/');
@@ -79,7 +80,7 @@ export function chooseModel(model, release) {
     provider = release.archon.provider;
     name = release.archon.model;
   } else fail("bench needs a provider and model: the project's release names none; pass --model claude/<model>");
-  if (provider !== 'claude') fail(`bench compares through Claude Code only, so provider ${provider} cannot run the direct arm; pass --model claude/<model>`);
+  if (provider !== 'claude' && !anyProvider) fail(`bench compares through Claude Code only, so provider ${provider} cannot run the direct arm; pass --model claude/<model>`);
   return { provider, model: name };
 }
 
@@ -309,7 +310,10 @@ export function manifestCap(dir) {
 // runs used. The inherited model set or mapping is cleared, and one mapping in its place names exactly the chosen model
 // for every AI step: it keeps each step's own effort, and it is what makes hb run the release on that model's provider
 // (a DeepSeek release gets hb run's environment rewrite).
-function rewriteManifest(dir, { provider, model, effort, keepChecks }) {
+// A setup (hb bench-replay run, DH-1962) is { profile: { id, definition } } or { models: text }, with the providers it names:
+// the profile is copied in as the only allowed one, or the models text replaces the shared mapping, and its providers
+// join agents.
+function rewriteManifest(dir, { provider, model, effort, keepChecks, setup }) {
   const file = manifestPath(dir);
   let manifest;
   try { manifest = readJson(file); } catch (e) { fail(`bench cannot read the throwaway manifest ${file}: ${e.message}`); }
@@ -317,10 +321,12 @@ function rewriteManifest(dir, { provider, model, effort, keepChecks }) {
   manifest.archon = { provider, model, effort };
   manifest.limits = { ...(manifest.limits ?? {}), ...BENCH_LIMITS };
   delete manifest.modelSet;
+  if (setup?.profile) manifest.providerProfiles = { profiles: { [setup.profile.id]: setup.profile.definition }, allowed: [setup.profile.id] };
+  if (setup) manifest.agents = [...new Set([...(manifest.agents ?? ['claude', 'codex']), ...setup.providers])];
   writeJson(file, manifest);
   const mapping = path.join(dir, MODELS_FILE);
   if (exists(mapping)) fs.rmSync(mapping);
-  fs.writeFileSync(mapping, `# hb bench: every AI step runs the comparison's shared model; each step keeps its own effort.\ndefault: ${provider}/${model}\n`);
+  fs.writeFileSync(mapping, setup?.models ?? `# hb bench: every AI step runs the comparison's shared model; each step keeps its own effort.\ndefault: ${provider}/${model}\n`);
 }
 
 function editDescription(dir, file, problem) {
@@ -371,9 +377,10 @@ function overlayThrowaway(overlay, dir) {
 // A throwaway project delivers one task card through the real route (groom, READY, claim, build, integrate). checkout()
 // prepares dir with main at base; the setup is then committed as the pre-task main, so the patch, the diff from the setup
 // commit to the integrated head, never holds it. keepChecks keeps the project's own checks in place of BENCH_CHECK; an
-// overlay folder goes in before the setup commit (DH-1657). Returns the arm, the runs it started and the integrated head.
+// overlay folder goes in before the setup commit (DH-1657), and an armSetup as rewriteManifest takes it before hb apply; a
+// profile setup's launches name it (DH-1962). Returns the arm, the runs it started and the integrated head.
 // Exported for hb bench-replay run (DH-1448).
-export function deliverThrowaway({ dir, checkout, label, title, description, hb, env, choice, harnessEffort, keepChecks = false, overlay = null }) {
+export function deliverThrowaway({ dir, checkout, label, title, description, hb, env, choice, harnessEffort, keepChecks = false, overlay = null, armSetup = null }) {
   const arm = { ok: false, reason: null, patch: null, project: dir, usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
   const runIds = [];
   let setup = null;
@@ -385,7 +392,8 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
     // trusts its own throwaway project for as long as it runs (DH-1178).
     // shortcut: the folder follows the manifest's provider, not the built release's steps, so a DeepSeek arm with
     // HB_CLAUDE_CONFIG_DIR set trusts in that folder while its runs read the ambient or default one; upgrade if benched.
-    untrust = trustFolder(claudeConfig({ provider: choice.provider }, env) ?? folderInForce(env), env, dir);
+    const profileFolder = armSetup?.profile?.definition.accounts?.claude?.claudeConfigDir;
+    untrust = trustFolder(profileFolder ? { dir: profileFolder, source: HB_VAR } : claudeConfig({ provider: choice.provider }, env) ?? folderInForce(env), env, dir);
     // A local bare that an earlier attempt at this same path left behind still holds its last setup, so hb init's first
     // push would be refused as a non-fast-forward. Move its main to this attempt's base commit first, as a fresh bare
     // starts; the bare is keyed by this path, so it belongs to this throwaway project and no other.
@@ -393,7 +401,7 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
     if (exists(bare)) git(['push', '--quiet', '--force', bare, 'main:main'], { cwd: dir, env });
     const hbCall = (...args) => execute([...hbArgv(hb), ...args], { cwd: dir, env });
     hbCall('init', '--local-remote', '--as', BENCH_ACTOR);
-    rewriteManifest(dir, { provider: choice.provider, model: choice.model, effort: harnessEffort, keepChecks });
+    rewriteManifest(dir, { provider: choice.provider, model: choice.model, effort: harnessEffort, keepChecks, setup: armSetup });
     const applied = parseJson(hbCall('apply', '--json', '--as', BENCH_ACTOR).stdout, 'hb apply');
     if (overlay) overlayThrowaway(overlay, dir);
     git(['add', '-A'], { cwd: dir, env });
@@ -410,8 +418,10 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
     const shown = parseJson(hbCall('task', 'show', id, '--json').stdout, `hb task show ${id}`);
     editDescription(dir, shown.file, description);
     hbCall('task', 'save', id, '--as', BENCH_ACTOR);
+    // hb run refuses --profile with --wait, so only the launches name the profile.
+    const profile = armSetup?.profile ? ['--profile', armSetup.profile.id] : [];
     const started = (workflow, ...extra) => {
-      const run = parseJson(hbCall('run', workflow, ...extra, '--as', BENCH_ACTOR).stdout, `hb run ${workflow}`).run;
+      const run = parseJson(hbCall('run', workflow, ...extra, ...profile, '--as', BENCH_ACTOR).stdout, `hb run ${workflow}`).run;
       if (typeof run !== 'string' || !run) fail(`bench: hb run ${workflow} named no run id`);
       runIds.push(run);
       return run;

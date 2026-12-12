@@ -6,6 +6,7 @@ import path from 'node:path';
 import { taskSize } from '../components/backlog/lib/format.mjs';
 import { usdSum } from './costs.mjs';
 import { DAY, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
+import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';
 import { qualityRows } from './metrics-quality.mjs';
 import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
 import { releasePath } from './project.mjs';
@@ -21,7 +22,7 @@ export const stepOf = (node) => node.replace(/-r\d+$/, '').replace(/-fresh$/, ''
 
 // What each catalogue measure observes: a run, a step of a run, a task (its ledger history), a reviewer step's receipts
 // (each in the cohort of its own run), or no model work at all.
-const TASK_MEASURES = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns']);
+const TASK_MEASURES = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns', ...LATER_FIX_MEASURES]);
 export function observedKind(id) {
   if (id.startsWith('flow.') || TASK_MEASURES.has(id)) return 'task';
   if (id === 'quality.lane_failures') return 'none';
@@ -119,11 +120,13 @@ function merge(target, part, extra) {
 }
 
 const cohortOfIncident = (c, incident) => c.ofRun(incident.run);
-// The ledger restricted to some tasks; coverage gaps stay whole because they describe the history, not a task.
+// The ledger restricted to some tasks; coverage gaps stay whole because they describe the history, not a task. A repair
+// link counts for the task it repairs, though its receipt sits on the repair task, so the links are read before the cut.
 export function ledgerOf(ledger, tasks) {
   const keep = (item) => tasks.has(item.task);
   const model = ledger.tipModel;
-  return { ...ledger, completions: ledger.completions.filter(keep), regressions: (ledger.regressions ?? []).filter(keep),
+  const links = repairLinks(ledger);
+  return { ...ledger, repairLinks: { ...links, links: links.links.filter(keep) }, completions: ledger.completions.filter(keep), regressions: (ledger.regressions ?? []).filter(keep),
     stageIntervals: ledger.stageIntervals.filter(keep), waitIntervals: ledger.waitIntervals.filter(keep),
     ...(model && { tipModel: { ...model, receipts: new Map([...model.receipts].filter(([task]) => tasks.has(task))) } }) };
 }

@@ -1,5 +1,6 @@
 // DH-1564: this repository's own hornbook.json names its provider profiles (the owner's own Claude subscription, the
-// default since DH-1772, Claude work subscription, Claude API key, Pi on the Anthropic API, and Codex since DH-1926). The policy is read and compiled as shipped; the run checks use a fixture project whose
+// default since DH-1772, builds and code reviews on Codex since DH-1998, Claude work subscription, Claude API key, Pi on the
+// Anthropic API, and Codex since DH-1926). The policy is read and compiled as shipped; the run checks use a fixture project whose
 // roster is compiled from that policy, with the committed login folders swapped for a disposable one and only synthetic
 // credentials, so no real account, key or network is touched.
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 const REPO = path.resolve(import.meta.dirname, '..');
 const KEY = 'CORI_CLAUDE_API_KEY';
 const SENTINEL = 'sentinel-dh1564-not-a-real-key';
-const IDS = ['claude-personal', 'claude-subscription', 'claude-api', 'pi', 'codex'];
+const IDS = ['claude-personal', 'codex-builds', 'claude-subscription', 'claude-api', 'pi', 'codex'];
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 
@@ -43,12 +44,12 @@ function withEnv(values) {
 }
 afterEach(() => { while (setters.length) setters.pop()(); });
 
-test('shipped profiles: hornbook.json allows claude-personal, claude-subscription, claude-api, pi and codex in that order, without failover', () => {
+test('shipped profiles: hornbook.json allows claude-personal, codex-builds, claude-subscription, claude-api, pi and codex in that order, without failover', () => {
   const policy = shipped.providerProfiles;
   assert.ok(policy, 'hornbook.json carries a providerProfiles policy');
   assert.deepEqual(policy.allowed, IDS);
   assert.equal(policy.failover, false);
-  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the five named');
+  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the six named');
   // The committed login folders are this machine's; only their shape is checked here.
   for (const id of ['claude-personal', 'claude-subscription']) {
     assert.equal(policy.profiles[id].modelSet, 'claude-only', id);
@@ -74,10 +75,34 @@ test('shipped profiles: codex runs the codex-sol set on the Codex login folder',
   for (const pick of codexPicks) assert.equal(`${pick.provider}/${pick.model}`, 'codex/gpt-6.2-sol');
 });
 
+test('shipped profiles: codex-builds builds and reviews code on GPT-6.3-Astra and runs every other step on Claude', () => {
+  const profile = compiled().profiles.find((p) => p.id === 'codex-builds');
+  const astra = {
+    'hornbook-task.implement': 'low', 'hornbook-task.implement-continue': 'low', 'hornbook-task.fix': 'low',
+    'hornbook-task.review': 'high', 'hornbook-recheck.review': 'high',
+  };
+  const steps = Object.entries(profile.models).flatMap(([wf, nodes]) => Object.entries(nodes).map(([node, pick]) => [`${wf}.${node}`, pick]));
+  assert.deepEqual(steps.filter(([step]) => step in astra).map(([step]) => step).sort(), Object.keys(astra).sort());
+  for (const [step, pick] of steps) {
+    // Other steps keep the effort archon.effort or their workflow's effort hint gives them.
+    if (step in astra) assert.equal(`${pick.provider}/${pick.model} ${pick.effort}`, `codex/gpt-6.3-astra ${astra[step]}`, step);
+    else assert.equal(`${pick.provider}/${pick.model}`, 'claude/opus', step);
+  }
+  // fix resumes the implement session, and the build keeps that only while both run on one provider, model and effort.
+  assert.match(repoWorkflows()['hornbook-task'], /^ {10}context: \{ resume: implement \}$/m);
+  assert.deepEqual(profile.models['hornbook-task'].fix, profile.models['hornbook-task'].implement);
+  assert.equal(profile.modelClass, 'frontier');
+  assert.deepEqual(profile.providers.sort(), ['claude', 'codex']);
+  const own = shipped.providerProfiles.profiles;
+  assert.deepEqual(profile.accounts, { claude: own['claude-personal'].accounts.claude, codex: own.codex.accounts.codex });
+  assert.equal(shipped.modelClasses['gpt-6.3-astra'], 'frontier');
+  assert.equal(shipped.providerProfiles.allowed[0], 'claude-personal', 'claude-personal stays the standard choice');
+});
+
 test('shipped profiles: each compiles with the repository workflows on its own route', () => {
   const roster = compiled();
   assert.deepEqual(roster.profiles.map((p) => p.id), IDS);
-  const [personal, sub, api, pi] = roster.profiles;
+  const [personal, sub, api, pi] = ['claude-personal', 'claude-subscription', 'claude-api', 'pi'].map((id) => roster.profiles.find((p) => p.id === id));
   assert.deepEqual(api.accounts, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: KEY } } } });
   assert.equal(api.modelClass, 'frontier');
   assert.deepEqual(Object.keys(sub.accounts), ['claude']);
@@ -124,8 +149,7 @@ function project() {
   writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 1, oauthAccount: { accountUuid: 'uuid-sub-account' } }));
   const profiles = compiled().profiles.map((c) => {
     const model = c.models['hornbook-task'].review;
-    const accounts = c.accounts.claude?.claudeConfigDir ? { ...c.accounts, claude: { claudeConfigDir: subFolder } }
-      : c.accounts.codex ? { ...c.accounts, codex: { codexHome } } : c.accounts;
+    const accounts = { ...c.accounts, ...(c.accounts.claude?.claudeConfigDir && { claude: { claudeConfigDir: subFolder } }), ...(c.accounts.codex && { codex: { codexHome } }) };
     const def = {
       id: c.id, modelClass: c.modelClass, accounts, providers: c.providers, efforts: { demo: { plan: model.effort } },
       models: { demo: { plan: model } }, gates: { demo: ['final-gate'] }, sessions: { demo: {} }, stepCaps: {},
@@ -188,7 +212,7 @@ test('shipped profiles: an unset key refuses claude-api and pi before Archon, an
   }
 });
 
-test('shipped profiles: with the key set all five resolve, and its value reaches no bundle, output or receipt', () => {
+test('shipped profiles: with the key set all six resolve, and its value reaches no bundle, output or receipt', () => {
   const { p, root } = project();
   const stand = standIn(root);
   withEnv({ [KEY]: SENTINEL });

@@ -848,8 +848,8 @@ table.workflows td:nth-child(2){min-width:260px}.wf-link{font-weight:600}
 .run-outcome-box .time-block{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}
 @keyframes hb-wf-row-streak{0%{background-position:100% 0}60%,100%{background-position:0 0}}
 @media (prefers-reduced-motion: no-preference){
-table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 43.33%,var(--ca-2) 48.33%,var(--sheen) 50%,var(--ca-1) 51.67%,transparent 56.67%);background-size:300% 100%;animation:hb-wf-row-streak 4.5s var(--ease) infinite}
-.bar .fill.sign-running::after,.run-steps>span::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s var(--ease) infinite}
+table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 43.33%,var(--ca-2) 48.33%,var(--sheen) 50%,var(--ca-1) 51.67%,transparent 56.67%);background-size:300% 100%;animation:hb-wf-row-streak 4.5s steps(18) infinite}
+.bar .fill.sign-running::after,.run-steps>span::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s steps(18) infinite}
 :is(.timings,.lane-times) .fill{transform-origin:0 50%;animation:hb-wf-grow 1s var(--ease) both}
 }
 `;

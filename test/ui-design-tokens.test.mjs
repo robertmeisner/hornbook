@@ -260,14 +260,14 @@ test('Green keeps its earlier shape, buttons, stage dots, titles and focus ring,
 });
 
 // DH-1947: while the page is awake, the colour fields and the streaks change at most once a second, since each move
-// redraws, recolours and blurs the whole backdrop under the glass; the pulse and the running step's flow stay smooth.
-test('the colour fields and streaks move in steps of a second or more, and the signs of running work stay smooth', async () => {
-  const { TRACK_STYLE } = await import('../src/ui-overview-tracks.mjs');
-  const items = (css, name) => rules(css).flatMap(([selectors, body]) => (/(?:^|;)animation:([^;]*)/.exec(body)?.[1] ?? '')
-    .split(/,(?![^(]*\))/).filter((item) => item.trim().startsWith(`${name} `)).map((item) => [selectors.join(','), item.trim()]));
+// redraws, recolours and blurs the whole backdrop under the glass.
+const animationItems = (css, name) => rules(css).flatMap(([selectors, body]) => (/(?:^|;)animation:([^;]*)/.exec(body)?.[1] ?? '')
+  .split(/,(?![^(]*\))/).filter((item) => item.trim().startsWith(`${name} `)).map((item) => [selectors.join(','), item.trim()]));
+
+test('the colour fields and streaks move in steps of a second or more', () => {
   for (const [name, set] of [['Light', light], ['Dark', dark]]) {
     for (const keyframes of ['hb-drift', 'hb-streak']) {
-      const found = items(style, keyframes);
+      const found = animationItems(style, keyframes);
       assert.ok(found.length >= 2, `${keyframes} runs in the style`);
       for (const [selectors, item] of found) {
         const time = /\s(var\(--[\w-]+\)|\d*\.?\d+s)(?=\s|$)/.exec(item)[1];
@@ -277,9 +277,43 @@ test('the colour fields and streaks move in steps of a second or more, and the s
       }
     }
   }
-  for (const [css, keyframes] of [[style, 'hb-pulse'], [TRACK_STYLE, 'ov-flow']]) {
-    const found = items(css, keyframes);
-    assert.ok(found.length >= 1, `${keyframes} runs`);
-    for (const [selectors, item] of found) assert.doesNotMatch(item, /steps\(|step-start|step-end/, `${selectors}: ${item} stays smooth`);
+});
+
+// DH-1947: every other sign that moves without end (the pulsing dots, the loading and waiting bars, the light along a
+// running step) changes 4 to 8 times a second, not on every frame: drawn 60 times a second it kept the graphics card busy
+// redrawing the frosted panels under it. A keyframe segment is the gap between two neighbouring offsets, the implied 0%
+// and 100% counted, so the changes a second are steps(n) × segments ÷ seconds.
+test('every endless sign changes 4 to 8 times a second, never on every frame', () => {
+  const sheets = [style, ...REGISTERED.map((v) => v.style ?? '')];
+  const segments = new Map();
+  for (const css of sheets) {
+    for (const [, name, inner] of css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)) {
+      const offsets = new Set([0, 100]);
+      for (const [, head] of inner.matchAll(/([^{}]+)\{/g)) {
+        for (const at of head.split(',')) offsets.add(at.trim() === 'from' ? 0 : at.trim() === 'to' ? 100 : parseFloat(at));
+      }
+      segments.set(name, offsets.size - 1);
+    }
+  }
+  const signs = new Map();
+  for (const css of sheets) {
+    for (const [selectors, body] of rules(css)) {
+      for (const item of (/(?:^|;)animation:([^;]*)/.exec(body)?.[1] ?? '').split(/,(?![^(]*\))/).map((s) => s.trim())) {
+        const name = item.split(/\s+/)[0];
+        if (!/(?:^|\s)infinite(?:\s|$)/.test(item) || name === 'hb-drift' || name === 'hb-streak') continue;
+        signs.set(name, [...(signs.get(name) ?? []), [selectors.join(','), item]]);
+      }
+    }
+  }
+  const named = ['hb-pulse', 'hb-loading', 'hb-slide', 'ov-flow', 'hb-wf-streak', 'hb-wf-row-streak'];
+  for (const name of named) assert.ok(signs.has(name), `${name} runs as an endless sign`);
+  for (const name of [...named, ...[...signs.keys()].filter((n) => !named.includes(n))]) {
+    assert.ok(segments.get(name) > 0, `${name} has keyframes`);
+    for (const [selectors, item] of signs.get(name)) {
+      const seconds = parseFloat(/(?:^|\s)(\d*\.?\d+)s(?=\s|$)/.exec(item)?.[1]);
+      const steps = Number(/(?:^|\s)steps\((\d+)(?:,\s*[\w-]+)?\)(?=\s|$)/.exec(item)?.[1]);
+      const rate = (steps * segments.get(name)) / seconds;
+      assert.ok(rate >= 4 && rate <= 8, `${name} at ${selectors}: ${item} changes ${rate.toFixed(1)} times a second, not 4 to 8`);
+    }
   }
 });

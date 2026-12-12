@@ -292,7 +292,7 @@ test('raw HTML is escaped and no external address becomes a fetched resource or 
   assert.equal(res.status, 200);
   const doc = article(res.body);
   assert.ok(doc.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'raw HTML is shown as text');
-  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '').replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="page-rest">[\s\S]*?<\/script>/, '').replace(/<script id="stop-page">[\s\S]*?<\/script>/, '').replace(/<script id="release-reload">[\s\S]*?<\/script>/, '')), 'no script, image or frame element is emitted');
+  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '').replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '').replace(/<script id="page-rest">[\s\S]*?<\/script>/, '').replace(/<script id="stop-page">[\s\S]*?<\/script>/, '').replace(/<script id="release-(?:reload|restart)">[\s\S]*?<\/script>/g, '')), 'no script, image or frame element is emitted');
   assert.ok(!/<[^>]* on\w+=/.test(doc), 'no event handler attribute is emitted');
   for (const found of hrefs(res.body)) assert.ok(!/evil\.example|javascript:|^\/\//i.test(found), `no external address in an attribute: ${found}`);
   assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');

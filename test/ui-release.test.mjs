@@ -142,3 +142,73 @@ test('reload: the page reloads once on a new boot id, never on the same one, and
   const served = uiShell.shell([project], project, 'backlog', '<p>body</p>', { views, pagePort: 4000, running: 0, boot: 'boot-1' });
   assert.ok(served.includes(uiShell.reloadScript('boot-1')), 'with a boot id the shell embeds the reload script');
 });
+
+// DH-1988: once a newer release is active, `/hb-ui/release` also answers the banner exactly as a fresh page renders it
+// (no script inside); while the release is unchanged it answers none.
+test('route banner: /hb-ui/release answers the fresh page banner once a newer release is active, and none before', async (t) => {
+  const dir = install(shop(), { release: 'rel-1' });
+  const clock = { at: T0 };
+  const url = await start(t, dir, clock);
+  const read = async () => (await fetch(new URL('/hb-ui/release', url))).json();
+  assert.equal((await read()).banner, undefined, 'the release the page started on answers no banner');
+  activate(dir, 'rel-2');
+  clock.at = T0 + 5000;
+  const answer = await read();
+  assert.equal(answer.release, 'rel-2');
+  const page = (await at(url, '/p/shop/help')).body;
+  const fresh = /<p class="release-banner"[\s\S]*?<\/p>/.exec(page)?.[0];
+  assert.ok(fresh, 'a fresh page shows the banner');
+  assert.equal(answer.banner, fresh, 'the answer carries the same banner as a fresh page');
+  assert.doesNotMatch(answer.banner, /<script/i, 'the answer carries no script');
+});
+
+// Runs the reload script for `served` over a stub page: `main` is the main part, `inserted` each insertAdjacentHTML call
+// on it, and a banner element exists once one was inserted (or `fresh` says the page was served with one).
+function openPage(served, poll, { fresh = false } = {}) {
+  const inserted = [];
+  let tick = null, reloads = 0;
+  const main = { scrollTop: 420, open: ['details-1'], typed: 'half a sentence', insertAdjacentHTML: (where, html) => inserted.push({ where, html }) };
+  const document = {
+    getElementById: (id) => (id === 'release-banner' && (fresh || inserted.length) ? { id } : null),
+    querySelector: (selector) => (selector === 'main.main' ? main : null),
+  };
+  const context = {
+    document,
+    fetch: (address) => { assert.equal(address, '/hb-ui/release'); return poll(); },
+    location: { reload: () => { reloads += 1; } },
+    setInterval: (fn) => { tick = fn; return 1; },
+  };
+  vm.runInNewContext(uiShell.reloadScript(served), context);
+  return { main, inserted, reloads: () => reloads, tick: async () => { tick(); for (let i = 0; i < 3; i += 1) await new Promise((r) => setImmediate(r)); } };
+}
+
+const BANNER_HTML = '<p class="release-banner" id="release-banner" role="status">This page runs release <code>rel-1</code>, but release <code>rel-2</code> is now active.</p>';
+const answers = (...list) => { let n = 0; return () => { const next = list[Math.min(n++, list.length - 1)]; return next instanceof Error ? Promise.reject(next) : Promise.resolve({ ok: true, json: () => Promise.resolve(next) }); }; };
+
+test('open page: the banner arrives once before the main part when a newer release is active, with no reload', async () => {
+  const page = openPage('boot-1', answers({ boot: 'boot-1', release: 'rel-1' }, { boot: 'boot-1', release: 'rel-2', banner: BANNER_HTML }));
+  await page.tick();
+  assert.deepEqual(page.inserted, [], 'the same release adds no banner');
+  for (let i = 0; i < 3; i += 1) await page.tick();
+  assert.deepEqual(page.inserted, [{ where: 'beforebegin', html: BANNER_HTML }], 'exactly one banner, before the main part');
+  assert.equal(page.reloads(), 0, 'the page is not reloaded');
+  assert.deepEqual({ scrollTop: page.main.scrollTop, open: page.main.open, typed: page.main.typed }, { scrollTop: 420, open: ['details-1'], typed: 'half a sentence' }, 'scroll, open sections and typed text stay');
+
+  const served = openPage('boot-1', answers({ boot: 'boot-1', release: 'rel-2', banner: BANNER_HTML }), { fresh: true });
+  await served.tick();
+  assert.deepEqual(served.inserted, [], 'a page served with the banner gets no second one');
+});
+
+test('open page quiet: the same release, a rejected question or an unreadable release adds no banner and throws nothing', async () => {
+  for (const [what, poll] of [
+    ['same release', answers({ boot: 'boot-1', release: 'rel-1' })],
+    ['rejected question', answers(new Error('connection refused'))],
+    ['unreadable release', answers({ boot: 'boot-1', release: null })],
+    ['unreadable answer', () => Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError('bad json')) })],
+  ]) {
+    const page = openPage('boot-1', poll);
+    for (let i = 0; i < 2; i += 1) await assert.doesNotReject(page.tick(), `${what}: nothing is thrown`);
+    assert.deepEqual(page.inserted, [], `${what}: no banner`);
+    assert.equal(page.reloads(), 0, `${what}: no reload`);
+  }
+});

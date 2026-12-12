@@ -34,6 +34,7 @@ import { pageRecordPath } from './ui-state.mjs';
 import { updateChecker } from './ui-update-check.mjs';
 import { readJournal } from './ui-workflows.mjs';
 import { buildViews } from './ui-views.mjs';
+import { landingOf } from './ui-pipeline.mjs';
 import { readJson, writeJson } from './util.mjs';
 
 // Archon binds all interfaces, so its free port is found by listening on all interfaces.
@@ -213,7 +214,7 @@ async function answer(state, project, parts, query) {
 }
 
 // The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
-const frameOf = (state, running, all = false) => ({ views: state.views, pagePort: state.pagePort, running, all, notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) } });
+const frameOf = (state, running, all = false, project = null) => ({ views: state.views, pagePort: state.pagePort, running, all, landing: all || !project?.dir ? null : landingOf(project), notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) } });
 
 // DH-1829: what a stale address names, for `hb ui cannot find <what>.`: the run, task, decision or workflow it names
 // when its view says so (`message`, the error the view threw), else `this page`.
@@ -237,7 +238,7 @@ async function notFound(state, res, method, project, parts, what, counting = nul
   const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
   const frame = project ?? state.projects[0];
   const running = await (counting ?? runningCount([frame], state.ownRuns)).catch(() => null);
-  return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, frameOf(state, running)), method);
+  return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, frameOf(state, running, false, frame)), method);
 }
 
 // The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the
@@ -300,7 +301,7 @@ function handler(state) {
         const one = loading.length === 1;
         const body = `<meta http-equiv="refresh" content="5"><h1>Reading your project${one ? '' : 's'}</h1><p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and shows the page once ${one ? 'it is' : 'they are'} read.</p>`;
         const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
-        return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], body, frameOf(state, running, all)), method);
+        return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], body, frameOf(state, running, all, project)), method);
       }
       // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console;
       // it counts the page's project, or every named one on All projects (DH-1604).
@@ -311,7 +312,7 @@ function handler(state) {
         res.writeHead(200, { ...HEADERS, 'content-type': found.body.type, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'content-length': found.body.bytes.length });
         return res.end(method === 'HEAD' ? undefined : found.body.bytes);
       }
-      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, frameOf(state, await running, all)), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, frameOf(state, await running, all, project)), method);
       return notFound(state, res, method, project, parts, missing(parts), running);
     } catch (e) {
       const message = String(e.message);
